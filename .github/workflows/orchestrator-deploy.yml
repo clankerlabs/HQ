@@ -1,0 +1,1050 @@
+name: Orchestrator deploy
+
+# THE CONTROL PLANE: a reusable workflow every adopter calls from
+# their own repository, with their own credentials, against a manifest they
+# committed. It runs ONE orchestrator verb -- a host verb (`host up|converge|down`,
+# `resources destroy`, `fleet sync`, `tailnet cleanup`) for the host owner,
+# or a container verb (`provision`, `access-check`, `sync`, `teardown`, `purge`, `select`)
+# for the developer who dispatched it -- and nothing else. Every caller is the same shape:
+# the host owner's own workflow with a `workflow_dispatch` and one job that calls this file
+# (docs/quickstart.md).
+#
+# THE POD: what a developer holds on a host is ONE pod
+# `dev-{user}` -- a container per fleet repo with a dev-container file, a
+# workspace clone per repo without one, one tailnet device, one public name.
+# So the container verbs act on the POD: `provision|access-check|sync|teardown|purge`
+# take the whole fleet (`entry` is optional -- with a fleet file it names the
+# member the public name should show first; a standard devcontainer.json is a
+# pod-less single container), and `select`
+# moves the public name and the `:22` front door to ONE member named by
+# `entry` (REQUIRED for it) -- seconds, nothing restarted, nothing
+# re-provisioned. `provision` REFUSES a single-container record found under a
+# pod's name outright: there is no automatic migration path, so it must be
+# removed manually first. The mutex below follows the same unit.
+#
+# What runs where:
+#
+#   the CALLER's checkout   $GITHUB_WORKSPACE      .hq/factory.yml, .hq/hosts/*.yml
+#   <engine repository>  $GITHUB_WORKSPACE/.factory   the engine, the composite
+#                                                  action, .hq/hosts/
+#
+# The engine runs from the `.factory` checkout at `orchestrator_ref` -- a SECOND
+# checkout, because a reusable workflow's `uses: ./…` resolves against the
+# workspace (the caller's tree), and `uses:` cannot carry an expression, so
+# the only way to run the composite action at a pinned ref is to put that
+# ref on disk first. Pin `orchestrator_ref` to the same 40-character SHA as the
+# `uses:` line of this workflow (docs/quickstart.md). It is REQUIRED and nothing
+# but a 40-character SHA is accepted: a float would run whatever it points at
+# that day with the caller's credentials in reach. The repository it is read
+# from is checked non-empty too (an empty one would make the checkout fall back
+# to the CALLER's own repository).
+#
+# A PULL REQUEST HOLDS NO SECRET. The verbs read the account's stored secrets
+# with the state token and run files of the checked-out repository, so this
+# workflow refuses a pull_request or pull_request_target event outright: call
+# it from a push to the default branch or a workflow_dispatch.
+#
+# A REPOSITORY'S OWN ENVIRONMENTS (the `infra` kind): four more actions, for a caller that
+# runs the environments of the HQ itself through this one file instead of the rendered
+# `infra.yml` (docs/release-pipeline.md) --
+# `infra-diff`, `infra-deploy`, `infra-remove`, `infra-unlock` -- run ONE `orchestrator infra ...`
+# verb against the `orchestrator.config.ts` the caller committed
+# (docs/environments.md), for one `stage`. They share the checkout, the state
+# credential and the engine checkout above and NOTHING of a host's flow: no
+# `orchestrator validate` of a fleet, no tailnet, no host or pod step and no
+# host outputs gate. Inputs, all strings: `config` (path in the caller's
+# checkout, default `orchestrator.config.ts`), `stage` (REQUIRED, an
+# identifier), `allow_destroy` (comma list of resource names; only
+# infra-deploy / infra-remove; `*` only with infra-remove and the typed
+# `confirm`), `confirm` (infra-remove: exactly `remove <stage>`; infra-unlock,
+# which clears a stale state lock: exactly `unlock <stage>`) and
+# `state_account` (the 32-hex id of the account that holds the state, only
+# when the config does not say; not a secret). The state credential is
+# env-only (REPLICATOR_STATE_TOKEN). There is no env-file artifact on purpose:
+# the application's environment file holds secrets, so a caller that needs
+# one runs `orchestrator infra deploy --env-out` in its OWN job. The mutex is
+# `infra:<repository>:<stage>`, queued, never cancelled.
+# The verb itself is the composite action `release-infra` of the engine checkout (the
+# same one the rendered `infra.yml` runs): the state credential is an input of it, read
+# here from `secrets`, which an action cannot do.
+#
+# Credentials: every secret is OPTIONAL at the workflow_call boundary because
+# which ones a host needs is the host spec's decision --
+# `secrets.provider: orchestrator` (the reference deployment) needs the ONE
+# REPLICATOR_STATE_TOKEN: it opens the host's own state and encrypted secret
+# store, and every other credential is read from there; `secrets.provider:
+# factory-secrets` reads the caller's ONE JSON map. The engine names the
+# missing one loudly. Secrets reach the engine as ENVIRONMENT VARIABLES on
+# the steps that need them and never as command-line arguments: argv is
+# visible in `ps`, in the runner's step header and in any `set -x`.
+#
+# The GitHub READ credential. While <engine repository> is private the caller's
+# ambient `github.token` cannot check the engine out of another repository, and a
+# `host.ref: repo:…` into a private host-owner repository, or a fleet that lists
+# private repositories, needs the same kind of access. Two ways to hold it, and
+# neither needs a repository secret when the caller is the engine's own repository:
+#   - `github_app_from` (`<app>/<stage>` of the orchestrator store) names the stage
+#     that holds a GitHub App's id and private key as stored values; the run reads
+#     them with `.github/scripts/read-orchestrator-secret.mjs` (nothing but the state
+#     token), mints a one-hour installation token limited to `contents: read`,
+#     and uses it as FACTORY_GITHUB_TOKEN for the validate and verb steps. This
+#     is how a caller whose engine checkout is its own repository does it (so
+#     `github.token` reads it). A caller whose engine is PRIVATE to it sets
+#     `engine_private: true` with it: the engine's own read token is then minted
+#     first, with the caller's own managed checkout action, and the
+#     engine checkout uses it;
+#   - an adopter whose engine checkout needs a token passes the optional
+#     `FACTORY_GITHUB_TOKEN` secret instead: it is masked, reaches the checkout's
+#     `token:` and the engine's FACTORY_GITHUB_TOKEN env, and is never an argument.
+# Either way the value reaches a step only as an environment variable.
+#
+# Least privilege: `contents: read` + `packages: read` and nothing else. No
+# `id-token: write`: a host spec with `state.orchestrator.oidc` can open its AWS
+# state with a role through the job's identity token, but a reusable workflow
+# cannot request more than its callers grant, and none of them grants the
+# permission yet, so this workflow does not use it.
+#
+# After the verb, an INDEPENDENT reader (`orchestrator host outputs`, which reads
+# the checkpoint without decrypting it) lists the host stack's outputs and
+# refuses anything outside the four-name allow-list or rendered as `[secret]`
+# -- the no-secret-outputs gate the engine also applies to its own result
+# (packages/orchestrator/src/outputs-gate.ts).
+
+on:
+  workflow_call:
+    inputs:
+      action:
+        description: "host-up | host-converge | host-diagnostics | tailnet-policy-check | host-down | resources-destroy | fleet-sync | tailnet-cleanup | secrets-rotate | secrets-set-public | secrets-inbox-open | secrets-inbox-accept | setup-github-app | provision | access-check | sync | teardown | purge | select | infra-diff | infra-deploy | infra-remove | infra-unlock"
+        required: true
+        type: string
+      host:
+        description: >-
+          The host: an id (.hq/hosts/<id>.yml in <engine repository>), a path to a .yml in
+          the caller's checkout, or a host.ref form (./hosts/x.yml, relative to the fleet file,
+          repo:owner/repo@ref:path.yml). Required
+          for host verbs; a container verb without it uses the manifest's
+          own host.ref.
+        required: false
+        type: string
+        default: ""
+      manifest:
+        description: >-
+          Path in the caller's checkout: .hq/factory.yml (a fleet) or
+          .devcontainer/devcontainer.json (a single-container config).
+          `entry` selects a fleet repo for container verbs; fleet-sync
+          converges the full fleet.
+        required: false
+        type: string
+        default: .hq/factory.yml
+      entry:
+        description: >-
+          Container verbs against a FLEET file: the fleet entry
+          (`owner/name`) -- a pod member. REQUIRED for `select` (the member
+          the public name and the `:22` front door move to); optional for
+          provision (the member selected first), sync, teardown and purge,
+          which act on the whole pod. Ignored for a standard
+          devcontainer.json.
+        required: false
+        type: string
+        default: ""
+      names:
+        description: "Exact comma-separated Tailscale device names for tailnet-cleanup"
+        required: false
+        type: string
+        default: ""
+      secret_name:
+        description: "secrets-rotate | secrets-set-public | secrets-inbox-accept: the stored NAME (secrets-rotate mints GATEWAY_BROKER_SECRET or GATEWAY_CONNECT_KEY on the runner; nothing is typed)"
+        required: false
+        type: string
+        default: ""
+      secret_value:
+        description: "secrets-set-public ONLY: a PUBLIC value such as an OAuth client id. Dispatch inputs are stored with the run and readable by anyone who can read the repository: never a credential"
+        required: false
+        type: string
+        default: ""
+      sealed:
+        description: "secrets-inbox-accept | setup-github-app: the SEALED text made for the key the run summary showed (for setup-github-app, the one-time code the App page hands back, sealed). It is ciphertext: it opens only with the key kept in the host's own store, so unlike secret_value it is safe in a dispatch input. It works once."
+        required: false
+        type: string
+        default: ""
+      app_purpose:
+        description: "setup-github-app ONLY: which App (replicator | release; `distribution` is the replicator's earlier name, accepted for one release). Each has one permission, Contents: read and write, on the one repository app_repository names."
+        required: false
+        type: string
+        default: ""
+      app_repository:
+        description: "setup-github-app ONLY: the one repository the App is limited to, as owner/name"
+        required: false
+        type: string
+        default: ""
+      ref:
+        description: The caller ref to check out (default the triggering ref).
+        required: false
+        type: string
+        default: ""
+      orchestrator_repository:
+        description: >-
+          The repository the engine and the actions are checked out from, as
+          `owner/name`. Empty (the default) is the repository THIS workflow
+          was loaded from, as GitHub reports it in `job.workflow_repository`,
+          so a fork or a mirror passes nothing.
+        required: false
+        type: string
+        default: ""
+      orchestrator_ref:
+        description: >-
+          The <engine repository> commit the engine and composite action run
+          from: ONE 40-character SHA, the one this workflow is pinned to. A
+          branch, a tag or a float is refused before anything is checked out:
+          it would run whatever that name points at on the day, with your
+          credentials in reach.
+        required: true
+        type: string
+      config:
+        description: >-
+          `infra-*` only: the path, inside the caller's checkout, of the
+          repository's environment file.
+        required: false
+        type: string
+        default: orchestrator.config.ts
+      stage:
+        description: >-
+          `infra-*` only, REQUIRED for them: the stage to act on (an identifier
+          such as `staging` or `production`).
+        required: false
+        type: string
+        default: ""
+      imports:
+        description: >-
+          `infra-diff` | `infra-deploy` only: `name=id,name=id`, live resources
+          the program declares and this run adopts instead of creating (the
+          resource's logical name, then its id at the provider). The first
+          deploy of a repository whose sites or records already exist.
+        required: false
+        type: string
+        default: ""
+      allow_destroy:
+        description: >-
+          `infra-deploy` | `infra-remove` only: comma-separated names of the
+          resources this run may delete or replace. `*` (every resource of a
+          protected stage) is accepted only with `infra-remove`, which also
+          needs `confirm`.
+        required: false
+        type: string
+        default: ""
+      confirm:
+        description: "`infra-remove` and `infra-unlock` only: the exact text `remove <stage>` or `unlock <stage>`."
+        required: false
+        type: string
+        default: ""
+      state_account:
+        description: >-
+          `infra-*` only: the 32-character id of the account that holds the
+          stage's state, when the config does not name it (state.accountId).
+          An identifier, not a secret.
+        required: false
+        type: string
+        default: ""
+      github_app_from:
+        description: >-
+          `<app>/<stage>` of the orchestrator store that holds a GitHub App's id
+          and private key as stored values. The run reads them with only the
+          state token, mints a one-hour installation token limited to
+          `contents: read` on the caller's account and uses it as
+          FACTORY_GITHUB_TOKEN for the validate and verb steps (the passed
+          FACTORY_GITHUB_TOKEN secret, when there is one, wins). Needs the
+          engine at `orchestrator_ref` to carry the reader script. Empty: no App.
+        required: false
+        type: string
+        default: ""
+      engine_private:
+        description: >-
+          The engine repository is private to the caller: with `github_app_from`,
+          a one-hour read token for it is minted BEFORE the engine is checked out,
+          with the caller's own managed checkout action, and the
+          engine checkout uses it (the passed FACTORY_GITHUB_TOKEN secret, when
+          there is one, wins). False (the default): the caller's own token reads
+          the engine, as a repository reading its own engine does.
+        required: false
+        type: boolean
+        default: false
+      github_app_account:
+        description: >-
+          The 32-character id of the account that holds that store (an
+          identifier, not a secret). Empty: `state_account`.
+        required: false
+        type: string
+        default: ""
+      github_app_id_name:
+        description: "The stored name of the GitHub App's id."
+        required: false
+        type: string
+        default: gatewayAppId
+      github_app_key_name:
+        description: "The stored name of the GitHub App's private key."
+        required: false
+        type: string
+        default: gatewayAppPrivateKey
+      resource:
+        description: "`resources-destroy` only: the resources.r2[]/upstash[] name to empty and delete."
+        required: false
+        type: string
+        default: ""
+      user:
+        description: >-
+          `teardown` | `purge` only — OFFBOARDING: the GitHub login whose
+          pod to remove when it is not the dispatcher's own. The engine
+          admits it only when the dispatcher is an ADMIN of the manifest's
+          access.github.org (checked with the host's GitHub App);
+          any other action with this set is refused (`provision`, `sync` and
+          `select` always run for the dispatcher). Empty: the dispatcher's
+          own pod, as always.
+        required: false
+        type: string
+        default: ""
+      allow_dns_deletion:
+        description: >-
+          The engine's DNS gate fails closed on any record deletion in a host
+          preview. A non-empty REASON here is the deliberate override
+          (ALLOW_DNS_DELETION); it is recorded in the run.
+        required: false
+        type: string
+        default: ""
+      install_sysbox:
+        description: >-
+          Host up/converge only: install and register sysbox-runc before
+          converging containers that use the docker-in-docker feature.
+        required: false
+        type: boolean
+        default: false
+    secrets:
+      REPLICATOR_STATE_TOKEN:
+        description: "The credential that opens the host's own state and secret store (state.provider orchestrator): a Cloudflare token scoped to the state bucket's account."
+        required: false
+      FACTORY_GITHUB_TOKEN:
+        description: "A GitHub token that reads the engine checkout (<engine repository> while it is private) and any private `repo:` host.ref or fleet repository. Unset: the caller's ambient token."
+        required: false
+      FACTORY_SECRETS:
+        description: "secrets.provider factory-secrets: ONE JSON object of name -> value."
+        required: false
+
+# Least privilege is the floor (tests/workflow-hardening.test.ts). The
+# runner reads two repositories and talks to the owner's clouds; it writes
+# nothing to GitHub.
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  # ONE writer per host for host verbs (they open the host stack), and one
+  # per (host, user) for container verbs -- the same key the engine
+  # documents (packages/orchestrator/src/container/layout.ts `concurrencyKey`),
+  # backed on the host by an flock per pod. THE POD IS THE UNIT:
+  # every container verb a developer dispatches -- provision, sync,
+  # teardown, purge, select, whatever `entry` names -- writes the ONE pod
+  # `dev-{user}` on that host (its compose file, its record, its route file
+  # in Traefik's watched directory, its `:22` front door), so two of them
+  # in flight at once would interleave `up` and `down` of the same project
+  # or race the selection. The old key carried the CALLING repository as a
+  # third segment; two callers dispatching against one host for one user
+  # are still one pod, so the repository no longer keys the mutex. The
+  # `user` input (offboarding) keys on the pod being removed, not on the
+  # admin removing it. Queued, never cancelled: a cancelled `host up` leaves
+  # a checkpoint describing neither world.
+  #
+  # The `infra-*` actions write ONE stage of the CALLER's own repository, so
+  # they key on `infra:<repository>:<stage>` (the repository is the caller's:
+  # two callers' stages are two stacks) -- the one place the repository is
+  # part of the key.
+  group: ${{ startsWith(inputs.action, 'infra-') && format('infra:{0}:{1}', github.repository, inputs.stage) || (startsWith(inputs.action, 'host-') || inputs.action == 'resources-destroy' || inputs.action == 'fleet-sync' || inputs.action == 'tailnet-cleanup' || inputs.action == 'tailnet-policy-check' || inputs.action == 'secrets-rotate' || inputs.action == 'secrets-set-public' || inputs.action == 'secrets-inbox-open' || inputs.action == 'secrets-inbox-accept' || inputs.action == 'setup-github-app') && format('host:{0}', inputs.host) || format('container:{0}:{1}', inputs.host, inputs.user || github.actor) }}
+  cancel-in-progress: false
+
+env:
+  ACTION: ${{ inputs.action }}
+  HOST: ${{ inputs.host }}
+  MANIFEST: ${{ inputs.manifest }}
+  ENTRY: ${{ inputs.entry }}
+  TARGET_USER: ${{ inputs.user }}
+  RESOURCE: ${{ inputs.resource }}
+  NAMES: ${{ inputs.names }}
+  SECRET_NAME: ${{ inputs.secret_name }}
+  SECRET_VALUE: ${{ inputs.secret_value }}
+  SEALED: ${{ inputs.sealed }}
+  APP_PURPOSE: ${{ inputs.app_purpose }}
+  APP_REPOSITORY: ${{ inputs.app_repository }}
+  CONFIG: ${{ inputs.config }}
+  STAGE: ${{ inputs.stage }}
+  ALLOW_DESTROY: ${{ inputs.allow_destroy }}
+  IMPORTS: ${{ inputs.imports }}
+  CONFIRM: ${{ inputs.confirm }}
+  INSTALL_SYSBOX: ${{ inputs.install_sysbox }}
+  STATE_ACCOUNT: ${{ inputs.state_account }}
+  APP_FROM: ${{ inputs.github_app_from }}
+  APP_ACCOUNT: ${{ inputs.github_app_account }}
+  APP_ID_NAME: ${{ inputs.github_app_id_name }}
+  APP_KEY_NAME: ${{ inputs.github_app_key_name }}
+  FACTORY_DIR: .factory
+
+jobs:
+  factory:
+    name: orchestrator ${{ inputs.action }} ${{ inputs.host || inputs.stage }}
+    runs-on: ubuntu-latest
+    # A first `host up` boots a server, waits for cloud-init and converges
+    # over SSH; a `purge` holds decrypted provider keys while it removes
+    # volumes. Bounded (tests/workflow-hardening.test.ts), generously.
+    timeout-minutes: 90
+    outputs:
+      host: ${{ steps.validate.outputs.host }}
+      stack: ${{ steps.validate.outputs.stack }}
+    steps:
+      - name: Decide the verb
+        id: verb
+        env:
+          # What the engine checkout below will name. Empty would make the
+          # checkout action fall back to the CALLER's own repository.
+          ENGINE_REPOSITORY: ${{ inputs.orchestrator_repository || job.workflow_repository }}
+          ORCHESTRATOR_REF: ${{ inputs.orchestrator_ref }}
+        run: |
+          set -euo pipefail
+          # Every check of an input that reaches a checkout, a credential read or a
+          # path is made HERE, before anything is checked out or any secret is read.
+          #
+          # A pull request holds no secret: the verbs below read the stored secrets
+          # of the account with the state token and run the pull request's own
+          # files, so a branch could take them. Run this from a push to the
+          # default branch or a dispatch (docs/environments.md).
+          case "${GITHUB_EVENT_NAME:-}" in
+            pull_request|pull_request_target)
+              echo "::error::this workflow holds credentials and is not run for a pull request (event ${GITHUB_EVENT_NAME}): call it from a push to the default branch or a workflow_dispatch"; exit 1 ;;
+          esac
+          case "$ENGINE_REPOSITORY" in
+            "") echo "::error::the engine repository is empty: pass orchestrator_repository, or call this workflow by its repository path"; exit 1 ;;
+            */*/*|/*|*/|*[!A-Za-z0-9_./-]*) echo "::error::orchestrator_repository must be owner/name (got '$ENGINE_REPOSITORY')"; exit 1 ;;
+            */*) ;;
+            *) echo "::error::orchestrator_repository must be owner/name (got '$ENGINE_REPOSITORY')"; exit 1 ;;
+          esac
+          case "$ORCHESTRATOR_REF" in
+            *[!0-9a-fA-F]*|"") echo "::error::orchestrator_ref must be a 40-character commit SHA (got '$ORCHESTRATOR_REF')"; exit 1 ;;
+          esac
+          [ "${#ORCHESTRATOR_REF}" -eq 40 ] || { echo "::error::orchestrator_ref must be a 40-character commit SHA (got '$ORCHESTRATOR_REF')"; exit 1; }
+          for account in "$STATE_ACCOUNT" "$APP_ACCOUNT"; do
+            if [ -n "$account" ]; then
+              case "$account" in
+                *[!0-9a-fA-F]*) echo "::error::state_account and github_app_account are 32-character account ids"; exit 1 ;;
+              esac
+              [ "${#account}" -eq 32 ] || { echo "::error::state_account and github_app_account are 32-character account ids"; exit 1; }
+            fi
+          done
+          if [ -n "$APP_FROM" ]; then
+            case "$APP_FROM" in
+              */*/*|/*|*/|*[!A-Za-z0-9_./-]*) echo "::error::github_app_from is <app>/<stage> (got '$APP_FROM')"; exit 1 ;;
+              */*) ;;
+              *) echo "::error::github_app_from is <app>/<stage> (got '$APP_FROM')"; exit 1 ;;
+            esac
+          fi
+          for name in "$APP_ID_NAME" "$APP_KEY_NAME"; do
+            case "$name" in
+              ""|[!A-Za-z]*|*[!A-Za-z0-9_]*) echo "::error::the stored names of the GitHub App are identifiers (got '$name')"; exit 1 ;;
+            esac
+          done
+          case "$ACTION" in
+            host-up)           kind=host;      verb="host up" ;;
+            host-converge)     kind=host;      verb="host converge" ;;
+            host-diagnostics)  kind=host;      verb="host diagnostics" ;;
+            tailnet-policy-check) kind=host;   verb="setup tailnet-policy" ;;
+            host-down)         kind=host;      verb="host down" ;;
+            resources-destroy) kind=host;      verb="resources destroy" ;;
+            fleet-sync)        kind=host;      verb="fleet sync" ;;
+            tailnet-cleanup)   kind=host;      verb="tailnet cleanup" ;;
+            secrets-rotate)    kind=host;      verb="secrets rotate" ;;
+            secrets-set-public) kind=host;     verb="secrets set" ;;
+            secrets-inbox-open) kind=host;     verb="secrets inbox open" ;;
+            secrets-inbox-accept) kind=host;   verb="secrets inbox accept" ;;
+            setup-github-app)  kind=host;      verb="setup app link" ;;
+            provision)         kind=container; verb="container provision" ;;
+            access-check)      kind=container; verb="container access-check" ;;
+            sync)              kind=container; verb="container sync" ;;
+            teardown)          kind=container; verb="container teardown" ;;
+            purge)             kind=container; verb="container purge" ;;
+            select)            kind=container; verb="container select" ;;
+            infra-diff)        kind=infra;     verb="infra diff" ;;
+            infra-deploy)      kind=infra;     verb="infra deploy" ;;
+            infra-remove)      kind=infra;     verb="infra remove" ;;
+            infra-unlock)      kind=infra;     verb="infra unlock" ;;
+            *)
+              echo "::error::action must be one of host-up, host-converge, host-diagnostics, tailnet-policy-check, host-down, resources-destroy, fleet-sync, tailnet-cleanup, secrets-rotate, secrets-set-public, secrets-inbox-open, secrets-inbox-accept, setup-github-app, provision, access-check, sync, teardown, purge, select, infra-diff, infra-deploy, infra-remove, infra-unlock (got '$ACTION')"; exit 1 ;;
+          esac
+          if [ "$kind" = host ] && [ -z "$HOST" ]; then
+            echo "::error::$ACTION needs the \`host\` input (a host id or a path to its .yml)"; exit 1
+          fi
+          if [ "$ACTION" = resources-destroy ] && [ -z "$RESOURCE" ]; then
+            echo "::error::resources-destroy needs the \`resource\` input (the resources.r2[]/upstash[] name)"; exit 1
+          fi
+          # The secrets verbs: a NAME, and for secrets-set-public a value
+          # that is PUBLIC by definition (a dispatch input is stored with the
+          # run and readable by anyone who can read the repository). The inbox
+          # takes SEALED text instead: ciphertext that opens only with the key
+          # in the host's own store, so it may be typed into an input.
+          case "$ACTION" in
+            secrets-rotate|secrets-set-public|secrets-inbox-accept)
+              [ -n "$SECRET_NAME" ] || { echo "::error::$ACTION needs the \`secret_name\` input"; exit 1; }
+              case "$SECRET_NAME" in *[!A-Za-z0-9_]*) echo "::error::secret_name must be an identifier (got '$SECRET_NAME')"; exit 1 ;; esac
+              ;;
+          esac
+          if [ "$ACTION" = secrets-set-public ] && [ -z "$SECRET_VALUE" ]; then
+            echo "::error::secrets-set-public needs the \`secret_value\` input (a PUBLIC value only)"; exit 1
+          fi
+          if [ -n "$SEALED" ] && [ "$ACTION" != secrets-inbox-accept ] && [ "$ACTION" != setup-github-app ]; then
+            echo "::error::the \`sealed\` input is only used by secrets-inbox-accept and setup-github-app"; exit 1
+          fi
+          # setup-github-app: no sealed text yet is the first run (verify what is stored, else open the
+          # inbox and print the one link); a sealed text is the second (exchange the code, store, verify).
+          if [ "$ACTION" = setup-github-app ]; then
+            case "$APP_PURPOSE" in
+              # `distribution` is the replicator's earlier name, accepted for one release (the engine resolves it).
+              replicator|distribution|release) ;;
+              *) echo "::error::setup-github-app needs the \`app_purpose\` input: replicator or release (got '$APP_PURPOSE')"; exit 1 ;;
+            esac
+            app_repo_shape='^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$'
+            if ! [[ "$APP_REPOSITORY" =~ $app_repo_shape ]]; then
+              echo "::error::setup-github-app needs the \`app_repository\` input as one owner/name (got '$APP_REPOSITORY')"; exit 1
+            fi
+            if [ -n "$SEALED" ]; then verb="setup app accept"; fi
+          elif [ -n "$APP_PURPOSE$APP_REPOSITORY" ]; then
+            echo "::error::the \`app_purpose\` and \`app_repository\` inputs are only used by setup-github-app"; exit 1
+          fi
+          if [ "$ACTION" = secrets-inbox-accept ] || { [ "$ACTION" = setup-github-app ] && [ -n "$SEALED" ]; }; then
+            [ -n "$SEALED" ] || { echo "::error::secrets-inbox-accept needs the \`sealed\` input (the text sealed to the key secrets-inbox-open printed)"; exit 1; }
+            sealed_shape='^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$'
+            if ! [[ "$SEALED" =~ $sealed_shape ]]; then
+              echo "::error::sealed is not a sealed text (v1.<key>.<nonce>.<data>)"; exit 1
+            fi
+          fi
+          # A switch names its target: the pod member (`owner/name`) the
+          # public name and the front door move to. The other container
+          # verbs act on the whole pod and take `entry` as a preference.
+          if [ "$ACTION" = select ] && [ -z "$ENTRY" ]; then
+            echo "::error::select needs the \`entry\` input (the fleet entry, owner/name, to make the pod's public member)"; exit 1
+          fi
+          if [ "$INSTALL_SYSBOX" = "true" ] && [ "$ACTION" != "host-up" ] && [ "$ACTION" != "host-converge" ]; then
+            echo "::error::install_sysbox is only accepted with host-up or host-converge"; exit 1
+          fi
+          case "$MANIFEST" in
+            /*|*..*) echo "::error::manifest must be a path inside the caller's checkout (got '$MANIFEST')"; exit 1 ;;
+          esac
+          # The `infra-*` actions: a stage, a config path inside the checkout,
+          # and the inputs only the verb that reads them accepts. Every value
+          # is checked HERE, before anything is checked out or any credential
+          # is read, and reaches the shell later as an environment variable.
+          if [ "$kind" = infra ]; then
+            case "$CONFIG" in
+              ""|/*|*..*) echo "::error::config must be a path inside the caller's checkout (got '$CONFIG')"; exit 1 ;;
+            esac
+            [ -n "$STAGE" ] || { echo "::error::$ACTION needs the \`stage\` input"; exit 1; }
+            case "$STAGE" in
+              [!A-Za-z0-9]*|*[!A-Za-z0-9_-]*) echo "::error::stage must be an identifier: letters, digits, - and _ (got '$STAGE')"; exit 1 ;;
+            esac
+            if [ -n "$ALLOW_DESTROY" ]; then
+              case "$ACTION" in
+                infra-deploy|infra-remove) ;;
+                *) echo "::error::allow_destroy is only accepted with infra-deploy or infra-remove"; exit 1 ;;
+              esac
+              case "$ALLOW_DESTROY" in
+                *[!A-Za-z0-9_,.:*-]*) echo "::error::allow_destroy is a comma-separated list of resource names (got '$ALLOW_DESTROY')"; exit 1 ;;
+              esac
+              case ",$ALLOW_DESTROY," in
+                *,\*,*)
+                  if [ "$ACTION" != infra-remove ]; then
+                    echo "::error::allow_destroy '*' is only accepted with infra-remove"; exit 1
+                  fi
+                  ;;
+              esac
+            fi
+            if [ -n "$IMPORTS" ]; then
+              case "$ACTION" in
+                infra-diff|infra-deploy) ;;
+                *) echo "::error::imports is only accepted with infra-diff or infra-deploy"; exit 1 ;;
+              esac
+              case "$IMPORTS" in
+                *[!A-Za-z0-9_,.:/=@-]*) echo "::error::imports is name=id pairs separated by commas (got '$IMPORTS')"; exit 1 ;;
+              esac
+            fi
+            if [ "$ACTION" = infra-remove ]; then
+              if [ "$CONFIRM" != "remove $STAGE" ]; then
+                echo "::error::infra-remove needs the \`confirm\` input to be exactly: remove $STAGE"; exit 1
+              fi
+            elif [ "$ACTION" = infra-unlock ]; then
+              if [ "$CONFIRM" != "unlock $STAGE" ]; then
+                echo "::error::infra-unlock needs the \`confirm\` input to be exactly: unlock $STAGE"; exit 1
+              fi
+            elif [ -n "$CONFIRM" ]; then
+              echo "::error::confirm is only accepted with infra-remove or infra-unlock"; exit 1
+            fi
+          elif [ -n "$STAGE" ] || [ -n "$ALLOW_DESTROY" ] || [ -n "$CONFIRM" ] || [ -n "$IMPORTS" ]; then
+            echo "::error::stage, allow_destroy, imports and confirm are only accepted with the infra-* actions"; exit 1
+          fi
+          {
+            echo "kind=$kind"
+            echo "verb=$verb"
+            # The engine's infra verb alone (`diff`, `deploy`, `remove`, `unlock`), the input of `release-infra`.
+            if [ "$kind" = infra ]; then echo "infra_verb=${verb#infra }"; fi
+          } >> "$GITHUB_OUTPUT"
+          echo "orchestrator $verb ($kind verb)"
+
+      - name: Check out the caller (the manifest)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      # THE STATE TOKEN is NOT exported to the job (written to GITHUB_ENV, every later step would
+      # hold it: the dependency install, its scripts, third-party actions). It is the `env:` of exactly five steps:
+      # the App read, the access check, the verb, the infra verb and the outputs
+      # gate. GitHub masks a secret it passes; absent, the variable is empty.
+      # tests/factory-deploy-workflow.test.ts pins the list.
+
+      - name: Name the host store the engine's read token is minted from
+        id: engine_host
+        if: inputs.engine_private && inputs.github_app_from != ''
+        env:
+          FROM: ${{ inputs.github_app_from }}
+          ACCOUNT: ${{ inputs.github_app_account || inputs.state_account }}
+        run: |
+          set -euo pipefail
+          case "$FROM" in
+            */*/*|/*|*/|*[!A-Za-z0-9_./-]*|"") echo "::error::github_app_from is <app>/<stage>"; exit 1 ;;
+            */*) ;;
+            *) echo "::error::github_app_from is <app>/<stage>"; exit 1 ;;
+          esac
+          case "$ACCOUNT" in
+            *[!a-fA-F0-9]*|"") echo "::error::github_app_account (or state_account) is a 32-character account id"; exit 1 ;;
+          esac
+          [ "${#ACCOUNT}" -eq 32 ] || { echo "::error::github_app_account (or state_account) is a 32-character account id"; exit 1; }
+          {
+            echo "app=${FROM%%/*}"
+            echo "stage=${FROM#*/}"
+            echo "account=$ACCOUNT"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Mint the engine's read token (the caller's managed checkout action, token only)
+        id: engine_app
+        if: inputs.engine_private && inputs.github_app_from != ''
+        uses: ./.github/actions/checkout-toolkit
+        with:
+          ref: ${{ inputs.orchestrator_ref }}
+          engine-repository: ${{ inputs.orchestrator_repository || job.workflow_repository }}
+          state-token: ${{ secrets.REPLICATOR_STATE_TOKEN }}
+          state-account: ${{ steps.engine_host.outputs.account }}
+          host-app: ${{ steps.engine_host.outputs.app }}
+          host-stage: ${{ steps.engine_host.outputs.stage }}
+          checkout: "false"
+
+      - name: Check out <engine repository> (the engine) at orchestrator_ref
+        # While the engine repository is private, the caller's ambient token
+        # cannot read it from another repository: the passed
+        # FACTORY_GITHUB_TOKEN is used when there is one. A caller that is the
+        # engine's own repository needs nothing.
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ inputs.orchestrator_repository || job.workflow_repository }}
+          ref: ${{ inputs.orchestrator_ref }}
+          path: .factory
+          token: ${{ secrets.FACTORY_GITHUB_TOKEN || steps.engine_app.outputs.token || github.token }}
+          persist-credentials: false
+
+      - name: Read the GitHub App's id and key from the orchestrator store
+        id: app
+        if: inputs.github_app_from != ''
+        # Only the state token opens the store; the two values are masked line
+        # by line (a private key is several lines) before anything uses them,
+        # and travel to the next step as step outputs, never in argv.
+        env:
+          REPLICATOR_STATE_TOKEN: ${{ secrets.REPLICATOR_STATE_TOKEN }}
+          FROM: ${{ inputs.github_app_from }}
+          ACCOUNT: ${{ inputs.github_app_account || inputs.state_account }}
+          ID_NAME: ${{ inputs.github_app_id_name }}
+          KEY_NAME: ${{ inputs.github_app_key_name }}
+        run: |
+          set -euo pipefail
+          if [ -z "${REPLICATOR_STATE_TOKEN:-}" ]; then
+            echo "::error::github_app_from needs the REPLICATOR_STATE_TOKEN secret"; exit 1
+          fi
+          case "$FROM" in
+            */*) ;;
+            *) echo "::error::github_app_from is <app>/<stage>"; exit 1 ;;
+          esac
+          if [ -z "$ACCOUNT" ]; then
+            echo "::error::github_app_from needs github_app_account (or state_account)"; exit 1
+          fi
+          dir="$(mktemp -d "$RUNNER_TEMP/app.XXXXXX")"
+          chmod 700 "$dir"
+          ORCHESTRATOR_STATE_ACCOUNT="$ACCOUNT" node "$FACTORY_DIR/.github/scripts/read-orchestrator-secret.mjs" \
+            "${FROM%%/*}" "${FROM#*/}" "$ID_NAME,$KEY_NAME" --out "$dir"
+          delimiter="ghadelimiter_$(openssl rand -hex 8)"
+          {
+            echo "id=$(cat "$dir/$ID_NAME")"
+            echo "private_key<<$delimiter"
+            cat "$dir/$KEY_NAME"
+            echo
+            echo "$delimiter"
+          } >> "$GITHUB_OUTPUT"
+          rm -rf "$dir"
+
+      - name: Mint the read token (a GitHub App installation, contents read, one hour)
+        id: app_token
+        if: inputs.github_app_from != ''
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ steps.app.outputs.id }}
+          private-key: ${{ steps.app.outputs.private_key }}
+          owner: ${{ github.repository_owner }}
+          permission-contents: read
+
+      - name: Record what is running
+        env:
+          ORCHESTRATOR_REF: ${{ inputs.orchestrator_ref }}
+          CALLER_REF: ${{ inputs.ref }}
+          KIND: ${{ steps.verb.outputs.kind }}
+        run: |
+          set -euo pipefail
+          echo "caller:    $GITHUB_REPOSITORY @ $(git rev-parse HEAD) (ref '${CALLER_REF:-<event>}')"
+          echo "orchestrator: $(jq -r .engineRepository "${FACTORY_DIR:-.factory}/replica.json" 2>/dev/null || echo "?") @ $(git -C "$FACTORY_DIR" rev-parse HEAD) (orchestrator_ref '$ORCHESTRATOR_REF')"
+          # An `infra-*` action reads the environment file, not a fleet manifest.
+          if [ "${KIND:-}" = infra ]; then
+            if [ ! -f "$CONFIG" ]; then
+              echo "::error::$CONFIG is not in the caller's checkout"; exit 1
+            fi
+          elif [ ! -f "$MANIFEST" ]; then
+            echo "::error::$MANIFEST is not in the caller's checkout"; exit 1
+          fi
+
+      - name: Set up orchestrator (node, the engine)
+        id: setup
+        uses: ./.factory/.github/actions/setup-orchestrator
+        with:
+          install: engine
+
+      - name: orchestrator validate
+        id: validate
+        # A host or container verb only: an `infra-*` action reads no fleet and
+        # no host, so there is nothing here to validate.
+        if: steps.verb.outputs.kind != 'infra'
+        env:
+          # `repo:` refs read the HQ's repository (the same token the
+          # engine checkout used, when one was passed).
+          FACTORY_GITHUB_TOKEN: ${{ secrets.FACTORY_GITHUB_TOKEN || steps.app_token.outputs.token }}
+          KIND: ${{ steps.verb.outputs.kind }}
+        run: |
+          set -euo pipefail
+          args=(validate "$MANIFEST" --json)
+          if [ -n "$HOST" ]; then args+=(--host "$HOST"); fi
+          # A HOST verb validates the host, not every fleet repo: `--offline`
+          # resolves the file-form host (and the stack below) without a
+          # GitHub read per entry, so a repo whose dev-container file is
+          # missing at its ref cannot block a host converge. `fleet-sync`
+          # reads the repos itself and reports each; a container verb reads
+          # its ONE entry.
+          if [ "$KIND" = host ]; then args+=(--offline); fi
+          # The SAME checks every verb runs first (packages/orchestrator/src/validate.ts),
+          # run on their own so a refused manifest is the first line of the
+          # log, not the last. The JSON carries the NON-SECRET half of the
+          # state backend (stack name + URL) for the login and the gate below.
+          # Captured, not piped: a refusal is the CLI's exit 1 AND a JSON
+          # report; a crash (no JSON at all) is named as such rather than
+          # surfacing as a parse error.
+          report="$(node "$FACTORY_BIN" "${args[@]}")" || true
+          printf '%s\n' "$report" | node -e '
+            const text = require("node:fs").readFileSync(0, "utf8").trim();
+            let r;
+            try { r = JSON.parse(text); } catch { console.log("::error::orchestrator validate produced no report (see its stderr above)"); process.exit(1); }
+            for (const w of r.warnings) console.log(`::warning::${w}`);
+            for (const e of r.errors) console.log(`::error::${e}`);
+            if (!r.ok) process.exit(1);
+            if (!r.stack) { console.log("::error::validate resolved no host, so no stack"); process.exit(1); }
+            if (typeof r.pod !== "boolean") { console.log("::error::validate report did not identify whether this is a pod"); process.exit(1); }
+            const out = require("node:fs").createWriteStream(process.env.GITHUB_OUTPUT, { flags: "a" });
+            out.write(`host=${r.host}\nzone=${r.zone}\nstack=${r.stack.name}\nbackend=${r.stack.backendUrl}\nprovider=${r.stack.provider}\npod=${r.pod}\n`);
+            out.end();
+            console.log(`validate: OK -- host ${r.host}, zone ${r.zone}, stack ${r.stack.name} on ${r.stack.backendUrl}`);
+          '
+
+      - name: Set up a tailnet client on the runner
+        # tailnet-policy-check reads the tailnet's API only: no join, no ssh.
+        if: steps.verb.outputs.kind != 'infra' && inputs.action != 'tailnet-policy-check'
+        # A host whose spec says `access.provider: tailscale` is reached over
+        # the tailnet, so its TCP/22 stays closed to the internet: the engine
+        # mints an ephemeral key for THIS job and joins through this daemon
+        # (packages/orchestrator/src/host/tailnet.ts), and the last step logs it
+        # out. The daemon only; nothing is joined here. Pinned version from
+        # the vendor's signed apt repository (no `curl | sh`); a host reached
+        # another way (`ssh-direct`, `existing-host`) ignores it. The version is
+        # at least the minimum of images/base/tailscale.pin.json (tests/tailscale-pin.test.ts
+        # holds it): the runner's connection to the host then uses the hybrid
+        # post-quantum key exchange.
+        env:
+          TAILSCALE_VERSION: "1.106.4"
+          # The repository's signing key (primary key), checked before apt trusts it.
+          TAILSCALE_APT_KEY_FPR: "2596A99EAAB33821893C0A79458CA832957F5868"
+        run: |
+          set -euo pipefail
+          . /etc/os-release
+          codename="${VERSION_CODENAME:-noble}"
+          curl -fsSL "https://pkgs.tailscale.com/stable/ubuntu/${codename}.noarmor.gpg" -o "$RUNNER_TEMP/tailscale.gpg"
+          test "$(gpg --show-keys --with-colons "$RUNNER_TEMP/tailscale.gpg" | awk -F: '/^fpr/{print $10; exit}')" = "$TAILSCALE_APT_KEY_FPR"
+          # Only that key: the whole file is trusted under signed-by.
+          test "$(gpg --show-keys --with-colons "$RUNNER_TEMP/tailscale.gpg" | grep -c '^pub:')" = 1
+          sudo install -m 0644 "$RUNNER_TEMP/tailscale.gpg" /usr/share/keyrings/tailscale-archive-keyring.gpg
+          echo "deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/ubuntu ${codename} main" | sudo tee /etc/apt/sources.list.d/tailscale.list >/dev/null
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "tailscale=${TAILSCALE_VERSION}"
+          sudo systemctl start tailscaled
+          echo "tailscale ${TAILSCALE_VERSION}: $(sudo -n tailscale status --json | jq -r '.BackendState')"
+
+      - name: Verify signed broker access before pod provision
+        id: access-check
+        if: inputs.action == 'provision' && steps.validate.outputs.pod == 'true'
+        # This is deliberately a separate, read-only gate. A failed signed
+        # broker probe must stop the workflow before `container provision`
+        # runs; it cannot create a pod or a coordination workspace. Provision repeats
+        # the same check before reconciling, so this gate does not bypass it.
+        env:
+          REPLICATOR_STATE_TOKEN: ${{ secrets.REPLICATOR_STATE_TOKEN }}
+          FACTORY_SECRETS: ${{ secrets.FACTORY_SECRETS }}
+          FACTORY_GITHUB_TOKEN: ${{ secrets.FACTORY_GITHUB_TOKEN || steps.app_token.outputs.token }}
+          # The gate reaches the host like the verb does (host/tailnet.ts);
+          # without this it tried an unprivileged `tailscale up` and fell
+          # back to the public address the firewall closes.
+          FACTORY_TAILSCALE: sudo -n tailscale
+        run: |
+          set -euo pipefail
+          args=(container access-check --user "$GITHUB_ACTOR" --repo "$MANIFEST")
+          if [ -n "$ENTRY" ]; then args+=(--entry "$ENTRY"); fi
+          if [ -n "$HOST" ]; then args+=(--host "$HOST"); fi
+          echo "+ factory ${args[*]}"
+          node "$FACTORY_BIN" "${args[@]}"
+
+      - name: orchestrator ${{ steps.verb.outputs.verb }}
+        id: run
+        if: steps.verb.outputs.kind != 'infra'
+        env:
+          KIND: ${{ steps.verb.outputs.kind }}
+          VERB: ${{ steps.verb.outputs.verb }}
+          REPLICATOR_STATE_TOKEN: ${{ secrets.REPLICATOR_STATE_TOKEN }}
+          FACTORY_SECRETS: ${{ secrets.FACTORY_SECRETS }}
+          FACTORY_GITHUB_TOKEN: ${{ secrets.FACTORY_GITHUB_TOKEN || steps.app_token.outputs.token }}
+          ALLOW_DNS_DELETION: ${{ inputs.allow_dns_deletion }}
+          # tailscaled's socket is root's on a runner (host/tailnet.ts).
+          FACTORY_TAILSCALE: sudo -n tailscale
+        run: |
+          set -euo pipefail
+          read -r v1 v2 v3 <<< "$VERB"
+          args=("$v1" "$v2")
+          if [ -n "$v3" ]; then args+=("$v3"); fi
+          # The secrets verbs take the NAME as the positional right after the
+          # verb; a rotate mints its value on the runner and needs --yes.
+          case "$ACTION" in
+            secrets-rotate)     args+=("$SECRET_NAME" --yes) ;;
+            secrets-set-public) args+=("$SECRET_NAME") ;;
+            secrets-inbox-accept) args+=("$SECRET_NAME") ;;
+            setup-github-app) args+=(--purpose "$APP_PURPOSE" --repository "$APP_REPOSITORY") ;;
+          esac
+          if [ "$INSTALL_SYSBOX" = "true" ] && { [ "$ACTION" = "host-up" ] || [ "$ACTION" = "host-converge" ]; }; then
+            args+=(--sysbox)
+          fi
+          case "$KIND" in
+            host)
+              args+=(--host "$HOST")
+              if [ "$ACTION" = resources-destroy ]; then args+=(--name "$RESOURCE"); fi
+              # fleet-sync converges the host from the FLEET file (`manifest`);
+              # host-up/host-converge read it for the gateway, which serves one
+              # space per fleet repository (offline: only the repo list is used).
+              case "$ACTION" in fleet-sync|host-up|host-converge) args+=(--fleet "$MANIFEST") ;; esac
+              if [ "$ACTION" = tailnet-cleanup ]; then
+                [ -n "$NAMES" ] || { echo "::error::tailnet-cleanup needs the names input"; exit 1; }
+                args+=(--names "$NAMES")
+              fi
+              ;;
+            container)
+              # The actor who dispatched the caller is the pod's owner
+              # (GITHUB_ACTOR; the engine authorises it against access.github,
+              # per fleet entry). OFFBOARDING: `user` names someone else's
+              # pod; only teardown/purge, and the engine admits it only from
+              # an org admin (`--by`), so a removed member's environment does
+              # not outlive their membership. provision, access-check, sync
+              # and select run for the dispatcher and nobody else.
+              if [ -n "${TARGET_USER:-}" ] && [ "$TARGET_USER" != "$GITHUB_ACTOR" ]; then
+                case "$ACTION" in
+                  teardown|purge) args+=(--user "$TARGET_USER" --by "$GITHUB_ACTOR" --repo "$MANIFEST") ;;
+                  *) echo "::error::user=$TARGET_USER is only accepted with teardown or purge (offboarding); $ACTION runs for the dispatcher"; exit 1 ;;
+                esac
+              else
+                args+=(--user "$GITHUB_ACTOR" --repo "$MANIFEST")
+              fi
+              # `entry`: the member (required for select, checked above; a
+              # preference for the rest).
+              if [ -n "$ENTRY" ]; then args+=(--entry "$ENTRY"); fi
+              if [ -n "$HOST" ]; then args+=(--host "$HOST"); fi
+              ;;
+          esac
+          if [ -n "${ALLOW_DNS_DELETION:-}" ]; then
+            echo "::warning::DNS deletion override in effect: $ALLOW_DNS_DELETION"
+          fi
+          # Every credential above is in the ENVIRONMENT; argv is only names.
+          echo "+ factory ${args[*]}"
+          if [ "$ACTION" = tailnet-policy-check ]; then
+            # The fragment first, so the run log holds what the owner pastes
+            # into the tailnet policy; then the check, whose exit code is this
+            # step's. Both read only the tailnet's API (the host's OAuth client).
+            node "$FACTORY_BIN" "${args[@]}"
+            echo "+ factory ${args[*]} --check"
+            node "$FACTORY_BIN" "${args[@]}" --check
+          elif [ "$ACTION" = secrets-set-public ]; then
+            # The value travels on stdin (the CLI never takes it as an argument);
+            # it is a PUBLIC value, so no masking is claimed.
+            printf '%s' "$SECRET_VALUE" | node "$FACTORY_BIN" "${args[@]}"
+          elif [ "$ACTION" = secrets-inbox-accept ]; then
+            # The sealed text travels on stdin, like a value; it is ciphertext
+            # and opens only with the host's own one-time key.
+            printf '%s' "$SEALED" | node "$FACTORY_BIN" "${args[@]}"
+          elif [ "$ACTION" = setup-github-app ] && [ -n "$SEALED" ]; then
+            # The sealed one-time code, on stdin like any sealed text. The
+            # engine exchanges it, stores the App's id and key (never printed),
+            # and proves a one-repository token can read the repository.
+            out="$(mktemp)"
+            rc=0
+            printf '%s' "$SEALED" | node "$FACTORY_BIN" "${args[@]}" | tee "$out" || rc=$?
+            {
+              echo "## GitHub App \`$APP_PURPOSE\` on \`$APP_REPOSITORY\`"
+              echo
+              # Only the engine's own status lines: names and links, never a value.
+              grep -E '^(stored |app (verified|not verified|install link): )' "$out" | sed 's/^/- /' || true
+              if grep -q '^app install link: ' "$out"; then
+                echo
+                echo "Install the App on the one repository with the link, then run \`setup-github-app\` again with no \`sealed\` to verify."
+              fi
+            } >> "$GITHUB_STEP_SUMMARY"
+            rm -f "$out"
+            exit "$rc"
+          elif [ "$ACTION" = setup-github-app ]; then
+            out="$(mktemp)"
+            rc=0
+            node "$FACTORY_BIN" "${args[@]}" | tee "$out" || rc=$?
+            link_line="$(grep -E '^app setup link: https://[^ ]+$' "$out" | head -n 1 || true)"
+            {
+              echo "## GitHub App \`$APP_PURPOSE\` on \`$APP_REPOSITORY\`"
+              echo
+              if [ -n "$link_line" ]; then
+                echo "Open this link on a phone or a computer. It is one tap to approve the App, one more to install it on the one repository:"
+                echo
+                echo "${link_line#app setup link: }"
+                echo
+                echo "The page then shows a sealed code. Run \`setup-github-app\` again with the same inputs and that text as \`sealed\`."
+                echo "The key it is sealed to works once; a new run of this action replaces it."
+              else
+                grep -E '^(note: |app (verified|not verified|install needed|install link): )' "$out" | sed 's/^/- /' || true
+              fi
+            } >> "$GITHUB_STEP_SUMMARY"
+            rm -f "$out"
+            exit "$rc"
+          elif [ "$ACTION" = secrets-inbox-open ]; then
+            # The PUBLIC key goes in the run summary, where it is read from a
+            # phone; the one-time key itself never leaves the host's store.
+            out="$(mktemp)"
+            node "$FACTORY_BIN" "${args[@]}" | tee "$out"
+            key_line="$(grep -E '^inbox public key: [A-Za-z0-9_-]+$' "$out" | head -n 1 || true)"
+            rm -f "$out"
+            [ -n "$key_line" ] || { echo "::error::the inbox did not report a public key"; exit 1; }
+            {
+              echo "## Secret inbox open on \`$HOST\`"
+              echo
+              echo "\`$key_line\`"
+              echo
+              echo "Next:"
+              echo "1. Seal the value to this public key, on the seal page or with \`secrets inbox seal --public-key <key>\`."
+              echo "2. Run \`secrets-inbox-accept\` with \`secret_name\` (the name to store) and \`sealed\` (the sealed text)."
+              echo
+              echo "The key works once: a new \`secrets-inbox-open\` replaces it."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            node "$FACTORY_BIN" "${args[@]}"
+          fi
+
+      - name: orchestrator ${{ steps.verb.outputs.verb }} (${{ inputs.stage }})
+        id: infra
+        if: steps.verb.outputs.kind == 'infra'
+        # The one verb and nothing around it, run by the `release-infra` action of the
+        # engine checkout. The state credential is an INPUT of the action and the environment
+        # of its one step; the state account is an identifier, not a secret. argv carries
+        # names, flags and the stage only.
+        uses: ./.factory/.github/actions/release-infra
+        with:
+          verb: ${{ steps.verb.outputs.infra_verb }}
+          config: ${{ inputs.config }}
+          stage: ${{ inputs.stage }}
+          state-token: ${{ secrets.REPLICATOR_STATE_TOKEN }}
+          state-account: ${{ inputs.state_account }}
+          allow-destroy: ${{ inputs.allow_destroy }}
+          imports: ${{ inputs.imports }}
+
+      - name: no-secret-outputs gate
+        # A second reader of the stack the verb just touched: the engine's
+        # `host outputs` reads the checkpoint WITHOUT decrypting it (a secret
+        # output renders as "[secret]") and the allow-list check refuses it.
+        # Runs after every verb -- after `host down` the outputs are simply
+        # empty -- so an engine change that exported a credential cannot pass
+        # its own assertion and slip past. tailnet-policy-check changes nothing.
+        if: steps.verb.outputs.kind != 'infra' && inputs.action != 'tailnet-policy-check'
+        env:
+          REPLICATOR_STATE_TOKEN: ${{ secrets.REPLICATOR_STATE_TOKEN }}
+          GATE_HOST: ${{ steps.validate.outputs.host || inputs.host }}
+        run: |
+          set -euo pipefail
+          node "$FACTORY_BIN" host outputs --host "$GATE_HOST" \
+            | "$FACTORY_PKG/node_modules/.bin/tsx" "$FACTORY_PKG/scripts/no-secret-outputs.ts"
+
+      - name: Leave the tailnet
+        # The ephemeral node this job joined as (if any) goes with the logout;
+        # a cancelled job's expires on its own, which is what ephemeral means.
+        if: always()
+        run: |
+          set -euo pipefail
+          if command -v tailscale >/dev/null 2>&1; then sudo -n tailscale logout 2>/dev/null || true; fi
+
+      - name: Job summary
+        if: always()
+        env:
+          STATUS: ${{ job.status }}
+          VERB: ${{ steps.verb.outputs.verb }}
+          RESOLVED_HOST: ${{ steps.validate.outputs.host }}
+          STACK: ${{ steps.validate.outputs.stack }}
+          BACKEND: ${{ steps.validate.outputs.backend }}
+          ORCHESTRATOR_REF: ${{ inputs.orchestrator_ref }}
+          KIND: ${{ steps.verb.outputs.kind }}
+        run: |
+          # Names only: the repository, the config, the stage and the verb.
+          # Never a value, a secret's value or an output.
+          if [ "${KIND:-}" = infra ]; then
+            {
+              echo "## orchestrator ${VERB:-$ACTION}: $STATUS"
+              echo
+              echo "| | |"
+              echo "|---|---|"
+              echo "| app | \`$GITHUB_REPOSITORY\` \`$CONFIG\` |"
+              echo "| stage | \`$STAGE\` |"
+              echo "| verb | \`${VERB:-$ACTION}\` |"
+              echo "| engine | \`$(jq -r .engineRepository "${FACTORY_DIR:-.factory}/replica.json" 2>/dev/null || echo "?")\` @ \`$ORCHESTRATOR_REF\` |"
+              echo "| actor | \`$GITHUB_ACTOR\` |"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          {
+            echo "## factory ${VERB:-$ACTION}: $STATUS"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| host | \`${RESOLVED_HOST:-${HOST:-<manifest host.ref>}}\` |"
+            echo "| manifest | \`$GITHUB_REPOSITORY\` \`$MANIFEST\` |"
+            echo "| stack | \`${STACK:-?}\` on \`${BACKEND:-?}\` |"
+            echo "| engine | \`$(jq -r .engineRepository "${FACTORY_DIR:-.factory}/replica.json" 2>/dev/null || echo "?")\` @ \`$FACTORY_REF\` |"
+            echo "| actor | \`$GITHUB_ACTOR\` |"
+          } >> "$GITHUB_STEP_SUMMARY"

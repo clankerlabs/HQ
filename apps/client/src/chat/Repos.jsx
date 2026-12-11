@@ -1,0 +1,38 @@
+// src/chat/Repos.jsx -- one repository as the agents working in it report it:
+// its branch and head, each agent's status in plain words (the raw word is
+// the tooltip). The Agents screen draws it.
+
+import { GitBranch } from 'lucide-react';
+
+import { Badge } from '@clankerlabs/common/ui';
+import * as store from '@/chat-store.js';
+import { DETAILS } from '@/copy.js';
+import { useChat } from './ChatProvider.jsx';
+
+const STATUS_TONE = { synced: 'success', ahead: 'warning', behind: 'warning', diverged: 'destructive', 'off-branch': 'warning', error: 'destructive', missing: 'secondary' };
+
+/** `r` is one of view.js `reposOf`. */
+export function RepoStatus({ r, testID }) {
+  const { state } = useChat();
+  return (
+    <div className="flex flex-col gap-1.5 border-b border-border pb-3 last:border-b-0 last:pb-0" data-testid={testID}>
+      <div className="flex items-center gap-2">
+        <GitBranch className="size-4 text-muted-foreground" />
+        <span className="font-mono text-sm font-semibold">{r.name}</span>
+        <span className="ml-auto truncate font-mono text-[11px] text-muted-foreground">{r.head ? `${r.branch} @ ${r.headShort}${r.headBy ? ` · ${r.headBy}` : ''}` : r.branch}</span>
+      </div>
+      {r.agents.length ? (
+        r.agents.map((a) => (
+          <div key={a.id} className="flex flex-wrap items-center gap-2 pl-6 text-xs">
+            <Badge variant={STATUS_TONE[a.status] || 'secondary'} title={a.status || 'unknown'} data-testid={testID ? `${testID}-status` : undefined}>{DETAILS.repoStatus[a.status] || DETAILS.repoStatus.unknown}</Badge>
+            {a.dirty ? <Badge variant="warning">{DETAILS.repoChanged}</Badge> : null}
+            <span className="truncate text-muted-foreground">{store.nameOf(state, a.id)}</span>
+            {a.detail ? <span className="w-full truncate font-mono text-[11px] text-subtle-foreground">{a.detail}</span> : null}
+          </div>
+        ))
+      ) : (
+        <span className="pl-6 text-xs text-muted-foreground">{DETAILS.repoNoAgent}</span>
+      )}
+    </div>
+  );
+}

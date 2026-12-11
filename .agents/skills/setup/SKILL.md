@@ -1,0 +1,130 @@
+---
+name: setup
+description: Use when there is no .hq/factory.yml yet, or no host. Takes a team from nothing to a running host, a fleet file and a first pod, with every approval before anything is created.
+---
+
+# Set up a host and a fleet
+
+The checklist. What each step means is in [docs/agent-setup.md](../../../docs/agent-setup.md)
+(the same steps, explained) and [docs/quickstart.md](../../../docs/quickstart.md); the host
+file is [docs/hosts.md](../../../docs/hosts.md).
+
+## Rules
+
+1. Never ask the person to paste a secret into the conversation, and never print one.
+   Credentials go in a private file the person fills in. Say which names are missing, never
+   what they hold.
+2. Nothing is created in a cloud until the person has approved the preview (step 8). Every
+   approval comes before `host up`.
+3. Ask once, all at once (step 1).
+4. Stop on a refusal. It names its fix: apply that fix, or ask. Do not work around it and do
+   not edit a generated file to make it pass.
+5. Put the new files on a branch and say which. Commit nothing to a default branch.
+
+## One resumable command
+
+`pnpm hq bootstrap --host <host id>` does steps 2, 3, 7 and the preview of step 8 in order and
+remembers where it stopped (`.orchestrator/bootstrap/<host id>.json`). Give it the flags of `init host` and
+`init fleet` once and it writes the files; run it again after each thing a person does. It stops at
+the credentials only a person can give (it lists names and who acts, never a value), then at the preview's
+digest: the person's yes is `--approve <digest>` for exactly that preview. The host itself is made by the
+owner's own run (step 9), never from here. When a board is set up (`docs/board.md`), post the missing names
+as ONE task for the owner and stop; the next run starts where this one ended.
+
+## Steps
+
+1. Ask, in one message: the kind of host (a server they already run, one AWS account, or the
+   reference host), the DNS zone, a contact address, the repositories that get a container,
+   and who may hold a pod (logins, or one organisation).
+2. Write the host file. The flags each profile takes are in `pnpm hq init host --help`.
+
+   ```sh
+   pnpm hq init host --profile own-server --id <host id> --zone <zone> --address <ip> --email <contact> --gateway
+   pnpm hq init host --profile aws --id <host id> --zone <zone> --region <region> --hosted-zone <zone id> --email <contact> --gateway
+   pnpm hq init host --profile hetzner --id <host id> --zone <zone> --account <account id> --gateway
+   ```
+
+   Then do what the command prints.
+
+3. Ask the engine what is missing. It exits `1` while a required credential is not stored;
+   run it again after each group. It is the checklist for steps 4 and 5.
+
+   ```sh
+   pnpm hq setup plan --host <host id>
+   ```
+
+4. Store the credentials from a private file. The person fills it in with their editor; do
+   not read it back. Ask them to delete it when the import exits `0`.
+
+   ```sh
+   umask 077 && : > ./<host id>.env
+   pnpm hq secrets import --host <host id> --env-file ./<host id>.env --dry-run
+   pnpm hq secrets import --host <host id> --env-file ./<host id>.env
+   pnpm hq secrets set <NAME> --host <host id> < <file>
+   pnpm hq secrets list --host <host id>
+   ```
+
+   `secrets set` stores one value from standard input (a key file). `secrets list` prints
+   names only. `pnpm hq secrets schema --host <host id>` prints the same names as a
+   varlock `.env.schema`, every one `@sensitive`: keep it beside the repository so
+   `varlock scan` can fail a change that carries a credential's value. Never put a value in it.
+
+5. Create the sign-in. The first command needs one approval in the person's browser.
+
+   ```sh
+   pnpm hq setup github-app --host <host id> --org <organisation>
+   pnpm hq secrets rotate GATEWAY_BROKER_SECRET --host <host id> --yes
+   ```
+
+6. Give each repository that gets a container a dev-container file, on a branch of that
+   repository ([docs/devcontainer.md](../../../docs/devcontainer.md)).
+
+   ```sh
+   pnpm hq init devcontainer --dir ../<name> --name <name> --port web=<port>:public:/
+   ```
+
+7. Write the fleet file here. It also lays down this HQ's rules file and skills. Use
+   `--org <organisation>` in place of `--users`, and `--workspace <owner/name>` for a
+   repository that is only a shared clone. Then check it with `validate` (offline until the
+   branches of step 6 are merged).
+
+   ```sh
+   pnpm hq init fleet --host <host id> --repo <owner/name> --repo <owner/name> --users <login>,<login>
+   pnpm hq validate .hq/factory.yml --host <host id> --offline
+   ```
+
+8. Preview, then ask. Summarise what it would create, where, and under which public names.
+   Do not continue without a clear yes.
+
+   ```sh
+   pnpm hq plan host <host id>
+   ```
+
+9. Bring the host up, then read its logs and report anything they flag.
+
+   ```sh
+   pnpm hq host up --host <host id> --fleet .hq/factory.yml
+   pnpm hq host diagnostics --host <host id>
+   ```
+
+10. Give the first person their pod. The first command prints the pod's card: its public
+    name, its address and how to connect.
+
+    ```sh
+    pnpm hq container provision --host <host id> --user <login> --repo .hq/factory.yml
+    ```
+
+11. Hand over, in this order: the address of the app and of the pod, how to connect, which
+    files were added on which branches, which secret names are stored and where, and how to
+    remove everything again (`container teardown`, then the last command below).
+
+## Later
+
+```sh
+pnpm hq host converge --host <host id> --fleet .hq/factory.yml
+pnpm hq host trust --host <host id>
+pnpm hq host down --host <host id> --dry-run
+```
+
+`host converge` applies a changed host file. `host trust` records the host's new ssh key
+after a rebuild. `host down` removes the host; read the dry run with the person first.

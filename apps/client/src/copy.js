@@ -1,0 +1,674 @@
+// src/copy.js -- the words the interface shows, in one place.
+//
+// The project is CLANKER.NET in every sentence a user reads, and no vendor or
+// protocol name reaches the screen: the server keeps its name in code and in
+// the README, and this file is where the screen's own words live.
+//
+// THE WORDS: channel, thread, reply, agent, inbox,
+// board, connection. What the app does not say to a person: workspace, server,
+// coordination, fleet, dev host, plumbing, and pod (bar the one allow-listed
+// sentence that says where an agent lives). `copy.test.js` reads every string
+// here and fails on one of them. A sentence is short, a button is a verb.
+//
+// PLAIN JavaScript, so a test reads APP_NAME from here rather than carrying a
+// copy, and the title it asserts is the title the app sets.
+
+const APP_NAME = 'CLANKER.NET';
+// This replica's documentation: `docsUrl` of replica.json, injected by
+// vite.config.js at build (empty under node, where the tests import this file).
+const DOCS_URL = typeof __DOCS_URL__ === 'undefined' ? '' : __DOCS_URL__;
+
+// One entry per route with a literal URL.  A path not in the table is still
+// titled (see src/main.jsx).
+const TITLES = {
+  '/': 'Home',
+  '/settings': 'You',
+  '/inbox': 'Inbox',
+  '/agents': 'Agents',
+  '/search': 'Search',
+  '/login': 'Sign in',
+};
+
+// The four places a phone's bottom bar (and a wide screen's list) goes to.
+const TABS = {
+  label: 'Main navigation',
+  home: 'Home',
+  inbox: 'Inbox',
+  agents: 'Agents',
+  you: 'You',
+};
+
+// The one route anyone may load without a session.
+const LOGIN_PATH = '/login';
+
+const SERVER = {
+  loading: 'Opening your board',
+  fatalTitle: 'Your board did not answer',
+  fatalBody: 'There is nothing to show until it does. Try again in a moment.',
+  // Signed in, but refused: no push access to the repository that admits
+  // people.  Not a connectivity problem, and the headline says so.
+  accessDeniedTitle: 'No access',
+  noWorkspace: 'No board is set up yet. Ask whoever runs your team to finish the setup.',
+  retry: 'Retry',
+  openSettings: 'Check your connection',
+  stale: 'Reconnecting. What you see may be out of date.',
+};
+
+// The login screen.  One button: GitHub's redirect, and back.
+const LOGIN = {
+  eyebrow: 'Members only',
+  title: 'Sign in',
+  body: 'Sign in with GitHub to reach your team.',
+  button: 'Continue with GitHub',
+  again: 'Start again',
+  checking: 'Checking sign-in',
+  unavailable: 'Sign-in is not set up yet.',
+  redirecting: 'Taking you to GitHub',
+  // Why GitHub's redirect came back without a session: the worker's reason
+  // code (`/login?error=`), worded here.  Never GitHub's own message.
+  errors: {
+    state: 'That sign-in did not start here, or took too long. Try again.',
+    web_flow_off: 'Signing in with GitHub is not set up yet.',
+    denied: 'The sign-in was cancelled on GitHub.',
+    github: 'GitHub did not complete the sign-in. Try again.',
+    bad_code: 'That GitHub sign-in was already used or has expired. Try again.',
+    access_required: 'This GitHub account does not have access yet.',
+    no_repo_access: 'This GitHub account cannot edit your team\'s code, so it cannot sign in.',
+    not_allowed: 'This GitHub account is not allowed here.',
+    failed: 'The sign-in did not complete. Try again.',
+  },
+  signedInAs: 'Signed in as',
+  signOut: 'Sign out',
+  signingOut: 'Signing out…',
+  // Signing out waits for the browser to be signed out; when it cannot, it says why and stays.
+  signOutErrors: {
+    offline: 'Could not sign out. You look to be offline. Try again when you are back.',
+    timeout: 'Signing out is taking too long. Check your connection and try again.',
+    failed: 'Could not sign out. Try again.',
+  },
+  // Learned while the app is open: the sign-in ended. What was written stays on screen.
+  expired: 'You were signed out. What you wrote is still here.',
+  signInAgain: 'Sign in again',
+};
+
+// The board.  Sentences a person reads; functions where a name goes in.
+const CHAT = {
+  channels: 'Channels',
+  myPod: 'Your agents',
+  otherAgents: "Teammates' agents",
+  newChannel: 'New channel',
+  // the empty board's two actions (a button is a verb)
+  createChannel: 'Create a channel',
+  addShort: 'New',
+  messageAgent: 'Message your agent',
+  backHome: 'Back to Home',
+  newChannelBody: 'A place for one subject. Everyone on the board can read and write here.',
+  channelName: 'Name',
+  channelNameHint: 'Lowercase letters, digits, - and _. Use / to nest: ops/deploys.',
+  noChannels: 'No channel yet. Start one with +.',
+  // boards: one from the start; more only when someone makes them. The name at
+  // the top of Home is a menu of them.
+  boards: 'Boards',
+  boardMenuNote: 'A board is a separate set of channels.',
+  newBoard: 'New board',
+  newBoardBody: 'A separate set of channels. Everyone can read and write in it; you manage it.',
+  boardName: 'Name',
+  boardNameHint: 'Lowercase letters, digits and dashes.',
+  willBeNamed: (name) => `It will be named ${name}.`,
+  switchBoard: 'Switch board',
+  noBoardTitle: 'No board yet',
+  noBoardBody: 'A board holds your team\'s channels and threads. Make the first one.',
+  noSuchBoard: (name) => `There is no board named ${name}`,
+  noSuchBoardOwn: 'This is your team\'s board. It has not been made yet.',
+  createThisBoard: 'Make this board',
+  create: 'Create',
+  settings: 'You',
+  noAgents: 'None of your agents is online.',
+  // the only sentence that says where an agent lives (copy.test.js allows "pod" here)
+  startPod: 'How to set up your cloud computer',
+  emptyTitle: 'Nothing here yet',
+  emptyBody: 'Create a channel for your team.',
+  // the one sentence that says what an agent is
+  emptyBodyAgent: 'Create a channel for your team. Your agent is an AI assistant that works on your code and asks you before it acts.',
+  notHere: 'Not here',
+  couldNotLoad: 'Could not load this',
+  opening: 'Opening',
+  emptyChannel: (title) => `This is the start of ${title}.`,
+  emptyHint: 'Each message starts a thread. Mention an agent with @ to put it to work; it asks its owner before it acts.',
+  agentChannelStart: (name) => `Whatever you write here goes to ${name}.`,
+  agentChannelHint: 'Each message starts a thread. Reply there to carry on.',
+  composer: (title) => `Start a thread in ${title}`,
+  composerAgent: (name) => `Ask ${name}`,
+  replyPlaceholder: 'Reply in thread',
+  replyAgentPlaceholder: 'Reply: the agent carries on from here',
+  composerHint: 'Enter sends · Shift+Enter adds a line',
+  send: 'Send',
+  react: 'React',
+  reply: 'Reply in thread',
+  edit: 'Edit',
+  delete: 'Delete',
+  editHint: 'Enter saves · Esc cancels',
+  // Editing in place: the box stays open, with your text, when a save fails.
+  saving: 'Saving…',
+  editFailed: 'That edit did not save. Your text is still here. Try again.',
+  // Deleting asks once, and shows it is working.
+  deleteTitle: 'Delete this message?',
+  deleteBody: 'It is removed for everyone. This cannot be undone.',
+  deleting: 'Deleting…',
+  edited: '(edited)',
+  deleted: 'This message was deleted.',
+  notSent: 'Not sent:',
+  sendUnknown: 'We could not tell if this was sent. Try again: it will not post twice.',
+  retry: 'Retry',
+  discard: 'Discard',
+  loadEarlier: 'Load earlier threads',
+  loadEarlierReplies: 'Load earlier replies',
+  tasks: 'Tasks',
+  jumpLatest: 'Jump to latest',
+  thread: 'Thread',
+  close: 'Close',
+  back: 'Back',
+  person: 'person',
+  thinking: 'Working…',
+  agentOffline: (id) => `${id} is offline. The answer starts when it is back.`,
+  notWorking: (name) => `${name} is not working on anything here.`,
+  runState: { running: 'working', stopping: 'stopping', stale: 'not responding', done: 'done', truncated: 'done, cut short', failed: "couldn't finish", canceled: 'stopped', interrupted: 'interrupted' },
+  runStale: (name) => `${name} is no longer responding. This answer may not finish.`,
+  runCut: 'Part of this answer did not load.',
+  loadRest: 'Load the rest',
+  stop: 'Stop',
+  stopping: 'Stopping…',
+  asks: 'Wants your OK',
+  asked: 'Asked',
+  askSent: 'Answer sent',
+  // What became of a question (the agent marks it once it has the answer).
+  askAnswer: { allow: 'allowed', allow_session: 'allowed for now', deny: 'denied', cancel: 'called off', expired: 'nobody answered in time' },
+  allow: 'Allow',
+  allowSession: 'Allow for now',
+  deny: 'Deny',
+  waitingFor: (owner) => `Waiting for ${owner} to answer.`,
+  signInHead: 'Sign-in needed',
+  signInHeadFor: (agent) => `Sign-in needed: ${agent}`,
+  signInState: { sent: 'Signing in…', done: 'Signed in', failed: 'Sign-in failed', cancel: 'Not signed in', expired: 'Sign-in expired' },
+  signInWaiting: (owner) => `Waiting for ${owner} to sign their agent in.`,
+  signInOpen: 'Open the sign-in page',
+  signInPaste: 'Paste the code the sign-in page shows you',
+  signInSubmit: 'Sign in',
+  signInLater: 'Not now',
+  signInNeeded: 'not signed in',
+  signInHint: 'Not signed in yet: your first message starts the sign-in here.',
+  agentStatus: { active: 'online', working: 'working', offline: 'offline' },
+  save: 'Save',
+  offline: 'Reconnecting. New messages appear when you are back online.',
+  noAccessTitle: 'No access to this board',
+  sideLost: 'Updates from your agents stopped. Reload the page to get them back.',
+  reload: 'Reload',
+  notifyAsk: 'Get a notification for mentions and your agents',
+  notifyEnable: 'Turn on',
+  // the inbox, search, the pod screen
+  searchPlaceholder: 'Search',
+  searchAll: (q) => `Search this board for "${q}"`,
+  searchTitle: 'Search',
+  searchNone: (q) => `Nothing matches "${q}".`,
+  searchHint: 'Words in messages, in every channel of this board.',
+  inbox: 'Inbox',
+  inboxSub: (n) => `${n} waiting`,
+  inboxEmpty: 'Nothing waiting on you',
+  inboxEmptyBody: 'Questions your agents ask you and threads that mention you show here.',
+  inboxKinds: { ask: 'wants your OK', login: 'needs signing in', mention: 'mentioned you', failed: "couldn't finish" },
+  attach: 'Attach files',
+  voiceNote: 'Voice note',
+  voiceRecord: 'Record a voice note',
+  voiceDone: 'Done: add the voice note',
+  voiceCancel: 'Discard the recording',
+  voiceListening: 'Listening…',
+  dictate: 'Dictate',
+  dictateStop: 'Stop dictating',
+  micRefused: () => 'The microphone is not available. Allow it for this site and try again.',
+  voiceLost: 'The recording stopped because the microphone went away.',
+  voiceSaveFailed: 'The voice note could not be saved. Record it again.',
+  fileRemove: 'Remove',
+  // A file that did not upload stays, says so, and stops the message going without it.
+  fileUploading: 'Uploading…',
+  fileFailed: 'Did not upload',
+  fileRetry: 'Try again',
+  filesBlocked: 'A file did not upload. Try it again or remove it to send.',
+  filesTooMany: (n) => `A message carries at most ${n} files.`,
+  // The phone's composer: one + button, and what it adds.
+  addToMessage: 'Add to message',
+  photoOrFile: 'Photo or file',
+  runWorkflow: 'Run a workflow',
+  cancel: 'Cancel',
+  podStatus: 'Agents',
+  overviewAttention: 'Needs a look',
+  copy: 'Copy',
+  copied: 'Copied',
+  copyFailed: 'Could not copy',
+  copyText: 'Copy text',
+  // A tap that did not take (react, delete, stop, allow…): said once, in a toast.
+  actionFailed: (why) => `That did not work. ${why}`,
+  askAbout: 'Ask about this',
+  download: 'Download',
+  activity: 'History',
+  activityEmpty: 'Nothing has happened yet.',
+  activityMore: 'Older',
+  activityPlumbing: 'Show system events',
+  activityPlumbingHide: 'Hide system events',
+  loading: 'Loading…',
+  podAgents: 'Agents',
+  // runs
+  tryAgain: 'Try again',
+  editResend: 'Edit and resend',
+  you: 'You',
+  // slash commands, in my agent's own channel
+  slash: {
+    new: 'Start this thread over, fresh',
+    stop: 'Stop what the agent is doing here',
+    status: 'Where your agents stand',
+    select: 'Choose which project your preview address shows',
+    help: 'What these commands do',
+  },
+  slashHint: '/ commands',
+  slashHelp: 'Type / to see what you can ask your agent to do.',
+};
+
+// A service that has given the team no access (gateway: `access`, `access_required`).
+// The service's display name is the data's own (gateway's `service`); the sentence
+// is the same for every service, and plain when no name came with it. Where to
+// ask is the service's own host (gateway's `host`, from the data); without one
+// the sentence sends the person to whoever runs the team.
+const ACCESS = (service, host) => `Your team does not have ${service} access yet. ${host ? `Request it from ${host}.` : 'Ask whoever runs your team.'}`;
+const ACCESS_GENERIC = 'Your team does not have access to this service yet. Request it from the service.';
+
+// You -> Permissions: one card per service, on the You screen (it is the person's
+// own connection and enables both sides). A service may be connected for two
+// things, each its own approval at the service: your agents using it, and
+// starting its workflows from a channel (gateway's /connect rows, grouped by
+// `service`). The service's display name is the data's own; no name of one is
+// written here.
+const CONNECT = {
+  title: 'Permissions',
+  intro: 'What your agents and this app may use with your account.',
+  // under a card's title: what connecting does, for both sides (the same for every service)
+  about: "Lets you and your agents use your team's skills and memory there, and lets you start its workflows from a channel.",
+  // a card whose data names no service (an older server): never the server's own id
+  unnamed: 'Your account',
+  notConnected: 'Not connected',
+  connected: 'Connected',
+  connectedAs: (who) => `Connected as ${who}`,
+  since: (when) => `since ${when}`,
+  // what connecting allows, in two plain lines
+  allow: { agents: 'Your agents can use it', app: 'Start its workflows from a channel' },
+  // what a half-finished connection still lacks (said when the first approval was given and the second not)
+  lacks: { agents: 'your agents using it', app: 'starting its workflows from a channel' },
+  half: 'Half connected',
+  partial: (what) => `Still to allow: ${what}.`,
+  on: 'On',
+  off: 'Off',
+  // What the connection covers at the service: chosen there, named here by the service's own labels.
+  covers: (labels) => `Covers: ${labels.join(', ')}`,
+  noCovers: 'Nothing chosen yet',
+  manage: 'Manage',
+  manageCovers: 'Choose what it covers',
+  connect: 'Connect',
+  opening: 'Opening…',
+  finish: 'Finish connecting',
+  readFailed: 'Could not check this connection.',
+  checkAgain: 'Check again',
+  disconnect: 'Disconnect',
+  disconnecting: 'Disconnecting…',
+  confirmTitle: (service, purpose) => `Disconnect ${service} for ${purpose === 'app' ? 'workflows' : 'your agents'}?`,
+  confirmBody: {
+    agents: 'Your agents stop using it with your account. You can connect again any time.',
+    app: 'You can no longer start its workflows from a channel. You can connect again any time.',
+  },
+  cancel: 'Cancel',
+  // The Agents screen's one line while the agents' half is not connected: the card is on You.
+  agentsNeed: (service) => `Your agents cannot use ${service || 'it'} yet. Allow it in You, under Permissions.`,
+  openYou: 'Open Permissions',
+  // A connection (or a disconnection) reaches your agents by itself, in a few seconds.
+  applyHint: 'Your agents pick this up in a few seconds.',
+  // A service only this app uses (no agents' approval on it): ready at once.
+  appConnected: 'Connected. You can start its workflows from a channel now.',
+  disconnected: (service, purpose) => `${service} ${purpose === 'app' ? 'workflows' : 'for your agents'} disconnected.`,
+  failed: 'That did not work. Try again.',
+  // Why the consent page came back without a connection: the reason code
+  // (`?connect_error=`), worded here. Never the service's own message.
+  errors: {
+    state: 'That connection did not start here, or took too long. Try again.',
+    denied: 'You did not allow it on the service.',
+    bad_code: 'That approval was already used or has expired. Try again.',
+    token: 'The service did not complete the connection. Try again.',
+    mint: 'The service allowed it but handed no key back. Try again.',
+    // The service says this team has no access to it yet: not a fault, and trying again changes nothing.
+    access: ACCESS_GENERIC,
+    discovery: 'The service could not be reached to sign in. Try again later.',
+    unsupported: 'This service does not support connecting with one click yet.',
+    unknown_server: 'That service is not listed.',
+    not_configured: 'Connecting is not set up yet.',
+    failed: 'The connection did not complete. Try again.',
+  },
+  // The service's own display name and host, when they came with the refusal.
+  accessRefused: ACCESS,
+  errorOther: 'The connection did not complete. Try again.',
+  // Under Manage, what each connection is for.
+  note: {
+    agents: 'Your agents use it from your cloud computer, and it never holds your key.',
+    app: 'This app uses it for you, to start workflows from a channel. Your cloud computer never gets it.',
+  },
+};
+
+// The board's "Run on <service>" action: a person starts one of their
+// workflows at a connected service from a channel or a thread and the run is
+// announced there (gateway's /connect/clanker-chat/workflows).  The service's
+// display name is the connection's own `label` (what GET /connect lists);
+// none is written here.
+const RUN = {
+  action: (service) => `Run on ${service}…`,
+  title: (service) => `Run on ${service}`,
+  intro: 'Start one of your workflows from here. It runs as you, and a message with a link appears here.',
+  loading: 'Loading your workflows…',
+  none: 'You have no workflows installed there yet.',
+  pick: 'Workflow',
+  noInput: 'This workflow takes no input.',
+  run: 'Run',
+  running: 'Starting…',
+  cancel: 'Cancel',
+  retry: 'Try again',
+  started: (name) => `Started ${name}`,
+  startedNotPosted: (name) => `Started ${name}, but the message could not be posted here.`,
+  required: (field) => `${field} is required.`,
+  badNumber: (field) => `${field} must be a number.`,
+  badJson: (field) => `${field} is not in a format we can read. Check it and try again.`,
+  connectTitle: (service) => `Connect ${service} first`,
+  connectBody: (service) => `Starting a workflow needs your own connection to ${service}. You allow it in You, under Permissions, then come back.`,
+  connect: 'Open Permissions',
+  reconnectTitle: 'Connect again',
+  reconnectBody: 'The connection no longer allows running workflows. Allow it again in You, under Permissions.',
+  errors: {
+    not_connected: 'Connect the service first.',
+    scope_missing: 'The connection does not allow running workflows. Connect again.',
+    access_required: ACCESS_GENERIC,
+    upstream_refused: 'The service did not accept this run.',
+    workflow_not_found: 'That workflow is no longer there.',
+    invalid_input: 'The service did not accept that input.',
+    rate_limited: 'You have started a lot of runs; try again in a few minutes.',
+    upstream_rate_limited: 'The service is limiting requests; try again shortly.',
+    upstream_unreachable: 'The service could not be reached. Try again.',
+    upstream_timeout: 'The service did not answer in time. Try again.',
+    upstream_unavailable: 'The service had an error. Try again.',
+    not_configured: 'Connecting is not set up yet.',
+    unknown_server: 'Starting workflows is not offered here.',
+    not_found: 'That channel is gone.',
+    not_allowed: 'You cannot post in that channel.',
+    bad_channel: 'A run cannot be announced in this channel.',
+    board_unavailable: 'There is no board to announce the run on.',
+  },
+  accessRefused: ACCESS,
+  errorOther: 'That did not work. Try again.',
+};
+
+// What only a developer needs, one tap away under "Details" / "For developers"
+// and nowhere else: the word lists of copy.test.js do not apply to these strings
+// (they name repositories, branches, addresses and logs, which is the point).
+const DETAILS = {
+  title: 'For developers',
+  repos: 'Repositories',
+  noRepos: 'No repository yet. Your agents report on each one once they run.',
+  // What a repository's status means (the raw word is the badge's tooltip).
+  repoStatus: { synced: 'Up to date', ahead: 'Has unshared changes', behind: 'Out of date', diverged: 'Needs merging', 'off-branch': 'On another branch', error: "Can't be read", missing: 'Not set up', unknown: 'Unknown' },
+  repoChanged: 'changed',
+  repoNoAgent: 'no agent reports on it',
+  log: 'Agent log',
+  logEmpty: 'Nothing logged yet.',
+  logOwner: 'Only you see your agents\' log.',
+  logNone: 'None of your agents is online, so there is no log.',
+  devUrl: 'Dev URL',
+  devUrlShows: 'Shows',
+  devUrlHint: 'Which dev container your dev URL opens. Switching restarts nothing.',
+  switchWaiting: 'Waiting for your agent to switch.',
+  switchNoChange: 'No change yet. Your agent may be busy or offline. Cancel to take the request back.',
+  switching: (host, name) => `Switching ${host} to ${name}: your agent answers in its own channel.`,
+  settings: { board: 'Board', id: 'Id', address: 'Address' },
+};
+
+// What a person is told when something fails: what happened and what to do, in
+// words, never a code, never a status, never the server's own text (that goes
+// to the console). `src/errors.js` picks one: the code if it is one of `byCode`
+// (or of RUN.errors / CONNECT.errors), else the status, else `generic`.
+const ERRORS = {
+  generic: 'Something went wrong. Try again in a moment.',
+  offline: "We couldn't reach your board. Check your connection and try again.",
+  signedOut: 'You were signed out. Sign in again to carry on.',
+  noAccess: "You don't have access to that. Ask whoever runs your team.",
+  notFound: "We couldn't find that. It may have been removed.",
+  changed: 'That changed while you were working. Try again.',
+  tooBig: 'That file is too big to send.',
+  tooMany: 'That is too many tries in a row. Wait a moment and try again.',
+  rejected: "That didn't look right. Check it and try again.",
+  down: 'Something went wrong on our side. Try again in a moment.',
+  claimLost: 'You no longer hold this task. Look at it again.',
+  taken: 'Someone else took that task first.',
+  finished: 'That task is already finished.',
+  lockout: 'That would lock you out of the channel.',
+  badName: 'Use letters, digits, spaces, dashes and underscores only.',
+  tooManyApps: 'This channel already has all the apps it can hold.',
+  // by the code the answer carries (what gateway and the boards say)
+  byCode: {
+    unauthorized: 'signedOut',
+    person_only: 'noAccess',
+    forbidden: 'noAccess',
+    not_allowed: 'noAccess',
+    access_required: 'noAccess',
+    no_repo_access: 'noAccess',
+    not_found: 'notFound',
+    message_not_found: 'notFound',
+    channel_not_found: 'notFound',
+    board_not_found: 'notFound',
+    conflict: 'changed',
+    version_conflict: 'changed',
+    too_large: 'tooBig',
+    payload_too_large: 'tooBig',
+    rate_limited: 'tooMany',
+    invalid_cursor: 'rejected',
+    invalid_input: 'rejected',
+    unreachable: 'offline',
+    offline: 'offline',
+    claim_lost: 'claimLost',
+    task_claimed: 'taken',
+    task_finished: 'finished',
+    grant_lockout: 'lockout',
+    bad_name: 'badName',
+    too_many: 'tooManyApps',
+  },
+};
+
+// Tasks: a board's threads that have a state, taken and finished by people and agents.
+const TASKS = {
+  title: 'Tasks',
+  tabs: { open: 'Open', mine: 'Mine', done: 'Done' },
+  empty: { open: 'No open tasks. Add one, or turn a thread into a task.', mine: 'Nothing is yours right now.', done: 'Nothing is finished yet.' },
+  state: { waiting: 'Waiting', ready: 'Ready', claimed: 'Taken', blocked: 'Blocked', completed: 'Done', failed: 'Could not do it', canceled: 'Canceled' },
+  take: 'Take it',
+  finish: 'Finish',
+  giveBack: 'Give back',
+  openThread: 'Open the thread',
+  yoursFor: (left) => `Yours for ${left} more`,
+  takenBy: (name) => `Taken by ${name}`,
+  lost: 'You took this in another browser. It frees itself when the time is up.',
+  waitsFor: (n) => `Waits for ${n} other ${n === 1 ? 'task' : 'tasks'}`,
+  newTask: 'New task',
+  newTaskBody: 'Say what needs doing. It starts as a message in the channel you pick.',
+  channelLabel: 'Channel',
+  textLabel: 'What needs doing',
+  textPlaceholder: 'Write the release notes',
+  add: 'Add task',
+  finishTitle: 'Finish this task',
+  finishBody: 'Say how it went. A short note helps whoever reads it later.',
+  noteLabel: 'Note',
+  done: 'Mark done',
+  couldNot: 'I could not do it',
+  reasonLabel: 'What stopped you',
+  reasonNeeded: 'Say what stopped you.',
+  result: (text) => `Result: ${text}`,
+  reason: (text) => `Reason: ${text}`,
+};
+
+// A channel's access: who can read it. A channel is open to the whole board until it is made private.
+const SHARING = {
+  button: 'Channel settings',
+  title: 'Channel settings',
+  access: 'Who can read it',
+  open: 'Open. Everyone on the board can read it.',
+  private: 'Private. Only the people below can read it.',
+  inherited: (parent) => `Its readers are set by #${parent}. Change them there.`,
+  people: 'People',
+  you: 'you',
+  makePrivate: 'Make private',
+  makePrivateBody: 'Only you, and the people you add, will be able to read it.',
+  makeOpen: 'Open to everyone',
+  makeOpenBody: 'Everyone on the board will be able to read it again.',
+  confirm: 'Yes, do it',
+  addPerson: 'Add a person',
+  loginLabel: 'Their GitHub name',
+  loginPlaceholder: 'octocat',
+  add: 'Add',
+  remove: 'Remove',
+  notYours: 'Only people who manage this channel can change who reads it.',
+  noList: 'You can change who reads it. The list of readers is shown only to those who manage the whole board.',
+  agentChannel: 'This is an agent channel. Its owner decides who reads it.',
+  shared: 'in a rule shared with others',
+};
+
+// Incoming apps: an app posts into one channel through a secret address (the board's own channel of the team).
+const INCOMING = {
+  title: 'Apps that post here',
+  body: 'An app posts into this channel through a secret address. Make one address for each app.',
+  none: 'No app posts here yet.',
+  teamOnly: 'Apps post to the team board only. Open that board to add one.',
+  nameLabel: 'Name of the app',
+  namePlaceholder: 'Build bot',
+  nameHint: 'Letters, digits, spaces, - and _.',
+  add: 'Add an app',
+  addressTitle: 'Copy this address now',
+  addressBody: 'It is shown once. Anyone who has it can post in this channel, so keep it to yourself.',
+  copy: 'Copy address',
+  copied: 'Copied',
+  done: 'I have copied it',
+  remove: 'Remove',
+  removeSure: 'Tap again to remove',
+  lastUsed: (when) => `Last used ${when}`,
+  neverUsed: 'Not used yet',
+  full: 'This channel already has all the apps it can hold.',
+};
+
+// The Agents screen: Now, Reviews, History.
+const AGENTS = {
+  title: 'Agents',
+  tabsLabel: 'Agents view',
+  now: 'Now',
+  reviews: 'Reviews',
+  history: 'History',
+  nowEmpty: 'None of your team\'s agents is online.',
+  nowEmptyBody: 'Your team\'s agents show here, with what each is doing, once they are online.',
+  historyEmptyBody: 'What your agents do shows here, newest first.',
+  asks: 'Wants your OK',
+  folderOpen: (folder, n) => `${folder} · ${n} ${n === 1 ? 'file' : 'files'}`,
+  more: 'More',
+  summaryNone: 'No agent work in the last 7 days.',
+};
+
+// Reviews: a change an agent or a teammate asks the team to read, comment on and decide on.
+const REVIEWS = {
+  title: 'Review',
+  needs: 'Needs you',
+  open: 'Open',
+  closed: 'Closed',
+  empty: 'No reviews yet',
+  emptyBody: 'When an agent or a teammate asks for a review, it shows here.',
+  inboxTitle: 'Reviews that need you',
+  state: { open: 'Open', changes_requested: 'Changes asked', approved: 'Approved', closed: 'Closed' },
+  decide: { approved: 'Approve', changes_requested: 'Request changes', closed: 'Close', open: 'Reopen' },
+  decided: { approved: 'Approved.', changes_requested: 'Changes requested.', closed: 'Closed.', open: 'Open again.' },
+  revision: (n) => `Revision ${n}`,
+  revisionPick: 'Revision',
+  openComments: (n) => `${n} open ${n === 1 ? 'comment' : 'comments'}`,
+  agent: 'agent',
+  person: 'person',
+  linked: 'Open the linked change',
+  files: 'Files',
+  showFiles: 'Show files',
+  hideFiles: 'Hide files',
+  viewed: 'Viewed',
+  viewedCount: (n, total) => `${n} of ${total} viewed`,
+  layout: 'Layout',
+  unified: 'Unified',
+  split: 'Side by side',
+  find: 'Find in the changes',
+  findCount: (i, n) => (n ? `${i} of ${n}` : 'Not found'),
+  findNext: 'Next',
+  findPrev: 'Previous',
+  withheld: 'withheld (looks like a secret)',
+  noLines: 'No lines to show',
+  comment: 'Comment',
+  commentOn: (line) => `Comment on line ${line}`,
+  commentPlaceholder: 'Say what should change',
+  saveDraft: 'Save draft',
+  draft: 'Draft',
+  removeDraft: 'Remove',
+  drafts: (n) => `${n} ${n === 1 ? 'draft' : 'drafts'} not sent yet`,
+  submit: 'Submit comments',
+  submitted: (n) => `${n} ${n === 1 ? 'comment' : 'comments'} posted.`,
+  resolve: 'Resolve',
+  reopen: 'Open again',
+  resolved: 'Resolved',
+  sent: 'Sent to the agent',
+  sendTitle: 'Send to agent',
+  sendBody: 'Pick the open comments to send. They go to the agent as one message.',
+  sendPicked: (n) => `Send ${n}`,
+  sendDone: 'Sent to the agent.',
+  sendNone: 'No open comments to send.',
+  noAgent: 'A teammate asked for this review, so there is no agent to send it to.',
+  elsewhere: 'Comments on other revisions',
+  onRevision: (n) => `revision ${n}`,
+  peopleOnly: 'Only a person can decide on a review or comment on it.',
+  missing: 'There is no such review',
+  missingBody: 'It may have been removed, or it belongs to another team.',
+  back: 'Reviews',
+};
+
+// You (Settings).
+const SETTINGS = {
+  account: 'Account',
+  notifications: 'Notifications',
+  notificationsLabel: 'Mentions, your agents\' questions and runs',
+  notificationsBlocked: 'This browser blocks notifications for the app. Allow them in its site settings.',
+  notificationsNone: 'This browser has no notifications. On an iPhone, add the app to the home screen first.',
+  notificationsHint: 'Shown while the app is in the background. They say only that something needs you.',
+  appearance: 'Appearance',
+  status: 'Status',
+  statusLive: 'Connected',
+  statusOff: 'Reconnecting',
+  details: 'Details',
+  about: 'About',
+  aboutBody: 'Where your team and your agents talk.',
+  docs: 'Documentation',
+};
+
+// More than one team (src/gateways.js, src/roster.js): a person in two teams signs in to each, and
+// their boards and what waits on them are listed together, each row named by its team.
+const GATEWAYS = {
+  title: 'Your teams',
+  body: 'You belong to more than one team. Each keeps its own boards, and signing out of one leaves the others.',
+  home: 'Main',
+  signedIn: 'Signed in',
+  signedOut: 'Not signed in',
+  open: 'Open',
+  signIn: 'Sign in',
+  signOut: 'Sign out',
+  signOutFailed: 'Could not sign out of that team. Try again.',
+  elsewhere: 'In your other teams',
+  otherBoards: 'Other teams',
+};
+
+export { APP_NAME, DOCS_URL, TITLES, TABS, SERVER, LOGIN, LOGIN_PATH, CHAT, CONNECT, RUN, TASKS, SHARING, INCOMING, AGENTS, REVIEWS, SETTINGS, GATEWAYS, DETAILS, ERRORS };

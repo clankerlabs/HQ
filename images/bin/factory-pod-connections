@@ -1,0 +1,511 @@
+#!/usr/bin/env bash
+# factory-pod-connections --once | --watch -- keeps the pod's CONNECTED
+# credentials live in its egress proxy (agents.http[].connect).
+# Runs in the pod's `net` container: `--watch` for the life of the pod
+# (main_net starts it), `--once` from the engine's provision
+# (`docker exec <project>-net-1 factory-pod-connections --once`) -- one code
+# path for the values either way.
+#
+# Inputs, all written by the engine:
+#   $FACTORY_EGRESS_DIR/connect.json   {"servers":[{"name":"clanker","bearer":"CLANKER_API_KEY"}]}
+#   $FACTORY_EGRESS_DIR/fallback/<B>   the host store's NAME__<LOGIN> value for bearer B, if any (0400)
+#   net.env (this process's environment): the pod's broker capability
+#     (FACTORY_BROKER_URL/SUBJECT/REPOS/SECRET, the optional Access pair) and
+#     the proxy's management API (FACTORY_EGRESS_MANAGEMENT_URL/KEY).
+# Output: $FACTORY_EGRESS_DIR/secrets/<B> -- the developer's connection for
+# the server, else the fallback, else NO file (the proxy then refuses 403:
+# `require: true`, fail closed). Written beside its final name and renamed
+# (the proxy mounts the DIRECTORY, so it sees the rename at once), 0400. When
+# any file changed, `POST /v1/reload` on the proxy's management API rebuilds
+# its pipeline from disk: the new value in, a removed one OUT (the proxy
+# caches a read value for good, so a disconnect needs the reload).
+#
+# `--watch` long-polls `GET /broker/connections?since=<version>&wait=25`
+# (the gateway answers when the developer's connections move, or after the
+# wait), backs off 1s -> 30s on a failure, and retries a reload that failed.
+#
+# No value is ever logged, printed or put on a command line: secrets reach
+# curl as a config on stdin (as factory-gateway does), values move between
+# files with printf/jq/cp/mv (jq gets the server NAME only). One line per
+# applied change: `connections: CLANKER_API_KEY connected|fallback|none`.
+#
+#
+# REVOKING FAILS CLOSED. Each bearer is a small machine, `pod_credential`,
+# its state one word in $FACTORY_EGRESS_DIR/.state/<B>.state and the time an
+# outage began in <B>.since (epoch seconds; written by state.sh's `state_move`,
+# one atomic rename under a lock). What the gateway answers is an EVENT:
+#
+#   value        200 and the connection is listed with a value
+#   absent       200 and the connection is not listed (or no capability at all)
+#   refused      401/403 WITH the gateway's refusal (its `x-factory-broker-stage`
+#                header: a rotated broker secret, a capability that no longer
+#                matches): a definite answer, not an outage
+#   unreachable  5xx, a timeout, no route, an answer that is not the gateway's
+#                (an edge page, a body that is no connections list)
+#   expire       unreachable, with the outage 24 hours old (since + 24 h)
+#
+#   state       value      absent   refused   unreachable   expire
+#   NONE        CONNECTED  NONE     REVOKED   NONE          refused (illegal)
+#   CONNECTED   CONNECTED  REVOKED  REVOKED   UNKNOWN       refused (illegal)
+#   UNKNOWN     CONNECTED  REVOKED  REVOKED   UNKNOWN       NONE
+#   REVOKED     CONNECTED  REVOKED  REVOKED   REVOKED       refused (illegal)
+#
+# NONE = nothing connected; CONNECTED = the gateway's value is installed;
+# UNKNOWN = the gateway's value is installed but the gateway cannot be asked
+# (kept until `since` + 24 h, then cleared: a rotated GATEWAY_BROKER_SECRET or a
+# gateway gone for good cannot keep a credential for ever); REVOKED = the
+# gateway said no. In NONE and REVOKED no gateway value stays: the file is the
+# host store's fallback or nothing. The fallback is the HOST's own value, not
+# the gateway's to revoke, so it stands through every state. A file found with
+# no recorded state (an earlier image wrote it) is adopted as UNKNOWN from now.
+# Every state has a way out: any answer of the gateway, or the 24 hours.
+#
+# THE PROXY'S RELOAD IS OWED. The proxy caches a value it read for good,
+# so a changed file is worth nothing until it is told to reload. That debt must
+# outlive the loop's memory and a single exit code: a loop that restarted, or a
+# `--once` that exited 3, would forget it, and the proxy would keep serving the
+# old value from a right file. So the debt is a second small machine,
+# `egress_reload`, one word in $FACTORY_EGRESS_DIR/.state/reload.state (absent =
+# CLEAN), moved with state_move:
+#
+#   state   changed   reloaded   reload_failed
+#   CLEAN   OWED      refused    refused
+#   OWED    OWED      CLEAN      OWED
+#
+# `changed` is recorded BEFORE a credential file is replaced or removed (so a
+# crash in between still owes the reload); `reloaded` when the proxy took
+# POST /v1/reload; `reload_failed` when it did not (it stays owed and the next
+# pass, or the restarted loop, tries again). A reload nobody owes is never sent.
+# Every state has a way out (OWED -> CLEAN on the proxy's next answer).
+#
+# Exit (--once): 0 applied (a refusal is applied: the value is cleared) | 1 the
+# broker could not be read (a bearer with no file got its fallback; one with a
+# file kept it, for at most 24 hours) | 2 usage | 3 a file changed but the proxy
+# did not take the reload.
+set -uo pipefail
+
+# FACTORY_SUDO=narrow (images/entrypoint.sh): the egress lockdown of `net`
+# exempts only root WITH the infra group, so the connection keeper -- started by
+# the entrypoint or by the engine's `docker exec` -- runs under that group. The
+# probe makes this a no-op wherever setpriv cannot do it (the lockdown then
+# keeps exempting every root, see factory_infra_decide).
+_infra_gid="${FACTORY_INFRA_GID:-1900}"
+if [ "${FACTORY_SUDO:-}" = narrow ] && [ "${FACTORY_INFRA_REEXEC:-}" != 1 ] \
+   && [ "$(id -g)" != "$_infra_gid" ] && command -v setpriv >/dev/null 2>&1 \
+   && setpriv --regid "$_infra_gid" --keep-groups true >/dev/null 2>&1; then
+  export FACTORY_INFRA_REEXEC=1
+  exec setpriv --regid "$_infra_gid" --keep-groups "$0" "$@"
+fi
+unset _infra_gid
+
+EGRESS_DIR="${FACTORY_EGRESS_DIR:-${FACTORY_POD_HOST_DIR:-/opt/factory/pod/host}/_egress}"
+MAP="$EGRESS_DIR/connect.json"
+SECRETS="$EGRESS_DIR/secrets"
+FALLBACK="$EGRESS_DIR/fallback"
+LOCK="$EGRESS_DIR/.connections.lock"
+STATEDIR="$EGRESS_DIR/.state"
+# How long a gateway value outlives the gateway's silence (seconds).
+TTL="${FACTORY_CONNECTIONS_TTL:-86400}"
+STATE_LIB="${FACTORY_STATE_LIB:-/usr/local/lib/factory/state.sh}"
+WAIT="${FACTORY_CONNECTIONS_WAIT:-25}"
+MAX_BACKOFF="${FACTORY_CONNECTIONS_MAX_BACKOFF:-30}"
+IDLE="${FACTORY_CONNECTIONS_IDLE:-30}"
+
+# `net` resolves through the egress proxy, so the broker call is re-signed with
+# its CA; net trusts that CA in its system store: main_net (images/entrypoint.sh).
+
+# The state library: the image's copy, else the one in a checkout beside this
+# script's bin directory (images/lib/state.sh: CI's smokes run the scripts from
+# a mounted tree, where /usr/local/lib/factory has nothing), else a stand-in
+# with the same two calls, so a missing library never turns into silence about
+# what the state is or into a different outcome for the files.
+for _lib in "$STATE_LIB" "$(dirname -- "${BASH_SOURCE[0]}")/../lib/state.sh"; do
+  # shellcheck disable=SC1090
+  if [ -r "$_lib" ]; then . "$_lib"; break; fi
+done
+if ! declare -F state_move >/dev/null 2>&1; then
+  state_read() {
+    local w=""
+    [ -f "$1" ] || return 0
+    IFS= read -r w <"$1" || :
+    [ -z "$w" ] || printf '%s\n' "$w"
+  }
+  state_move() { # FILE FROM TO (FROM `-` = FILE must be absent)
+    if [ "$2" = "-" ]; then [ ! -e "$1" ] || return 1
+    else [ "$(state_read "$1")" = "$2" ] || return 1; fi
+    printf '%s\n' "$3" > "$1.tmp.$$" && mv -f "$1.tmp.$$" "$1"
+  }
+fi
+
+say() { printf 'connections: %s\n' "$*"; }
+warn() { printf 'connections: WARNING: %s\n' "$*" >&2; }
+
+# credential_transition STATE EVENT -- the next state on stdout, or status 1
+# (the pair is illegal). The table is in the header.
+credential_transition() {
+  case "$1:$2" in
+    NONE:value | CONNECTED:value | UNKNOWN:value | REVOKED:value) echo CONNECTED ;;
+    NONE:absent) echo NONE ;;
+    CONNECTED:absent | UNKNOWN:absent | REVOKED:absent) echo REVOKED ;;
+    NONE:refused | CONNECTED:refused | UNKNOWN:refused | REVOKED:refused) echo REVOKED ;;
+    NONE:unreachable) echo NONE ;;
+    CONNECTED:unreachable | UNKNOWN:unreachable) echo UNKNOWN ;;
+    REVOKED:unreachable) echo REVOKED ;;
+    UNKNOWN:expire) echo NONE ;;
+    *) return 1 ;;
+  esac
+}
+
+# reload_transition STATE EVENT -- the egress_reload machine of the header: the
+# next state on stdout, or status 1 (the pair is illegal).
+reload_transition() {
+  case "$1:$2" in
+    CLEAN:changed | OWED:changed | OWED:reload_failed) echo OWED ;;
+    OWED:reloaded) echo CLEAN ;;
+    *) return 1 ;;
+  esac
+}
+
+RELOAD_STATE="$STATEDIR/reload.state"
+# reload_state -- CLEAN or OWED (a missing file, or a word that is neither, is CLEAN).
+reload_state() {
+  local w
+  w="$(state_read "$RELOAD_STATE" 2>/dev/null || true)"
+  case "$w" in OWED) echo OWED ;; *) echo CLEAN ;; esac
+}
+reload_owed() { [ "$(reload_state)" = OWED ]; }
+# reload_move EVENT -- one transition, one atomic write; a refused pair is a no-op.
+reload_move() {
+  local cur next from=-
+  cur="$(reload_state)"
+  next="$(reload_transition "$cur" "$1")" || return 0
+  if [ -f "$RELOAD_STATE" ]; then
+    from="$(state_read "$RELOAD_STATE")"
+    case "$from" in OWED | CLEAN) ;; *) rm -f "$RELOAD_STATE"; from=- ;; esac
+  fi
+  [ "$from" != "$next" ] || return 0
+  state_move "$RELOAD_STATE" "$from" "$next" 2>/dev/null || warn "could not record the reload as $next"
+}
+# settle_reload -- pay the debt: 0 nothing was owed or the proxy took it, 1 it did not.
+settle_reload() {
+  reload_owed || return 0
+  if reload; then reload_move reloaded; return 0; fi
+  reload_move reload_failed
+  return 1
+}
+
+# cred_state BEARER -- the recorded state word, nothing when none is recorded
+# (a file that holds anything else is removed: it is no state).
+cred_state() {
+  local f="$STATEDIR/$1.state" w
+  [ -f "$f" ] || return 0
+  w="$(state_read "$f")"
+  case "$w" in
+    NONE | CONNECTED | UNKNOWN | REVOKED) printf '%s\n' "$w" ;;
+    *) rm -f "$f" ;;
+  esac
+}
+
+# cred_set BEARER FROM NEXT -- the one atomic write of a transition.
+cred_set() {
+  local f="$STATEDIR/$1.state" from="$2"
+  [ -f "$f" ] || from=-
+  state_move "$f" "$from" "$3" 2>/dev/null || warn "could not record $1 as $3"
+}
+
+cred_since() { # BEARER -- the epoch second the outage began, 0 when unknown
+  local v
+  v="$(cat "$STATEDIR/$1.since" 2>/dev/null || true)"
+  case "$v" in "" | *[!0-9]*) v=0 ;; esac
+  printf '%s\n' "$v"
+}
+
+cred_set_since() { # BEARER EPOCH
+  local f="$STATEDIR/$1.since"
+  { printf '%s\n' "$2" > "$f.tmp.$$" && mv -f "$f.tmp.$$" "$f"; } 2>/dev/null || rm -f "$f.tmp.$$" 2>/dev/null
+}
+
+# servers -> "name<TAB>bearer" per connect-capable server, names validated.
+servers() {
+  [ -f "$MAP" ] || return 0
+  jq -r '.servers[]? | select((.name | type) == "string" and (.bearer | type) == "string") | "\(.name)\t\(.bearer)"' "$MAP" 2>/dev/null \
+    | while IFS=$'\t' read -r name bearer; do
+        case "$name" in ""|*[!a-z0-9-]*) warn "refusing server name '$name'"; continue ;; esac
+        case "$bearer" in ""|[0-9]*|*[!A-Za-z0-9_]*) warn "refusing bearer '$bearer'"; continue ;; esac
+        printf '%s\t%s\n' "$name" "$bearer"
+      done
+}
+
+have_broker() {
+  [ -n "${FACTORY_BROKER_URL:-}" ] && [ -n "${FACTORY_BROKER_SECRET:-}" ] && [ -n "${FACTORY_BROKER_REPOS:-}" ] || return 1
+  case "$FACTORY_BROKER_SECRET" in *'"'*|*\\*|*$'\n'*|*$'\r'*) return 1 ;; esac
+  case "${FACTORY_BROKER_SUBJECT:-}" in ""|*[!A-Za-z0-9._:-]*) return 1 ;; esac
+  case "$FACTORY_BROKER_REPOS" in *[!A-Za-z0-9_./,-]*|,*|*,|*,,*) return 1 ;; esac
+  case "${FACTORY_BROKER_EXPIRY:-}" in *[!0-9a-f.]*) FACTORY_BROKER_EXPIRY="" ;; esac
+  return 0
+}
+
+# broker_headers -- the capability as curl config lines, for stdin only.
+broker_headers() {
+  # a secret that could end the quoted config value is never written into it
+  case "$FACTORY_BROKER_SECRET" in *'"'*|*\\*|*$'\n'*|*$'\r'*) return 1 ;; esac
+  printf 'header = "authorization: Bearer %s"\n' "$FACTORY_BROKER_SECRET"
+  printf 'header = "x-factory-subject: %s"\n' "$FACTORY_BROKER_SUBJECT"
+  printf 'header = "x-factory-repos: %s"\n' "$FACTORY_BROKER_REPOS"
+  if [ -n "${FACTORY_BROKER_EXPIRY:-}" ]; then printf 'header = "x-factory-expiry: %s"\n' "$FACTORY_BROKER_EXPIRY"; fi
+  case "${FACTORY_BROKER_ACCESS_ID:-}${FACTORY_BROKER_ACCESS_SECRET:-}" in *[!A-Za-z0-9._-]*) return 0 ;; esac
+  if [ -n "${FACTORY_BROKER_ACCESS_ID:-}" ] && [ -n "${FACTORY_BROKER_ACCESS_SECRET:-}" ]; then
+    printf 'header = "CF-Access-Client-Id: %s"\n' "$FACTORY_BROKER_ACCESS_ID"
+    printf 'header = "CF-Access-Client-Secret: %s"\n' "$FACTORY_BROKER_ACCESS_SECRET"
+  fi
+}
+
+# fetch [SINCE] -- GET /broker/connections into $BODY (the credential route's
+# sibling, as factory-gateway derives agent-token). 0 = a JSON answer with a
+# `connections` list; 1 = anything else ($FETCH_WHY says what, no value).
+# $FETCH_KIND says what a failure MEANS: `refused` = the gateway's own 401/403
+# (its x-factory-broker-stage header: a definite answer), `unreachable` =
+# anything else (an outage; the last value ages instead of being cleared).
+BODY=""
+FETCH_WHY=""
+FETCH_KIND=""
+fetch() {
+  local since="${1:-}" url query="" max=20 out rc hdr
+  url="${FACTORY_BROKER_URL%%\?*}"
+  url="${url%/git-credential}/connections"
+  if [ -n "$since" ]; then
+    query="?since=$since&wait=$WAIT"
+    max=$((WAIT + 20))
+  fi
+  hdr="$(mktemp "${TMPDIR:-/tmp}/.connections-hdr.XXXXXX")" || hdr=/dev/null
+  # (never remove /dev/null: when mktemp failed it is the header sink)
+  rm_hdr() { [ "$hdr" = /dev/null ] || rm -f "$hdr"; }
+  out="$(broker_headers | curl -sS -m "$max" -D "$hdr" -w '\n%{http_code}' --config - "$url$query" 2>/dev/null)"
+  rc=$?
+  BODY=""
+  FETCH_KIND=unreachable
+  if [ "$rc" -ne 0 ]; then rm_hdr; FETCH_WHY="the gateway could not be reached (curl exit $rc)"; return 1; fi
+  local code="${out##*$'\n'}"
+  if [ "$code" != 200 ]; then
+    FETCH_WHY="the gateway answered HTTP $code"
+    case "$code" in
+      401 | 403) grep -qi '^x-factory-broker-stage:' "$hdr" 2>/dev/null && FETCH_KIND=refused ;;
+    esac
+    rm_hdr
+    return 1
+  fi
+  rm_hdr
+  BODY="${out%$'\n'*}"
+  if ! printf '%s' "$BODY" | jq -e '.connections | type == "array"' >/dev/null 2>&1; then
+    BODY=""
+    FETCH_WHY="the gateway answered without a connections list"
+    return 1
+  fi
+  return 0
+}
+
+# version -- the answer's version, or nothing (a gateway without the long-poll).
+version() {
+  printf '%s' "$BODY" | jq -r '.version | select(type == "number" and . >= 0 and . == floor)' 2>/dev/null
+}
+
+# reload -- POST /v1/reload with the per-pod key (on stdin). 0 = the proxy took it.
+reload() {
+  local i code
+  if [ -z "${FACTORY_EGRESS_MANAGEMENT_URL:-}" ] || [ -z "${FACTORY_EGRESS_MANAGEMENT_KEY:-}" ]; then
+    warn "no management API for the proxy; a connect lands within 5s, a disconnect only when the proxy restarts"
+    return 1
+  fi
+  for i in 1 2 3 4 5; do
+    code="$(printf 'header = "authorization: Bearer %s"\n' "$FACTORY_EGRESS_MANAGEMENT_KEY" \
+      | curl -s -o /dev/null -m 10 -w '%{http_code}' -X POST --config - "$FACTORY_EGRESS_MANAGEMENT_URL/v1/reload" 2>/dev/null)"
+    [ "$code" = 200 ] && return 0
+    [ "$i" = 5 ] || sleep 1
+  done
+  warn "the proxy did not take the reload (last answer '${code:-none}')"
+  return 1
+}
+
+# apply_bearer MODE NAME BEARER NOW -- one pass of the machine for one bearer.
+# The order fails SAFE: the credential FILE is made right first (a revoked value
+# gone, the new one in), and only then is the state recorded, so a crash in
+# between leaves a state the next pass re-derives, never a value kept by a state
+# that says it was cleared.
+apply_bearer() {
+  local mode="$1" name="$2" bearer="$3" now="$4"
+  local f="$SECRETS/$bearer" tmp="$SECRETS/.$bearer.tmp.$$" src=none keep=0
+  local cur next event since
+  rm -f "$tmp"
+  cur="$(cred_state "$bearer")"
+  if [ -z "$cur" ]; then
+    # Nothing recorded: a file an earlier image wrote has an unknown age, so it
+    # is UNKNOWN from now; no file, nothing connected.
+    if [ -e "$f" ] || [ -L "$f" ]; then
+      cur=UNKNOWN
+      cred_set_since "$bearer" "$now"
+      cred_set "$bearer" "" UNKNOWN
+    else
+      cur=NONE
+    fi
+  fi
+  case "$mode" in
+    ok)
+      ( umask 077; printf '%s' "$BODY" \
+        | jq -j --arg n "$name" '[.connections[]? | select(.name == $n and (.value | type) == "string" and .value != "") | .value] | first // empty' > "$tmp" ) 2>/dev/null || rm -f "$tmp"
+      if [ -s "$tmp" ]; then event=value; src=connected; else rm -f "$tmp"; event=absent; fi
+      ;;
+    none) event=absent ;;
+    refused) event=refused ;;
+    *)
+      event=unreachable
+      if [ "$cur" = UNKNOWN ]; then
+        since="$(cred_since "$bearer")"
+        if [ "$since" -eq 0 ]; then
+          cred_set_since "$bearer" "$now"
+        elif [ "$((now - since))" -gt "$TTL" ]; then
+          event=expire
+        fi
+      fi
+      ;;
+  esac
+  next="$(credential_transition "$cur" "$event")" || {
+    warn "$bearer: '$event' is refused in state $cur"
+    rm -f "$tmp"
+    return 0
+  }
+  # An outage tells nothing new: the file that is there stays (a missing one
+  # still gets the host's fallback). Anything else makes the file right now.
+  if [ "$event" = unreachable ]; then keep=1; fi
+  if [ "$next" = UNKNOWN ] && [ "$cur" != UNKNOWN ]; then
+    # The outage's clock starts when the value first goes unconfirmed, and is
+    # never re-armed by a retry.
+    cred_set_since "$bearer" "$now"
+  fi
+  if [ "$keep" = 1 ] && { [ -e "$f" ] || [ -L "$f" ]; }; then
+    rm -f "$tmp"
+    cred_set "$bearer" "$cur" "$next"
+    return 0
+  fi
+  if [ "$src" = none ] && [ -s "$FALLBACK/$bearer" ] && [ ! -L "$FALLBACK/$bearer" ]; then
+    ( umask 077; cp "$FALLBACK/$bearer" "$tmp" ) && src=fallback
+  fi
+  if [ "$src" = none ]; then
+    if [ -e "$f" ] || [ -L "$f" ]; then
+      reload_move changed
+      rm -f "$f" && { CHANGED=1; say "$bearer none"; }
+    fi
+    cred_set "$bearer" "$cur" "$next"
+    return 0
+  fi
+  chmod 0400 "$tmp"
+  if [ -f "$f" ] && [ ! -L "$f" ] && cmp -s "$tmp" "$f"; then
+    rm -f "$tmp"
+  elif reload_move changed; mv -f "$tmp" "$f"; then
+    CHANGED=1
+    say "$bearer $src"
+  else
+    rm -f "$tmp"
+    warn "could not install $f"
+    return 0
+  fi
+  cred_set "$bearer" "$cur" "$next"
+  return 0
+}
+
+# apply MODE -- MODE is `ok` ($BODY holds the connections: a listed value is
+# the event `value`, a missing one `absent`), `none` (no capability: `absent`),
+# `refused` (the gateway's own refusal) or `failed` (it could not be asked:
+# `unreachable`, or `expire` once the outage is $TTL old). Sets CHANGED=1 when a
+# file was written or removed. Under a lock: --once from a provision and the
+# loop never interleave.
+CHANGED=0
+apply() {
+  local mode="$1" name bearer now
+  CHANGED=0
+  mkdir -p "$SECRETS" || { warn "cannot create $SECRETS"; return 1; }
+  # Recording the state is bookkeeping: a directory that cannot be made warns
+  # where the state is written, and never changes what the files do.
+  mkdir -p "$STATEDIR" 2>/dev/null || true
+  exec 8>"$LOCK" || { warn "cannot open $LOCK"; return 1; }
+  flock -w 30 8 || { warn "the connections lock is held; skipped"; exec 8>&-; return 1; }
+  now="$(date +%s)"
+  while IFS=$'\t' read -r name bearer; do
+    [ -n "$bearer" ] || continue
+    apply_bearer "$mode" "$name" "$bearer" "$now"
+  done < <(servers)
+  flock -u 8
+  exec 8>&-
+  return 0
+}
+
+once() {
+  local rc=0
+  [ -n "$(servers)" ] || return 0
+  if ! have_broker; then
+    apply none || return 1
+  elif fetch ""; then
+    apply ok || return 1
+  elif [ "$FETCH_KIND" = refused ]; then
+    warn "$FETCH_WHY: the gateway refused this pod's capability; what it connected is cleared"
+    apply refused || return 1
+  else
+    warn "$FETCH_WHY; the fallback stands where no value is on the host, and a value is kept for at most 24 hours"
+    apply failed
+    rc=1
+  fi
+  settle_reload || return 3
+  return "$rc"
+}
+
+watch() {
+  local since="" delay=1 failing=0 v t0 prev
+  while :; do
+    if [ -z "$(servers)" ] || ! have_broker; then
+      # Nothing to keep live (a map without servers, no capability): wait for
+      # the next provision, which restarts net with what it needs.
+      sleep "$IDLE"
+      continue
+    fi
+    t0="$SECONDS"
+    prev="$since"
+    if fetch "$since"; then
+      [ "$failing" = 0 ] || say "the gateway answers again"
+      failing=0
+      delay=1
+      if ! apply ok; then
+        # Not applied (lock timeout, no directory): keep `since`, so the same
+        # answer is fetched and applied again at the next poll.
+        sleep 1
+        continue
+      fi
+      settle_reload || true
+      v="$(version)"
+      if [ -n "$v" ]; then
+        since="$v"
+        # A server that ignores `wait` answers at once: do not spin on it.
+        if [ "$v" = "$prev" ] && [ "$((SECONDS - t0))" -lt 2 ]; then sleep 1; fi
+      else
+        # A gateway without the long-poll answers at once: poll gently.
+        since=""
+        sleep "$IDLE"
+      fi
+    else
+      if [ "$failing" = 0 ]; then warn "$FETCH_WHY; retrying (backing off to ${MAX_BACKOFF}s)"; fi
+      failing=1
+      # A pod booted while the gateway is away still gets its fallback; the
+      # gateway's own refusal clears at once, an outage ages the value.
+      if [ "$FETCH_KIND" = refused ]; then apply refused; else apply failed; fi
+      settle_reload || true
+      sleep "$delay"
+      delay=$((delay * 2))
+      [ "$delay" -le "$MAX_BACKOFF" ] || delay="$MAX_BACKOFF"
+    fi
+  done
+}
+
+[ -n "${FACTORY_ENTRYPOINT_SOURCED:-}" ] && return 0
+case "${1:-}" in
+  --once) once; exit $? ;;
+  --watch) watch ;;
+  *) echo "usage: factory-pod-connections --once | --watch" >&2; exit 2 ;;
+esac

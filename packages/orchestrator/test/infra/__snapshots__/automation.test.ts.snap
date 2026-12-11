@@ -1,0 +1,24 @@
+// Jest Snapshot v1, https://goo.gl/fbAQLP
+
+exports[`renderEntry is deterministic and names no secret 1`] = `
+"/// <reference path="./.sst/platform/config.d.ts" />
+// Rendered by the replicator engine for app example-host; never edited, never committed.
+export default $config({
+  app() {
+    return {
+      name: "example-host",
+      home: "cloudflare",
+      removal: "remove",
+      providers: {"cloudflare":"6.19.0","hcloud":"1.32.1","random":"4.19.1","@upstash/pulumi":"0.3.14"},
+    };
+  },
+  async run() {
+    const fs = await import("node:fs");
+    const input = JSON.parse(fs.readFileSync("/i.json", "utf8"));
+    const secrets = JSON.parse(process.env.ORCHESTRATOR_PROGRAM_SECRETS ?? "{}");
+    const mod = await import("/m.ts");
+    return await mod["orchestratorHost"](input, secrets, { app: $app.name, stage: $app.stage });
+  },
+});
+"
+`;

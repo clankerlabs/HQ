@@ -1,0 +1,85 @@
+# One of the four hosts of the fleet. The four specs differ in `id`,
+# `namePrefix`, `compute.hetzner.location` and the `gateway` block; the rest
+# is the same on purpose. Every credential is a `secret:NAME` in this host's
+# own store (`hq secrets set NAME --host <id>`). The ids, the zone and the tags
+# are placeholders.
+id: acme-eu-2
+namePrefix: acme-eu-2
+
+compute:
+  provider: hetzner
+  hetzner:
+    # 8 vCPU and 16 GB: the "5 to 30 pods" tier of docs/known-limits.md.
+    serverType: cpx42
+    location: nbg1
+    image: ubuntu-24.04
+    tokenFrom: secret:hetznerToken
+  sshKeyFrom:
+    privateKey: secret:hostSshPrivateKey
+    publicKey: secret:hostSshPublicKey
+
+ingress:
+  provider: cloudflare-tunnel
+  accountId: 0123456789abcdef0123456789abcdef
+  tokenFrom: secret:cloudflareApiKey
+
+dns:
+  provider: cloudflare
+  zones: [example.dev]
+  tokenFrom: secret:cloudflareApiKey
+
+access:
+  provider: tailscale
+  tailscale:
+    tag: tag:dev-env
+    podTag: tag:dev-pod
+    oauthFrom:
+      clientId: secret:tailscaleOAuthClientId
+      clientSecret: secret:tailscaleOAuthClientSecret
+
+secrets:
+  provider: orchestrator
+
+state:
+  provider: orchestrator
+  orchestrator:
+    accountId: 0123456789abcdef0123456789abcdef
+    app: acme-hosts
+
+# What one host holds. At most 24 pods, and the pods' memory ceilings may add up
+# to four times the host's memory (24 pods at 2.5 GiB is 60 GiB, under the
+# 64 GiB this allows). A new pod is refused before anything is written when it
+# would pass either number, or when the disk has under 20 GiB free.
+pods:
+  max: 24
+  memoryOvercommit: 4
+  minFreeGib: 20
+
+# This host is one node of the one gateway. Both gateway hosts (eu-1 and eu-2)
+# carry this block, the same on each.
+gateway:
+  host: api.example.dev
+  imageTag: "v1.24.0"
+  appFrom: {}
+  githubOrg: acme
+  # One board for each team. The board is for the team: nobody outside it sees
+  # it. The GitHub App needs "Members: read" on the organisation.
+  boardTeams:
+    platform: acme/platform
+    sre: acme/sre
+    security: acme/security
+    payments: acme/payments
+    data: acme/data
+    ml: acme/ml
+    web: acme/web
+    mobile: acme/mobile
+    search: acme/search
+    design: acme/design
+    # One board two teams share.
+    incidents: [acme/sre, acme/security]
+  cluster:
+    bucket: s3://acme-hq/
+    endpoint: https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com
+    # The same on both hosts: the host that creates the tunnel the gateway's
+    # name points at. Bring it up first.
+    tunnelOwner: acme-eu-1

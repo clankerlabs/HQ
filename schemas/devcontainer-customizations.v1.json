@@ -1,0 +1,897 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/clankerlabs/HQ/main/schema/devcontainer-customizations.v1.json",
+  "title": "customizations.orchestrator (devcontainer.json)",
+  "description": "CLANKER.NET's block inside a repo's .devcontainer/devcontainer.json: what the Dev Containers spec cannot express (public hostnames, per-port routing, secret names, templates, best-effort commands, the Procfile, image-provided Postgres, sync/teardown policy, coordination). Reference it from `customizations.orchestrator.$schema`. Generated from packages/orchestrator/src/schema/customizations.ts — do not edit; run `pnpm run schema:generate` in packages/orchestrator.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "description": "Set to `https://raw.githubusercontent.com/clankerlabs/HQ/main/schema/devcontainer-customizations.v1.json` so editors validate this block.",
+      "type": "string"
+    },
+    "engine": {
+      "description": "The engine versions this file was written for, such as `>=1.25.0 <2.0.0`. An engine outside the range refuses to read the file, with the range named; `orchestrator doctor` checks it.",
+      "type": "string"
+    },
+    "repo": {
+      "description": "The repo's own identity. The fleet file supplies `url`/`ref` at sync time; set this for a standalone `orchestrator validate` or when the URL's last segment is not the slug you want.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Short repo name; `{repo}` in templates and half of the compose project name. Defaults to the last segment of the clone URL.",
+          "type": "string",
+          "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+        },
+        "url": {
+          "description": "Clone URL. The fleet entry's `url` wins when both are set; absent both, the calling repository.",
+          "type": "string",
+          "maxLength": 2048,
+          "pattern": "^(?:https:\\/\\/[A-Za-z0-9.-]+(?::[0-9]{1,5})?[A-Za-z0-9._~%+@/-]*|ssh:\\/\\/(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9.-]+(?::[0-9]{1,5})?[A-Za-z0-9._~%+@/-]*|git@[A-Za-z0-9.-]+:[A-Za-z0-9._~%+@/-]+)$"
+        },
+        "defaultBranch": {
+          "description": "The trunk `factory-sync` fast-forwards by default.",
+          "type": "string",
+          "pattern": "^(?![-/.])(?!.*\\.\\.)(?!.*\\/\\/)(?!.*@\\{)(?!.*\\.lock(?:\\/|$))(?!.*[/.]$)[A-Za-z0-9._/+@-]{1,255}$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "image": {
+      "type": "object",
+      "properties": {
+        "base": {
+          "description": "The factory base image `image` was built FROM (default `ghcr.io/clankerlabs/factory-base:1`). Informational: `image` is what runs.",
+          "type": "string",
+          "maxLength": 512,
+          "pattern": "^(?:[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?::[0-9]{1,5})?\\/)?[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:\\/[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(?:@sha256:[0-9a-f]{64})?$"
+        },
+        "pull": {
+          "description": "Registry pull token when `ref` is private.",
+          "type": "object",
+          "properties": {
+            "tokenFrom": {
+              "type": "string",
+              "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+              "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+            }
+          },
+          "required": [
+            "tokenFrom"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "hostnames": {
+      "description": "Hostname templates. Defaults: `{user}-{repo}.{zone}` for the default port, `{port}-{user}-{repo}.{zone}` for every other public port.",
+      "type": "object",
+      "properties": {
+        "zone": {
+          "description": "Zone under the host's `dns.zones[]`. Defaults to the host's first zone.",
+          "type": "string",
+          "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+)+$"
+        },
+        "default": {
+          "type": "string",
+          "pattern": "^(\\{[a-z]+\\}|[a-z0-9-])+(\\.(\\{[a-z]+\\}|[a-z0-9-])+)*$",
+          "description": "Template for the default port's hostname, e.g. `dev-{user}.{zone}` or `{user}-{repo}.{zone}`."
+        },
+        "port": {
+          "type": "string",
+          "pattern": "^(\\{[a-z]+\\}|[a-z0-9-])+(\\.(\\{[a-z]+\\}|[a-z0-9-])+)*$",
+          "description": "Template for every other public port, e.g. `{port}-dev-{user}.{zone}`."
+        },
+        "advancedCertificate": {
+          "default": false,
+          "description": "Opt in to hostnames deeper than one label under the zone (needs a Cloudflare Advanced Certificate).",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ports": {
+      "description": "Per-port routing, keyed by the port's LABEL (`portsAttributes[<port>].label`).",
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "public": {
+            "description": "Reachable through ingress at its rendered hostname (default false: a forwarded port is private until it is asked for).",
+            "type": "boolean"
+          },
+          "default": {
+            "description": "The one port served at `hostnames.default`. When no port says so, the FIRST `forwardPorts` entry is the default.",
+            "type": "boolean"
+          },
+          "health": {
+            "description": "Path probed after provision through the public hostname (default port only); `/` when omitted. It must answer HTTP 200 (or, on a gated port, the gate's own redirect to the app's sign-in) or the provision FAILS.",
+            "type": "string",
+            "maxLength": 512,
+            "pattern": "^\\/[A-Za-z0-9._~%+@:/?=&,-]*$"
+          },
+          "auth": {
+            "description": "Who may reach this port's public hostname: `github` (default) — the same GitHub sign-in as the app, asked by the host's ingress before every request; `none` — open, for a webhook or callback target that must be reachable without a browser sign-in. The port `services.s3.public` names defaults to `none` (presigned URLs carry their own authorisation).",
+            "type": "string",
+            "enum": [
+              "github",
+              "none"
+            ]
+          },
+          "paths": {
+            "description": "Serve this port on `hostnames.default` by path instead of on its own hostname (Metro's `/_expo`, `/assets`, `*.bundle`). At least one rule.",
+            "type": "object",
+            "properties": {
+              "prefixes": {
+                "description": "`PathPrefix` rules.",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 512,
+                  "pattern": "^\\/[A-Za-z0-9._~%+@:/?=&,-]*$"
+                }
+              },
+              "regexps": {
+                "description": "`PathRegexp` rules (Go regexp syntax).",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          "watchdog": {
+            "description": "`factory-watchdog` watches the Procfile window whose name equals this LABEL: two consecutive failed connects to the port restart it (default true). Set false to opt the window out of the watchdog entirely (both predicates).",
+            "type": "boolean"
+          },
+          "build": {
+            "description": "Declares this window as a BUILDING one, so `factory-watchdog` also catches a live port serving stale output.",
+            "type": "object",
+            "properties": {
+              "sources": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512,
+                  "pattern": "^(?!\\/)(?!.*(?:^|\\/)\\.\\.(?:\\/|$))[A-Za-z0-9._~%+@:/*?[\\]{},=-]+$"
+                },
+                "description": "Globs (relative to the repo, `**` allowed) of the sources the window builds from. Hashed by CONTENT, never by mtime: `factory-auto-sync` fast-forwards every few minutes and rewrites the mtime of byte-identical files, so an mtime rule would fire a needless rebuild on every sync."
+              },
+              "output": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512,
+                "pattern": "^(?!\\/)(?!.*(?:^|\\/)\\.\\.(?:\\/|$))[A-Za-z0-9._~%+@:/*?[\\]{},=-]+$",
+                "description": "Glob (relative to the repo) of the build output to compare the sources against. Prefer the SOURCEMAP: a bundler that skips rewriting an output whose bytes did not change leaves `index.js` frozen after a comment-only edit, while `index.js.map` always moves."
+              }
+            },
+            "required": [
+              "sources",
+              "output"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "services": {
+      "type": "object",
+      "properties": {
+        "postgres": {
+          "description": "A Postgres cluster INSIDE the container (one per developer; never a shared cloud database).",
+          "type": "object",
+          "properties": {
+            "version": {
+              "default": "image-provided",
+              "description": "`image-provided` (the major the base image ships) or that exact number. Currently 15.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "const": "image-provided"
+                },
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                }
+              ]
+            },
+            "databases": {
+              "default": [
+                "app"
+              ],
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]*$"
+              }
+            },
+            "exports": {
+              "default": {},
+              "description": "Env NAME → database: each is written as a `postgresql://` URL to the container-local cluster.",
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^[A-Z][A-Z0-9_]*$"
+              },
+              "additionalProperties": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]*$"
+              }
+            },
+            "port": {
+              "description": "The port the cluster listens on (default 5432). The members of a pod share one network namespace, so a pod whose members each run their own Postgres gives each a different port; the exported URLs carry it.",
+              "type": "integer",
+              "minimum": 1024,
+              "maximum": 65535
+            }
+          },
+          "additionalProperties": false
+        },
+        "redis": {
+          "description": "A Redis INSIDE the container's compose project (one per developer; never a shared cloud Redis). Loopback: redis://localhost:6379 and, for REST clients, http://localhost:8079.",
+          "type": "object",
+          "properties": {
+            "exports": {
+              "default": {},
+              "type": "object",
+              "properties": {
+                "url": {
+                  "description": "Env NAME that receives `redis://localhost:6379` (the TCP endpoint).",
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9_]*$"
+                },
+                "restUrl": {
+                  "description": "Env NAME that receives `http://localhost:8079` — the Upstash-REST-compatible proxy (rendered only when this or `restToken` is named).",
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9_]*$"
+                },
+                "restToken": {
+                  "description": "Env NAME that receives the proxy's bearer token, minted per provision.",
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9_]*$"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        "s3": {
+          "description": "An S3-compatible object store INSIDE the container's compose project (one per developer; never a shared cloud bucket). Loopback: http://localhost:9000, buckets created at every up.",
+          "type": "object",
+          "properties": {
+            "buckets": {
+              "default": [
+                "app"
+              ],
+              "description": "Buckets created at every `up` (idempotent). Default: `app`.",
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$"
+              }
+            },
+            "public": {
+              "description": "The NAME of a declared `public: true` port on 9000 that publishes the store at its hostname (through the host's ingress). `exports.endpoint` then receives `https://<that hostname>` — the origin every presigned URL carries, reachable by browsers and remote sandboxes. Omit for a store only the container itself talks to.",
+              "type": "string",
+              "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+            },
+            "exports": {
+              "default": {},
+              "type": "object",
+              "properties": {
+                "endpoint": {
+                  "description": "Env NAME that receives the S3 endpoint (path-style addressing): `http://localhost:9000`, or `https://<hostname>` of the `public` port.",
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9_]*$"
+                },
+                "accessKeyId": {
+                  "description": "Env NAME that receives the access key id (`factory`).",
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9_]*$"
+                },
+                "secretAccessKey": {
+                  "description": "Env NAME that receives the secret access key, minted per provision.",
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9_]*$"
+                },
+                "buckets": {
+                  "default": {},
+                  "description": "Env NAME → bucket: each is written as that bucket's name (the bucket must be in `buckets`).",
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string",
+                    "pattern": "^[A-Z][A-Z0-9_]*$"
+                  },
+                  "additionalProperties": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$"
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        "primary": {
+          "description": "The Procfile entry the default port belongs to (named in the onboarding summary).",
+          "type": "string",
+          "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+        },
+        "tmuxSession": {
+          "description": "Default `dev`.",
+          "type": "string",
+          "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "resources": {
+      "type": "object",
+      "properties": {
+        "r2": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+                "description": "Bucket name. Host-stack resource, `{ protect: true }`; only `orchestrator resources destroy` deletes it."
+              },
+              "exports": {
+                "default": {},
+                "type": "object",
+                "properties": {
+                  "endpoint": {
+                    "type": "string",
+                    "pattern": "^[A-Z][A-Z0-9_]*$"
+                  },
+                  "accessKeyId": {
+                    "type": "string",
+                    "pattern": "^[A-Z][A-Z0-9_]*$"
+                  },
+                  "secretAccessKey": {
+                    "type": "string",
+                    "pattern": "^[A-Z][A-Z0-9_]*$"
+                  },
+                  "bucket": {
+                    "type": "string",
+                    "pattern": "^[A-Z][A-Z0-9_]*$"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "upstash": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+              },
+              "region": {
+                "type": "string"
+              },
+              "exports": {
+                "default": {},
+                "type": "object",
+                "properties": {
+                  "restUrl": {
+                    "type": "string",
+                    "pattern": "^[A-Z][A-Z0-9_]*$"
+                  },
+                  "restToken": {
+                    "type": "string",
+                    "pattern": "^[A-Z][A-Z0-9_]*$"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "env": {
+      "description": "The env sets the spec cannot express. Literal values go in `containerEnv`.",
+      "type": "object",
+      "properties": {
+        "file": {
+          "description": "Path, relative to the workspace folder, of the env file every process sources (default `.env.local`).",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "^(?!\\/)(?!.*(?:^|\\/)\\.\\.(?:\\/|$))[A-Za-z0-9._~%+@:/*?[\\]{},=-]+$"
+        },
+        "templated": {
+          "description": "Values with `{placeholder}`s (`{hostname}`, `{port:name}`, `{host:accountId}`, …), rendered per container. Not the spec's `${localEnv:}`.",
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9_]*$"
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "secrets": {
+          "description": "Names fetched from the host's secrets provider. EXACTLY these reach the container.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9_]*$"
+          }
+        },
+        "optionalSecrets": {
+          "description": "Like `secrets`, but a name the provider does not hold is skipped instead of refusing the provision — for an integration wired up later (a key for a service added later).",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9_]*$"
+          }
+        },
+        "computed": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "script": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512,
+                "pattern": "^(?!\\/)(?!.*(?:^|\\/)\\.\\.(?:\\/|$))[A-Za-z0-9._~%+@:/*?[\\]{},=-]+$",
+                "description": "Script (relative to the repo) run ON THE RUNNER before provision; prints `NAME=value` lines. The fleet entry must grant it (`allow.computed`, docs/fleet.md)."
+              },
+              "exports": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9_]*$"
+                },
+                "description": "The names the script is allowed to set."
+              }
+            },
+            "required": [
+              "script",
+              "exports"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "git": {
+          "type": "object",
+          "properties": {
+            "userName": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "userEmail": {
+              "type": "string",
+              "maxLength": 512
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "hooks": {
+      "type": "object",
+      "properties": {
+        "env": {
+          "description": "RESERVED names (see the reserved list) a hook may additionally see, e.g. `FACTORY_BROKER_SECRET`. Hooks run under `sudo -u repo.user` with ONLY the env file; a reserved value is invisible unless listed here. Default: none.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9_]*$"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "lifecycle": {
+      "type": "object",
+      "properties": {
+        "bestEffort": {
+          "description": "Names of lifecycle commands (the `{name: cmd}` object form) whose failure WARNS instead of failing the provision.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "procfile": {
+      "description": "Procfile whose entries become tmux windows (`factory-start`). Default `Procfile.dev`.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^(?!\\/)(?!.*(?:^|\\/)\\.\\.(?:\\/|$))[A-Za-z0-9._~%+@:/*?[\\]{},=-]+$"
+    },
+    "agents": {
+      "type": "object",
+      "properties": {
+        "claude": {
+          "default": {
+            "mcp": []
+          },
+          "type": "object",
+          "properties": {
+            "mcp": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "http": {
+          "default": [],
+          "description": "HTTP MCP servers for the container's agents, each keyed by a secret the container holds (see `HttpMcpServer`).",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]{0,31}$",
+                "description": "The server's name in the agents' config (never `gateway` or `preview`, the engine's own)."
+              },
+              "url": {
+                "type": "string",
+                "maxLength": 2048,
+                "pattern": "^https:\\/\\/[A-Za-z0-9.-]+(?::[0-9]{1,5})?[A-Za-z0-9._~%+@:/?=&,#-]*$",
+                "description": "The Streamable HTTP MCP endpoint."
+              },
+              "bearer": {
+                "type": "string",
+                "pattern": "^[A-Z][A-Z0-9_]*$",
+                "description": "The env var (an `env.secrets` or `env.optionalSecrets` name) sent as `Authorization: Bearer`; unset = the server is not configured."
+              },
+              "repositoryHeader": {
+                "description": "Name the header that tells the server which repository an agent is working in (`x-repository`, say). Claude Code, in a pod, then sends `<owner>/<name>` in it (the lowercased GitHub repository the session started in, from the pod record) on this server's calls from every repository of the pod; a session at the shared root `/workspace`, a repository whose URL is not GitHub's, Codex and the Antigravity CLI send none. Advisory — the server decides what to do with it. Opt-in, because the repository's name goes to the server.",
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9-]{0,63}$"
+              },
+              "connect": {
+                "description": "Connect the key from the app with one click (OAuth at the issuer, discovered from `url`; the gateway is a public PKCE client whose client id is a URL it serves, so nothing is registered or stored): the developer's own value reaches the proxy through the pod broker and wins over the host store's `NAME__<LOGIN>`. Needs `bearer` declared `perDeveloper: true` under `egress.proxy.secrets`. `{}` connects with no extra scopes.",
+                "type": "object",
+                "properties": {
+                  "scopes": {
+                    "default": [],
+                    "description": "The scopes asked for at the issuer; none by default (the issuer's own default applies).",
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9:._/-]{0,127}$"
+                    }
+                  },
+                  "mintUrl": {
+                    "description": "Called by the gateway with the OAuth bearer once, right after the exchange, to obtain the DURABLE credential it stores and the proxy swaps (the server's own key-minting endpoint). Absent, the access token itself is stored and refreshed.",
+                    "type": "string",
+                    "maxLength": 2048,
+                    "pattern": "^https:\\/\\/[A-Za-z0-9.-]+(?::[0-9]{1,5})?[A-Za-z0-9._~%+@:/?=&,#-]*$"
+                  },
+                  "revokeUrl": {
+                    "description": "Called by the gateway on Disconnect as `DELETE` with the stored durable credential as the bearer, so the server revokes it (the credential revokes itself). Absent, a minted credential is only forgotten; an OAuth token is revoked at the issuer's own revocation endpoint when it has one.",
+                    "type": "string",
+                    "maxLength": 2048,
+                    "pattern": "^https:\\/\\/[A-Za-z0-9.-]+(?::[0-9]{1,5})?[A-Za-z0-9._~%+@:/?=&,#-]*$"
+                  },
+                  "app": {
+                    "description": "Connections to this same server that only the app uses (see `HttpMcpAppConnection`): their own consent and scopes, kept by the gateway and never handed to a pod.",
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9-]{0,31}$",
+                          "description": "The connection's name in the app (its own row in Settings, its own client document); never an `agents.http` name."
+                        },
+                        "label": {
+                          "description": "What the app shows; defaults to the name.",
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 80
+                        },
+                        "scopes": {
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9:._/-]{0,127}$"
+                          },
+                          "description": "The scopes asked for at the issuer for this connection alone (a pod's connection is never widened by them)."
+                        },
+                        "appUrl": {
+                          "description": "Where the server's own app answers (an https URL, no path needed): the gateway builds links to what it started there from it, such as a workflow run.",
+                          "type": "string",
+                          "maxLength": 2048,
+                          "pattern": "^https:\\/\\/[A-Za-z0-9.-]+(?::[0-9]{1,5})?[A-Za-z0-9._~%+@:/?=&,#-]*$"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "scopes"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "name",
+              "url",
+              "bearer"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "plugins": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._@/-]{0,127}$"
+          }
+        },
+        "codex": {
+          "default": true,
+          "description": "Configure Codex on this container like Claude Code: the coordination MCP server, trust for the repo and `/workspace`, a workspace-write sandbox. All three coding agents are in the base image; `false` leaves Codex unconfigured.",
+          "type": "boolean"
+        },
+        "antigravity": {
+          "default": true,
+          "description": "Configure the Antigravity CLI (`agy`) on this container: the coordination MCP server and, in a pod, the preview browser, in the CLI's own user config. Its sign-in stays the developer's own and nothing else about it is set. All three coding agents are in the base image; `false` leaves the Antigravity CLI unconfigured.",
+          "type": "boolean"
+        },
+        "chat": {
+          "default": {
+            "enabled": true,
+            "listen": "owner",
+            "worktrees": false
+          },
+          "description": "The agents that answer for this container in the app's chat.",
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "default": true,
+              "description": "Under `coordination:`, this container's agents answer in the app's chat (one `chat` tmux window per coding agent, each running `coordinator agent run`). `false` leaves them out.",
+              "type": "boolean"
+            },
+            "harnesses": {
+              "description": "The coding agents that answer in the chat, each its own agent in the app, each signed in on its own: `claude` (Claude Code), `codex` (Codex) and `antigravity` (the Antigravity CLI), driven over the Agent Client Protocol with the developer's own login. Default `[claude]`; list each once. With one the agent is `<login>.<label>` as before; with several each is `<login>.<label>-claude`, `-codex` or `-agy`. The first works in the pod's checkout; `worktrees` gives each of the others a git worktree of its own.",
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "claude",
+                  "codex",
+                  "antigravity"
+                ]
+              }
+            },
+            "harness": {
+              "description": "One coding agent: the shorthand for `harnesses: [<value>]`. Set one of the two, not both.",
+              "type": "string",
+              "enum": [
+                "claude",
+                "codex",
+                "antigravity"
+              ]
+            },
+            "listen": {
+              "default": "owner",
+              "description": "Whose messages every chat agent acts on without asking: `owner` (only yours; anyone else's waits for your yes in the app) or `workspace` (anyone in the workspace).",
+              "type": "string",
+              "enum": [
+                "owner",
+                "workspace"
+              ]
+            },
+            "worktrees": {
+              "default": false,
+              "description": "With several chat agents: give each agent after the first its own git worktree of every repository of the pod, made when its window starts on the branch `agent/<its label>`, kept when the agent is switched off, so two agents never edit the same files. The first agent keeps the pod's checkout. Default `false`: every agent works in the pod's checkout. With one agent it changes nothing.",
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "coordination": {
+      "description": "Present = the container's agents coordinate through the host's gateway: the MCP server (`factory-gateway mcp`, in a pod the shared root's `.mcp.json`, never a repository's), signed in as the developer through the pod's broker, with no token on disk. The workspace is the repository's member name (its lowercased name), or in a pod the name of the fleet's coordination repository (`pod.default`, else the first enabled entry). Absent = `env | grep -c GATEWAY` is 0.",
+      "type": "object",
+      "properties": {
+        "actorLabel": {
+          "default": "{user}",
+          "description": "The agent label: the container's agents are `<github login>.<label>` in gateway.",
+          "type": "string",
+          "pattern": "^(\\{[a-z]+\\}|[a-z0-9-])+(\\.(\\{[a-z]+\\}|[a-z0-9-])+)*$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "sync": {
+      "type": "object",
+      "properties": {
+        "branch": {
+          "description": "Branch `factory-sync` fast-forwards. Defaults to `repo.defaultBranch`.",
+          "type": "string",
+          "pattern": "^(?![-/.])(?!.*\\.\\.)(?!.*\\/\\/)(?!.*@\\{)(?!.*\\.lock(?:\\/|$))(?!.*[/.]$)[A-Za-z0-9._/+@-]{1,255}$"
+        },
+        "autoSyncSeconds": {
+          "default": 0,
+          "description": "0 disables `factory-auto-sync`.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "restart": {
+          "default": [],
+          "description": "Procfile windows restarted after a sync.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "teardown": {
+      "type": "object",
+      "properties": {
+        "preserveVolumes": {
+          "default": true,
+          "description": "`teardown` keeps volumes (re-provision over them); only `purge` removes them.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "egress": {
+      "description": "Per-pod egress proxy (a POD only; a standalone container refuses it). The pod holds proxy tokens; the proxy holds the real secrets and the allow-list is the exfiltration boundary. Absent in a pod member = ON with the engine's baseline allow-list (GitHub, the npm and PyPI registries, the OS package mirrors, Claude Code, Codex and the Antigravity CLI, the host's gateway); declared = exactly its own `allow`; `enabled: false` = this member opts out.",
+      "type": "object",
+      "properties": {
+        "proxy": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "default": true,
+              "description": "On (the default) = the pod's DNS is the proxy and the proxy's CA is in every member's trust store. `false` opts this member out; the pod runs without a proxy only when every member opts out.",
+              "type": "boolean"
+            },
+            "image": {
+              "description": "The proxy image, pinned by digest. Default: the iron-proxy release this engine was built against.",
+              "type": "string",
+              "maxLength": 512,
+              "allOf": [
+                {
+                  "pattern": "^(?:[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?::[0-9]{1,5})?\\/)?[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:\\/[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(?:@sha256:[0-9a-f]{64})?$"
+                },
+                {
+                  "pattern": "@sha256:[0-9a-f]{64}$"
+                }
+              ]
+            },
+            "allow": {
+              "default": [],
+              "description": "Domains the pod may reach; everything else is refused by the proxy. Union across the pod's members.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 253,
+                "pattern": "^(\\*\\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+              }
+            },
+            "secrets": {
+              "default": [],
+              "description": "Secrets the pod holds as proxy TOKENS instead of real values.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[A-Z][A-Z0-9_]*$",
+                    "description": "An `env.secrets` name. The pod's env file carries a proxy token under it; the real value is held by the proxy alone."
+                  },
+                  "hosts": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 253,
+                      "pattern": "^(\\*\\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+                    },
+                    "description": "Where the token is swapped for the real value — also allowed through the proxy without being repeated in `allow`."
+                  },
+                  "headers": {
+                    "default": [],
+                    "description": "Request headers scanned for the token (`Authorization`). Empty = every header.",
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z][A-Za-z0-9-]{0,63}$"
+                    }
+                  },
+                  "require": {
+                    "default": true,
+                    "description": "A request to one of `hosts` that does not carry the token is refused (403) — a compromised workload cannot bring its own credential.",
+                    "type": "boolean"
+                  },
+                  "perDeveloper": {
+                    "default": false,
+                    "description": "The real value is the POD OWNER's own: resolved from the host's secret store under `NAME__<LOGIN>` (the GitHub login upper-cased, every character outside A-Z0-9 as `_`; `orchestrator secrets set NAME --developer <login>`), never from the bare `NAME`. Absent from the store: an `env.optionalSecrets` name is dropped from the proxy, an `env.secrets` name refuses the provision.",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "name",
+                  "hosts"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "features": {
+      "description": "Image-provided features the spec's `features` cannot switch on (those install at build time). Inner Docker is the spec's `ghcr.io/devcontainers/features/docker-in-docker`.",
+      "type": "object",
+      "properties": {
+        "mosh": {
+          "description": "Open mosh (the image ships it).",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

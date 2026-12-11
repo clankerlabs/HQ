@@ -1,0 +1,38 @@
+# Traefik on a host that terminates its own TLS (`ingress.provider: direct`).
+# Delivered by `orchestrator host converge` beside traefik.yml in place of
+# docker-compose.traefik.yml, and started the same way:
+#   FACTORY_HOST_DIR=<dir> docker compose -f docker-compose.traefik.yml up -d
+#
+# The image is the SAME pin as docker-compose.traefik.yml, by tag and digest
+# (layout.ts TRAEFIK_IMAGE_PINNED; a golden test keeps the spellings equal).
+# Ports 80 and 443 are published: the host's firewall must allow them, by the
+# owner's explicit line. `acme/` holds the certificates and the account key.
+services:
+  traefik:
+    image: traefik:v3.3.7@sha256:2cd5cc75530c8d07ae0587c743d23eb30cae2436d07017a5ff78498b1a43d09f
+    container_name: traefik
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    networks:
+      - traefik-public
+    # As docker-compose.traefik.yml: the one container every pod can reach has
+    # nothing it does not use. `acme/` is the one writable mount.
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: [/tmp]
+    pids_limit: 512
+    mem_limit: 512m
+    memswap_limit: 512m
+    volumes:
+      - ${FACTORY_HOST_DIR:-/opt/factory}/traefik.yml:/etc/traefik/traefik.yml:ro
+      - ${FACTORY_HOST_DIR:-/opt/factory}/dynamic:/etc/traefik/dynamic:ro
+      - ${FACTORY_HOST_DIR:-/opt/factory}/acme:/etc/traefik/acme
+
+networks:
+  traefik-public:
+    external: true
+    name: traefik-public

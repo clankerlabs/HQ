@@ -1,0 +1,20 @@
+// A devcontainer.json as VS Code writes one: comments and trailing commas
+// are allowed by the spec, and `//` inside a string is not a comment.
+{
+  /* the prebuilt image */
+  "image": "ghcr.io/acme/hello:factory", // repo CI publishes it
+  "forwardPorts": [3000, 5432,],
+  "portsAttributes": {
+    "3000": { "label": "web", },
+    "5432": { "label": "db" }, // trailing comma before a comment, then }
+  },
+  "containerEnv": { "API_URL": "http://localhost:3000/v1", "NOTE": "a // slash and /* stars */ inside a string", },
+  "postCreateCommand": ["npm", "ci", "--no-audit", "a b"],
+  "customizations": {
+    "vscode": { "extensions": ["dbaeumer.vscode-eslint"] },
+    "orchestrator": {
+      "repo": { "name": "hello" },
+      "ports": { "web": { "public": true, }, },
+    },
+  },
+}

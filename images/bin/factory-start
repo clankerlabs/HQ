@@ -1,0 +1,553 @@
+#!/usr/bin/env bash
+# factory-start -- the Procfile as tmux windows. Idempotent: creates only the
+# sessions and windows that are missing, and relaunches a window whose pane
+# already died (a crashed or one-shot Procfile command, left sitting at a
+# dead shell -- e.g. an `expo start --tunnel` window whose tunnel setup
+# failed) without recreating the window itself, so the entrypoint can call it
+# on every container start and a developer can call it any time after.
+#
+# Reads services.procfile / services.tmuxSession / repo.path / repo.name /
+# env.file / sync.autoSyncSeconds from the resolved manifest the entrypoint
+# copied to /etc/factory/manifest.json (an ssh shell has none of the
+# container env), and -- in a pod member -- the pod record beside
+# it: one tmux SESSION per repo of the pod, named by the repo,
+# opened in its `/workspace/<name>` directory, after a `workspaces` session
+# at the shared root, where ssh lands (entrypoint write_shell_config).
+#
+# Every Procfile window runs `cd <dir> && set -a && . env.file && set +a &&
+# CMD`, the same environment a hook sees.
+#
+# THE WINDOW MACHINE. A Procfile window is created by up to three
+# parties that do not know of each other: the entrypoint's boot pass, a
+# developer's own `factory-start`, and the watchdog's restart. The state is
+# not stored in one place -- tmux holds it (is there a window of the name, is
+# its pane dead), the watchdog's state file holds the backoff, and the
+# per-window lock (below) holds STARTING -- so the machine is DERIVED
+# (`window_state`) and every change of the live tmux goes through the lock:
+#
+#   state     meaning
+#   ABSENT    no tmux window of that name
+#   STARTING  one party holds the window's lock and is creating, relaunching or
+#             restarting it; nobody else may touch it
+#   RUNNING   the window exists and its command was sent
+#   STOPPED   the window exists but its pane died (a crash, a one-shot command)
+#   BACKOFF   the watchdog restarted it less than FACTORY_WATCHDOG_BACKOFF
+#             seconds ago: it is not counted against (its miss counters pause)
+#
+#   event          meaning
+#   start          a missing window is created (factory-start, the primitive)
+#   restart        the command is stopped (C-c) and sent again
+#   started        the command was sent
+#   start_failed   tmux refused
+#   pane_exit      the pane died
+#   relaunch       factory-start sends the command again to a dead pane
+#   backoff_begin  the watchdog restarted a window that is up
+#   backoff_end    the backoff elapsed
+#   window_closed  the tmux window is gone
+#
+#   state     start     restart   started  start_failed  pane_exit  relaunch  backoff_begin  backoff_end  window_closed
+#   ABSENT    STARTING  STARTING  refused  refused       refused    refused   refused        refused      refused
+#   STARTING  refused   refused   RUNNING  ABSENT        refused    refused   refused        refused      ABSENT
+#   RUNNING   refused   STARTING  refused  refused       STOPPED    refused   BACKOFF        refused      ABSENT
+#   STOPPED   refused   STARTING  refused  refused       refused    STARTING  refused        refused      ABSENT
+#   BACKOFF   refused   STARTING  refused  refused       STOPPED    refused   refused        RUNNING      ABSENT
+#
+# Every state has a way out. A refusal is how a second creator learns the
+# window is already there (start on RUNNING) and how the watchdog learns it must
+# not act twice (backoff_begin on BACKOFF).
+set -euo pipefail
+
+M="${FACTORY_MANIFEST:-${FACTORY_STATE_DIR:-/etc/factory}/manifest.json}"
+[ -r "$M" ] || { echo "factory-start: no resolved manifest at $M" >&2; exit 1; }
+REPO_DIR="$(jq -er '.repo.path' "$M")"
+ENV_FILE="$(jq -er '.env.file' "$M")"
+case "$ENV_FILE" in /*) ENV_PATH="$ENV_FILE" ;; *) ENV_PATH="$REPO_DIR/$ENV_FILE" ;; esac
+PROCFILE="$(jq -er '.services.procfile' "$M")"
+case "$PROCFILE" in /*) ;; *) PROCFILE="$REPO_DIR/$PROCFILE" ;; esac
+SESSION="$(jq -er '.services.tmuxSession' "$M")"
+WORKSPACES_DIR="${FACTORY_WORKSPACES_DIR:-/workspace}"
+AUTO_SYNC="$(jq -er '.sync.autoSyncSeconds' "$M")"
+# The pod record: a member gets one session per repo of the pod.
+# Absent outside a pod, and then nothing here changes: one session,
+# services.tmuxSession, in repo.path.
+# The LIVE record first (the :ro mount the engine and the applier rewrite
+# in place); the /etc/factory copy is a boot-time fallback only.
+POD="${FACTORY_POD_FILE:-}"
+[ -n "$POD" ] && [ -r "$POD" ] || POD=/opt/factory/pod.json
+[ -r "$POD" ] || POD="${FACTORY_STATE_DIR:-/etc/factory}/pod.json"
+ME="$(jq -r '.repo.name' "$M" 2>/dev/null || true)"
+
+# In a pod (a readable record naming this member) the member's own checkout
+# is a sibling at its record path -- the directory the developer sees from
+# every member, so `cd ..` is the shared root -- and its session carries the
+# repo's name like every other one; services.tmuxSession names the session
+# of a standalone container only. The env file and the Procfile keep
+# resolving from repo.path: the same directory, mounted twice.
+WORK_DIR="$REPO_DIR"
+IN_POD=0
+if [ -r "$POD" ] && own="$(jq -er --arg me "$ME" --arg ws "$WORKSPACES_DIR" '.repos[]? | select(.name == $me) | (.path // ($ws + "/" + .name))' "$POD" 2>/dev/null)"; then
+  WORK_DIR="$own"; SESSION="$ME"; IN_POD=1
+fi
+
+# factory_sibling_repos FILE ME -- "name<TAB>path<TAB>kind" per repo of the
+# pod other than this member (ME = this member's repo.name): container
+# members first, in record order, then workspaces. Every repo is a
+# directory of the shared root (a member's checkout is a sibling
+# at `/workspace/<name>` in every member); a record an older engine wrote
+# carries no path on container rows, hence the fallback.
+factory_sibling_repos() {
+  [ -r "$1" ] || return 0
+  jq -r --arg me "$2" --arg ws "$WORKSPACES_DIR" '[.repos[]? | select(.name != $me)] | sort_by(if .kind == "container" then 0 else 1 end) | .[] | [.name, (.path // ($ws + "/" + .name)), .kind] | @tsv' "$1" 2>/dev/null || true
+}
+
+# factory_procfile_entries FILE -- "name<TAB>command" per entry; blank lines
+# and comments skipped. The name is trimmed of whitespace, the command of
+# ONE leading space (a Procfile's `web:  cmd` keeps its second space).
+factory_procfile_entries() {
+  local line svc cmd
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in ""|\#*) continue ;; esac
+    case "$line" in *:*) ;; *) continue ;; esac
+    svc="${line%%:*}"; cmd="${line#*:}"; cmd="${cmd# }"
+    svc="$(printf '%s' "$svc" | tr -d '[:space:]')"
+    [ -n "$svc" ] || continue
+    printf '%s\t%s\n' "$svc" "$cmd"
+  done < "$1"
+}
+
+# window_transition STATE EVENT -- the machine of the header: the next state on
+# stdout, or status 1 (refused). Data, no side effect.
+window_transition() {
+  case "$1:$2" in
+    ABSENT:start | ABSENT:restart | STOPPED:restart | STOPPED:relaunch | RUNNING:restart | BACKOFF:restart) echo STARTING ;;
+    STARTING:started | BACKOFF:backoff_end) echo RUNNING ;;
+    STARTING:start_failed | STARTING:window_closed | RUNNING:window_closed | STOPPED:window_closed | BACKOFF:window_closed) echo ABSENT ;;
+    RUNNING:pane_exit | BACKOFF:pane_exit) echo STOPPED ;;
+    RUNNING:backoff_begin) echo BACKOFF ;;
+    *) return 1 ;;
+  esac
+}
+
+# The per-window lock: one file per session and window, the same for every
+# party that is the repo user (the entrypoint's `sudo -u`, an ssh shell, the
+# watchdog's tmux window), so two of them cannot both create the window.
+WINDOW_LOCK_DIR="${FACTORY_WINDOW_LOCK_DIR:-/tmp/factory-windows-$(id -u)}"
+window_lock_file() { # NAME
+  printf '%s/%s.%s.lock\n' "$WINDOW_LOCK_DIR" "$(printf '%s' "$SESSION" | tr -c 'A-Za-z0-9._-' '_')" "$(printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_')"
+}
+window_lock_prepare() {
+  mkdir -p "$WINDOW_LOCK_DIR" 2>/dev/null || true
+  chmod 700 "$WINDOW_LOCK_DIR" 2>/dev/null || true
+}
+
+# window_present NAME -- the live tmux has a window of that name in SESSION.
+window_present() {
+  local list
+  list="$(tmux list-windows -t "$SESSION" -F "#W" 2>/dev/null || true)"
+  printf '%s\n' "$list" | grep -Fqx -- "$1"
+}
+
+# sq STRING -- STRING as one single-quoted shell word; a single quote inside it
+# is closed, escaped and reopened, so it cannot end the string.
+sq() {
+  local s="$1" q="'" out=""
+  while :; do
+    case "$s" in
+      *"$q"*) out="$out${s%%"$q"*}'\\''"; s="${s#*"$q"}" ;;
+      *) out="$out$s"; break ;;
+    esac
+  done
+  printf "'%s'" "$out"
+}
+
+# window_run_line CMD -- what a window is sent: the repo's environment, then CMD.
+window_run_line() {
+  printf 'cd %s && set -a && . %s && set +a && %s' "$(sq "$WORK_DIR")" "$(sq "$ENV_PATH")" "$1"
+}
+
+# window_backoff_active NAME [STATE_DIR [SECONDS]] -- the watchdog restarted
+# this window less than SECONDS (default FACTORY_WATCHDOG_BACKOFF, 600) ago.
+# Reads the watchdog's own state file (its 5th field, the restart epoch): the
+# backoff is not stored twice.
+window_backoff_active() {
+  local f="${2:-${FACTORY_WATCHDOG_STATE_DIR:-${XDG_RUNTIME_DIR:-/tmp}/factory-watchdog-$(id -u)}}/$1" a b c d at now
+  [ -r "$f" ] || return 1
+  read -r a b c d at < "$f" 2>/dev/null || return 1
+  case "$at" in '' | *[!0-9]* | 0) return 1 ;; esac
+  now="$(date +%s)"
+  [ $((now - at)) -lt "${3:-${FACTORY_WATCHDOG_BACKOFF:-600}}" ]
+}
+
+# window_state NAME -- the derived state (STARTING is the lock being held, which
+# the holder alone can see).
+window_state() {
+  if ! window_present "$1"; then echo ABSENT; return 0; fi
+  if [ "$(tmux list-panes -t "$SESSION:$1" -F '#{pane_dead}' 2>/dev/null | head -n1)" = "1" ]; then echo STOPPED; return 0; fi
+  if window_backoff_active "$1"; then echo BACKOFF; return 0; fi
+  echo RUNNING
+}
+
+# window_create NAME CMD -- create the window and send it CMD, under the
+# window's lock, and only if it is still missing once the lock is held (the
+# caller's list of windows may be a second old). 0 created | 10 it was already
+# there | 3 the lock was not free in FACTORY_WINDOW_LOCK_WAIT seconds | 4 tmux
+# refused.
+window_create() {
+  window_lock_prepare
+  (
+    flock -w "${FACTORY_WINDOW_LOCK_WAIT:-15}" 9 || exit 3
+    window_transition "$(window_state "$1")" start >/dev/null || exit 10
+    tmux new-window -t "$SESSION" -n "$1" || exit 4
+    tmux send-keys -t "$SESSION:$1" "$(window_run_line "$2")" Enter || exit 4
+  ) 9>>"$(window_lock_file "$1")"
+}
+
+# window_relaunch NAME CMD -- the same, for a window whose pane died: the
+# command is sent again, once, whoever got there first. Same return codes.
+window_relaunch() {
+  window_lock_prepare
+  (
+    flock -w "${FACTORY_WINDOW_LOCK_WAIT:-15}" 9 || exit 3
+    window_transition "$(window_state "$1")" relaunch >/dev/null || exit 10
+    tmux send-keys -t "$SESSION:$1" "$(window_run_line "$2")" Enter || exit 4
+  ) 9>>"$(window_lock_file "$1")"
+}
+
+# factory_chat_label BASE HARNESS -- the agent label of one chat agent of a pod that answers with
+# several coding agents: BASE (the pod's `coordination.actorLabel`, cut to 24 characters) and
+# `-claude`, `-codex` or `-agy`. The gateway names an agent's profile from its label in at most 32
+# characters, so the base is cut and the suffix never is: two agents of one pod can never end up
+# as one profile, whatever the base. With ONE chat agent no label is derived at all (the
+# agent keeps the pod's own label, as it always did).
+factory_chat_label() {
+  local suffix
+  case "$2" in claude) suffix=claude ;; codex) suffix=codex ;; antigravity) suffix=agy ;; *) return 1 ;; esac
+  printf '%s-%s\n' "${1:0:24}" "$suffix"
+}
+
+# factory_agent_tree SRC DEST BRANCH -- the git worktree of the checkout SRC at DEST, on BRANCH
+# (made from the commit SRC is on; a branch that exists is used as it is). A worktree that is
+# already there is left alone, so a restart reuses it. Nothing here removes one: a worktree holds
+# an agent's work, and that work is the developer's. A git worktree shares the repository's
+# config and hooks, so the pod's git sign-in and the repository's hooks apply in it as they do in SRC.
+factory_agent_tree() {
+  local src="$1" dest="$2" branch="$3" out
+  [ -e "$dest/.git" ] && return 0
+  if ! git -C "$src" rev-parse --verify --quiet HEAD >/dev/null 2>&1; then
+    echo "factory-start: $src has no commit yet, so $dest is not made" >&2
+    return 1
+  fi
+  mkdir -p "$(dirname "$dest")" || return 1
+  git -C "$src" worktree prune 2>/dev/null || true
+  if git -C "$src" show-ref --verify --quiet "refs/heads/$branch"; then
+    out="$(git -C "$src" worktree add "$dest" "$branch" 2>&1)" || {
+      echo "factory-start: could not make $dest on $branch: $(printf '%s\n' "$out" | tail -n 1)" >&2
+      return 1
+    }
+  else
+    out="$(git -C "$src" worktree add -b "$branch" "$dest" HEAD 2>&1)" || {
+      echo "factory-start: could not make $dest on $branch: $(printf '%s\n' "$out" | tail -n 1)" >&2
+      return 1
+    }
+  fi
+}
+
+# factory_agent_trees ROOT DEST BRANCH -- a worktree on BRANCH at DEST/<name> for each checkout
+# ROOT/<name> (a directory of ROOT that holds a `.git`, dot-names left out: the same repositories the
+# chat runner lists in ROOT). A worktree the developer made in ROOT by hand is another folder of a
+# repository that is already there, so it gets none of its own. Fails when no worktree stands at the
+# end. Under the lock of DEST's parent, so two starts never make the same one.
+factory_agent_trees() {
+  local root="$1" dest="$2" branch="$3" lock
+  mkdir -p "$dest" || return 1
+  lock="$(dirname "$dest")/.lock"
+  (
+    command -v flock >/dev/null 2>&1 && flock -w 60 9
+    local d n=0
+    for d in "$root"/*/; do
+      d="${d%/}"
+      [ -e "$d/.git" ] || continue
+      [ "$(git -C "$d" rev-parse --git-dir 2>/dev/null)" = "$(git -C "$d" rev-parse --git-common-dir 2>/dev/null)" ] || continue
+      if factory_agent_tree "$d" "$dest/$(basename "$d")" "$branch"; then n=$((n + 1)); fi
+    done
+    [ "$n" -gt 0 ]
+  ) 9>>"$lock"
+}
+
+[ -n "${FACTORY_ENTRYPOINT_SOURCED:-}" ] && return 0
+
+[ -f "$PROCFILE" ] || { echo "factory-start: Procfile not found at $PROCFILE (services.procfile)" >&2; exit 1; }
+
+started=0
+ensure_session() { # NAME DIR -- a detached session whose first window is a free shell IN that directory
+  tmux has-session -t "=$1" 2>/dev/null && return 0
+  if tmux new-session -d -s "$1" -n "shell" -x 220 -y 50 -c "$2" 2>/dev/null; then
+    echo "session: $1 ($2)"
+    started=1
+  elif tmux has-session -t "=$1" 2>/dev/null; then
+    return 0 # another start made it between our check and our create
+  else
+    echo "factory-start: could not create the tmux session $1" >&2
+    return 1
+  fi
+}
+
+# The `workspaces` session FIRST in a pod: the one ssh attaches to, where a session runs across
+# every repo. It opens in the HQ when the pod record names one (`.hq.path`, the
+# entry that holds the fleet file: its AGENTS.md, skills and agent settings are what any agent
+# started there reads), and at the shared root otherwise (a record an older engine wrote, or a
+# fleet whose HQ is not one of its entries). Only a directory under the shared root counts.
+if [ "$IN_POD" = 1 ]; then
+  WS_START="$WORKSPACES_DIR"
+  hq_dir="$(jq -r '.hq.path // empty' "$POD" 2>/dev/null || true)"
+  case "$hq_dir" in
+    "$WORKSPACES_DIR"/?*) [ -d "$hq_dir" ] && WS_START="$hq_dir" ;;
+  esac
+  ensure_session "workspaces" "$WS_START"
+fi
+
+# This repo's session: a free shell as the first window, like a
+# `claude` window -- IN the repo, and the session's own
+# directory too, so a window opened by hand starts there as well.
+ensure_session "$SESSION" "$WORK_DIR"
+
+windows="$(tmux list-windows -t "$SESSION" -F "#W" 2>/dev/null || true)"
+# window_outcome NAME RC VERB -- say what window_create / window_relaunch did.
+window_outcome() {
+  case "$2" in
+    0) echo "$3: $1"; started=1 ;;
+    10) echo "already up: $1 (another start got there first)" ;;
+    3) echo "factory-start: $1 is held by another process (its lock was not free in ${FACTORY_WINDOW_LOCK_WAIT:-15}s)" >&2; return 1 ;;
+    *) echo "factory-start: tmux could not start $1" >&2; return 1 ;;
+  esac
+}
+launch() { # NAME CMD -- ONE creator, under the window's lock, re-checked once held
+  local rc=0
+  window_create "$1" "$2" || rc=$?
+  window_outcome "$1" "$rc" started
+}
+# pane_dead SESSION:WINDOW -- the window's active pane already ran its
+# command to completion (a crash, or a foreground process that just exited),
+# so the window is sitting at a dead shell rather than the Procfile command.
+# A stub or unsupported tmux answers empty, which reads as "not dead" --
+# never relaunch on an inconclusive answer.
+pane_dead() {
+  [ "$(tmux list-panes -t "$1" -F '#{pane_dead}' 2>/dev/null | head -n1)" = "1" ]
+}
+relaunch() { # NAME CMD -- window exists but its pane died; rerun in place, once
+  local rc=0
+  window_relaunch "$1" "$2" || rc=$?
+  if [ "$rc" = 0 ]; then
+    echo "relaunched: $1 (its pane had exited)"
+    started=1
+  else
+    window_outcome "$1" "$rc" relaunched
+  fi
+}
+while IFS=$'\t' read -r svc cmd; do
+  if printf '%s\n' "$windows" | grep -Fqx -- "$svc"; then
+    pane_dead "$SESSION:$svc" && relaunch "$svc" "$cmd"
+  else
+    launch "$svc" "$cmd"
+  fi
+done < <(factory_procfile_entries "$PROCFILE")
+
+# Auto-sync is a window only when sync.autoSyncSeconds > 0 and the Procfile
+# did not declare its own `sync` entry (an adopter may keep one).
+if [ "$AUTO_SYNC" -gt 0 ] && ! printf '%s\n' "$windows" | grep -Fqx "sync" \
+   && ! factory_procfile_entries "$PROCFILE" | cut -f1 | grep -Fqx "sync"; then
+  launch "sync" "factory-auto-sync"
+fi
+
+# The watchdog, on the same terms: a window unless the Procfile
+# declared its own `watchdog` entry. It decides for itself what to watch --
+# the declared ports whose NAME is a Procfile window -- and says so and exits
+# when that set is empty, so there is nothing to gate on here.
+if ! printf '%s\n' "$windows" | grep -Fqx "watchdog" \
+   && ! factory_procfile_entries "$PROCFILE" | cut -f1 | grep -Fqx "watchdog"; then
+  launch "watchdog" "factory-watchdog"
+fi
+
+# The chat agents: the coding agents answering in the app's chat
+# (`coordinator agent run`, packages/coordinator/src/agent.mjs), one window each,
+# unless the Procfile declared its own `chat` entry, and only under `coordination:`
+# with agents.chat.enabled. Each retries on exit: a broker that is not up yet at
+# boot (factory-gateway exits 2) is not a reason to stay silent.
+#
+# agents.chat.harnesses lists them (Claude Code, Codex, the Antigravity CLI). ONE agent
+# keeps the window name `chat` and the pod's own agent label (`<login>.<label>`), as it
+# always did. SEVERAL are one window each, `chat-claude`, `chat-codex`, `chat-antigravity`,
+# each its own agent with its own label and token (`<label>-claude`, `<label>-codex`,
+# `<label>-agy`: factory_chat_label), so they share no token, no saved session and no
+# sign-in. A window that is already up is left alone, per window. A list that
+# lost an agent does not stop its window: the start says so, and the window is closed by
+# hand (`tmux kill-window`) or goes with the next provision.
+#
+# The agents of one pod are the pod's, not each member's: every member of a pod
+# is the same agent (`<login>.<label>`), so two windows would answer every message
+# twice. They run in the member the pod coordinates around (the record's
+# `.coordination.space`, else the first container) and work from the pod's shared
+# root, where every repo of the pod is.
+CHAT_ON="$(jq -r 'if (.coordination != null) and (.agents.chat.enabled != false) then "1" else "0" end' "$M")"
+CHAT_CWD="$WORK_DIR"
+CHAT_HQ=""
+CHAT_POD=""
+if [ "$IN_POD" = 1 ]; then
+  CHAT_HOST="$(jq -r '.coordination.space // ([.repos[]? | select(.kind == "container") | .name][0]) // empty' "$POD" 2>/dev/null)"
+  [ "$CHAT_HOST" = "$ME" ] || CHAT_ON=0
+  CHAT_CWD="$WORKSPACES_DIR"
+  # The agents WORK in the pod's HQ when the record names one (the same rule as the
+  # `workspaces` session): its AGENTS.md and skills are what an agent reads. `--cwd` stays the shared
+  # root, where the repositories are scanned and shared.
+  hq_dir="$(jq -r '.hq.path // empty' "$POD" 2>/dev/null || true)"
+  case "$hq_dir" in
+    "$WORKSPACES_DIR"/?*) [ -d "$hq_dir" ] && CHAT_HQ="$hq_dir" ;;
+  esac
+  # The pod's name (its compose project, dev-<user>) goes on each agent's card and in
+  # what a new session is told about itself.
+  CHAT_POD="$(jq -r '.project // empty' "$POD" 2>/dev/null)"
+  case "$CHAT_POD" in *[!a-z0-9-]*) CHAT_POD="" ;; esac
+fi
+# The list, each name once and only the ones there are; a manifest an older engine wrote
+# names one agent as `harness`.
+CHAT_HARNESSES=""
+while IFS= read -r h; do
+  case "$h" in claude|codex|antigravity) ;; *) continue ;; esac
+  case " $CHAT_HARNESSES " in *" $h "*) continue ;; esac
+  CHAT_HARNESSES="${CHAT_HARNESSES:+$CHAT_HARNESSES }$h"
+done < <(jq -r '(.agents.chat.harnesses // [.agents.chat.harness // "claude"])[]?' "$M" 2>/dev/null)
+[ -n "$CHAT_HARNESSES" ] || CHAT_HARNESSES=claude
+CHAT_LISTEN="$(jq -r '.agents.chat.listen // "owner"' "$M")"
+case "$CHAT_LISTEN" in owner|workspace) ;; *) CHAT_LISTEN=owner ;; esac
+CHAT_LABEL="$(jq -r '.coordination.actorLabel // "pod"' "$M")"
+case "$CHAT_LABEL" in ""|*[!A-Za-z0-9_-]*) CHAT_LABEL=pod ;; esac
+CHAT_COUNT=0
+CHAT_FIRST=""
+for h in $CHAT_HARNESSES; do
+  CHAT_COUNT=$((CHAT_COUNT + 1))
+  [ -n "$CHAT_FIRST" ] || CHAT_FIRST="$h"
+done
+# agents.chat.worktrees: every agent after the first works in worktrees of its own (made below, per
+# agent, under WORKTREES_DIR/<agent label>); the first keeps the checkout. With one agent there is
+# no "after the first".
+CHAT_TREES="$(jq -r 'if .agents.chat.worktrees == true then "1" else "0" end' "$M" 2>/dev/null || echo 0)"
+if [ "$IN_POD" = 1 ]; then WORKTREES_DIR="$WORKSPACES_DIR/.worktrees"; else WORKTREES_DIR="$(dirname "$WORK_DIR")/.worktrees"; fi
+chat_window() { # HARNESS -- the window's name: `chat` for the only agent, `chat-<harness>` for one of several
+  if [ "$CHAT_COUNT" -eq 1 ]; then echo chat; else echo "chat-$1"; fi
+}
+if [ "$CHAT_ON" = 1 ] && ! factory_procfile_entries "$PROCFILE" | cut -f1 | grep -Fqx "chat"; then
+  wanted=" "
+  for h in $CHAT_HARNESSES; do
+    win="$(chat_window "$h")"
+    wanted="$wanted$win "
+    factory_procfile_entries "$PROCFILE" | cut -f1 | grep -Fqx -- "$win" && continue
+    label_env=""
+    clear_label="$CHAT_LABEL"
+    who="the chat agent"
+    if [ "$CHAT_COUNT" -gt 1 ]; then
+      clear_label="$(factory_chat_label "$CHAT_LABEL" "$h")"
+      label_env="FACTORY_GATEWAY_LABEL=$clear_label "
+      who="the $h chat agent"
+    fi
+    # The agent's own worktrees (agents.chat.worktrees, every agent after the first): made when the
+    # window starts and checked again at every start, so a repository the pod gained since is
+    # there too, and reused when they exist. The runner starts in them: in a pod the agent's own
+    # root, one directory per repository of the shared root (and the HQ among them); outside a pod
+    # the worktree of the one checkout. An agent that is switched off keeps its worktrees.
+    win_cwd="$CHAT_CWD"
+    win_hq="$CHAT_HQ"
+    if [ "$CHAT_TREES" = 1 ] && [ "$h" != "$CHAT_FIRST" ]; then
+      tree_root="$WORKTREES_DIR/$clear_label"
+      if [ "$IN_POD" = 1 ]; then
+        if factory_agent_trees "$CHAT_CWD" "$tree_root" "agent/$clear_label"; then
+          win_cwd="$tree_root"
+          win_hq=""
+          [ -n "$CHAT_HQ" ] && [ -e "$tree_root/${CHAT_HQ#"$WORKSPACES_DIR"/}/.git" ] && win_hq="$tree_root/${CHAT_HQ#"$WORKSPACES_DIR"/}"
+        else
+          win_cwd=""
+        fi
+      else
+        if factory_agent_tree "$WORK_DIR" "$tree_root/$(basename "$WORK_DIR")" "agent/$clear_label"; then
+          win_cwd="$tree_root/$(basename "$WORK_DIR")"
+        else
+          win_cwd=""
+        fi
+      fi
+      if [ -z "$win_cwd" ]; then
+        echo "factory-start: $who is not started: it has no worktree of its own (see the lines above), and agents.chat.worktrees is on so it never works in the shared checkout" >&2
+        continue
+      fi
+    fi
+    printf '%s\n' "$windows" | grep -Fqx -- "$win" && continue
+    # The loop clears the agent's status records (OSC 7501, `state=clear`) every time the runner
+    # returns, so a crash leaves no "working" behind; the runner clears them itself when it stops
+    # on a signal. The clear waits at most 5 seconds: a terminal that is stopped (flow control) must not
+    # hold the restart. DISABLE_MCP_CONFIG_FILTERING=true is the Codex adapter's own setting: without it
+    # the adapter drops the board's server the runner hands a session (the name `gateway` is also in
+    # Codex's own config, for an agent started by hand), and Codex then uses the entry that carries
+    # no agent label.
+    launch "$win" "while :; do ${label_env}DISABLE_MCP_CONFIG_FILTERING=true GATEWAY_AGENT_LISTEN=$CHAT_LISTEN factory-gateway agent run --harness $h --cwd $(sq "$win_cwd")${win_hq:+ --hq $(sq "$win_hq")}${CHAT_POD:+ --pod $CHAT_POD}; timeout --foreground 5 factory-gateway status-clear --label $clear_label; echo 'factory: $who exited; restarting in 10 s'; sleep 10; done"
+  done
+  # Status sequences from a chat window only. tmux hands a program's own terminal sequences on to
+  # the client only when the program wraps them in its DCS passthrough and the window allows it: the
+  # option is set for each chat window (`-w`), never for the session or the server, so no other
+  # window of the pod can write to the developer's terminal. tmux hands on the window the client
+  # shows and drops the rest, so the hooks below ask the runner of the window that comes up to send
+  # its current records again (SIGUSR2, through factory-status-resend).
+  for w in $wanted; do
+    window_present "$w" || continue
+    tmux set-option -w -t "$SESSION:$w" allow-passthrough on 2>/dev/null \
+      || echo "factory-start: this tmux does not know allow-passthrough; the status of $w is not passed on" >&2
+  done
+  # `#{window_name}` quotes the name for the shell: a window may be named anything, and the hook's
+  # command is a shell line.
+  for ev in client-attached client-session-changed session-window-changed; do
+    tmux set-hook -g "$ev" 'run-shell -b "factory-status-resend #{pane_pid} #{q:window_name}"' 2>/dev/null || true
+  done
+  # What the list no longer names is left running: a start never stops an agent in the middle of a turn.
+  while IFS= read -r w; do
+    case "$w" in chat|chat-claude|chat-codex|chat-antigravity) ;; *) continue ;; esac
+    case "$wanted" in *" $w "*) continue ;; esac
+    factory_procfile_entries "$PROCFILE" | cut -f1 | grep -Fqx -- "$w" && continue
+    echo "factory-start: the window $w is no longer in agents.chat.harnesses and is still running; close it with: tmux kill-window -t $SESSION:$w" >&2
+  done < <(printf '%s\n' "$windows")
+fi
+
+# The library skills: the workspace's SHARED library skills,
+# synced from a connected service into the pod root's `.claude/skills/ce-*`
+# (`factory-pod-library`, images/bin). A window only for a pod whose record
+# names a connect-backed `agents.http` server, in ONE member (the same one the
+# chat agent lives in): the sync keeps the shared root, so every member's copy
+# would be the same files, and its lock makes a second one harmless. Unless
+# the Procfile declared its own `library` entry. Never fatal: unconnected, it
+# changes nothing.
+LIB_ON="$(jq -r 'if ([.agents.http[]? | select(.connect != null)] | length) > 0 then "1" else "0" end' "$M" 2>/dev/null || echo 0)"
+if [ "$IN_POD" = 1 ]; then
+  LIB_HOST="$(jq -r '.coordination.space // ([.repos[]? | select(.kind == "container") | .name][0]) // empty' "$POD" 2>/dev/null)"
+  [ "$LIB_HOST" = "$ME" ] || LIB_ON=0
+else
+  LIB_ON=0
+fi
+if [ "$LIB_ON" = 1 ] && ! printf '%s\n' "$windows" | grep -Fqx "library" \
+   && ! factory_procfile_entries "$PROCFILE" | cut -f1 | grep -Fqx "library"; then
+  launch "library" "factory-pod-library --watch"
+fi
+
+# One SESSION per OTHER repo of the pod -- the sibling members and the
+# workspace clones -- a login shell opened in that directory (tmux's default
+# shell is the login shell; the env file is this repo's, so it is not
+# sourced there).
+while IFS=$'\t' read -r rname rpath rkind; do
+  [ -n "$rname" ] || continue
+  ensure_session "$rname" "$rpath"
+done < <(factory_sibling_repos "$POD" "$ME")
+
+tmux select-window -t "$SESSION:shell" 2>/dev/null || true
+echo "session '$SESSION' windows:"
+tmux list-windows -t "$SESSION" -F "  #I: #W  (#{pane_current_command})"
+if [ "$IN_POD" = 1 ]; then
+  echo "sessions (prefix s to switch):"
+  tmux list-sessions -F "  #S  (#{session_windows} windows)" 2>/dev/null || true
+fi
+[ "$started" = 1 ] || echo "all windows were already up"
+if [ "$IN_POD" = 1 ]; then echo "attach with: tmux attach -t workspaces"; else echo "attach with: tmux attach -t $SESSION"; fi

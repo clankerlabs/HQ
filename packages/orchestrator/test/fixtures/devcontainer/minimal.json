@@ -1,0 +1,12 @@
+{
+  "image": "ghcr.io/acme/hello:factory",
+  "forwardPorts": [3000],
+  "portsAttributes": { "3000": { "label": "web" } },
+  "postCreateCommand": "npm ci",
+  "customizations": {
+    "orchestrator": {
+      "$schema": "https://raw.githubusercontent.com/clankerlabs/HQ/main/schema/devcontainer-customizations.v1.json",
+      "repo": { "url": "https://github.com/acme/hello" }
+    }
+  }
+}

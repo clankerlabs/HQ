@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "gateway": {
+      "command": "factory-gateway",
+      "args": ["mcp", "--workspace", "${GATEWAY_WORKSPACE}"]
+    }
+  }
+}

@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6D1NfMZ/NToTuwoYaqjpn7LbFK6uBL3l4nPvHJgwLp8=' 'sha256-BHepEU2VzUMsWMaNRUXsWlYKtScc8gnC9O1DoP/9Trc='; style-src 'sha256-xSxZHv8dsedqbEhnrWg7rFuRA8HuSLRadDFVNf7g1G0='; connect-src 'none'; img-src 'none'; form-action https://github.com; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="dark light">
+<title>Set up a GitHub App</title>
+<meta name="description" content="Create a GitHub App for one repository and seal its one-time code in this browser. Nothing is sent anywhere except to GitHub.">
+<meta property="og:title" content="Set up a GitHub App">
+<meta name="twitter:title" content="Set up a GitHub App">
+<meta property="og:description" content="Create a GitHub App for one repository and seal its one-time code in this browser. Nothing is sent anywhere except to GitHub.">
+<meta name="twitter:description" content="Create a GitHub App for one repository and seal its one-time code in this browser. Nothing is sent anywhere except to GitHub.">
+<script>
+      (function () {
+        try {
+          var t = localStorage.getItem("clanker-theme");
+          if (t !== "light" && t !== "dark") {
+            t =
+              window.matchMedia &&
+              window.matchMedia("(prefers-color-scheme: light)").matches
+                ? "light"
+                : "dark";
+          }
+          document.documentElement.setAttribute("data-theme", t);
+        } catch (e) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      })();
+    </script>
+<style>
+:root{color-scheme:dark light;--bg:#0f1115;--fg:#e8eaee;--muted:#9aa3b2;--line:#2a2f3a;--field:#171a21;--accent:#7cc4ff;--accent-fg:#06121d;--bad:#ff8a8a;--ok:#8ae6a5}
+:root[data-theme="light"]{--bg:#f7f8fa;--fg:#14171c;--muted:#566070;--line:#d3d8e0;--field:#fff;--accent:#0b5cad;--accent-fg:#fff;--bad:#b00020;--ok:#13692f}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:34rem;margin:0 auto;padding:1.25rem 1rem 3rem}
+h1{font-size:1.6rem;line-height:1.2;margin:.5rem 0 1rem}
+h2{font-size:1.15rem;margin:2rem 0 .5rem}
+p,ol,ul{margin:.5rem 0}
+ol,ul{padding-left:1.4rem}
+li{margin:.4rem 0}
+label{display:block;margin:1.1rem 0 .35rem;font-weight:600}
+.hint{display:block;font-weight:400;color:var(--muted);font-size:.9rem}
+input[type=text],textarea{display:block;width:100%;font:16px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--fg);background:var(--field);border:1px solid var(--line);border-radius:10px;padding:.8rem .75rem}
+textarea{min-height:9rem;resize:vertical}
+input:focus,textarea:focus,button:focus{outline:3px solid var(--accent);outline-offset:1px}
+input[type=file]{display:block;width:100%;margin-top:.5rem;font-size:16px;color:var(--fg)}
+button{display:block;width:100%;min-height:3.25rem;margin-top:1.1rem;font:600 17px/1 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--accent-fg);background:var(--accent);border:0;border-radius:10px;padding:.9rem 1rem}
+button.second{color:var(--fg);background:transparent;border:1px solid var(--line)}
+button[disabled]{opacity:.5}
+.msg{margin:1rem 0 0;padding:.75rem;border:1px solid var(--line);border-radius:10px}
+.bad{color:var(--bad);border-color:var(--bad)}
+.ok{color:var(--ok);border-color:var(--ok)}
+.out{margin-top:1.5rem}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>Set up a GitHub App</h1>
+<p>This page creates a GitHub App for one purpose on one repository. It shows what the App will be allowed to do, then sends the App's description to GitHub, where you approve it. When GitHub returns you here, the page seals the one-time code in this browser.</p>
+
+<p id="nosupport" class="msg bad" role="alert" hidden>This browser cannot seal. Update it before you go on, because the one-time code is only ever handled sealed.</p>
+<p id="err" class="msg bad" role="alert" hidden></p>
+<p id="idle" class="msg" hidden>Open the link from the run summary of the host workflow. It carries the App's description.</p>
+
+<section id="start" hidden>
+<h2>What the App will be allowed</h2>
+<ul>
+<li>Name: <span id="appname"></span></li>
+<li>Repository: <span id="repo"></span> (only this one)</li>
+<li>Permissions: <span id="perm"></span></li>
+<li>Events and webhook: none</li>
+</ul>
+<form id="go" method="post" autocomplete="off">
+<input id="manifest" type="hidden" name="manifest" autocomplete="off" autocapitalize="off" spellcheck="false">
+<button id="continue" type="submit">Continue to GitHub</button>
+</form>
+<p>GitHub asks you to approve the App. Approve it, then install it on the one repository. GitHub then returns you to this page.</p>
+</section>
+
+<section id="result" class="out" hidden>
+<h2>Sealed code</h2>
+<label for="sealed">Copy this text <span class="hint">It is safe to paste into a workflow input.</span></label>
+<textarea id="sealed" readonly autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+<button id="copy" type="button" class="second">Copy</button>
+<p id="copied" class="msg ok" role="status" hidden></p>
+<h2>Next step</h2>
+<p>Run the host workflow again with the action <code>setup-github-app</code>, the same inputs as before, and <code>sealed</code> set to the copied text. The run stores the App and checks it. If the App is not installed on the repository yet, the summary gives the install link.</p>
+</section>
+
+<h2>What happens</h2>
+<p>The one-time code is single use and expires within an hour, but anyone who reads it before the host does can take the App's private key. The code never leaves this browser unsealed: it is sealed to the one-time public key the link carried, using the encryption built into your browser, and only the sealed text is shown. The page makes no network request of its own and keeps nothing. The only thing it sends is the App's description, to GitHub, when you tap Continue.</p>
+</main>
+<script type="module">
+const SEAL_INFO = "orchestrator-mail-seal-v1";
+const KEY_SHAPE = /^[A-Za-z0-9_-]{43}$/;
+const utf8 = (s) => new TextEncoder().encode(s);
+
+function b64url(bytes) {
+  let s = "";
+  for (const x of bytes) s += String.fromCharCode(x);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function fromB64url(s) {
+  const pad = s.replace(/-/g, "+").replace(/_/g, "/");
+  const bin = atob(pad + "=".repeat((4 - (pad.length % 4)) % 4));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function concat(...parts) {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) {
+    out.set(p, o);
+    o += p.length;
+  }
+  return out;
+}
+
+async function sealKey(subtle, shared, ephemeral, recipient) {
+  const ikm = await subtle.importKey("raw", shared, "HKDF", false, ["deriveKey"]);
+  return subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256", salt: concat(ephemeral, recipient), info: utf8(SEAL_INFO) },
+    ikm,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"],
+  );
+}
+
+// Seals `plaintext` to the X25519 public key `publicKey` (base64url, 43 characters):
+// v1.<ephemeral key>.<iv>.<ciphertext>, each part base64url.
+async function seal(publicKey, plaintext) {
+  const subtle = globalThis.crypto && globalThis.crypto.subtle;
+  if (!subtle) throw new Error("unsupported");
+  const recipient = fromB64url(publicKey);
+  const pub = await subtle.importKey("raw", recipient, { name: "X25519" }, false, []);
+  const eph = await subtle.generateKey({ name: "X25519" }, true, ["deriveBits"]);
+  const ephRaw = new Uint8Array(await subtle.exportKey("raw", eph.publicKey));
+  const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+  const shared = await subtle.deriveBits({ name: "X25519", public: pub }, eph.privateKey, 256);
+  const key = await sealKey(subtle, shared, ephRaw, recipient);
+  const ct = new Uint8Array(await subtle.encrypt({ name: "AES-GCM", iv }, key, utf8(plaintext)));
+  return "v1." + b64url(ephRaw) + "." + b64url(iv) + "." + b64url(ct);
+}
+
+async function supported() {
+  try {
+    const subtle = globalThis.crypto && globalThis.crypto.subtle;
+    if (!subtle) return false;
+    await subtle.generateKey({ name: "X25519" }, true, ["deriveBits"]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const CODE_SHAPE = /^[A-Za-z0-9_-]{8,128}$/;
+const NEW_APP_PATH = /^\/(?:organizations\/[A-Za-z0-9-]{1,39}\/)?settings\/apps\/new$/;
+const REPO_PATH = /^\/([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]{1,100})$/;
+const PERMISSION = /^[a-z][a-z_]{0,40}$/;
+// An App of one purpose holds a short list (the replicator holds four); a longer list is refused.
+const MAX_PERMISSIONS = 8;
+
+// The one place a form target is accepted: the GitHub site, the new-App path (a person's or an
+// organization's) and a single `state` value that is an inbox public key. Anything else is null.
+function checkAction(text) {
+  let u;
+  try {
+    u = new URL(text);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "https:" || u.hostname !== "github.com") return null;
+  if (u.port || u.username || u.password || u.hash) return null;
+  if (!NEW_APP_PATH.test(u.pathname)) return null;
+  const query = [...u.searchParams];
+  if (query.length !== 1 || query[0][0] !== "state" || !KEY_SHAPE.test(query[0][1])) return null;
+  return { href: u.href, state: query[0][1] };
+}
+
+// Reads the App's description and refuses what this page does not describe: more than a short
+// list of read or write permissions, any event, a webhook, a public App, a return page other than this one, or a
+// repository that is not one owner/name on GitHub. `self` is this page's own address.
+function checkManifest(text, self) {
+  const bad = (error) => ({ error });
+  let m;
+  try {
+    m = JSON.parse(text);
+  } catch {
+    return bad("The link's App description cannot be read.");
+  }
+  if (!m || typeof m !== "object" || Array.isArray(m)) return bad("The link's App description cannot be read.");
+  const trim = (s) => String(s).replace(/\/+$/, "");
+  if (typeof m.redirect_url !== "string" || trim(m.redirect_url) !== trim(self)) {
+    return bad("The App would return to another page than this one, so it is refused.");
+  }
+  let repo = null;
+  try {
+    const u = new URL(m.url);
+    if (u.protocol === "https:" && u.hostname === "github.com" && !u.search && !u.hash) repo = REPO_PATH.exec(u.pathname);
+  } catch {
+    repo = null;
+  }
+  if (!repo) return bad("The App is not tied to one repository on GitHub, so it is refused.");
+  const perms = m.default_permissions;
+  const names = perms && typeof perms === "object" && !Array.isArray(perms) ? Object.keys(perms) : [];
+  const level = (n) => (perms[n] === "write" ? "read and write" : "read only");
+  if (names.length < 1 || names.length > MAX_PERMISSIONS || !names.every((n) => PERMISSION.test(n) && (perms[n] === "read" || perms[n] === "write"))) {
+    return bad("The App asks for something other than a short list of read or write permissions, so it is refused.");
+  }
+  if (m.default_events !== undefined && !(Array.isArray(m.default_events) && m.default_events.length === 0)) {
+    return bad("The App asks to receive events, so it is refused.");
+  }
+  if (m.hook_attributes !== undefined || m.public === true || m.request_oauth_on_install === true) {
+    return bad("The App asks for more than this page describes, so it is refused.");
+  }
+  if (typeof m.name !== "string" || !m.name || m.name.length > 34) return bad("The App has no usable name.");
+  const label = (n) => n.charAt(0).toUpperCase() + n.slice(1).replace(/_/g, " ");
+  return {
+    name: m.name,
+    repository: repo[1] + "/" + repo[2],
+    permission: names.map((n) => label(n) + ", " + level(n)).join("; "),
+    manifest: JSON.stringify(m),
+  };
+}
+
+globalThis.__app = { seal, supported, checkAction, checkManifest, KEY_SHAPE, CODE_SHAPE };
+
+if (typeof document !== "undefined") {
+  const $ = (id) => document.getElementById(id);
+  const show = (el, text) => { el.textContent = text; el.hidden = !text; };
+  const fail = (text) => show($("err"), text);
+  const query = new URLSearchParams(location.search);
+
+  supported().then((ok) => {
+    if (!ok) {
+      $("nosupport").hidden = false;
+      $("continue").disabled = true;
+    }
+  });
+
+  if (query.has("code")) {
+    // GitHub's return: the one-time code and the inbox key echoed as state. The code leaves the
+    // address bar at once, whatever happens next.
+    const code = query.get("code") || "";
+    const state = query.get("state") || "";
+    history.replaceState(null, "", location.pathname);
+    if (!CODE_SHAPE.test(code) || !KEY_SHAPE.test(state)) {
+      fail("This return does not carry a one-time code and an inbox key. Start again from the link in the run summary.");
+    } else {
+      seal(state, code).then(
+        (text) => {
+          $("sealed").value = text;
+          $("result").hidden = false;
+          $("sealed").focus();
+          $("sealed").select();
+        },
+        () => fail("This browser cannot seal. Update it, then start again from the link in the run summary."),
+      );
+    }
+  } else {
+    const params = new URLSearchParams(location.hash.slice(1));
+    if (!params.has("manifest") && !params.has("action")) {
+      $("idle").hidden = false;
+    } else {
+      const target = checkAction(params.get("action") || "");
+      const info = target && checkManifest(params.get("manifest") || "", location.origin + location.pathname);
+      if (!target) {
+        fail("The link does not point to GitHub's new App form with an inbox key, so it is refused.");
+      } else if (params.has("state") && params.get("state") !== target.state) {
+        fail("The link carries two different inbox keys, so it is refused.");
+      } else if (info.error) {
+        fail(info.error);
+      } else {
+        $("go").action = target.href;
+        $("manifest").value = info.manifest;
+        $("appname").textContent = info.name;
+        $("repo").textContent = info.repository;
+        $("perm").textContent = info.permission;
+        $("start").hidden = false;
+      }
+    }
+  }
+
+  $("copy").addEventListener("click", async () => {
+    const sealed = $("sealed");
+    let done = false;
+    try {
+      await navigator.clipboard.writeText(sealed.value);
+      done = true;
+    } catch {
+      sealed.focus();
+      sealed.select();
+      sealed.setSelectionRange(0, sealed.value.length);
+      try { done = document.execCommand("copy"); } catch { done = false; }
+    }
+    show($("copied"), done ? "Copied." : "Select the text and copy it by hand.");
+    $("copied").className = done ? "msg ok" : "msg bad";
+  });
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,288 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
+import { sharedMasker } from "../providers/secrets/mask.js";
+import { HostKeyError, firstHostKeyLine, isHostKeyRefusal } from "./hostkey.js";
+
+/**
+ * The SSH seam for the converge. One shape, injected (tests fake it):
+ * run a bash script on the host with the script on STDIN. The private key
+ * is written to a 0600 temp file for the duration of one call and removed
+ * in `finally` — it is never an argument, never an env var, never a stack
+ * output (it comes from the secrets provider).
+ *
+ * THE HOST'S KEY IS CHECKED ON EVERY CONNECTION (host/hostkey.ts). A target
+ * carries its `hostKey` policy: with a recorded line the client runs with
+ * `StrictHostKeyChecking=yes` against a known_hosts file generated for that
+ * one call (0600, in the same private folder as the key, removed with it);
+ * with none it is the FIRST USE: `accept-new` against an empty file, and the
+ * key the connection saw is handed to `record` (the engine stores it) and
+ * pinned on the target for every later call of the run. A refused key is a
+ * `HostKeyError`, never retried.
+ */
+export interface HostKeyPolicy {
+  /** The name the key is filed under (the host id): the same host is reached on more than one address. */
+  alias: string;
+  /** The recorded `<alias> ssh-ed25519 <key>`; absent on first use. Set once the first use has recorded. */
+  line?: string | undefined;
+  /** First use: told the key the first successful connection saw. May throw (a deliberate `host trust` that does not match). */
+  record?: ((line: string) => Promise<void>) | undefined;
+}
+
+export interface SshTarget {
+  host: string;
+  user: string;
+  privateKey: string;
+  hostKey: HostKeyPolicy;
+}
+
+export interface SshRunner {
+  /** Run `bash -s` on the host with `script` on stdin; resolves with stdout+stderr, rejects on non-zero exit. */
+  run(
+    target: SshTarget,
+    script: string,
+    opts?: { log?: (line: string) => void },
+  ): Promise<string>;
+  /** Poll until `true` runs on the host or the attempts are exhausted. */
+  waitReady(
+    target: SshTarget,
+    opts?: {
+      attempts?: number;
+      delayMs?: number;
+      log?: (line: string) => void;
+    },
+  ): Promise<void>;
+}
+
+const SSH_BASE_ARGS = [
+  // Host key: one algorithm, filed under the alias, no system-wide file, no
+  // DNS, no key rotation by the server. StrictHostKeyChecking and the
+  // known_hosts path are per call (`hostKeyArgs`).
+  "-o",
+  "HostKeyAlgorithms=ssh-ed25519",
+  "-o",
+  "HashKnownHosts=no",
+  "-o",
+  "GlobalKnownHostsFile=/dev/null",
+  "-o",
+  "UpdateHostKeys=no",
+  "-o",
+  "VerifyHostKeyDNS=no",
+  "-o",
+  "CheckHostIP=no",
+  "-o",
+  "LogLevel=ERROR",
+  "-o",
+  "ServerAliveInterval=30",
+  "-o",
+  "BatchMode=yes",
+];
+
+interface SshFiles {
+  keyFile: string;
+  /** The generated known_hosts for this call. */
+  knownHosts: string;
+}
+
+/** The private key and the known_hosts of one run, in a 0700 folder that is removed with them. */
+async function withSshFiles<T>(
+  target: SshTarget,
+  fn: (files: SshFiles) => Promise<T>,
+): Promise<T> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "factory-ssh-"));
+  const keyFile = path.join(dir, "key");
+  const { privateKey } = target;
+  fs.writeFileSync(
+    keyFile,
+    privateKey.endsWith("\n") ? privateKey : `${privateKey}\n`,
+    { mode: 0o600 },
+  );
+  const knownHosts = path.join(dir, "known_hosts");
+  try {
+    return await fn({ keyFile, knownHosts });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** The per-call half of the host key arguments: strict against the recorded line, or accept-new against an empty file. */
+function hostKeyArgs(target: SshTarget, knownHosts: string): string[] {
+  const { alias, line } = target.hostKey;
+  fs.writeFileSync(knownHosts, line ? `${line}\n` : "", { mode: 0o600 });
+  return [
+    "-o",
+    `HostKeyAlias=${alias}`,
+    "-o",
+    `UserKnownHostsFile=${knownHosts}`,
+    "-o",
+    `StrictHostKeyChecking=${line ? "yes" : "accept-new"}`,
+  ];
+}
+
+/**
+ * After a connection that ended in success: a first use records the key it
+ * saw. Throws what `record` throws; the target is pinned only after it returns.
+ */
+async function afterConnect(target: SshTarget, knownHosts: string) {
+  const hk = target.hostKey;
+  if (hk.line) return;
+  let seen: string | undefined;
+  try {
+    seen = firstHostKeyLine(fs.readFileSync(knownHosts, "utf8"), hk.alias);
+  } catch {
+    seen = undefined;
+  }
+  if (!seen)
+    throw new Error(
+      `ssh ${target.host}: connected, but no ed25519 host key was seen to record for \`${hk.alias}\` (the host must offer an ssh-ed25519 host key)`,
+    );
+  await hk.record?.(seen);
+  hk.line = seen;
+}
+
+function sshExec(
+  target: SshTarget,
+  files: SshFiles,
+  remote: string[],
+  stdin: string | undefined,
+  log?: (line: string) => void,
+): Promise<{ code: number; output: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      "ssh",
+      [
+        ...SSH_BASE_ARGS,
+        ...hostKeyArgs(target, files.knownHosts),
+        "-i",
+        files.keyFile,
+        `${target.user}@${target.host}`,
+        ...remote,
+      ],
+      { stdio: ["pipe", "pipe", "pipe"], env: process.env },
+    );
+    // REMOTE OUTPUT IS MASKED WHERE IT IS LOGGED. Every streamed line passes the
+    // process-wide masker holding every resolved secret value. A chunk boundary
+    // can fall inside a value, so each stream is buffered to whole lines first.
+    // The returned text is the caller's DATA (a file read back, a probe's
+    // answer) and stays exactly as the host wrote it.
+    let output = "";
+    const emit = (line: string) => {
+      if (!log) return;
+      const masked = sharedMasker.mask(line);
+      if (masked) log(masked);
+    };
+    const lineBuffer = () => {
+      let pending = "";
+      const decoder = new StringDecoder("utf8");
+      return {
+        push(chunk: Buffer) {
+          pending += decoder.write(chunk);
+          const lines = pending.split("\n");
+          pending = lines.pop() ?? "";
+          for (const line of lines) emit(line);
+        },
+        end() {
+          pending += decoder.end();
+          if (pending) emit(pending);
+          pending = "";
+        },
+      };
+    };
+    const out = lineBuffer();
+    const err = lineBuffer();
+    child.stdout.on("data", (c: Buffer) => {
+      output += c.toString("utf8");
+      out.push(c);
+    });
+    child.stderr.on("data", (c: Buffer) => {
+      output += c.toString("utf8");
+      err.push(c);
+    });
+    child.on("error", reject);
+    child.on("close", (code) => {
+      out.end();
+      err.end();
+      resolve({ code: code ?? 1, output });
+    });
+    // A remote that exits before reading the script closes the pipe: the exit
+    // code is the verdict, not the write error.
+    child.stdin.on("error", () => {});
+    if (stdin !== undefined) child.stdin.end(stdin);
+    else child.stdin.end();
+  });
+}
+
+/**
+ * The remote command a script is piped into. Every script the engine sends is
+ * written for root (docker, /etc, /opt). Cloud images other than Hetzner's
+ * refuse a root login and give a sudo-capable account instead (`ubuntu`,
+ * `ec2-user`, `admin`), so a non-root login runs the SAME script through
+ * `sudo -n`: non-interactive, it fails at once with sudo's own message when the
+ * account needs a password, rather than hanging on a prompt no runner can answer.
+ */
+export function remoteShell(user: string): string[] {
+  // `-H`: root's own HOME, as a root login has it (a tool that writes under
+  // `~`, such as the registry login, must not write root-owned files into the
+  // login user's home). `-n`: never wait for a password that cannot be typed.
+  return user === "root" ? ["bash", "-s"] : ["sudo", "-n", "-H", "bash", "-s"];
+}
+
+export const defaultSshRunner: SshRunner = {
+  async run(target, script, opts = {}) {
+    return withSshFiles(target, async (files) => {
+      const { code, output } = await sshExec(
+        target,
+        files,
+        remoteShell(target.user),
+        script,
+        opts.log,
+      );
+      if (code !== 0) {
+        if (target.hostKey.line && isHostKeyRefusal(output))
+          throw new HostKeyError(
+            target.hostKey.alias,
+            `${target.user}@${target.host}`,
+            target.hostKey.line,
+          );
+        throw new Error(
+          `ssh ${target.user}@${target.host}: remote script exited ${code}`,
+        );
+      }
+      await afterConnect(target, files.knownHosts);
+      return output;
+    });
+  },
+  async waitReady(target, opts = {}) {
+    const attempts = opts.attempts ?? 30;
+    const delayMs = opts.delayMs ?? 10_000;
+    await withSshFiles(target, async (files) => {
+      for (let i = 1; i <= attempts; i++) {
+        const { code, output } = await sshExec(
+          target,
+          files,
+          ["true"],
+          undefined,
+        );
+        if (code === 0) {
+          await afterConnect(target, files.knownHosts);
+          opts.log?.(`ssh ${target.host}: ready (attempt ${i})`);
+          return;
+        }
+        // A refused key is not a host that is still booting: waiting does not fix it.
+        if (target.hostKey.line && isHostKeyRefusal(output))
+          throw new HostKeyError(
+            target.hostKey.alias,
+            `${target.user}@${target.host}`,
+            target.hostKey.line,
+          );
+        opts.log?.(`ssh ${target.host}: not ready (attempt ${i}/${attempts})`);
+        await new Promise((r) => setTimeout(r, delayMs));
+      }
+      throw new Error(
+        `ssh ${target.user}@${target.host}: not reachable after ${attempts} attempts`,
+      );
+    });
+  },
+};

@@ -1,0 +1,93 @@
+{
+  "version": 1,
+  "repo": {
+    "name": "hello",
+    "url": "https://github.com/acme/hello",
+    "defaultBranch": "main",
+    "path": "/home/developer/hello",
+    "user": "developer"
+  },
+  "host": {
+    "ref": "./hosts/dev-host.yml"
+  },
+  "image": {
+    "base": "ghcr.io/clankerlabs/factory-base:1",
+    "ref": "ghcr.io/acme/hello:factory"
+  },
+  "access": {
+    "github": {
+      "users": [
+        "octocat"
+      ]
+    },
+    "ssh": {
+      "keySource": "github-keys"
+    }
+  },
+  "hostnames": {
+    "default": "{user}-{repo}.{zone}",
+    "port": "{port}-{user}-{repo}.{zone}",
+    "advancedCertificate": false
+  },
+  "ports": [
+    {
+      "port": 3000,
+      "name": "web",
+      "public": false,
+      "default": true,
+      "pathRouted": false,
+      "watchdog": true
+    }
+  ],
+  "services": {
+    "procfile": "Procfile.dev",
+    "tmuxSession": "dev"
+  },
+  "resources": {
+    "r2": [],
+    "upstash": []
+  },
+  "env": {
+    "file": ".env.local",
+    "static": {},
+    "templated": {},
+    "secrets": [],
+    "optionalSecrets": [],
+    "computed": [],
+    "git": {}
+  },
+  "hooks": {
+    "postClone": [],
+    "provision": [],
+    "sync": [],
+    "env": []
+  },
+  "agents": {
+    "claude": {
+      "mcp": []
+    },
+    "http": [],
+    "plugins": [],
+    "codex": true,
+    "antigravity": true,
+    "chat": {
+      "enabled": true,
+      "harnesses": [
+        "claude"
+      ],
+      "listen": "owner",
+      "worktrees": false
+    }
+  },
+  "features": {
+    "innerDocker": false,
+    "mosh": false
+  },
+  "sync": {
+    "autoSyncSeconds": 0,
+    "restart": []
+  },
+  "teardown": {
+    "preserveVolumes": true
+  }
+}

@@ -1,0 +1,35 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { singleFlight } from './single-flight.js';
+
+const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+
+test('a poll that is still being answered is not asked again: one request in flight at a time', async () => {
+  let calls = 0;
+  let release;
+  const read = singleFlight(() => {
+    calls += 1;
+    return new Promise((r) => (release = r));
+  });
+  const a = read();
+  const b = read(); // the timer fired again before the answer came
+  assert.equal(calls, 1);
+  assert.equal(a, b, 'the second asker gets the first answer');
+  release('x');
+  assert.equal(await a, 'x');
+  await tick();
+  read();
+  assert.equal(calls, 2, 'asked again once it was answered');
+});
+
+test('a read that failed lets the next one go, and the failure still reaches its asker', async () => {
+  let calls = 0;
+  const read = singleFlight(async () => {
+    calls += 1;
+    if (calls === 1) throw new Error('down');
+    return 'ok';
+  });
+  await assert.rejects(read(), /down/);
+  assert.equal(await read(), 'ok');
+});

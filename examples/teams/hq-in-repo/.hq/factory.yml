@@ -1,0 +1,40 @@
+# yaml-language-server: $schema=../../../../schemas/factory-fleet.v1.json
+#
+# The HQ of a repository the team already has. This file is in `.hq/` of the
+# team's repository, so every path in it is relative to `.hq/`.
+# Copy `.hq/` into your own repository, then change `acme` to your organisation.
+version: 1
+
+host: ./hosts/acme-dev.yml
+
+# The repository keeps its own rules file. The engine writes only
+# `.hq/AGENTS.md`, its skills and `.hq/.agents/worker.md`, and never edits the
+# repository's own files. This is the default; it is written here so nobody
+# has to know that.
+agentFiles: pointer
+
+# On a laptop the checkouts go in `repos/` at the root of the repository
+# (`..` is the root, because this file is in `.hq/`; without this block they
+# are next to the repository). The repository's `.gitignore` lists `repos/`.
+# A pod ignores this block.
+workspace:
+  root: ../repos
+
+pod:
+  # What a fresh pod shows before anyone selects a member.
+  default: acme/api
+  # A ceiling on each pod, so one runaway build cannot starve the others.
+  limits: { memory: 4g, cpus: 2 }
+
+repos:
+  - url: acme/api
+    ref: main
+    access:
+      github:
+        org: acme
+
+  - url: acme/web
+    ref: main
+    access:
+      github:
+        org: acme

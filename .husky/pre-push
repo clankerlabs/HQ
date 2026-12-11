@@ -1,0 +1,23 @@
+# Pre-push: the agent's verification (scripts/verify.mjs, `pnpm run verify`).
+# A branch no longer waits for CI (the trunk process):
+# the author verifies HERE, against origin/main, and pushes to `main`; CI repeats
+# the checks on `main` as the gate a deploy waits for. The script runs the same
+# commands as ci.yml for the paths the change touches and says what it left to CI.
+#
+# A `tmp/*` branch (a throwaway probe workflow, never merged) is not verified.
+#
+# git hands a hook GIT_DIR, GIT_INDEX_FILE and friends. A test that builds a
+# scratch repository inherits them and commits into THIS one, putting fixture commits on the
+# local branch. Drop them first; every command below finds
+# the repository from the working directory.
+unset $(git rev-parse --local-env-vars)
+branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
+case "$branch" in
+  tmp/*)
+    echo "Pre-push: $branch is a tmp/ branch - not verified"
+    exit 0
+    ;;
+esac
+
+echo "Pre-push: pnpm run verify (against origin/main)..."
+node scripts/verify.mjs || exit 1

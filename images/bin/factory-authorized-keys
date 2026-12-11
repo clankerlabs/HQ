@@ -1,0 +1,110 @@
+#!/bin/sh
+# sshd AuthorizedKeysCommand (images/base/Dockerfile). Runs as `nobody` on
+# EVERY handshake with none of the container's env, so its inputs are the
+# world-readable files /opt/factory/entrypoint.sh writes at boot
+# (write_ssh_keysource): the key SOURCE and the identity it needs.
+#
+# Sources (`access.ssh.keySource`):
+#   github-keys  https://github.com/<login>.keys  -- the identity that
+#                authorised the provision. The default.
+#   sshid        https://sshid.io/<user>/keys     -- device-bound passkeys;
+#                a third-party authority, so opt-in. Per-user override via
+#                access.ssh.users.<login>.sshid.
+#   list         the static keys from access.ssh.users.<login>.keys.
+#
+# Live lookup means a device enrolled after the container started works
+# without a restart.
+#
+# ONE source decides. sshd's AuthorizedKeysFile is `none`
+# (Dockerfile), so a key survives only while THIS command prints it:
+#   - the source answers (keys, or nothing): that answer is the whole truth,
+#     so a removed key leaves at the very next handshake and an empty answer
+#     clears;
+#   - the source cannot be asked (an error, a timeout): the last answer the
+#     entrypoint recorded (prefetch_authorized_keys, as root; this command runs
+#     as `nobody` and writes nothing) is served, but only while it is at most
+#     24 hours old. Past that nothing is printed: fail closed, so an outage at
+#     the source cannot keep a revoked key alive for ever.
+# The machine and its table are in /opt/factory/entrypoint.sh ("ssh_keys
+# machine"); this reader needs only two of its facts: the state word is FRESH
+# or STALE, and `keys.fetched` (epoch seconds) is within the ceiling.
+#
+# `--live` prints the source's answer and exits 0 (an empty answer IS an
+# answer), or exits 3 when the source cannot be asked: the entrypoint's
+# prefetch reads it to tell "empty" from "error".
+#
+# POSIX sh: sshd runs this with a minimal PATH and no bash guarantee.
+STATE="${FACTORY_STATE_DIR:-/etc/factory}/ssh"
+
+# The last answer is good for this long (seconds).
+FACTORY_SSH_KEYS_TTL="${FACTORY_SSH_KEYS_TTL:-86400}"
+
+# factory_keys_url SOURCE IDENTITY -- the URL a network source is fetched
+# from, or nothing for `list`. A function so a test can pin the shapes.
+factory_keys_url() {
+  case "$1" in
+    github-keys) printf 'https://github.com/%s.keys\n' "$2" ;;
+    sshid)       printf 'https://sshid.io/%s/keys\n' "$2" ;;
+    list)        ;;
+    *)           return 1 ;;
+  esac
+}
+
+# factory_live_keys -- the source's answer on stdout; non-zero when it cannot
+# be asked (including a state dir with no source recorded).
+factory_live_keys() {
+  src=$(cat "$STATE/keysource" 2>/dev/null) || return 1
+  case "$src" in
+    github-keys)
+      login=$(cat "$STATE/login" 2>/dev/null); [ -n "$login" ] || return 1
+      curl -sf --max-time 3 "$(factory_keys_url github-keys "$login")" ;;
+    sshid)
+      user=$(cat "$STATE/sshid" 2>/dev/null); [ -n "$user" ] || return 1
+      curl -sf --max-time 1 "$(factory_keys_url sshid "$user")" ;;
+    list)
+      cat "$STATE/keys" 2>/dev/null ;;
+    *) return 1 ;;
+  esac
+}
+
+# factory_cached_keys -- the entrypoint's last good answer while it is fresh
+# enough, else nothing (and a non-zero status).
+factory_cached_keys() {
+  st=$(cat "$STATE/keys.state" 2>/dev/null) || return 1
+  case "$st" in FRESH | STALE) ;; *) return 1 ;; esac
+  at=$(cat "$STATE/keys.fetched" 2>/dev/null) || return 1
+  case "$at" in '' | *[!0-9]*) return 1 ;; esac
+  now=$(date +%s)
+  [ "$((now - at))" -le "$FACTORY_SSH_KEYS_TTL" ] || return 1
+  cat "$STATE/keys.cache" 2>/dev/null
+}
+
+# factory_key_lines -- only the lines that are plain public keys, on stdin to
+# stdout. A fetched line that starts with an option (`command=`, `from=`,
+# `environment=`, `cert-authority`, ...) is not a key and is dropped: this
+# command's output is read as authorized_keys, where options are commands.
+factory_key_lines() {
+  grep -E '^(ssh-(rsa|ed25519|dss)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com|ecdsa-sha2-nistp(256|384|521)) ' || true
+}
+
+factory_authorized_keys() {
+  if live=$(factory_live_keys); then
+    [ -z "$live" ] || printf '%s\n' "$live" | factory_key_lines
+    return 0
+  fi
+  if cached=$(factory_cached_keys); then
+    [ -z "$cached" ] || printf '%s\n' "$cached" | factory_key_lines
+    return 0
+  fi
+  return 1
+}
+
+[ -n "${FACTORY_ENTRYPOINT_SOURCED:-}" ] && return 0
+if [ "${1:-}" = "--live" ]; then
+  if live=$(factory_live_keys); then
+    [ -z "$live" ] || printf '%s\n' "$live" | factory_key_lines
+    exit 0
+  fi
+  exit 3
+fi
+factory_authorized_keys

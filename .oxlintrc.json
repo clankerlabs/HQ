@@ -1,0 +1,116 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript"],
+  "categories": { "correctness": "error" },
+  "env": { "node": true, "es2022": true },
+  "ignorePatterns": [
+    "**/dist/**",
+    "**/node_modules/**",
+    "coverage/**",
+    "vendor/**",
+    "apps/client/**",
+    "apps/gateway/**",
+    "packages/coordinator/**",
+    "packages/orchestrator/deploy/**",
+    "packages/orchestrator/mail/service.mjs",
+    ".claude/**",
+    "packages/*/test/fixtures/**",
+    "tests/fixtures/**",
+    ".local/**"
+  ],
+  "rules": {
+    "no-case-declarations": "error",
+    "no-empty": ["error", { "allowEmptyCatch": false }],
+    "no-fallthrough": "error",
+    "no-prototype-builtins": "error",
+    "no-regex-spaces": "error",
+    "typescript/ban-ts-comment": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/no-empty-object-type": "error",
+    "typescript/no-namespace": "error",
+    "typescript/no-require-imports": "error",
+    "typescript/no-unnecessary-type-constraint": "error",
+    "typescript/no-unsafe-function-type": "error",
+    "no-array-constructor": "error",
+    "no-unused-expressions": "error",
+    "no-unused-vars": "error"
+  },
+  "overrides": [
+    {
+      "files": ["**/*.ts", "**/*.tsx"],
+      "rules": {
+        "no-var": "error",
+        "prefer-const": [
+          "error",
+          { "destructuring": "any", "ignoreReadBeforeAssign": false }
+        ],
+        "prefer-rest-params": "error",
+        "prefer-spread": "error",
+        "typescript/array-type": ["error", { "default": "array" }],
+        "typescript/consistent-type-assertions": [
+          "error",
+          { "assertionStyle": "as", "objectLiteralTypeAssertions": "allow" }
+        ],
+        "no-unused-vars": [
+          "error",
+          {
+            "vars": "all",
+            "args": "none",
+            "ignoreRestSiblings": true,
+            "caughtErrors": "all"
+          }
+        ]
+      }
+    },
+    {
+      "files": ["tests/**/*.ts", "packages/*/test/**/*.ts"],
+      "env": { "jest": true },
+      "rules": { "typescript/no-require-imports": "off" }
+    },
+    {
+      "files": ["**/*.js", "**/*.cjs", "**/*.mjs"],
+      "plugins": ["unicorn"],
+      "rules": {
+        "no-undef": "error",
+        "unicorn/no-this-assignment": "error",
+        "unicorn/no-await-in-promise-methods": "off",
+        "unicorn/no-empty-file": "off",
+        "unicorn/no-invalid-fetch-options": "off",
+        "unicorn/no-invalid-remove-event-listener": "off",
+        "unicorn/no-new-array": "off",
+        "unicorn/no-single-promise-in-promise-methods": "off",
+        "unicorn/no-thenable": "off",
+        "unicorn/no-unnecessary-await": "off",
+        "unicorn/no-useless-fallback-in-spread": "off",
+        "unicorn/no-useless-length-check": "off",
+        "unicorn/no-useless-spread": "off",
+        "unicorn/prefer-set-size": "off",
+        "unicorn/prefer-string-starts-ends-with": "off"
+      }
+    },
+    {
+      "files": ["**/*.js", "**/*.cjs"],
+      "rules": {
+        "typescript/no-require-imports": "off",
+        "no-redeclare": ["error", { "builtinGlobals": false }]
+      }
+    },
+    {
+      "files": ["examples/board-frontend/site/board.js"],
+      "globals": { "document": "readonly", "location": "readonly" }
+    },
+    {
+      "files": ["**/*.mjs"],
+      "rules": { "no-redeclare": "error" }
+    },
+    {
+      "files": ["packages/**/*.ts", "tests/**/*.ts"],
+      "rules": {
+        "no-warning-comments": [
+          "warn",
+          { "terms": ["todo: implement", "fixme"], "location": "anywhere" }
+        ]
+      }
+    }
+  ]
+}

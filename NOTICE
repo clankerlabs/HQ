@@ -1,0 +1,85 @@
+hq
+Copyright 2026 the hq authors
+
+Licensed under the Apache License, Version 2.0 (LICENSE).
+
+This product includes software developed by its contributors and by third parties under the licences named
+in each package's own manifest and lockfile. Those licences apply to the packages they cover.
+
+The container images
+--------------------
+
+This repository publishes no image. The images an HQ builds from it (factory-base and factory-gateway) carry
+the Apache-2.0 licence for what this repository holds. They also hold software that is not part of this
+repository. It is fetched when the image is built, by whoever builds it, at the versions pinned in
+images/base/Dockerfile and apps/gateway/Dockerfile, and each piece stays under its own terms. The licence named
+for each package below is the one in its own manifest, and in its licence file where it has one, at the pinned
+version.
+
+The image carries the three coding agents (Claude Code, Codex and the Antigravity CLI) unmodified, so that a
+developer can sign in with their own account. Each is under its publisher's terms, and no shared credential is
+baked into the image.
+
+factory-base installs these from the npm registry, and the Antigravity CLI from Google's release bucket (below):
+
+- @anthropic-ai/claude-code (the Claude Code CLI). Not open source and not under Apache-2.0: its licence file
+  reads "(c) Anthropic PBC. All rights reserved. Use is subject to the Legal Agreements outlined here:
+  https://code.claude.com/docs/en/legal-and-compliance". Using it is a matter between you and its publisher.
+  A person signs in to it with their own account inside the container; no key of the project is in the image.
+- @openai/codex (the Codex CLI): Apache-2.0.
+- @agentclientprotocol/claude-agent-acp: Apache-2.0. It depends on @anthropic-ai/claude-agent-sdk, which is
+  installed with it and is not open source: its manifest says "SEE LICENSE IN README.md" and its LICENSE.md
+  reads "(c) Anthropic PBC. All rights reserved. Use is subject to the Legal Agreements outlined here:
+  https://code.claude.com/docs/en/legal-and-compliance". It is under the same terms as the Claude Code CLI
+  above, and the same holds for the platform packages it pulls in.
+- @agentclientprotocol/codex-acp: Apache-2.0. It depends on @openai/codex (Apache-2.0, at a release that may
+  differ from the pinned CLI), cross-spawn, open and vscode-jsonrpc (MIT) and on the Agent Client Protocol
+  SDK (Apache-2.0). The other dependencies of the two adapters are zod (MIT) and diff (BSD-3-Clause).
+- The Antigravity CLI (`agy`, Google): not installed from the npm registry. It is the release tarball
+  Google publishes in its public release bucket, fetched at the version and SHA-512 named in
+  images/base/antigravity.pin.json (one entry per architecture) and checked at build time before it is
+  installed, unmodified, as /usr/local/bin/agy. It is proprietary software under Google's terms and is not
+  under Apache-2.0; this repository grants no licence to it. Using it is a matter between you and its
+  publisher. A person signs in to it with their own account inside the container; no key of the project is in the
+  image. Its own updater is turned off (AGY_CLI_DISABLE_AUTO_UPDATE=true), so the version is the pinned one.
+- @vercel/board: Apache-2.0.
+- @playwright/mcp: Apache-2.0. Its install step downloads a Chromium build, which is under Chromium's own
+  licences.
+- tsx: MIT.
+- run-local-ci: Functional Source License 1.1 with an MIT future licence (FSL-1.1-MIT). It may be used,
+  copied and redistributed for any purpose except a competing use, as its licence file defines it.
+
+factory-base also holds overmind (MIT), downloaded as a release asset whose checksum is pinned in the
+Dockerfile, and the apt packages it installs (including Docker Engine, PostgreSQL, Tailscale and mosh). Each package
+states its licence inside the image, normally in /usr/share/doc/<package>/copyright.
+
+The web app
+-----------
+
+The wordmark of the web app (apps/client) is set in Tiny5, a bitmap-style font bundled in the app and in the
+gateway image that carries it. Copyright 2024 The tiny5 Project Authors
+(https://github.com/Gissio/font_tiny5). It is licensed under the SIL Open Font License, Version 1.1, whose
+text is in apps/client/public/fonts/OFL.txt, beside the font. The licence is also at
+https://openfontlicense.org.
+
+The app's npm dependencies are under the licences their manifests name.
+
+The standards the tests check against
+-------------------------------------
+
+tests/standards/ holds the official schemas and grammars that the standards tests check this repository's
+output against. They are test data (the schemas byte for byte, the OSC 7501 grammar restated as data), and
+each directory's README.md says which version it is and where it came from. They are not part of any image.
+
+- tests/standards/mcp/: the JSON Schema of the Model Context Protocol revisions 2025-06-18 and 2025-11-25, from
+  https://github.com/modelcontextprotocol/modelcontextprotocol. Its LICENSE says the project is moving from the
+  MIT licence to Apache-2.0: new specification contributions are Apache-2.0, and contributions that were not
+  relicensed stay MIT.
+- tests/standards/a2a/: the protocol buffer definition of the Agent2Agent protocol, version 1.0 (the tag v1.0.1), from
+  https://github.com/a2aproject/A2A, under the Apache License 2.0.
+- tests/standards/acp/: the JSON Schema of the Agent Client Protocol (version 1), the file schema/v1/schema.json of
+  @agentclientprotocol/sdk 2.4.0, unmodified, under the Apache License 2.0. The tests check what the chat runner
+  and its fake agent write against it.
+- tests/standards/osc7501/: the grammar and the limits of the Program Status Protocol (OSC 7501, revision 0.4)
+  restated as data in this repository's own words, with a parser written here (Apache-2.0). The specification's
+  text is not copied.

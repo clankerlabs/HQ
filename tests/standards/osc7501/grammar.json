@@ -1,0 +1,35 @@
+{
+  "name": "Program Status Protocol (OSC 7501)",
+  "revision": "0.4",
+  "introducer": "ESC ] 7501 ;",
+  "terminators": ["ESC \\"],
+  "separator": ":",
+  "limits": {
+    "sequenceBytes": 4096,
+    "keyBytes": 16,
+    "msgEncodedBytes": 2732,
+    "msgDecodedBytes": 2048,
+    "titleEncodedBytes": 256,
+    "titleDecodedBytes": 192,
+    "idBytes": 128,
+    "idDepth": 8
+  },
+  "keys": ["state", "kind", "id", "app", "msg", "title"],
+  "required": { "default": ["state", "id", "app"], "clear": ["state", "id"] },
+  "states": ["idle", "working", "done", "blocked", "error", "clear"],
+  "kinds": ["permission", "question", "auth"],
+  "kindOnlyWith": "blocked",
+  "patterns": {
+    "key": "^[a-z]+$",
+    "value": "^[A-Za-z0-9_.,+/=-]*$",
+    "idSegment": "^[A-Za-z0-9_.+-]{1,32}$",
+    "app": "^[A-Za-z0-9_.+-]{1,32}$",
+    "base64": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$"
+  },
+  "query": "ESC ] 7501 ; ? ESC \\",
+  "tmuxPassthrough": {
+    "introducer": "ESC P tmux ;",
+    "escapeDoubled": true,
+    "terminator": "ESC \\"
+  }
+}

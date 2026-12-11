@@ -1,0 +1,21 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "bin/*.mjs",
+    "scripts/*.mjs",
+    "src/app/entry.js",
+    "src/app/assets-worker.js",
+    "src/broker.js",
+    "test/**/*.test.mjs",
+    "src/index.js"
+  ],
+  "ignoreBinaries": [
+    "script"
+  ],
+  "ignoreUnresolved": [
+    "\\./_worker\\.js"
+  ],
+  "ignore": [
+    "lib/machine-kit.mjs"
+  ]
+}

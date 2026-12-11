@@ -1,0 +1,31 @@
+# yaml-language-server: $schema=../../../../../schemas/factory-fleet.v1.json
+#
+# The first team's fleet. `beta/.hq/factory.yml` is the same file with `beta` where this
+# says `acme`. Every line that carries the team's name is there so the two
+# teams never write the same name on the shared account: the pod's name, its
+# device on the private network, the gateway, the host.
+version: 1
+
+host: ./hosts/acme-hel1.yml
+
+pod:
+  default: acme/app
+  hostnames:
+    # The team is in the pod's public name ...
+    default: dev-{user}-acme.{zone}
+    port: "{port}-dev-{user}-acme.{zone}"
+  tailscale:
+    # ... and in its device name. A person in both teams holds
+    # `dev-alice-acme` and `dev-alice-beta`, never one pod both teams rewrite.
+    hostname: dev-{user}-acme
+  limits: { memory: 3g, cpus: 2 }
+
+repos:
+  - url: acme/app
+    ref: main
+    access:
+      github:
+        org: acme
+
+sync:
+  schedule: "0 6 * * *"

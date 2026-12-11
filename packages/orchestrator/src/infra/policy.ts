@@ -1,0 +1,192 @@
+import type { DiffEvent } from "./driver.js";
+import { DURABLE_SCRIPT_SUFFIX } from "../index.js";
+import { urnLogicalName } from "../host/engine.js";
+import type { FleetPolicy } from "../schema/fleet.js";
+
+/**
+ * The rules a repository's diff must satisfy before `env-deploy` applies it —
+ * the checks CLAUDE.md states as prose, held as code over the diff's steps:
+ *
+ *   - data-bearing resources (buckets, databases, caches, Pages projects) are
+ *     never deleted or replaced, unless the caller says so by name;
+ *   - a Worker that owns Durable Objects (its script is named with the
+ *     orchestrator's durable marker) is never deleted or replaced on ANY stage,
+ *     unless the caller names it: its objects' storage goes with it;
+ *   - no DNS record is deleted or replaced silently (a deploy that drops a
+ *     front-door record is an outage) — the same rule as the host's DNS gate;
+ *   - on a protected stage nothing at all is deleted.
+ *
+ * On top of those, the organisation's own rules are DATA: the `policy:` block of
+ * the fleet file (`FleetPolicy`). Two of them are judged here, over the diff and
+ * the app's declaration: `protectedKinds` (nothing of that kind is deleted or
+ * replaced on any stage, and no `--allow-destroy` lifts it: the caller is not
+ * the organisation) and `maxStages`. The other two, `allowedRegions` and
+ * `requiredLabels`, need a resource's inputs, which a diff step does not carry;
+ * they are handed to the run (`policyEnv`) and checked where the component is
+ * built (`packages/orchestrator/src/policy.ts`), failing the run with the rule's name.
+ */
+export interface PolicyOptions {
+  /** Resource names (logical) the caller has decided may be deleted or replaced. */
+  allowDestroy?: readonly string[];
+  /** The organisation's `policy:` block, when the fleet file has one. */
+  data?: FleetPolicy;
+}
+
+type PolicyRule =
+  | "data-loss"
+  | "durable-object"
+  | "dns"
+  | "protected-stage"
+  | "protected-kind"
+  | "stage-count";
+
+export interface PolicyViolation {
+  rule: PolicyRule;
+  op: string;
+  type: string;
+  name: string;
+  /** The reason, for a rule whose line cannot say it in the common shape. */
+  detail?: string;
+}
+
+/** The resource types behind each `protectedKinds` word. */
+const KIND_TYPES: Readonly<
+  Record<NonNullable<FleetPolicy["protectedKinds"]>[number], RegExp>
+> = {
+  bucket: /R2Bucket/,
+  database: /(RedisDatabase|neon:|Database|NeonProject)/,
+  dns: /DnsRecord/,
+  site: /(PagesProject|PagesDomain)/,
+  secrets: /SecretsStore/,
+  server: /hcloud:index\/(server|firewall|sshKey):/i,
+};
+
+const DESTRUCTIVE = new Set(["delete", "replace", "delete-replaced"]);
+const DATA_TYPES =
+  /(R2Bucket|RedisDatabase|PagesProject|PagesDomain|neon:|Database|Project|SecretsStore)/;
+const DNS_TYPE = /DnsRecord/;
+const DURABLE_WORKER_TYPE = /WorkersScript/;
+
+export function checkPolicy(
+  events: readonly DiffEvent[],
+  o: PolicyOptions,
+  ctx: { protect: boolean },
+): PolicyViolation[] {
+  const allowed = new Set(o.allowDestroy ?? []);
+  const kinds = o.data?.protectedKinds ?? [];
+  const out: PolicyViolation[] = [];
+  for (const e of events) {
+    if (!DESTRUCTIVE.has(e.op)) continue;
+    const name = urnLogicalName(e.urn);
+    const v = (rule: PolicyViolation["rule"], detail?: string) =>
+      out.push({
+        rule,
+        op: e.op,
+        type: e.type,
+        name,
+        ...(detail ? { detail } : {}),
+      });
+    // The organisation's rule first, and never lifted by the caller's allow-list.
+    const kind = kinds.find((k) => KIND_TYPES[k]?.test(e.type));
+    if (kind) {
+      v("protected-kind", `${kind} resources are protected by policy`);
+      continue;
+    }
+    if (allowed.has(name)) continue;
+    if (
+      DURABLE_WORKER_TYPE.test(e.type) &&
+      name.endsWith(DURABLE_SCRIPT_SUFFIX)
+    )
+      v("durable-object");
+    else if (ctx.protect) v("protected-stage");
+    else if (DNS_TYPE.test(e.type)) v("dns");
+    else if (DATA_TYPES.test(e.type)) v("data-loss");
+  }
+  return out;
+}
+
+/** The same check, as a list the CLI prints; empty means the diff may be applied. */
+export function assertPolicy(
+  events: readonly DiffEvent[],
+  o: PolicyOptions,
+  ctx: { protect: boolean },
+): PolicyViolation[] {
+  return checkPolicy(events, o, ctx);
+}
+
+/** `maxStages`: an app declaring more stages than the organisation allows. */
+export function checkStageCount(
+  app: string,
+  stages: readonly string[],
+  data: FleetPolicy | undefined,
+): PolicyViolation[] {
+  const max = data?.maxStages;
+  if (max === undefined || stages.length <= max) return [];
+  return [
+    {
+      rule: "stage-count",
+      op: "declare",
+      type: "app",
+      name: app,
+      detail: `${stages.length} stages declared (${stages.join(", ")}); policy allows ${max}`,
+    },
+  ];
+}
+
+/** The part of the policy a component reads while it is built, as the run's environment. */
+export function policyEnv(data: FleetPolicy | undefined): NodeJS.ProcessEnv {
+  if (!data) return {};
+  const { allowedRegions, requiredLabels } = data;
+  if (!allowedRegions?.length && !Object.keys(requiredLabels ?? {}).length)
+    return {};
+  return {
+    ORCHESTRATOR_POLICY: JSON.stringify({
+      ...(allowedRegions?.length ? { allowedRegions } : {}),
+      ...(requiredLabels && Object.keys(requiredLabels).length
+        ? { requiredLabels }
+        : {}),
+    }),
+  };
+}
+
+export function renderViolations(v: readonly PolicyViolation[]): string {
+  return v
+    .map(
+      (x) =>
+        `  ${x.rule}: ${x.op} ${x.type} \`${x.name}\`${
+          x.detail
+            ? ` (${x.detail})`
+            : x.rule === "protected-stage"
+              ? " (this stage is protected)"
+              : x.rule === "durable-object"
+                ? " (a Worker with Durable Objects: their storage goes with it)"
+                : ""
+        }`,
+    )
+    .join("\n");
+}
+
+/**
+ * A repository's outputs are names and addresses. One that carries a value
+ * the app stores as a secret (8+ characters, so a short word cannot trip it)
+ * is refused: outputs end up in logs, summaries and the state's readable part.
+ */
+export function assertNoSecretOutputs(
+  outputs: Record<string, unknown>,
+  secretValues: readonly string[],
+): void {
+  const secrets = secretValues.filter((v) => v.length >= 8);
+  const leaked: string[] = [];
+  const visit = (key: string, v: unknown): void => {
+    if (typeof v === "string") {
+      if (secrets.some((s) => v.includes(s))) leaked.push(key);
+    } else if (v && typeof v === "object") {
+      for (const [k, x] of Object.entries(v)) visit(`${key}.${k}`, x);
+    }
+  };
+  for (const [k, v] of Object.entries(outputs)) visit(k, v);
+  if (leaked.length)
+    throw new Error(
+      `output(s) ${leaked.join(", ")} hold a value stored as a secret: outputs are names and addresses, never credentials`,
+    );
+}

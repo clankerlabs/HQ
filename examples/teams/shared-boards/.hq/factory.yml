@@ -1,0 +1,32 @@
+# yaml-language-server: $schema=../../../../schemas/factory-fleet.v1.json
+#
+# One gateway for two GitHub organisations. People of `acme` and `acme-labs`
+# hold a pod on one host and sign in to one gateway; what keeps their
+# conversations apart is the board, not the fleet. See the README.
+version: 1
+
+host: ./hosts/acme-dev.yml
+
+pod:
+  default: acme/app
+  # Two container members of 2g each and 512 MiB for the pod's own containers:
+  # 4.5 GiB of ceilings a pod.
+  limits: { memory: 2g, cpus: 2 }
+
+repos:
+  - url: acme/app
+    ref: main
+    access:
+      github:
+        org: acme
+
+  # A repository of the second organisation, in the same pod. Push access to
+  # it admits the people of `acme-labs`.
+  - url: acme-labs/tools
+    ref: main
+    access:
+      github:
+        org: acme-labs
+
+sync:
+  schedule: "0 6 * * *"

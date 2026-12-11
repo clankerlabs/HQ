@@ -1,0 +1,4 @@
+{
+  "extends": "%%extends%%",
+  "include": ["src"]
+}

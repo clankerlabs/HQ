@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "toolkitVersion": "3.2.0",
+  "product": "example-vite",
+  "adapter": "vite",
+  "environmentProfile": {
+    "environments": [
+      "production",
+      "preview"
+    ]
+  },
+  "wranglerVersion": "4.107.0",
+  "buildCommands": [
+    "pnpm run build",
+    "pnpm run site:check"
+  ],
+  "apiBoundary": "None: a browser-only Vite artifact. No API is deployed.",
+  "environments": {
+    "production": {
+      "baseUrl": "https://example.test",
+      "releaseRef": "refs/heads/main",
+      "orchestrator": {
+        "tokenEnv": "REPLICATOR_STATE_TOKEN",
+        "accountId": "00000000000000000000000000000000"
+      }
+    },
+    "preview": {
+      "orchestrator": {
+        "tokenEnv": "REPLICATOR_STATE_TOKEN",
+        "accountId": "00000000000000000000000000000000"
+      }
+    }
+  },
+  "targets": [
+    {
+      "key": "site",
+      "outputDirectory": "dist",
+      "artifactName": "site-dist",
+      "smokeCommand": "node scripts/smoke.mjs \"$STATIC_DEPLOY_URL\"",
+      "environments": {
+        "production": {
+          "project": "example-public",
+          "productionBranch": "main"
+        },
+        "preview": {
+          "project": "example-public",
+          "productionBranch": "main"
+        }
+      }
+    }
+  ]
+}

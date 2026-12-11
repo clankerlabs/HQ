@@ -1,0 +1,55 @@
+# The one host of a team that keeps its HQ in `.hq/` of its repository.
+# Every credential is a `secret:NAME` into the host's own store
+# (`hq secrets set NAME --host <host spec>`); no value is written here. The
+# account ids, the zone and the tags are placeholders: replace them with yours.
+id: acme-dev
+namePrefix: acme-dev
+
+compute:
+  provider: hetzner
+  hetzner:
+    # 4 vCPU and 8 GB: the size for one to five pods with nothing else to set.
+    serverType: cpx32
+    location: hel1
+    image: ubuntu-24.04
+    tokenFrom: secret:hetznerToken
+  sshKeyFrom:
+    privateKey: secret:hostSshPrivateKey
+    publicKey: secret:hostSshPublicKey
+
+ingress:
+  provider: cloudflare-tunnel
+  accountId: 0123456789abcdef0123456789abcdef
+  tokenFrom: secret:cloudflareApiKey
+
+dns:
+  provider: cloudflare
+  zones: [example.dev]
+  tokenFrom: secret:cloudflareApiKey
+
+access:
+  provider: tailscale
+  tailscale:
+    tag: tag:dev-env
+    podTag: tag:dev-pod
+    oauthFrom:
+      clientId: secret:tailscaleOAuthClientId
+      clientSecret: secret:tailscaleOAuthClientSecret
+
+secrets:
+  provider: orchestrator
+
+state:
+  provider: orchestrator
+  orchestrator:
+    accountId: 0123456789abcdef0123456789abcdef
+    app: acme-host
+
+# The coordination server: sign-in, the boards, the broker the pods get git
+# credentials from. One gateway for the whole team.
+gateway:
+  host: api.example.dev
+  imageTag: "v1.24.0"
+  appFrom: {}
+  # An extra gate: only active members of this organisation sign in.
+  githubOrg: acme

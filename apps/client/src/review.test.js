@@ -1,0 +1,203 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { parsePatch } from './diff.js';
+import {
+  anchorKey,
+  canDecide,
+  decisions,
+  draftBatch,
+  dropDraft,
+  fileTree,
+  findHits,
+  groupReviews,
+  highlight,
+  isViewed,
+  lineAnchor,
+  otherRevisions,
+  parseDrafts,
+  parseViewed,
+  putDraft,
+  reviewFiles,
+  reviewPath,
+  sendable,
+  serializeDrafts,
+  serializeViewed,
+  setViewed,
+  splitRows,
+  threadsOf,
+  unresolvedIn,
+  viewedCount,
+} from './review.js';
+
+// The gateway's own test patch (apps/gateway/test/reviews.test.mjs): a removed `--- ` line inside a hunk.
+const PATCH = [
+  'diff --git a/src/a.js b/src/a.js',
+  'index 1111111..2222222 100644',
+  '--- a/src/a.js',
+  '+++ b/src/a.js',
+  '@@ -1,3 +1,4 @@',
+  ' one',
+  '-two',
+  '--- not a header',
+  '+two!',
+  '+three',
+  '+four',
+  'diff --git a/README.md b/README.md',
+  'new file mode 100644',
+  '--- /dev/null',
+  '+++ b/README.md',
+  '@@ -0,0 +1,2 @@',
+  '+# hi',
+  '+there',
+  '',
+].join('\n');
+const FILES = [
+  { path: 'src/a.js', status: 'M', added: 3, removed: 2 },
+  { path: 'README.md', status: 'A', added: 2, removed: 0 },
+  { path: 'config/.env', status: 'M', added: 1, removed: 1 },
+];
+
+test('the list in three sections: what waits on me, the rest still open, the closed ones; newest change first', () => {
+  const g = groupReviews([
+    { id: 'a', state: 'open', needs_me: false, updated_at: 1 },
+    { id: 'b', state: 'open', needs_me: true, updated_at: 5 },
+    { id: 'c', state: 'closed', needs_me: false, updated_at: 9 },
+    { id: 'd', state: 'changes_requested', needs_me: true, updated_at: 7 },
+    { id: 'e', state: 'approved', needs_me: false, updated_at: 3 },
+    { id: 'f', state: 'closed', needs_me: true, updated_at: 2 },
+    null,
+    { state: 'open' },
+  ]);
+  assert.deepEqual(g.needs.map((r) => r.id), ['d', 'b']);
+  assert.deepEqual(g.open.map((r) => r.id), ['e', 'a'], 'approved and not closed is still open');
+  assert.deepEqual(g.closed.map((r) => r.id), ['c', 'f'], 'a closed one waits on nobody');
+  assert.deepEqual(groupReviews(undefined), { needs: [], open: [], closed: [] });
+});
+
+test('only a person decides: an agent signed in is offered nothing; each state offers its next steps', () => {
+  assert.equal(canDecide('ada'), true);
+  assert.equal(canDecide('ada.pod'), false);
+  assert.equal(canDecide(null), false);
+  assert.deepEqual(decisions('open'), ['approved', 'changes_requested', 'closed']);
+  assert.deepEqual(decisions('closed'), ['open']);
+  assert.deepEqual(decisions('nope'), []);
+  assert.equal(reviewPath('rv_1'), '/reviews/rv_1');
+});
+
+test('a revision\'s files: each with its lines; a file listed with no lines whose path looks like a secret is withheld', () => {
+  const files = reviewFiles(FILES, PATCH);
+  assert.deepEqual(files.map((f) => [f.path, !!f.diff, f.withheld]), [
+    ['src/a.js', true, false],
+    ['README.md', true, false],
+    ['config/.env', false, true],
+  ]);
+  // A binary file with no lines is not called a secret.
+  assert.equal(reviewFiles([{ path: 'logo.png', status: 'M' }], '')[0].withheld, false);
+  // A file the patch has and the list lacks is still shown.
+  assert.deepEqual(reviewFiles([], PATCH).map((f) => [f.path, f.status]), [['src/a.js', 'M'], ['README.md', 'A']]);
+});
+
+test('the tree: top-level files first, then each folder once with its files under it', () => {
+  const rows = fileTree(reviewFiles([...FILES, { path: 'src/b.js' }, { path: 'Z.md' }], PATCH));
+  assert.deepEqual(rows.map((r) => (r.kind === 'dir' ? `${r.path}/` : `${'  '.repeat(r.depth)}${r.name}`)), ['README.md', 'Z.md', 'config/', '  .env', 'src/', '  a.js', '  b.js']);
+});
+
+test('anchors: a removed line is on the old side, an added line and context on the new side; a hunk header takes none', () => {
+  const [a] = parsePatch(PATCH);
+  const kinds = a.lines.map((l) => [l.kind, lineAnchor(l)]);
+  assert.deepEqual(kinds, [
+    ['hunk', null],
+    ['ctx', { side: 'new', line: 1 }],
+    ['del', { side: 'old', line: 2 }],
+    ['del', { side: 'old', line: 3 }],
+    ['add', { side: 'new', line: 2 }],
+    ['add', { side: 'new', line: 3 }],
+    ['add', { side: 'new', line: 4 }],
+  ]);
+  assert.equal(anchorKey({ revision: 2, path: 'src/a.js', side: 'old', line: 3 }), '2|old|3|src/a.js');
+  assert.notEqual(anchorKey({ revision: 1, path: 'a', side: 'new', line: 3 }), anchorKey({ revision: 2, path: 'a', side: 'new', line: 3 }), 'a revision is part of the anchor');
+});
+
+test('split rows: context on both sides, removed lines paired with added ones, the hunk across both', () => {
+  const [a] = parsePatch(PATCH);
+  const rows = splitRows(a.lines);
+  assert.ok(rows[0].full && rows[0].full.kind === 'hunk');
+  assert.equal(rows[1].left.text, 'one');
+  assert.equal(rows[1].right.text, 'one');
+  assert.deepEqual(rows.slice(2).map((r) => [r.left && r.left.text, r.right && r.right.text]), [
+    ['two', 'two!'],
+    ['-- not a header', 'three'],
+    [null, 'four'],
+  ]);
+});
+
+test('threads: a revision\'s comments by anchor, oldest first; the others stay with their own revision', () => {
+  const comments = [
+    { id: 3, revision: 2, path: 'src/a.js', side: 'new', line: 3, resolved: false },
+    { id: 1, revision: 2, path: 'src/a.js', side: 'new', line: 3, resolved: true },
+    { id: 2, revision: 1, path: 'README.md', side: 'new', line: 1, resolved: false },
+  ];
+  const t = threadsOf(comments, 2);
+  assert.deepEqual([...t.keys()], ['2|new|3|src/a.js']);
+  assert.deepEqual(t.get('2|new|3|src/a.js').map((c) => c.id), [1, 3]);
+  assert.deepEqual(otherRevisions(comments, 2).map((c) => c.id), [2]);
+  assert.deepEqual(sendable(comments).map((c) => c.id), [3, 2], 'only the unresolved ones go to the agent');
+  assert.equal(unresolvedIn(comments, 2, 'src/a.js'), 1);
+});
+
+test('drafts: one per line, rewritten in place, an empty one taken away; Submit sends them in one batch, trimmed', () => {
+  const at = (line, side = 'new', revision = 2) => ({ revision, path: 'src/a.js', side, line });
+  let d = putDraft([], at(3), 'why three?');
+  d = putDraft(d, at(2, 'old'), 'two was fine');
+  d = putDraft(d, at(3), '  why three, really?  ');
+  assert.equal(d.length, 2, 'the same line holds one draft');
+  assert.equal(d[0].body, '  why three, really?  ');
+  d = putDraft(d, at(4), '   ');
+  assert.equal(d.length, 2, 'nothing written is no draft');
+  assert.deepEqual(draftBatch(d), [
+    { revision: 2, path: 'src/a.js', side: 'new', line: 3, body: 'why three, really?' },
+    { revision: 2, path: 'src/a.js', side: 'old', line: 2, body: 'two was fine' },
+  ]);
+  // Kept in the browser and read back the same; a draft that is not one is dropped.
+  const back = parseDrafts(serializeDrafts(d));
+  assert.deepEqual(back, d);
+  assert.deepEqual(parseDrafts('{"nope":1}'), []);
+  assert.deepEqual(parseDrafts('not json'), []);
+  assert.deepEqual(parseDrafts(JSON.stringify([{ revision: 1, path: 'a', side: 'left', line: 1, body: 'x' }, { revision: 1, path: 'a', side: 'new', line: 0, body: 'x' }])), []);
+  d = putDraft(d, at(3), '');
+  assert.deepEqual(d.map((x) => x.line), [2]);
+  assert.deepEqual(dropDraft(d, d[0].key), []);
+});
+
+test('viewed: a mark per revision and file, kept as a string; a new revision starts unmarked', () => {
+  let v = parseViewed(null);
+  v = setViewed(v, 1, 'src/a.js', true);
+  v = setViewed(v, 1, 'README.md', true);
+  assert.ok(isViewed(v, 1, 'src/a.js'));
+  assert.ok(!isViewed(v, 2, 'src/a.js'), 'revision 2 is new to the reader');
+  v = setViewed(v, 1, 'README.md', false);
+  assert.ok(!isViewed(v, 1, 'README.md'));
+  const back = parseViewed(serializeViewed(v));
+  assert.deepEqual([...back], [...v]);
+  assert.equal(viewedCount(back, 1, [{ path: 'src/a.js' }, { path: 'README.md' }]), 1);
+  assert.equal(parseViewed('garbage').size, 0);
+  assert.equal(parseViewed('{"a":1}').size, 0);
+});
+
+test('find: every line that holds the words, any case; the text cut where they are', () => {
+  const files = reviewFiles(FILES, PATCH);
+  assert.deepEqual(findHits(files, 'TWO'), [
+    { path: 'src/a.js', index: 2 },
+    { path: 'src/a.js', index: 4 },
+  ]);
+  assert.deepEqual(findHits(files, '  '), []);
+  assert.deepEqual(findHits(files, '@@'), [], 'a hunk header is not the change');
+  assert.deepEqual(highlight('Two and two', 'two'), [
+    { text: 'Two', hit: true },
+    { text: ' and ', hit: false },
+    { text: 'two', hit: true },
+  ]);
+  assert.deepEqual(highlight('abc', ''), [{ text: 'abc', hit: false }]);
+  assert.deepEqual(highlight('', 'x'), [{ text: '', hit: false }]);
+});

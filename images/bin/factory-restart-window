@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# factory-restart-window <window> [window ...] -- restart a Procfile window in
+# place: C-c the pane, then re-send the ORIGINAL Procfile command, re-read
+# from disk so a synced Procfile change takes effect. A window that is not
+# running at all is created, so the primitive's promise is "this window is
+# running its Procfile command", not "a restart was attempted".
+#
+# The restart WAITS for the old process to exit (it polls the pane's foreground
+# command until it is a shell again, or the pane is dead) before it sends the
+# command, up to FACTORY_RESTART_WAIT seconds (default 30): a fixed second sent
+# the new command into a server that was still shutting down, which then ran
+# it on top of itself or never. A second C-c goes out half-way through the
+# wait; a process that is still there at the end is NOT sent a second copy of
+# itself: the window is reported and left as it is. The whole restart (and a
+# creation) of one window is under the window's lock (factory-start's window
+# machine), so two restarts, or a restart and a boot pass, never interleave.
+#
+# THE single home for the restart, and for the pod session override. It is
+# `factory-start` that resolves the manifest, the env file, the Procfile and
+# -- in a pod member -- the member's own session name and its
+# working directory; sourcing it with FACTORY_ENTRYPOINT_SOURCED=1 returns
+# before its `main` and hands all of that over. So there is exactly ONE copy
+# of that resolution and it cannot drift: `factory-sync`'s sync.restart pass,
+# `factory-watchdog` and a developer's own restart all come through here
+# (none carries a copy of its own).
+set -euo pipefail
+
+# factory-start is sourced for the resolution, not run; its own sourced flag
+# is borrowed and put back, because this script has a sourced seam too.
+_frw_sourced="${FACTORY_ENTRYPOINT_SOURCED:-}"
+FACTORY_ENTRYPOINT_SOURCED=1
+# shellcheck source=factory-start
+. factory-start
+if [ -n "$_frw_sourced" ]; then FACTORY_ENTRYPOINT_SOURCED="$_frw_sourced"; else unset FACTORY_ENTRYPOINT_SOURCED; fi
+unset _frw_sourced
+
+# procfile_command NAME -- the entry's command on stdout; 1 when there is none.
+procfile_command() {
+  local svc cmd
+  while IFS=$'\t' read -r svc cmd; do
+    if [ "$svc" = "$1" ]; then printf '%s' "$cmd"; return 0; fi
+  done < <(factory_procfile_entries "$PROCFILE")
+  return 1
+}
+
+# window_command NAME -- the full `cd … && env … && CMD` a window is sent.
+window_command() {
+  window_run_line "$1"
+}
+
+# process_exited TARGET -- the window's foreground process is gone: its pane is
+# dead, or the pane's command is a shell again. A stub or an older tmux that
+# answers nothing reads as exited (never wait on an inconclusive answer).
+process_exited() {
+  local cmd
+  [ "$(tmux list-panes -t "$1" -F '#{pane_dead}' 2>/dev/null | head -n1)" != "1" ] || return 0
+  cmd="$(tmux display-message -p -t "$1" '#{pane_current_command}' 2>/dev/null || true)"
+  cmd="${cmd#-}"
+  case "$cmd" in
+    '' | bash | zsh | sh | dash | fish | ksh | ash) return 0 ;;
+  esac
+  return 1
+}
+
+# window_restart NAME CMD -- C-c, wait for the process to exit, send CMD; all
+# under the window's lock. 0 restarted | 3 lock | 11 the window is not there
+# (the caller creates it) | 12 the process did not exit | 4 tmux refused.
+window_restart() {
+  local wait="${FACTORY_RESTART_WAIT:-30}"
+  window_lock_prepare
+  (
+    flock -w "${FACTORY_WINDOW_LOCK_WAIT:-15}" 9 || exit 3
+    window_present "$1" || exit 11
+    window_transition "$(window_state "$1")" restart >/dev/null || exit 11
+    tmux send-keys -t "$SESSION:$1" C-c "" || exit 4
+    sleep "${FACTORY_RESTART_GRACE:-0.3}"
+    i=0
+    max=$((wait * 5))
+    until process_exited "$SESSION:$1"; do
+      i=$((i + 1))
+      [ "$i" -lt "$max" ] || exit 12
+      [ "$i" -ne $((max / 2)) ] || tmux send-keys -t "$SESSION:$1" C-c ""
+      sleep 0.2
+    done
+    tmux send-keys -t "$SESSION:$1" "$(window_command "$2")" Enter || exit 4
+  ) 9>>"$(window_lock_file "$1")"
+}
+
+[ -n "${FACTORY_ENTRYPOINT_SOURCED:-}" ] && return 0
+
+[ "$#" -gt 0 ] || {
+  echo "usage: factory-restart-window <window> [window ...]" >&2
+  exit 2
+}
+[ -f "$PROCFILE" ] || {
+  echo "factory-restart-window: Procfile not found at $PROCFILE (services.procfile)" >&2
+  exit 1
+}
+
+if ! tmux has-session -t "=$SESSION" 2>/dev/null; then
+  echo "factory-restart-window: tmux session '$SESSION' not running; start it with: factory-start" >&2
+  exit 1
+fi
+rc=0
+for w in "$@"; do
+  if ! cmd="$(procfile_command "$w")"; then
+    echo "factory-restart-window: no Procfile entry for '$w'" >&2
+    rc=1
+    continue
+  fi
+  wrc=0
+  window_restart "$w" "$cmd" || wrc=$?
+  case "$wrc" in
+    0) echo "restarted: $w" ;;
+    11)
+      # not running at all: created, under the same lock discipline
+      crc=0
+      window_create "$w" "$cmd" || crc=$?
+      case "$crc" in
+        0) echo "started: $w (its window was not running)" ;;
+        10) echo "already up: $w (another start got there first)" ;;
+        *) echo "factory-restart-window: could not start $w (exit $crc)" >&2; rc=1 ;;
+      esac
+      ;;
+    12)
+      echo "factory-restart-window: $w did not exit within ${FACTORY_RESTART_WAIT:-30}s of C-c; the command was NOT sent again" >&2
+      rc=1
+      ;;
+    3)
+      echo "factory-restart-window: $w is held by another process (its lock was not free in ${FACTORY_WINDOW_LOCK_WAIT:-15}s)" >&2
+      rc=1
+      ;;
+    *)
+      echo "factory-restart-window: tmux could not restart $w (exit $wrc)" >&2
+      rc=1
+      ;;
+  esac
+done
+exit "$rc"

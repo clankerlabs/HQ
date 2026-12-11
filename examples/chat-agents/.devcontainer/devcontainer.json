@@ -1,0 +1,25 @@
+{
+  // A repository whose pod answers in the app's chat with all three coding agents, each its own agent:
+  // Claude Code, Codex and the Antigravity CLI. Each signs in on its own, from the chat. With
+  // `worktrees` the first keeps the pod's checkout and the other two each work in their own git worktrees.
+  // The keys are explained in docs/devcontainer.md, "Several agents in the chat".
+  // Set `image` to the base image of your release, as `orchestrator init` writes it.
+  "image": "ghcr.io/example/factory-base:1",
+  "forwardPorts": [3000],
+  "portsAttributes": { "3000": { "label": "web" } },
+  "customizations": {
+    "orchestrator": {
+      "engine": ">=2.1.0 <3.0.0",
+      "repo": { "name": "acme-api" },
+      "ports": { "web": { "public": true, "health": "/" } },
+      "coordination": { "actorLabel": "dev" },
+      "agents": {
+        "chat": {
+          "harnesses": ["claude", "codex", "antigravity"],
+          "listen": "owner",
+          "worktrees": true
+        }
+      }
+    }
+  }
+}

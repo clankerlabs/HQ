@@ -1,0 +1,577 @@
+// src/chat/Composer.jsx -- writing a message: a new thread in a channel, or
+// (`re`) a reply in a thread. On a keyboard Enter sends and Shift+Enter is a
+// new line; on a phone Enter is a new line and the send button sends. @ opens
+// who can be mentioned (people first, then agents); in MY agent's own channel,
+// / opens its commands (`/new`, `/stop`, `/status`, `/select`, `/help`). What
+// you were writing waits for you when you come back, and "edit and resend"
+// puts a message back here.
+// Files: the clip, a paste or a drop uploads them at once; the message is sent
+// when every one is in. Voice (src/chat/voice.js): the mic records a voice
+// note, added like a file, and what was said (where the browser can tell) is
+// put in the message's text; dictation types what you say.
+
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { ArrowUp, AudioLines, Bot, Check, FileText, ImagePlus, LoaderCircle, Mic, Paperclip, Play, Plus, User, X } from 'lucide-react';
+import { toast } from 'sonner';
+
+import { Button } from '@clankerlabs/common/ui';
+import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from '@clankerlabs/common/ui';
+import { cn } from '@clankerlabs/common/ui';
+import * as store from '@/chat-store.js';
+import { mentionAt, mentionCandidates, applyMention } from '@/chat-view.js';
+import { addChip, chipEvent, clearChips, getChips, readyAttachments, subscribeChips } from '@/chips.js';
+import { composeExpiresIn, composeFor } from '@/compose.js';
+import { CHAT } from '@/copy.js';
+import { friendly } from '@/errors.js';
+import { clearDraft, getDraft, setDraft } from '@/drafts.js';
+import { createDictation, createRecorder } from '@/voice-control.js';
+import { useApp } from '@/app/AppContext.jsx';
+import { useBottomSheet, useMedia, useNarrow } from '@/app/hooks.js';
+import { useChat } from './ChatProvider.jsx';
+import { FILES_PER_MESSAGE, checkUpload, clock, sizeOf } from './Files.jsx';
+import { RunSheet, RunWorkflow, useOffered } from './RunWorkflow.jsx';
+import { canDictate, canRecord, dictate, extensionOf, recordNote } from './voice.js';
+
+const MAX_HEIGHT = 168;
+const SLASH = ['new', 'stop', 'status', 'select', 'help'];
+// Commands that take a name: picking one from the menu starts the line.
+const SLASH_ARG = new Set(['select']);
+
+// The phone's one + button: what else can go in a message, as a list of actions.
+function PlusSheet({ open, onOpenChange, testID, items }) {
+  useBottomSheet(open);
+  return (
+    <Drawer open={open} onOpenChange={onOpenChange}>
+      <DrawerContent data-testid={`${testID}-plus-sheet`}>
+        <DrawerTitle className="sr-only">{CHAT.addToMessage}</DrawerTitle>
+        <DrawerDescription className="sr-only">{CHAT.addToMessage}</DrawerDescription>
+        <div className="flex flex-col pb-2">
+          {items.map((it) => (
+            <button key={it.id} type="button" data-testid={`${testID}-plus-${it.id}`} onClick={it.run} className="flex h-14 items-center gap-3 border-b border-border px-4 text-left text-[15px] active:bg-accent">
+              <it.icon className="size-5 text-muted-foreground" />
+              {it.label}
+            </button>
+          ))}
+        </div>
+      </DrawerContent>
+    </Drawer>
+  );
+}
+
+export function Composer({ channel, re = null, placeholder, autoFocus, testID = 'composer' }) {
+  const { actions, me, board, agentsHere, state, compose, setCompose } = useChat();
+  const { navigate, api, ensureSession } = useApp();
+  const coarse = useMedia('(pointer: coarse)');
+  const narrow = useNarrow();
+  const offered = useOffered(api);
+  const [plusOpen, setPlusOpen] = useState(false);
+  const [runOpen, setRunOpen] = useState(false);
+  // What you were writing waits per person, board, channel and thread (drafts.js).
+  const key = `${me || ''}:${board}:${channel}:${re || ''}`;
+  const [text, setText] = useState(() => getDraft(key));
+  const [sel, setSel] = useState(0);
+  const [pick, setPick] = useState(0);
+  const [dismissed, setDismissed] = useState(null);
+  const input = useRef(null);
+  const caret = useRef(null);
+  const picker = useRef(null);
+  // Files on their way (src/chips.js, per composer: they stay when the channel changes and on a
+  // reload): {key, name, size, preview, status: uploading|ready|failed, file (the attachment), error}
+  const pending = useSyncExternalStore(subscribeChips, () => getChips(key));
+  const uploading = pending.some((p) => p.status === 'uploading');
+  // A file that did not upload stops the message going without it.
+  const blocked = pending.some((p) => p.status === 'failed');
+  // The microphone: a voice note and dictation, each a machine (src/voice-control.js), made once
+  // for this composer. The latest key and text are read through refs, so a callback of an old
+  // render never writes into another channel.
+  const [, changed] = useState(0);
+  const latest = useRef({ key, text: '' });
+  const voice = useRef(null);
+  if (!voice.current) {
+    voice.current = {
+      rec: createRecorder({
+        record: (opts) => recordNote(opts),
+        onChange: () => changed((n) => n + 1),
+        onRefused: (e) => toast(CHAT.micRefused(e && e.message)),
+        onLost: () => toast(CHAT.voiceLost),
+        onFailed: () => toast(CHAT.voiceSaveFailed),
+      }),
+      dict: createDictation({ dictate, onChange: () => changed((n) => n + 1), onRefused: () => toast(CHAT.micRefused()) }),
+    };
+  }
+  const { rec, dict } = voice.current;
+  const recSnap = rec.snapshot();
+  const recording = recSnap.state === 'recording' ? recSnap : null;
+  const dictating = dict.state === 'listening';
+  const voiceOk = canRecord();
+  // Dictation is for a keyboard without its own: a phone's keyboard has a
+  // microphone already, and the composer's row is too narrow for two. The
+  // voice note (which keeps its transcript) stays on every screen.
+  const dictateOk = canDictate() && !coarse && !narrow;
+  const ready = pending.filter((p) => p.status === 'ready');
+  const members = store.mentionable(state, { agents: agentsHere });
+  // My own agent's channel: what is written here is addressed to it, and it takes commands.
+  const owner = store.channelAgent(channel);
+  const myAgent = agentsHere && owner && store.ownerOf(owner).toLowerCase() === String(me || '').toLowerCase() ? owner : null;
+  const at = sel >= 0 ? mentionAt(text, sel) : null;
+  const mentionOptions = at && !(dismissed && dismissed.start === at.start) ? mentionCandidates(members, at.query) : [];
+  const slashQuery = myAgent && /^\/[a-z]*$/i.test(text) && dismissed !== 'slash' ? text.slice(1).toLowerCase() : null;
+  const slashOptions = slashQuery !== null ? SLASH.filter((c) => c.startsWith(slashQuery)) : [];
+  const options = slashOptions.length ? slashOptions : mentionOptions;
+  const mode = slashOptions.length ? 'slash' : 'mention';
+
+  latest.current.key = key;
+  latest.current.text = text;
+  useEffect(() => {
+    setText(getDraft(key));
+    setPick(0);
+    // The microphone belongs to the composer it began in: another channel or thread ends it.
+    rec.teardown();
+    dict.rekey(key);
+  }, [key, rec, dict]);
+
+  // Picked, pasted or dropped: each uploads now; the message waits for them. A chip belongs to
+  // the composer it was added in (`key` of that render), wherever the person is when it lands.
+  const upload = (k, c) => {
+    Promise.resolve()
+      .then(() => checkUpload(c.blob, c.name))
+      .then(() => actions.uploadFile(c.blob, { name: c.name }))
+      .then((file) => chipEvent(k, c.key, 'uploaded', { file }))
+      .catch((e) => chipEvent(k, c.key, 'failed', { error: e && e.name === 'TypeError' ? friendly(e) : (e && e.message) || CHAT.fileFailed }));
+  };
+  const addFiles = (list, opts = {}) => {
+    const files = Array.from(list || []).slice(0, Math.max(0, FILES_PER_MESSAGE - pending.length));
+    if (list && list.length > files.length) toast(CHAT.filesTooMany(FILES_PER_MESSAGE));
+    for (const blob of files) {
+      const name = opts.name || blob.name || 'file';
+      const chip = {
+        key: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        name,
+        label: opts.voice ? `${CHAT.voiceNote} ${clock(opts.durationMs)}` : name,
+        size: blob.size,
+        preview: (blob.type || '').startsWith('image/') ? URL.createObjectURL(blob) : null,
+        voice: !!opts.voice,
+        blob,
+      };
+      addChip(key, chip);
+      upload(key, chip);
+    }
+  };
+  const retryFile = (p) => {
+    if (p.blob && chipEvent(key, p.key, 'retry').ok) upload(key, p);
+  };
+  const dropPending = (k) => chipEvent(key, k, 'remove');
+
+  const startNote = async () => {
+    // A recording is a long thing to do on a sign-in that may have ended: ask first (the banner says so).
+    if (!(await ensureSession({ maxAgeMs: 30_000 }))) return;
+    await rec.start();
+  };
+  const finishNote = async () => {
+    const k = key;
+    const note = await rec.finish();
+    // The composer moved on (or was left) while the note was collected: it is not this one's.
+    if (!note || !note.blob.size || latest.current.key !== k) return;
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
+    addFiles([note.blob], { name: `voice-note-${stamp}.${extensionOf(note.type)}`, voice: true, durationMs: note.duration_ms });
+    // What was said goes in the message's own text, where its reader (a person or an
+    // agent) finds it and its writer can still correct it: a file carries no words.
+    const said = String(note.transcript || '').trim();
+    if (said) {
+      const v = [latest.current.text.trimEnd(), said].filter(Boolean).join(' ');
+      setText(v);
+      setDraft(k, v);
+    }
+  };
+  const cancelNote = () => rec.cancel();
+
+  const toggleDictation = () => {
+    if (dict.state === 'listening') {
+      dict.stop();
+      return;
+    }
+    const base = text.trimEnd();
+    const k = key;
+    dict.start({
+      key: k,
+      onText: (heard, interim) => {
+        const v = [base, `${heard} ${interim}`.trim()].filter(Boolean).join(' ');
+        setText(v);
+        setDraft(k, v);
+      },
+    });
+  };
+  // Leaving the composer ends the microphone, whatever it was doing, even a permission
+  // prompt the person has not answered yet (the stream that arrives late is let go).
+  useEffect(
+    () => () => {
+      rec.teardown();
+      dict.teardown();
+    },
+    [rec, dict],
+  );
+
+  // A message put back here (edit and resend, ask about this). The composer it is for takes
+  // it; one that nobody takes in time is cleared, so it never lands in a composer much later.
+  useEffect(() => {
+    const what = composeFor(compose, { channel, re });
+    if (what === 'stale') {
+      setCompose(null);
+      return undefined;
+    }
+    if (what === 'take') {
+      setText(compose.text);
+      setDraft(key, compose.text);
+      caret.current = compose.text.length;
+      setSel(compose.text.length);
+      setCompose(null);
+      input.current?.focus();
+      return undefined;
+    }
+    if (what === 'wait') {
+      const mine = compose;
+      const t = setTimeout(() => setCompose((c) => (c === mine ? null : c)), composeExpiresIn(compose) + 50);
+      return () => clearTimeout(t);
+    }
+    return undefined;
+  }, [compose, channel, re, key, setCompose]);
+
+  // The box grows with what you write, up to a few lines.
+  useLayoutEffect(() => {
+    const el = input.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(MAX_HEIGHT, el.scrollHeight)}px`;
+  }, [text]);
+
+  // After a mention is put in, the caret goes after it -- in the same commit
+  // as the new text, so a key typed next lands there.
+  useLayoutEffect(() => {
+    const c = caret.current;
+    const el = input.current;
+    if (c === null || !el) return;
+    caret.current = null;
+    el.setSelectionRange(c, c);
+  });
+
+  const change = (v, cursor) => {
+    setText(v);
+    setDraft(key, v);
+    setPick(0);
+    setDismissed(null);
+    if (typeof cursor === 'number') setSel(cursor);
+  };
+
+  const clear = () => {
+    clearDraft(key);
+    setText('');
+    setSel(0);
+    input.current?.focus();
+  };
+
+  // The run my agent is working on here: in this thread, or anywhere in its channel.
+  const runningHere = () => {
+    const all = Object.values(state.messages).filter((m) => m.channel === channel && store.isRun(m) && m.labels.run === 'running' && store.isMyAgents(state, m) && (!re || m.re === re));
+    return all.sort((x, y) => store.at(x) - store.at(y)).at(-1) || null;
+  };
+
+  const command = (c) => {
+    clear();
+    if (c === 'new') {
+      // The runner answers it: this thread starts over with a fresh session.
+      actions.send({ channel, re, text: '/new' });
+    } else if (c === 'stop') {
+      const running = runningHere();
+      if (running) actions.stop(running.id).catch(() => {});
+      else toast(CHAT.notWorking(store.nameOf(state, myAgent)));
+    } else if (c === 'status') {
+      navigate('/pod');
+    } else if (c === 'select') {
+      // The runner answers it: what the dev URL shows and what it can show.
+      actions.send({ channel, re, text: '/select' });
+    } else {
+      toast(SLASH.map((x) => `/${x} — ${CHAT.slash[x]}`).join('\n'), { duration: 8000 });
+    }
+  };
+
+  const choose = (opt) => {
+    if (mode === 'slash' && SLASH_ARG.has(opt)) {
+      const line = `/${opt} `;
+      caret.current = line.length;
+      change(line, line.length);
+      setDismissed('slash');
+      input.current?.focus();
+      return undefined;
+    }
+    if (mode === 'slash') return command(opt);
+    const r = applyMention(text, at, sel, opt);
+    caret.current = r.cursor;
+    change(r.text, r.cursor);
+    input.current?.focus();
+    return undefined;
+  };
+
+  const send = () => {
+    const body = text.trim();
+    // A file still going is waited for; one that failed stops the message (it is on screen, with
+    // a way to try again or remove it): the message never goes without a file it was written with.
+    if (uploading || blocked || (!body && !ready.length)) return;
+    const cmd = myAgent && !ready.length ? /^\/([a-z]+)$/i.exec(body) : null;
+    if (cmd && SLASH.includes(cmd[1].toLowerCase())) return command(cmd[1].toLowerCase());
+    const files = readyAttachments(key);
+    clear();
+    clearChips(key);
+    actions.send({ channel, re, text: body, files });
+    return undefined;
+  };
+
+  const onKeyDown = (e) => {
+    const k = e.key;
+    if (options.length) {
+      if (k === 'ArrowDown' || k === 'ArrowUp') {
+        e.preventDefault();
+        setPick((p) => (p + (k === 'ArrowDown' ? 1 : options.length - 1)) % options.length);
+        return;
+      }
+      if (k === 'Tab' || (k === 'Enter' && !e.shiftKey)) {
+        e.preventDefault();
+        choose(options[Math.min(pick, options.length - 1)]);
+        return;
+      }
+      if (k === 'Escape') {
+        e.preventDefault();
+        setDismissed(mode === 'slash' ? 'slash' : at);
+        return;
+      }
+    }
+    if (k === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !coarse) {
+      e.preventDefault();
+      send();
+    }
+  };
+
+  const track = (e) => setSel(e.currentTarget.selectionStart === e.currentTarget.selectionEnd ? e.currentTarget.selectionStart : -1);
+
+  return (
+    <div
+      className="relative border-t border-border bg-background px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4"
+      onDragOver={(e) => {
+        if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) e.preventDefault();
+      }}
+      onDrop={(e) => {
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+          e.preventDefault();
+          addFiles(e.dataTransfer.files);
+        }
+      }}
+    >
+      {options.length ? (
+        <div className="absolute inset-x-3 bottom-full z-20 mb-1 border border-border border-t-2 border-t-primary bg-popover sm:inset-x-4" data-testid={mode === 'slash' ? 'slash-menu' : 'mention-menu'} role="listbox">
+          {options.map((opt, i) => (
+            <button
+              type="button"
+              key={opt}
+              role="option"
+              aria-selected={i === pick}
+              data-testid={mode === 'slash' ? `slash-${opt}` : `mention-${opt}`}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => choose(opt)}
+              className={cn('flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm', i === pick && 'bg-accent')}
+            >
+              {mode === 'slash' ? (
+                <>
+                  <span className="font-mono font-semibold text-primary">{`/${opt}`}</span>
+                  <span className="ml-auto truncate text-xs text-muted-foreground">{CHAT.slash[opt]}</span>
+                </>
+              ) : (
+                <>
+                  {store.isAgent(opt) ? <Bot className="size-4 text-success" /> : <User className="size-4 text-muted-foreground" />}
+                  <span className="font-mono font-medium">{`@${opt}`}</span>
+                  <span className="meta ml-auto text-muted-foreground">
+                    {store.isAgent(opt) ? `${store.nameOf(state, opt)} · ${store.whoseOf(opt, me)}` : CHAT.person}
+                  </span>
+                </>
+              )}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {pending.length ? (
+        <div className="mb-2 flex flex-wrap gap-1.5" data-testid={`${testID}-files`}>
+          {pending.map((p) => (
+            <div
+              key={p.key}
+              className={cn('flex max-w-56 items-center gap-1.5 border px-1.5 py-1', p.status === 'failed' ? 'border-destructive text-destructive' : 'border-border')}
+              data-testid={`pending-${p.name}`}
+              data-status={p.status}
+              title={p.error || `${p.name} · ${sizeOf(p.size)}`}
+            >
+              {p.preview ? <img src={p.preview} alt="" className="size-8 shrink-0 object-cover" /> : <FileText className="size-4 shrink-0 text-muted-foreground" />}
+              {p.voice ? <Mic className="size-4 shrink-0 text-primary" /> : null}
+              <span className="min-w-0 flex-1 truncate font-mono text-[11px]">{p.status === 'failed' ? `${CHAT.fileFailed}: ${p.error || p.name}` : p.label || p.name}</span>
+              {p.status === 'uploading' ? <LoaderCircle className="size-3.5 shrink-0 animate-spin text-muted-foreground" /> : null}
+              {p.status === 'failed' && p.blob ? (
+                <button type="button" onClick={() => retryFile(p)} data-testid={`pending-retry-${p.name}`} className="shrink-0 font-mono text-[11px] underline">
+                  {CHAT.fileRetry}
+                </button>
+              ) : null}
+              <button type="button" onClick={() => dropPending(p.key)} aria-label={CHAT.fileRemove} data-testid={`pending-remove-${p.name}`} className="shrink-0 text-muted-foreground hover:text-foreground">
+                <X className="size-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {blocked ? (
+        <p role="alert" className="mb-2 border-l-2 border-destructive py-0.5 pl-2 text-xs text-destructive" data-testid={`${testID}-blocked`}>
+          {CHAT.filesBlocked}
+        </p>
+      ) : null}
+      {recording ? (
+        <div className="flex items-center gap-2" data-testid={`${testID}-recording`}>
+          <Button type="button" size="icon" variant="ghost" onClick={cancelNote} aria-label={CHAT.voiceCancel} data-testid={`${testID}-voice-cancel`} className="size-11 shrink-0 text-destructive">
+            <X className="size-5" />
+          </Button>
+          <div className="flex min-h-11 min-w-0 flex-1 items-center gap-2 border border-destructive/60 bg-card px-3">
+            <span className="size-2.5 shrink-0 animate-pulse bg-destructive" />
+            <span className="shrink-0 font-mono text-sm tabular-nums">{clock(recording.ms)}</span>
+            <span className="min-w-0 flex-1 truncate text-sm text-subtle-foreground italic" data-testid={`${testID}-voice-words`}>{recording.words || CHAT.voiceListening}</span>
+          </div>
+          <Button type="button" size="icon" onClick={finishNote} aria-label={CHAT.voiceDone} data-testid={`${testID}-voice-done`} className="size-11 shrink-0">
+            <Check className="size-5" />
+          </Button>
+        </div>
+      ) : (
+      <div className="flex items-end gap-2">
+        <input
+          ref={picker}
+          type="file"
+          multiple
+          hidden
+          data-testid={`${testID}-picker`}
+          onChange={(e) => {
+            addFiles(e.target.files);
+            e.target.value = '';
+          }}
+        />
+        {narrow ? (
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            data-testid={`${testID}-plus`}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => setPlusOpen(true)}
+            aria-label={CHAT.addToMessage}
+            className="size-11 shrink-0"
+          >
+            <Plus className="size-6" />
+          </Button>
+        ) : (
+          <>
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              data-testid={`${testID}-attach`}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => picker.current && picker.current.click()}
+              aria-label={CHAT.attach}
+              className="size-11 shrink-0"
+            >
+              <Paperclip className="size-5" />
+            </Button>
+            <RunWorkflow channel={channel} threadRoot={re} testID={testID} />
+          </>
+        )}
+        <textarea
+          ref={input}
+          data-testid={testID}
+          value={text}
+          rows={1}
+          onChange={(e) => change(e.target.value, e.target.selectionStart)}
+          onSelect={track}
+          onKeyUp={track}
+          onClick={track}
+          onKeyDown={onKeyDown}
+          onPaste={(e) => {
+            const files = e.clipboardData && e.clipboardData.files;
+            if (files && files.length) {
+              e.preventDefault();
+              addFiles(files);
+            }
+          }}
+          placeholder={placeholder}
+          aria-label={placeholder}
+          autoFocus={autoFocus}
+          enterKeyHint={coarse ? 'enter' : 'send'}
+          className="max-h-[168px] min-h-11 min-w-0 flex-1 resize-none border border-input bg-card px-3 py-2.5 text-base leading-6 outline-none placeholder:text-dim focus:border-primary md:text-[15px]"
+        />
+        {dictateOk ? (
+          <Button
+            type="button"
+            size="icon"
+            variant={dictating ? 'default' : 'ghost'}
+            data-testid={`${testID}-dictate`}
+            aria-pressed={!!dictating}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={toggleDictation}
+            aria-label={dictating ? CHAT.dictateStop : CHAT.dictate}
+            className={cn('size-11 shrink-0', dictating && 'animate-pulse')}
+          >
+            <AudioLines className="size-5" />
+          </Button>
+        ) : null}
+        {voiceOk && !narrow && !text.trim() && !dictating ? (
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            data-testid={`${testID}-voice`}
+            disabled={recSnap.state !== 'idle'}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={startNote}
+            aria-label={CHAT.voiceRecord}
+            className="size-11 shrink-0"
+          >
+            <Mic className="size-5" />
+          </Button>
+        ) : null}
+        <Button
+          type="button"
+          size="icon"
+          data-testid={`${testID}-send`}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={send}
+          disabled={uploading || blocked || (!text.trim() && !ready.length)}
+          aria-label={CHAT.send}
+          className="size-11 shrink-0"
+        >
+          <ArrowUp className="size-5" />
+        </Button>
+      </div>
+      )}
+      {narrow ? (
+        <>
+          <PlusSheet
+            open={plusOpen}
+            onOpenChange={setPlusOpen}
+            testID={testID}
+            items={[
+              // The picker opens in this very tap: a browser lets a file dialog open only from one.
+              { id: 'file', label: CHAT.photoOrFile, icon: ImagePlus, run: () => { picker.current && picker.current.click(); setPlusOpen(false); } },
+              voiceOk && { id: 'voice', label: CHAT.voiceNote, icon: Mic, run: () => { setPlusOpen(false); startNote(); } },
+              offered && { id: 'run', label: CHAT.runWorkflow, icon: Play, run: () => { setPlusOpen(false); setRunOpen(true); } },
+            ].filter(Boolean)}
+          />
+          {offered ? <RunSheet open={runOpen} onOpenChange={setRunOpen} channel={channel} threadRoot={re} service={offered.label} host={offered.host} /> : null}
+        </>
+      ) : null}
+      {!coarse ? (
+        <p className="mt-1 hidden px-1 text-xs text-muted-foreground sm:block">
+          {myAgent ? `${CHAT.composerHint} · ${CHAT.slashHint}` : CHAT.composerHint}
+        </p>
+      ) : null}
+    </div>
+  );
+}

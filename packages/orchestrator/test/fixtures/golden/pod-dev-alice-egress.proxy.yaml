@@ -1,0 +1,39 @@
+dns:
+  listen: :53
+  proxy_ip: 172.16.0.2
+  passthrough:
+    - tailscale.com
+    - "*.tailscale.com"
+    - "*.tailscale.io"
+proxy:
+  http_listen: :80
+  https_listen: :443
+tls:
+  ca_cert: /etc/iron-proxy/ca.crt
+  ca_key: /etc/iron-proxy/ca.key
+transforms:
+  - name: allowlist
+    config:
+      domains:
+        - "*.github.com"
+        - api.stripe.com
+        - github.com
+        - registry.npmjs.org
+  - name: secrets
+    config:
+      secrets:
+        - source:
+            type: file
+            path: /etc/iron-proxy/secrets/STRIPE_KEY
+          replace:
+            proxy_value: proxy-stripe-key-97eb39d9dd72ed280e635aaa
+            match_headers:
+              - Authorization
+            require: true
+          rules:
+            - host: api.stripe.com
+management:
+  listen: 172.16.0.2:9091
+  api_key_env: IRON_MANAGEMENT_API_KEY
+log:
+  level: info

@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "toolkitVersion": "3.2.0",
+  "product": "example-expo",
+  "adapter": "astro-expo",
+  "environmentProfile": {
+    "environments": [
+      "production",
+      "staging"
+    ],
+    "dynamicOrigin": true
+  },
+  "wranglerVersion": "4.107.0",
+  "buildCommands": [
+    "pnpm run expo:static:build",
+    "pnpm run site:check"
+  ],
+  "apiBoundary": "One Pages artifact serves the Astro site and release-pinned Expo assets; the API, authentication and manifests remain runtime responses.",
+  "environments": {
+    "production": {
+      "dynamicOrigin": "https://api.example.test",
+      "baseUrl": "https://example.test",
+      "releaseRef": "refs/heads/main",
+      "orchestrator": {
+        "tokenEnv": "REPLICATOR_STATE_TOKEN",
+        "accountId": "00000000000000000000000000000000"
+      }
+    },
+    "staging": {
+      "dynamicOrigin": "https://api-next.example.test",
+      "baseUrl": "https://next.example.test",
+      "releaseRef": "refs/heads/develop",
+      "orchestrator": {
+        "tokenEnv": "REPLICATOR_STATE_TOKEN",
+        "accountId": "00000000000000000000000000000000"
+      }
+    }
+  },
+  "targets": [
+    {
+      "key": "site",
+      "outputDirectory": "site/dist",
+      "artifactName": "site-dist",
+      "smokeCommand": "pnpm run site:smoke",
+      "environments": {
+        "production": {
+          "project": "example-public",
+          "productionBranch": "main"
+        },
+        "staging": {
+          "project": "example-public-next",
+          "productionBranch": "main"
+        }
+      }
+    },
+    {
+      "key": "app",
+      "outputDirectory": "site/dist",
+      "artifactName": "site-dist",
+      "smokeCommand": "pnpm run site:smoke",
+      "environments": {
+        "production": {
+          "project": "example-app",
+          "productionBranch": "main"
+        },
+        "staging": {
+          "project": "example-app-next",
+          "productionBranch": "main"
+        }
+      }
+    }
+  ]
+}

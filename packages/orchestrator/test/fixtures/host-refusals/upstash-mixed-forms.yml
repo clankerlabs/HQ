@@ -1,0 +1,33 @@
+# HOST REFUSAL FIXTURE — a resources.upstash[] entry that mixes the `existing`
+# form with a create-form key. One entry is one database: either yours
+# (existing) or the factory's (create), never both.
+id: acme-hel1
+namePrefix: acme-dev
+compute:
+  provider: hetzner
+  hetzner:
+    serverType: cpx22
+    location: hel1
+ingress:
+  provider: cloudflare-tunnel
+  accountId: acmeacct
+dns:
+  zones: [acme.example]
+access:
+  provider: tailscale
+  tailscale:
+    tag: tag:dev
+secrets:
+  provider: orchestrator
+state:
+  provider: orchestrator
+  orchestrator:
+    accountId: 1234567890abcdef1234567890abcdef
+    app: acme-hosts
+resources:
+  upstash:
+    - name: cache
+      existing:
+        restUrlFrom: secret:REDIS_URL
+        restTokenFrom: secret:REDIS_TOKEN
+      databaseName: acme-cache

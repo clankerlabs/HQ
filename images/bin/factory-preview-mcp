@@ -1,0 +1,107 @@
+#!/bin/sh
+# factory-preview-mcp: the pod's headless browser as an MCP server, so a coding
+# agent can SEE what the Studio preview shows: navigate, take accessibility
+# snapshots and screenshots, read console messages and network requests of the
+# pod's default container URL.
+#
+# The server is the image's pinned @playwright/mcp driving the Chromium the
+# image installed at build time. This only finds them and fixes the posture, so
+# nothing is fetched or installed at runtime (never npx, never `install`):
+#   headless, an in-memory profile (--isolated: no cookie, login or history
+#   survives a session), no extension bridge, no file:// access, WebMCP tools a
+#   page registers are not exposed, and requests limited to the preview origin
+#   plus http://localhost:* (the pod's own dev servers).
+# The origin list is advisory, not a boundary: the server does not apply it to
+# redirects, and some of its tools reach any origin or the pod's files. The
+# server has no switch for them, so /opt/factory/preview-filter.js sits between
+# the client and the server and exposes an ALLOW-LIST of tools (a tool the
+# image does not classify fails the build). Network egress still has to be
+# enforced by the host.
+#
+# The origin is the pod's default hostname, read from the pod record
+# (`.pod.hostname`, the same file factory-fleet-commit reads); FACTORY_PREVIEW_URL
+# overrides it. No secret is involved.
+[ -n "${FACTORY_ENTRYPOINT_SOURCED:-}" ] && return 0
+set -eu
+
+dir="${FACTORY_PREVIEW_MCP_DIR:-/opt/factory/playwright-mcp}"
+entry="$dir/cli.js"
+filter="${FACTORY_PREVIEW_FILTER:-/opt/factory/preview-filter.js}"
+browsers="${PLAYWRIGHT_BROWSERS_PATH:-/opt/factory/browsers}"
+
+if [ ! -f "$entry" ]; then
+  echo "factory-preview-mcp: no @playwright/mcp at $dir (the image installs it; set FACTORY_PREVIEW_MCP_DIR to its directory, or rebuild the image)" >&2
+  exit 69
+fi
+if [ ! -f "$filter" ]; then
+  echo "factory-preview-mcp: no tool filter at $filter (the image installs it; rebuild the image)" >&2
+  exit 69
+fi
+if ! command -v node >/dev/null 2>&1; then
+  echo "factory-preview-mcp: node is not installed or not on PATH" >&2
+  exit 69
+fi
+found=
+for b in "$browsers"/chromium-*; do
+  [ -d "$b" ] && found=1 && break
+done
+# The revision @playwright/mcp itself pins, when its playwright-core can be found: another
+# revision's directory would only fail at Claude's first tool call.
+rev=
+# (beside the package where a store keeps each package in its own folder: the
+# image's layout; under it or one level up in a flat one.)
+real="$(readlink -f "$dir" 2>/dev/null || printf '%s' "$dir")"
+for j in "$real/../../playwright-core/browsers.json" "$dir/node_modules/playwright-core/browsers.json" "$dir/../playwright-core/browsers.json"; do
+  if [ -r "$j" ] && command -v jq >/dev/null 2>&1; then
+    rev="$(jq -r '.browsers[] | select(.name == "chromium") | .revision' "$j" 2>/dev/null || true)"
+    break
+  fi
+done
+if [ -n "$rev" ] && [ ! -d "$browsers/chromium-$rev" ]; then
+  echo "factory-preview-mcp: @playwright/mcp pins Chromium revision $rev and $browsers has no chromium-$rev (rebuild the image, or set PLAYWRIGHT_BROWSERS_PATH to a directory holding it)" >&2
+  exit 69
+fi
+if [ -z "$found" ]; then
+  echo "factory-preview-mcp: no Chromium under $browsers (the image installs it at build time and this never downloads one; rebuild the image, or set PLAYWRIGHT_BROWSERS_PATH to a directory holding one)" >&2
+  exit 69
+fi
+
+url="${FACTORY_PREVIEW_URL:-}"
+pod="${FACTORY_POD_FILE:-${FACTORY_STATE_DIR:-/etc/factory}/pod.json}"
+if [ -z "$url" ] && [ -r "$pod" ] && command -v jq >/dev/null 2>&1; then
+  host="$(jq -r '.pod.hostname // empty' "$pod" 2>/dev/null || true)"
+  [ -z "$host" ] || url="https://$host"
+fi
+if [ -z "$url" ]; then
+  echo "factory-preview-mcp: no preview URL (no pod record at $pod and FACTORY_PREVIEW_URL is unset); this is for a pod member" >&2
+  exit 78
+fi
+url="${url%/}"
+case "$url" in
+  http://* | https://*) ;;
+  *) echo "factory-preview-mcp: FACTORY_PREVIEW_URL must be an http(s) origin, got '$url'" >&2; exit 78 ;;
+esac
+case "${url#*://}" in
+  "" | *[!A-Za-z0-9.:-]*)
+    echo "factory-preview-mcp: FACTORY_PREVIEW_URL must be a bare origin (scheme, host, optional port), got '$url'" >&2
+    exit 78
+    ;;
+esac
+
+for v in $(env | sed -n 's/^\(PLAYWRIGHT_MCP_[A-Za-z0-9_]*\)=.*/\1/p'); do
+  unset "$v"
+done
+
+out="${FACTORY_PREVIEW_OUTPUT_DIR:-${TMPDIR:-/tmp}/factory-preview-$(id -u)}"
+mkdir -p "$out"
+chmod 700 "$out"
+
+export PLAYWRIGHT_BROWSERS_PATH="$browsers"
+exec node "$filter" "$entry" \
+  --browser chromium \
+  --headless \
+  --isolated \
+  --no-webmcp \
+  --idle-timeout 120000 \
+  --output-dir "$out" \
+  --allowed-origins "$url;http://localhost:*"

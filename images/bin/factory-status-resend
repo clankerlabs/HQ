@@ -1,0 +1,31 @@
+#!/bin/sh
+# factory-status-resend PANE_PID WINDOW_NAME -- ask the chat runner of one tmux window to send its
+# current status records (OSC 7501) again. tmux hands a program's terminal sequences to the client
+# only for the window the client shows, so the hooks factory-start sets call this when a client
+# attaches, switches session or the current window changes: the window that comes up then tells
+# the reader what its agent is doing now, not only from its next change on.
+#
+# Only a chat window is touched (`chat` or `chat-<agent>`), and only a process of that window's
+# shell whose command line is `agent run` and that has a handler for SIGUSR2: a runner that
+# predates the handler would be ended by the signal, so it is not sent one. Says nothing, always
+# exits 0: a hook must never print into a pane or fail a tmux command.
+[ -n "${FACTORY_ENTRYPOINT_SOURCED:-}" ] && return 0
+pid="${1:-}"
+case "${2:-}" in chat|chat-*) ;; *) exit 0 ;; esac
+case "$pid" in ""|*[!0-9]*) exit 0 ;; esac
+for d in /proc/[0-9]*; do
+  child="${d#/proc/}"
+  stat="$(cat "$d/stat" 2>/dev/null)" || continue
+  # The command name is in parentheses and may hold spaces: the fields after the last ")" are state, ppid, ...
+  rest="${stat##*) }"
+  set -- $rest
+  [ "${2:-}" = "$pid" ] || continue
+  args=" $(tr '\000' ' ' < "$d/cmdline" 2>/dev/null) "
+  case "$args" in *" agent run "*) ;; *) continue ;; esac
+  caught="$(sed -n 's/^SigCgt:[[:space:]]*//p' "$d/status" 2>/dev/null)"
+  [ -n "$caught" ] || continue
+  # SIGUSR2 is signal 12: bit 11 of the mask, in the last four hex digits.
+  [ $(( 0x$(printf '%s' "$caught" | tail -c 4) & 0x800 )) -ne 0 ] || continue
+  kill -USR2 "$child" 2>/dev/null || true
+done
+exit 0

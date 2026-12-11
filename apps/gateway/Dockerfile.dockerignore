@@ -1,0 +1,48 @@
+# `apps/gateway/Dockerfile` builds with the REPO ROOT as context (it carries the web
+# app, apps/client/, as well as the server). BuildKit reads this file, named for the
+# Dockerfile, INSTEAD of the root `.dockerignore` (which is the base image's
+# allow-list and excludes the server's source and the app's).
+#
+# Like that one it is an ALLOW-LIST: exclude the tree, then negate exactly the
+# paths the Dockerfile COPYs. node_modules, .git, tests, docs, the engine and
+# the site never enter the context. Same semantics (moby/patternmatcher: the
+# last matching pattern wins; a negation is consulted only for a path that is
+# currently excluded). tests/repo-standards.test.ts evaluates these rules
+# against every COPY source of the Dockerfile.
+
+# ── everything ────────────────────────────────────────────────────────────────
+*
+
+# ── stage 1: the web app ──────────────────────────────────────────────────────
+!replica.json
+!apps/client/package.json
+!apps/client/pnpm-lock.yaml
+!apps/client/pnpm-workspace.yaml
+!apps/client/index.html
+!apps/client/vite.config.js
+!apps/client/public
+!apps/client/src
+!apps/client/pages/_worker.js
+!apps/client/pages/_headers
+
+# ── stages 2 and 3: the server's bundle, then the server ─────────────────────
+!apps/gateway/package.json
+!apps/gateway/pnpm-lock.yaml
+!apps/gateway/pnpm-workspace.yaml
+!apps/gateway/bin
+!apps/gateway/lib
+!apps/gateway/src
+!apps/gateway/scripts
+!apps/gateway/workerd.capnp
+# The client package: the server's bundle takes `repo-spec` from it (the one copy of what a
+# repository's url and branch may be), sources only. The server image carries no client.
+!packages/coordinator/package.json
+!packages/coordinator/src
+# The shared package: build input of the server's bundle and of the app, sources only.
+!packages/common/package.json
+!packages/common/src
+
+# ── never, even inside a negated tree (last match wins) ───────────────────────
+**/node_modules
+**/.git
+**/*.log

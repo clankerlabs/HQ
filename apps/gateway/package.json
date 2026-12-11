@@ -1,0 +1,42 @@
+{
+  "name": "gateway",
+  "version": "0.4.3",
+  "private": true,
+  "type": "module",
+  "description": "CLANKER.NET's coordination server on workerd: GitHub sign-in, the pod broker and the boards. The client is the coordinator package.",
+  "license": "Apache-2.0",
+  "bin": {
+    "gateway-server": "./bin/gateway-server.mjs"
+  },
+  "files": [
+    "bin",
+    "lib",
+    "src",
+    "dist",
+    "scripts",
+    "workerd.capnp"
+  ],
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node bin/gateway-server.mjs serve",
+    "test": "node scripts/build.mjs && node --test --test-concurrency=4 \"test/**/*.test.mjs\"",
+    "build": "node scripts/build.mjs",
+    "knip": "knip"
+  },
+  "dependencies": {
+    "@vercel/board": "0.64.0",
+    "workerd": "^1.20261203.1"
+  },
+  "packageManager": "pnpm@10.28.0+sha512.05df71d1421f21399e053fde567cea34d446fa02c76571441bfc1c7956e98e363088982d940465fd34480d4d90a0668bc12362f8aa88000a64e83d0b0e47be48",
+  "devDependencies": {
+    "@clankerlabs/common": "link:../../packages/common",
+    "@clankerlabs/coordinator": "link:../../packages/coordinator",
+    "ajv": "8.20.0",
+    "better-auth": "1.7.7",
+    "esbuild": "0.25.12",
+    "knip": "6.49.0",
+    "kysely": "0.29.9"
+  }
+}

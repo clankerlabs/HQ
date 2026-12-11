@@ -1,0 +1,319 @@
+// src/chat/Message.jsx -- one message, as a row of the log: the author's
+// frame and name (mono) at the head of a group, the body under it, a 2px rail
+// down the left in the author's signal colour -- pink for mine, green for an
+// agent's. In a thread consecutive messages of one author group (the `head`
+// of chat-view.js's rows); in a channel each row is a thread's first message,
+// with what is under it: the run answering there, and how many replies.
+//
+// Acting on a message: on a pointer, a toolbar on hover (react, reply, copy,
+// edit, edit and resend, delete); on a touch screen, a long press opens the
+// same actions in a drawer from the bottom.
+
+import { useEffect, useRef, useState } from 'react';
+import { Copy, CornerUpLeft, FaceSlightlySmilingPlus, FileText, LoaderCircle, MessageSquareReply, Pencil, Trash } from 'lucide-react';
+
+import { Button } from '@clankerlabs/common/ui';
+import { Drawer, DrawerContent, DrawerTitle, DrawerDescription } from '@clankerlabs/common/ui';
+import { toast } from 'sonner';
+import { cn } from '@clankerlabs/common/ui';
+import { useBottomSheet, useCopy, useMedia } from '@/app/hooks.js';
+import * as store from '@/chat-store.js';
+import { REACTIONS, clock, emojiOf, firstLine, reactionsOf, when } from '@/chat-view.js';
+import { plural } from '@/view.js';
+import { CHAT } from '@/copy.js';
+import { useChat } from './ChatProvider.jsx';
+import { Markdown } from './Markdown.jsx';
+import { NameOf, Who, stateOf } from './Identity.jsx';
+import { AskRow, Run, ThreadRun } from './Run.jsx';
+import { Files } from './Files.jsx';
+import { DeleteMessage, useDelete } from './DeleteMessage.jsx';
+import { Editor } from './Editor.jsx';
+
+const LONG_PRESS_MS = 450;
+// A finger that moves further than this while pressing is scrolling, not pressing.
+const PRESS_SLOP_PX = 10;
+
+function Reactions({ m, actor, onReact }) {
+  const list = reactionsOf(m);
+  if (!list.length) return null;
+  return (
+    <div className="flex flex-wrap gap-1">
+      {list.map((r) => {
+        const mine = r.actors.includes(actor);
+        const who = r.actors.map(store.handleOfActor).join(', ');
+        return (
+          <button
+            type="button"
+            key={r.name}
+            data-testid={`reaction-${r.name}`}
+            onClick={() => onReact(r.name)}
+            title={who}
+            aria-label={`${r.emoji} ${who}`}
+            className={cn('flex h-7 items-center gap-1 border px-1.5 font-mono text-xs transition-colors pointer-coarse:h-11 pointer-coarse:min-w-11 pointer-coarse:justify-center', mine ? 'border-primary/70 bg-primary/10' : 'border-border hover:bg-accent')}
+          >
+            <span>{r.emoji}</span>{' '}
+            <span className="tabular-nums">{r.actors.length}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+// What can be done to a message, once for both surfaces: the toolbar on a
+// pointer and the drawer on a touch screen draw the same list (reacting is
+// each surface's own row of emoji, above it).
+function useMessageActions({ m, mine, inThread, onThread, onEdit, onResend, onDelete }) {
+  const [, copy] = useCopy();
+  return [
+    !inThread && { id: 'thread', label: CHAT.reply, icon: MessageSquareReply, run: onThread },
+    m.text && { id: 'copy', label: CHAT.copyText, icon: Copy, run: () => copy(m.text).then((ok) => toast(ok ? CHAT.copied : CHAT.copyFailed)) },
+    mine && { id: 'edit', label: CHAT.edit, icon: Pencil, run: onEdit },
+    mine && { id: 'resend', label: CHAT.editResend, icon: CornerUpLeft, run: onResend },
+    mine && { id: 'delete', label: CHAT.delete, icon: Trash, run: onDelete, danger: true },
+  ].filter(Boolean);
+}
+
+function Toolbar(props) {
+  const { m } = props;
+  const { actions } = useChat();
+  const [picking, setPicking] = useState(false);
+  const list = useMessageActions(props);
+  const btn = (testID, label, Icon, onClick, danger) => (
+    <Button key={testID} type="button" size="icon-sm" variant="ghost" onClick={onClick} data-testid={testID} aria-label={label} title={label} className={cn('size-8', danger && 'text-destructive hover:text-destructive')}>
+      <Icon />
+    </Button>
+  );
+  return (
+    <div className="absolute -top-4 right-3 z-10 flex items-center border border-border bg-popover">
+      {picking
+        ? REACTIONS.map((name) => (
+            <button key={name} type="button" data-testid={`react-${name}`} aria-label={name} className="size-8 text-base hover:bg-accent" onClick={() => { setPicking(false); actions.react(m, name).catch(() => {}); }}>
+              {emojiOf(name)}
+            </button>
+          ))
+        : [btn('act-react', CHAT.react, FaceSlightlySmilingPlus, () => setPicking(true)), ...list.map((a) => btn(`act-${a.id}`, a.label, a.icon, a.run, a.danger))]}
+    </div>
+  );
+}
+
+// The sheet opens under the finger that is still pressing: the lift that ends
+// the press must not count as a tap on whatever row it landed on. Rows take
+// taps once that finger is up (or, for a press that never reports it, after a while).
+function useArmedAfterRelease() {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    let t = null;
+    const arm = () => {
+      clearTimeout(t);
+      t = setTimeout(() => setArmed(true), 150);
+    };
+    const events = ['pointerup', 'pointercancel', 'touchend', 'touchcancel'];
+    for (const e of events) window.addEventListener(e, arm, { once: true, capture: true });
+    const fallback = setTimeout(() => setArmed(true), 2500);
+    return () => {
+      for (const e of events) window.removeEventListener(e, arm, { capture: true });
+      clearTimeout(t);
+      clearTimeout(fallback);
+    };
+  }, []);
+  return armed;
+}
+
+function TouchActions(props) {
+  const { m, open, onOpenChange } = props;
+  const { actions } = useChat();
+  const list = useMessageActions(props);
+  const armed = useArmedAfterRelease();
+  const close = () => onOpenChange(false);
+  useBottomSheet(open);
+  return (
+    <Drawer open={open} onOpenChange={onOpenChange}>
+      <DrawerContent data-testid="msg-actions">
+        <DrawerTitle className="sr-only">{CHAT.react}</DrawerTitle>
+        <DrawerDescription className="sr-only">{String(m.text || '').slice(0, 80)}</DrawerDescription>
+        <div className="flex justify-around border-b border-border px-4 pt-3 pb-3">
+          {REACTIONS.map((name) => (
+            <button key={name} type="button" aria-label={name} className="size-11 border border-border text-xl active:bg-accent" onClick={() => { if (!armed) return; close(); actions.react(m, name).catch(() => {}); }}>
+              {emojiOf(name)}
+            </button>
+          ))}
+        </div>
+        <div className="flex flex-col pb-2">
+          {list.map((a) => (
+            <button key={a.id} type="button" data-testid={`touch-${a.id}`} onClick={() => { if (!armed) return; close(); a.run(); }} className={cn('flex h-12 items-center gap-3 border-b border-border px-4 text-left text-[15px] active:bg-accent', a.danger && 'text-destructive')}>
+              <a.icon className="size-4" />
+              {a.label}
+            </button>
+          ))}
+        </div>
+      </DrawerContent>
+    </Drawer>
+  );
+}
+
+/**
+ * `thread`, in a channel: what is under this first message ({replies, last, run}).
+ * `stamp` is how its time reads ("09:05", or with the day where rows stand alone).
+ */
+export function Message({ m, head, me, onThread, inThread, thread = null }) {
+  const { actions, state, setCompose } = useChat();
+  // The hover toolbar is for a pointer that can hover; a finger long-presses.
+  const canHover = useMedia('(hover: hover)');
+  const coarse = useMedia('(pointer: coarse)');
+  const [hover, setHover] = useState(false);
+  const [touchOpen, setTouchOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const press = useRef(null);
+  const origin = useRef(null);
+  // A run or a question is a card only from an agent the workspace lists: the same labels from a board's
+  // own frontend (or anyone's profile that is no agent) are an ordinary message, with no buttons and no field.
+  const agentMade = store.isKnownAgent(state, m);
+  const run = agentMade && store.isRun(m);
+  const ask = agentMade && !run && store.isAsk(m);
+  const who = store.authorOf(m);
+  const own = store.isMine(state, m);
+  const agent = store.isAgent(who);
+  const plain = !run && !ask;
+  const actionable = !m.deleted && !editing;
+  const handle = state.me && state.me.handle;
+
+  const pointer = {
+    onPointerEnter: (e) => { if (e.pointerType === 'mouse' && canHover) setHover(true); },
+    onPointerLeave: (e) => { if (e.pointerType === 'mouse') setHover(false); },
+    onPointerDown: (e) => {
+      if (e.pointerType === 'mouse' || !actionable) return;
+      clearTimeout(press.current);
+      origin.current = { x: e.clientX, y: e.clientY };
+      press.current = setTimeout(() => setTouchOpen(true), LONG_PRESS_MS);
+    },
+    onPointerUp: () => clearTimeout(press.current),
+    onPointerCancel: () => clearTimeout(press.current),
+    // A finger always moves a little; only a real drag (a scroll) cancels the press.
+    onPointerMove: (e) => {
+      const o = origin.current;
+      if (o && Math.hypot(e.clientX - o.x, e.clientY - o.y) > PRESS_SLOP_PX) clearTimeout(press.current);
+    },
+    // Some touch browsers turn a long press into a context menu: it is the same press.
+    onContextMenu: (e) => {
+      if (!coarse || !actionable) return;
+      e.preventDefault();
+      clearTimeout(press.current);
+      setTouchOpen(true);
+    },
+  };
+
+  const startEdit = () => {
+    setEditing(true);
+    setHover(false);
+  };
+  // Edit and resend: the message goes FIRST, and only once it is gone is its text put back in the
+  // composer it came from. A delete that fails leaves the message where it is and the composer
+  // alone (the other way round, the text came back beside a message that never left).
+  const del = useDelete(m);
+  const resend = async () => {
+    setHover(false);
+    try {
+      await actions.remove(m);
+    } catch {
+      return; // said once in a toast
+    }
+    setCompose({ channel: m.channel, re: m.re || null, text: m.text, nonce: Date.now() });
+  };
+
+  const body = m.deleted ? (
+    <p className="text-sm text-muted-foreground italic">{CHAT.deleted}</p>
+  ) : editing ? (
+    <Editor m={m} onDone={() => setEditing(false)} />
+  ) : run ? (
+    <Run m={m} />
+  ) : ask ? (
+    <AskRow m={m} />
+  ) : m.text ? (
+    <Markdown text={m.text} me={handle} testID="msg-body" />
+  ) : null;
+
+  const acts = { m, mine: own && plain, inThread, onThread, onEdit: startEdit, onResend: resend, onDelete: del.ask };
+  return (
+    <div
+      {...pointer}
+      data-testid="message"
+      data-id={m.id}
+      className={cn(
+        'group relative flex gap-3 border-l-2 pr-3 pl-[10px] sm:pr-4',
+        head ? 'mt-2 pt-2' : 'pt-0.5',
+        'pb-0.5',
+        own ? 'border-l-primary/70' : agent ? 'border-l-success/50' : 'border-l-transparent',
+        hover && 'bg-accent/40',
+        // A press selects nothing and shows no callout: the actions are the long press's answer.
+        'pointer-coarse:[-webkit-touch-callout:none] pointer-coarse:select-none',
+      )}
+    >
+      <div className="w-9 shrink-0">{head ? <Who id={who} status={stateOf(state, who)} /> : null}</div>
+      <div className={cn('flex min-w-0 flex-1 flex-col gap-1', run && 'max-w-[min(100%,48rem)]')}>
+        {head ? (
+          <div className="flex items-baseline gap-2 text-xs">
+            {own ? <span className="font-semibold text-primary">{CHAT.you}</span> : <NameOf id={who} me={me} className="text-[13px]" />}
+            <time className="meta text-muted-foreground" dateTime={m.createdAt}>{thread ? when(m.createdAt, Date.now()) : clock(m.createdAt)}</time>
+          </div>
+        ) : null}
+        {body ? (
+          <div className={cn('max-w-full', run && !m.deleted && 'border border-border bg-card p-3', editing && 'w-full')}>
+            {body}
+            {m.editedAt && !m.deleted && !editing && plain ? <span className="mt-0.5 block text-xs text-muted-foreground" data-testid="msg-edited">{CHAT.edited}</span> : null}
+          </div>
+        ) : null}
+        {!m.deleted && plain ? <Files files={m.attachments} /> : null}
+        {!m.deleted ? <Reactions m={m} actor={state.me && state.me.actor} onReact={(name) => actions.react(m, name).catch(() => {})} /> : null}
+        {thread && thread.run ? <ThreadRun run={thread.run} me={me} onThread={onThread} /> : null}
+        {thread && thread.replies ? (
+          <button type="button" onClick={onThread} data-testid={`replies-${m.id}`} className="link-action flex max-w-full items-center gap-1.5 self-start pointer-coarse:min-h-11">
+            <MessageSquareReply className="size-3.5 shrink-0" />
+            <span className="truncate">
+              {plural(thread.replies, 'reply', 'replies')}
+              {thread.last && !thread.last.deleted ? ` · ${store.nameOf(state, store.authorOf(thread.last))}${thread.last.text && !store.isRun(thread.last) ? `: ${firstLine(thread.last.text).slice(0, 80)}` : ''}` : ''}
+            </span>
+          </button>
+        ) : null}
+      </div>
+      {hover && actionable ? <Toolbar {...acts} /> : null}
+      {actionable && touchOpen ? <TouchActions {...acts} open={touchOpen} onOpenChange={setTouchOpen} /> : null}
+      {own && plain ? <DeleteMessage del={del} /> : null}
+    </div>
+  );
+}
+
+/**
+ * A post of mine on its way, one of three states (src/outbox.machine.js): going (a spinner), without
+ * an answer yet (it may have landed: the board's own copy replaces this row when it shows up), or
+ * refused. The last two offer Retry, which sends the same post again under the same key, and Discard.
+ */
+export function Pending({ p }) {
+  const { actions, state } = useChat();
+  const handle = state.me && state.me.handle;
+  return (
+    <div data-testid="msg-pending" data-state={p.state} className="mt-2 flex gap-3 border-l-2 border-l-primary/70 pt-2 pr-3 pb-0.5 pl-[10px] sm:pr-4">
+      <div className="w-9 shrink-0"><Who id={handle || 'me'} /></div>
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="flex items-baseline gap-2 text-xs">
+          <span className="font-semibold text-primary">{CHAT.you}</span>
+          {p.state === 'sending' ? <LoaderCircle className="size-3 animate-spin text-muted-foreground" /> : null}
+        </div>
+        {p.text ? <Markdown text={p.text} me={handle} muted /> : null}
+        {(p.attachments || []).map((f) => (
+          <span key={f.id} className="flex max-w-sm items-center gap-2 border border-border px-2 py-1.5 font-mono text-xs opacity-60">
+            <FileText className="size-4 shrink-0 text-muted-foreground" />
+            <span className="truncate">{f.name}</span>
+          </span>
+        ))}
+        {p.state === 'unknown' || p.state === 'failed' ? (
+          <div className={cn('flex flex-wrap items-center gap-2 text-xs', p.state === 'failed' ? 'text-destructive' : 'text-warning')} data-testid={p.state === 'failed' ? 'send-failed' : 'send-unknown'}>
+            <span>{p.state === 'failed' ? `${CHAT.notSent} ${p.failed}` : CHAT.sendUnknown}</span>
+            <Button size="sm" variant="outline" data-testid="send-retry" onClick={() => actions.retry(p)} className="pointer-coarse:h-11">{CHAT.retry}</Button>
+            <Button size="sm" variant="ghost" onClick={() => actions.discard(p)} className="pointer-coarse:h-11">{CHAT.discard}</Button>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}

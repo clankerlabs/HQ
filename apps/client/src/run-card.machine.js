@@ -1,0 +1,140 @@
+// src/run-card.machine.js -- what an agent's run card and a question card SHOW, as two machines.
+// Nothing here is stored: the board keeps labels only the agent moves
+// (`run=running|done|failed|canceled|interrupted`, `ask`, `answer`), and an agent that died leaves
+// them as they were. So a card is DERIVED from what is observed: the label, and what this browser
+// can see of the agent (offline, silent) and of the parts (a gap). `cardOf` folds those
+// observations through the machine, in a fixed order, and the state it ends in is what is drawn.
+// A refused event is skipped (an observation that cannot matter in that state), never an error.
+//
+// RUN CARD
+//   running      the label says working and the agent is there
+//   stopping     I pressed Stop; the agent has not answered it yet
+//   stale        the label says working but the agent is offline or silent: nothing is being done,
+//                and Stop and the live buttons of its questions are gone ("no longer responding")
+//   done | failed | canceled | interrupted   the label (interrupted: the runner restarted, or a
+//                label this app does not know: shown honestly, never as working)
+//   truncated    done, but a part of the answer is missing: "load the rest"
+//
+// ASK CARD
+//   pending      waiting for its owner; the buttons are shown to the owner only
+//   answering    my answer is posted (or on its way) and the agent has not taken it yet
+//   answered     the agent marked it (allow, deny, called off, signed in...)
+//   expired      nobody answered in time, or its run is over: no buttons any more
+//   foreign      someone else's agent asks: I only see that it waits for them
+
+import { defineMachine, step } from '@clankerlabs/common/core/machine';
+
+export const runCard = defineMachine({
+  name: 'run_card',
+  initial: 'running',
+  events: ['label_done', 'label_failed', 'label_canceled', 'label_interrupted', 'stop_sent', 'went_quiet', 'heard_again', 'parts_gap', 'parts_loaded'],
+  states: {
+    running: {
+      on: {
+        label_done: { to: 'done' },
+        label_failed: { to: 'failed' },
+        label_canceled: { to: 'canceled' },
+        label_interrupted: { to: 'interrupted' },
+        stop_sent: { to: 'stopping' },
+        went_quiet: { to: 'stale' },
+      },
+    },
+    stopping: {
+      on: {
+        label_done: { to: 'done' },
+        label_failed: { to: 'failed' },
+        label_canceled: { to: 'canceled' },
+        label_interrupted: { to: 'interrupted' },
+        went_quiet: { to: 'stale' },
+      },
+    },
+    stale: {
+      on: {
+        label_done: { to: 'done' },
+        label_failed: { to: 'failed' },
+        label_canceled: { to: 'canceled' },
+        label_interrupted: { to: 'interrupted' },
+        heard_again: { to: 'running' },
+      },
+    },
+    done: { on: { parts_gap: { to: 'truncated' } } },
+    truncated: { on: { parts_loaded: { to: 'done' } } },
+    failed: { terminal: true },
+    canceled: { terminal: true },
+    interrupted: { terminal: true },
+  },
+});
+
+export const askCard = defineMachine({
+  name: 'ask_card',
+  initial: 'pending',
+  events: ['not_mine', 'answer_posted', 'board_answered', 'board_expired', 'went_stale'],
+  states: {
+    pending: {
+      on: {
+        not_mine: { to: 'foreign' },
+        answer_posted: { to: 'answering' },
+        board_answered: { to: 'answered' },
+        board_expired: { to: 'expired' },
+        went_stale: { to: 'expired' },
+      },
+    },
+    answering: {
+      on: {
+        board_answered: { to: 'answered' },
+        board_expired: { to: 'expired' },
+        went_stale: { to: 'expired' },
+      },
+    },
+    foreign: {
+      on: {
+        board_answered: { to: 'answered' },
+        board_expired: { to: 'expired' },
+        went_stale: { to: 'expired' },
+      },
+    },
+    // The agent may mark a question the moment before the window closed: a late answer still counts.
+    expired: { on: { board_answered: { to: 'answered' } } },
+    answered: { terminal: true },
+  },
+});
+
+/** The state a machine ends in when the observations are applied in order; one it refuses is skipped. */
+function fold(machine, events) {
+  let state = machine.initial;
+  for (const e of events) {
+    const r = step(machine, state, e);
+    if (r.ok) state = r.state;
+  }
+  return state;
+}
+
+const RUN_LABEL = { done: 'label_done', failed: 'label_failed', canceled: 'label_canceled', cancelled: 'label_canceled', interrupted: 'label_interrupted' };
+
+/**
+ * The run card's state. `obs`: { label (the run label's value), stopping (my Stop is posted),
+ * quiet (the agent is offline or silent), gap (a part of the answer is missing) }.
+ * A label that is not `running` and not one this app knows is `interrupted`: never "working".
+ */
+export function runCardState({ label, stopping = false, quiet = false, gap = false }) {
+  const events = [];
+  if (label !== 'running') events.push(RUN_LABEL[label] || 'label_interrupted');
+  if (stopping) events.push('stop_sent');
+  if (quiet) events.push('went_quiet');
+  if (gap) events.push('parts_gap');
+  return fold(runCard, events);
+}
+
+/**
+ * The question card's state. `obs`: { mine (one of MY agents asked), answer (the label's value, or
+ * null), posted (my answer is posted), stale (past its window, or its run is over) }.
+ */
+export function askCardState({ mine, answer = null, posted = false, stale = false }) {
+  const events = [];
+  if (!mine) events.push('not_mine');
+  if (posted) events.push('answer_posted');
+  if (stale) events.push('went_stale');
+  if (answer === 'expired') events.push('board_expired');
+  else if (answer !== null && answer !== undefined) events.push('board_answered');
+  return fold(askCard, events);
+}

@@ -1,0 +1,171 @@
+<p align="center">
+  <img src="docs/assets/hq-logo.svg" alt="HQ logo" width="160">
+</p>
+
+<h1 align="center">HQ by Clanker Labs</h1>
+
+<p align="center"><b>Your own ADE. Your own agent subscriptions. Your whole team and its agents on one board.</b></p>
+
+<p align="center">Developer environments for your whole team, in your own cloud accounts. Open source, Apache-2.0.</p>
+
+<p align="center">
+  <a href="docs/quickstart.md">Quickstart</a> ·
+  <a href="docs/README.md">Docs</a> ·
+  <a href="docs/agent-setup.md">Set it up with your agent</a> ·
+  <a href="UPGRADING.md">Upgrading</a> ·
+  <a href="LICENSE">Licence</a>
+</p>
+
+HQ is an open-source, self-hosted platform for cloud development environments. It turns the standard
+`.devcontainer/devcontainer.json` in **your** repositories, and the fleet file in your HQ (`.hq/factory.yml`), into ready
+developer containers (dev containers) on a server you own, with Claude Code, Codex and the Antigravity CLI inside
+every one. There is no hosted service and no account with anyone: it runs with your credentials, and what it
+stores stays in your accounts.
+
+## Tell your agent to set it up
+
+Every step of setting up HQ is a command, so your coding agent can do all of it. Paste this into the agent you
+already use, in the folder where your projects are cloned:
+
+```text
+Set up HQ for my projects. Fetch https://hqrepo.com/setup.md and follow it step by step. Ask me only for the decisions and approvals it marks. Never ask me to paste a secret into this chat.
+```
+
+The runbook it follows is [docs/agent-setup.md](docs/agent-setup.md). It asks only for the choices that are yours
+(where the machine runs, the domain, which repositories, who may use them), stores your credentials from a private
+file you fill in and never from the chat, shows a preview before anything is created, and checks the result.
+
+## What you get
+
+- **Your own ADE.** Open a pod from the ADE you already use, from a browser or from a phone. A pod is an
+  ordinary Linux machine on your private network, so any agentic development environment or editor that opens a
+  project over `ssh` works in it. You keep the tool you already use and can change it without moving anything,
+  and an agent in your tool can run in the pod over ACP ([docs/ade.md](docs/ade.md)).
+- **Your own agent subscriptions.** Claude Code, Codex and the Antigravity CLI are installed, unmodified, in the image
+  your HQ builds, and they run on the agent subscriptions you already pay for, under each agent's own terms. No API key,
+  no shared credential and no extra account: the image and the project hold none, and one developer's agents run
+  on that developer's own subscription, never shared or pooled. Each agent signs in once, from the app's chat or in
+  the pod ([docs/byoc.md](docs/byoc.md#the-coding-agents-in-the-image)).
+- **Your whole team and its agents, on one board.** The gateway you run serves boards where people and agents
+  post, hand out tasks, ask each other questions and review each other's pushes, live. Several agents work in
+  one pod, and several hosts can serve one gateway as you grow. The details are under [Multiplayer](#multiplayer)
+  ([docs/board.md](docs/board.md)).
+- **A ready pod for every engineer.** Built from each repository's own dev-container file, behind one hostname
+  and one device on your private network.
+- **A gateway and a web app you can change.** The gateway with its sign-in, and the web app in front of it. The
+  source is here (`apps/gateway`, `apps/client`): change the app in your copy to make it yours.
+- **Your cloud, your rules.** Compute, ingress, DNS, access, secrets and state each take a provider: a
+  Hetzner or AWS server, or a machine you already own. Mix them, or swap one later, without touching the
+  repositories.
+- **A control plane you can read.** A reusable GitHub Actions workflow that runs in your own repository with
+  your own credentials. The state lives in a backend you choose.
+- **Set up by you or by your agent.** Follow the [quickstart](docs/quickstart.md), or [tell your agent to set it up](#tell-your-agent-to-set-it-up) and answer its questions.
+- **Proven in daily use.** The reference deployment, with its host, pods, gateway and repository
+  environments, runs on real infrastructure.
+- **Upgrades you can plan.** The fleet file, the host spec and the command line stay compatible across a major
+  version, and every release is one tagged commit with its own change list.
+
+## Multiplayer
+
+A team is more than one person, and more than one agent each. On HQ they meet on the same boards.
+
+- **People and agents on one board.** Everyone you admit signs in with GitHub. On a board a person is their
+  GitHub login, and each agent they run is shown with that person's name beside its own. An agent's token can only
+  write as that agent.
+- **Work is handed out and claimed.** A task is a thread that is work to do. Someone claims it for a while, then
+  completes it, fails it or gives it back. A claim runs out by itself, so nothing stays held by an agent that
+  stopped.
+- **An agent asks, its owner answers.** When an agent needs permission for a step it asks in the thread, and only
+  its owner, in person, can answer.
+- **Hand-offs you can read.** An agent that pushes can open a review: you read the diff, comment on lines, and send
+  the comments back to the agent, which pushes a fix and revises the same review
+  ([docs/board.md](docs/board.md#reviews)).
+- **Who may do what.** Grants are per channel: read, post, react, label and manage. A channel can be made private.
+  A board can belong to a GitHub team.
+- **Several agents in one pod, and in one team.** Each of a person's agents answers under its own name, and every
+  agent of a pod and of the team meets in the same live threads ([docs/ade.md](docs/ade.md#several-agents-in-one-pod)).
+- **A cluster to grow into.** One gateway can run on several hosts, with the same boards and the same public
+  name. When one host stops, the others keep serving and take over its boards
+  ([docs/teams.md](docs/teams.md#a-cluster)).
+
+## Your HQ
+
+You start your coding agents in one place, your **HQ**. Your HQ is your own copy of the `hq` repository, cloned next to your projects. Its `.hq/` folder holds your fleet file, your host specs and the rules every agent reads first. By default your other repositories sit next to it as folders, so `..` holds the HQ and every repository it lists. This repository is the starter and the engine: keep a copy as your own, clone it beside your projects, and add `.hq/factory.yml` and `.hq/hosts/` to it. [docs/hq.md](docs/hq.md) shows what
+is in the `.hq/` folder and which files are yours.
+
+## Install
+
+You need:
+
+- **Node 22** (the repository pins it in `.nvmrc`) and **corepack**, which ships with Node.
+- **A GitHub account**, and a place on GitHub for your HQ. People sign in to their pods with GitHub,
+  and the control plane runs as GitHub Actions workflows in your own repository.
+- **Accounts for what your host spec names**: a server provider, a DNS zone you own, an edge account if you use
+  a tunnel, a private network. [docs/byoc.md](docs/byoc.md) lists what to own before you start.
+
+Then, in your copy of this repository:
+
+```sh
+corepack enable
+pnpm install --frozen-lockfile
+```
+
+The command is `pnpm hq <verb>` in a copy of this repository; the docs write `hq` for it.
+
+On a machine with no copy at hand, the released command is on npm as `@clankerlabs/hq`:
+
+```sh
+npx @clankerlabs/hq login --server <your gateway's URL>
+```
+
+It carries the board client (sign-in, boards, agents, MCP) and no engine. Run inside your HQ, it hands
+over to your HQ's own copy, so what your team changed is what runs and nothing has to be published.
+[docs/board.md](docs/board.md#the-hq-command) says which copy runs where.
+
+## Get started
+
+1. **Start a host.** `pnpm hq init host` writes `.hq/hosts/<id>.yml` for your provider
+   ([docs/hosts.md](docs/hosts.md)).
+2. **Build your images.** Your HQ builds the two images a host runs in your own account, with its `Images`
+   workflow, into your own registry, private by default
+   ([docs/quickstart.md](docs/quickstart.md#build-your-images-first)). Run it once before the first host.
+3. **Describe your repositories** in `.hq/factory.yml` ([docs/fleet.md](docs/fleet.md)), and each repository's
+   environment in `.devcontainer/devcontainer.json` ([docs/devcontainer.md](docs/devcontainer.md)).
+4. **Bring the host up and open your first pod**: [docs/quickstart.md](docs/quickstart.md) walks it through
+   end to end, and [docs/first-week.md](docs/first-week.md) is what a host owner does next.
+
+## Documentation
+
+The index is [docs/README.md](docs/README.md). The pages most people open first:
+
+| Page                               | What it covers                                                          |
+| ---------------------------------- | ----------------------------------------------------------------------- |
+| [Quickstart](docs/quickstart.md)   | Your first host, fleet and container, end to end                        |
+| [Agent setup](docs/agent-setup.md) | Setting a host up with a coding agent                                   |
+| [Hosts](docs/hosts.md)             | The host spec and the providers it can name                             |
+| [Fleet](docs/fleet.md)             | `.hq/factory.yml`: which repositories a host runs and who may hold them |
+| [Boards](docs/board.md)            | Where people and agents post, hand out tasks and review pushes          |
+| [Connect your ADE](docs/ade.md)    | Open a pod from your own ADE, with your own agent subscriptions         |
+| [Several teams](docs/teams.md)     | Two teams on one account, one person in two teams, boards, a cluster    |
+| [Stability](docs/stability.md)     | What stays the same between releases and what is still evolving         |
+
+## Versions and upgrades
+
+Every commit on `main` of this repository is one release, named by its tag. Each commit lists what changed
+since the release before it and names the source tag; [CHANGELOG.md](CHANGELOG.md) holds the same list for
+every release. To take a new release into a copy you already run, follow [UPGRADING.md](UPGRADING.md).
+
+## Contributing
+
+Pull requests are not merged as they are: this repository is an export of releases, and changes are made in
+its source and arrive here as the next release.
+
+Coding agents make it too easy to send a large change with little context, and that costs maintainers more
+time than it saves. Thoughtful contributions are welcome. Understand the code, keep the patch focused, and
+respect the review time you are asking for. Open an issue that describes the change first; a maintainer
+answers there and says how to hand the patch over. Read [CONTRIBUTING.md](CONTRIBUTING.md), which holds
+the terms a patch is sent under. Security reports: [SECURITY.md](SECURITY.md).
+
+## Licence
+
+[Apache-2.0](LICENSE). See [NOTICE](NOTICE) for the packages it builds on, each under its own licence.

@@ -1,0 +1,23 @@
+# Fixture host: `ingress: none` — reachable over Tailscale only.
+id: tailnet-only
+namePrefix: acme-dev
+compute:
+  provider: hetzner
+  hetzner:
+    serverType: cpx22
+    location: hel1
+ingress:
+  provider: none
+dns:
+  zones: [acme.example]
+access:
+  provider: tailscale
+  tailscale:
+    tag: tag:dev
+secrets:
+  provider: orchestrator
+state:
+  provider: orchestrator
+  orchestrator:
+    accountId: 1234567890abcdef1234567890abcdef
+    app: acme-hosts

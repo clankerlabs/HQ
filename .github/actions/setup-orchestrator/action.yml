@@ -1,0 +1,166 @@
+name: setup-orchestrator
+description: >-
+  Node 22 and the `orchestrator` engine's dependencies,
+  from the <engine repository> checkout this action lives in. Exports FACTORY_ROOT (the
+  checkout), FACTORY_PKG (its packages/orchestrator folder: the CLI, its host files and scripts)
+  and FACTORY_BIN (packages/orchestrator/bin/orchestrator.js) for every later step. Used by orchestrator-deploy.yml (the reusable workflow), ci.yml,
+  release.yml and deploy.yml — the single install site.
+
+# NO PULUMI CLI: the infrastructure binary the engine drives carries its own
+# (infra/driver.ts); nothing here installs one, and
+# tests/workflow-tool-pinning.test.ts refuses a workflow that does.
+#
+# Where the engine comes from: `github.action_path` is
+# `<checkout>/.github/actions/setup-orchestrator`, so three levels up is the
+# <engine repository> tree this action was checked out with -- in ci.yml that is the
+# workspace itself; in orchestrator-deploy.yml it is `.factory/`, the <engine repository>
+# checkout the reusable workflow makes beside the caller's repository; for a
+# remote `uses: <engine repository>/.github/actions/setup-orchestrator@<sha>`
+# it is the runner's copy of the whole action repository. In every case the
+# engine (`packages/orchestrator`), the host files (`packages/orchestrator/host/`, `.hq/hosts/`)
+# and the guard scripts sit at FACTORY_ROOT, which is what the engine's
+# `factoryRoot()` reads.
+
+inputs:
+  install:
+    description: >-
+      What `pnpm install --frozen-lockfile` installs at FACTORY_ROOT: `engine`
+      (default; the engine workspace's runtime dependencies only, `--prod`,
+      which is what an orchestrator verb needs), `full` (root + every workspace
+      with dev dependencies -- the test suite), or `none` (the caller installs).
+    required: false
+    default: engine
+  node-version:
+    description: The Node major to set up (the engine requires 22).
+    required: false
+    default: "22"
+
+outputs:
+  factory-root:
+    description: Absolute path of the <engine repository> checkout (also exported as FACTORY_ROOT).
+    value: ${{ steps.root.outputs.path }}
+  factory-bin:
+    description: Absolute path of packages/orchestrator/bin/orchestrator.js (also exported as FACTORY_BIN).
+    value: ${{ steps.root.outputs.bin }}
+  factory-pkg:
+    description: Absolute path of the packages/orchestrator folder (also exported as FACTORY_PKG).
+    value: ${{ steps.root.outputs.pkg }}
+
+runs:
+  using: composite
+  steps:
+    - name: Locate the <engine repository> checkout this action lives in
+      id: root
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        root="$(cd "$ACTION_PATH/../../.." && pwd -P)"
+        pkg="$root/packages/orchestrator"
+        bin="$pkg/bin/orchestrator.js"
+        if [ ! -f "$bin" ] || [ ! -f "$root/pnpm-lock.yaml" ]; then
+          echo "::error::setup-orchestrator: $root is not a <engine repository> checkout (no packages/orchestrator/bin/orchestrator.js or pnpm-lock.yaml)"; exit 1
+        fi
+        # setup-node's dependency cache wants a path RELATIVE to the workspace;
+        # a checkout outside it (the runner's _actions copy) gets no cache
+        # rather than a path setup-node cannot resolve, which is an error.
+        cache=""; lockfile=""
+        case "$root/" in
+          "$GITHUB_WORKSPACE"/*)
+            cache=pnpm
+            lockfile="$(realpath --relative-to="$GITHUB_WORKSPACE" "$root/pnpm-lock.yaml")"
+            ;;
+        esac
+        {
+          echo "path=$root"
+          echo "bin=$bin"
+          echo "pkg=$pkg"
+          echo "cache=$cache"
+          echo "lockfile=$lockfile"
+        } >> "$GITHUB_OUTPUT"
+        {
+          echo "FACTORY_ROOT=$root"
+          echo "FACTORY_BIN=$bin"
+          echo "FACTORY_PKG=$pkg"
+        } >> "$GITHUB_ENV"
+        echo "FACTORY_ROOT=$root (pnpm cache: ${cache:-off})"
+
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    # pnpm comes through corepack, which ships with Node: no other action is used, and
+    # corepack fetches exactly the version (and checks the hash) that the nearest
+    # package.json pins in `packageManager`: the engine's here, the caller's own in the
+    # caller's checkout.
+    - name: Put pnpm on PATH (corepack)
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "COREPACK_ENABLE_DOWNLOAD_PROMPT=0" >> "$GITHUB_ENV"
+        corepack enable pnpm
+
+    # The store cache needs pnpm on PATH, so it is restored by a second pass of the
+    # same action, after corepack.
+    - if: ${{ steps.root.outputs.cache != '' }}
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: ${{ steps.root.outputs.cache }}
+        cache-dependency-path: ${{ steps.root.outputs.lockfile }}
+
+    - name: Turn the infrastructure binary's telemetry off
+      # The engine sets these on every spawn too (infra/driver.ts); this is
+      # the runner-wide default, so nothing a step runs can report home.
+      shell: bash
+      run: |
+        {
+          echo "SST_TELEMETRY_DISABLED=1"
+          echo "DO_NOT_TRACK=1"
+        } >> "$GITHUB_ENV"
+
+    - name: Install the engine (pnpm install --frozen-lockfile)
+      shell: bash
+      working-directory: ${{ steps.root.outputs.path }}
+      env:
+        INSTALL: ${{ inputs.install }}
+      run: |
+        set -euo pipefail
+        case "$INSTALL" in
+          engine)
+            # The engine workspace and its RUNTIME dependencies (tsx runs the
+            # TypeScript sources -- bin/orchestrator.js -- so tsx, yaml, zod and the
+            # Pulumi SDKs are `dependencies`, not dev). The root's dev tree
+            # (jest, eslint, typescript) is not installed: a factory verb on a
+            # customer runner needs none of it.
+            pnpm install --frozen-lockfile --prod --filter "@clankerlabs/orchestrator..."
+            ;;
+          full)
+            pnpm install --frozen-lockfile
+            ;;
+          none)
+            echo "install: none (the caller installs)"
+            ;;
+          *)
+             echo "::error::setup-orchestrator: install must be engine, full or none (got '$INSTALL')"; exit 1
+            ;;
+        esac
+
+    - name: The engine runs from here
+      shell: bash
+      env:
+        BIN: ${{ steps.root.outputs.bin }}
+        INSTALL: ${{ inputs.install }}
+      run: |
+        set -euo pipefail
+        if [ "$INSTALL" = none ]; then
+          echo "install: none -- the engine's dependencies are the caller's to install; skipping the smoke"
+          exit 0
+        fi
+        # `orchestrator --help` exercises the whole load path: bin/orchestrator.js →
+        # tsx → src/cli.ts and its imports (zod, yaml). A missing runtime
+        # dependency fails HERE, in the setup step that owns the install,
+        # rather than inside the first real verb.
+        node "$BIN" --help >/dev/null
+        echo "orchestrator: OK ($BIN)"

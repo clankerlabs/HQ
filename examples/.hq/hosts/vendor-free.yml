@@ -1,0 +1,60 @@
+# A host that names no cloud vendor: your own Ubuntu VM, TLS terminated on the
+# host itself, DNS you manage by hand, the state in a folder on this machine.
+# Copy it to `.hq/hosts/<your-id>.yml` and change the address, the zone and the
+# contact. Nothing in it needs a cloud account or a token, and
+# `hq plan host` runs on it offline once the two keys below are stored.
+#
+# What you provide instead of a provider:
+#   - a VM with Docker-capable Ubuntu 24.04, reachable over ssh as `sshUser`,
+#     whose firewall allows TCP/22 (ssh-direct), TCP/80 and TCP/443;
+#   - one wildcard record for the zone below, at any DNS host, pointing at the VM
+#     (`dns.provider: manual` writes nothing and logs which names must resolve);
+#   - the root keypair, stored with `hq secrets set` under the two names
+#     below (a VM you run is not given a key by the engine). Store both first, then
+#     plan:
+#       pnpm hq secrets set hostSshPrivateKey --host .hq/hosts/<your-id>.yml < ~/.ssh/id_ed25519
+#       pnpm hq secrets set hostSshPublicKey  --host .hq/hosts/<your-id>.yml < ~/.ssh/id_ed25519.pub
+#       pnpm hq plan host <your-id>
+#
+# The state lives in the config folder of the user who runs the verbs
+# (`$XDG_CONFIG_HOME`, else `~/.config`): back it up, and use a bucket home
+# when a second runner must open the same host.
+id: vf
+namePrefix: vf
+
+compute:
+  provider: existing-host
+  existingHost:
+    # Your VM's public address and the account the converge logs in as.
+    address: 203.0.113.10
+    sshUser: root
+  firewall:
+    # `access.provider: ssh-direct` exposes sshd on the public address; you
+    # confirm it here, and your own firewall is what actually opens it.
+    ssh: true
+  sshKeyFrom:
+    privateKey: secret:hostSshPrivateKey
+    publicKey: secret:hostSshPublicKey
+
+ingress:
+  provider: direct
+  tls:
+    # The certificate authority's account contact. Add `caServer:` to rehearse
+    # against a staging authority before issuing real certificates.
+    email: ops@example.com
+
+dns:
+  provider: manual
+  zones: [dev.example.com]
+
+access:
+  provider: ssh-direct
+
+secrets:
+  provider: orchestrator
+
+state:
+  provider: orchestrator
+  orchestrator:
+    backend: local
+    app: vf-host

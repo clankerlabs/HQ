@@ -1,0 +1,275 @@
+// src/review/ReviewDiff.jsx -- one file of a review's revision, line by line (src/diff.js `parsePatch`), the
+// way the old Changes view drew a diff (`DiffLines`): unified, or side by side. A line's number is a
+// button: tapping it opens a draft comment on that line (its anchor, src/review.js `lineAnchor`). Under a
+// line: its thread (the comments made on it in this revision, each with Resolve) and the draft, if any.
+// The words a search found are marked; the current one is outlined and scrolled to by the page.
+
+import { Fragment, useState } from 'react';
+import { CircleCheck, MessageSquarePlus, Send } from 'lucide-react';
+
+import { Badge, Button, Textarea, cn } from '@clankerlabs/common/ui';
+import { anchorKey, highlight, lineAnchor, splitRows } from '@/review.js';
+import { CHAT, REVIEWS } from '@/copy.js';
+import { ago } from '@/view.js';
+import { Who } from '@/chat/Identity.jsx';
+
+const LINE_TONE = {
+  add: 'bg-success/10 text-success',
+  del: 'bg-destructive/10 text-destructive',
+  hunk: 'text-primary/80',
+  ctx: 'text-body',
+  note: 'text-dim italic',
+};
+const SIGN = { add: '+', del: '−' };
+
+function Marked({ text, query }) {
+  return highlight(text, query).map((p, i) =>
+    p.hit ? (
+      <mark key={i} className="bg-warning/40 text-inherit" data-testid="find-mark">
+        {p.text}
+      </mark>
+    ) : (
+      <Fragment key={i}>{p.text}</Fragment>
+    ),
+  );
+}
+
+/** A line number: a button that opens a draft on the line when it takes a comment and this person may write. */
+function LineNo({ n, anchor, path, onLine, can }) {
+  if (!n) return <span className="w-10 shrink-0 pr-2 select-none" />;
+  if (!anchor || !can) return <span className="w-10 shrink-0 pr-2 text-right text-dim tabular-nums select-none">{n}</span>;
+  return (
+    <button
+      type="button"
+      onClick={() => onLine(anchor)}
+      title={REVIEWS.commentOn(anchor.line)}
+      aria-label={REVIEWS.commentOn(anchor.line)}
+      data-testid={`line-${path}-${anchor.side}-${anchor.line}`}
+      className="w-10 shrink-0 pr-2 text-right text-dim tabular-nums select-none hover:bg-primary/15 hover:text-primary focus-visible:bg-primary/15 focus-visible:outline-none"
+    >
+      {n}
+    </button>
+  );
+}
+
+/** The comments on one line, oldest first, each with who, when, its words and Resolve. */
+function Thread({ comments, canWrite, onResolve, now }) {
+  return (
+    <div className="flex flex-col gap-2 border-y border-border bg-card px-3 py-2 font-sans text-sm" data-testid="review-thread" data-anchor={anchorKey(comments[0])}>
+      {comments.map((c) => (
+        <div key={c.id} className={cn('flex gap-2', c.resolved && 'opacity-60')} data-testid="review-comment" data-id={c.id} data-resolved={c.resolved ? 'yes' : 'no'}>
+          <Who id={c.author} size="size-6" />
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <div className="flex flex-wrap items-baseline gap-2">
+              <span className="text-xs font-semibold">{c.author}</span>
+              <time className="meta text-muted-foreground">{ago(now, c.created_at)}</time>
+              {c.resolved ? (
+                <Badge variant="success">
+                  <CircleCheck /> {REVIEWS.resolved}
+                </Badge>
+              ) : null}
+              {c.sent_at ? (
+                <Badge variant="secondary" data-testid="review-comment-sent">
+                  <Send /> {REVIEWS.sent}
+                </Badge>
+              ) : null}
+              {canWrite ? (
+                <button type="button" className="link-action ml-auto text-xs" onClick={() => onResolve(c, !c.resolved)} data-testid={`review-resolve-${c.id}`}>
+                  {c.resolved ? REVIEWS.reopen : REVIEWS.resolve}
+                </button>
+              ) : null}
+            </div>
+            <p className="break-words whitespace-pre-wrap">{c.body}</p>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** The draft on one line: being written (a field, Save draft, Cancel), or kept (its words, Edit, Remove). */
+function Draft({ anchor, draft, editing, onSave, onEdit, onRemove, onCancel }) {
+  const [text, setText] = useState(draft ? draft.body : '');
+  if (!editing) {
+    return (
+      <div className="flex flex-col gap-1 border-y border-dashed border-primary/60 bg-primary/5 px-3 py-2 font-sans text-sm" data-testid="review-draft" data-anchor={anchorKey(anchor)}>
+        <div className="flex items-center gap-2">
+          <Badge variant="warning">{REVIEWS.draft}</Badge>
+          <button type="button" className="link-action ml-auto text-xs" onClick={onEdit} data-testid="review-draft-edit">
+            {CHAT.edit}
+          </button>
+          <button type="button" className="link-action text-xs" onClick={onRemove} data-testid="review-draft-remove">
+            {REVIEWS.removeDraft}
+          </button>
+        </div>
+        <p className="break-words whitespace-pre-wrap">{draft.body}</p>
+      </div>
+    );
+  }
+  return (
+    <form
+      className="flex flex-col gap-2 border-y border-primary/60 bg-card px-3 py-2 font-sans"
+      data-testid="review-draft-form"
+      data-anchor={anchorKey(anchor)}
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSave(text);
+      }}
+    >
+      <Textarea
+        autoFocus
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        placeholder={REVIEWS.commentPlaceholder}
+        aria-label={REVIEWS.commentOn(anchor.line)}
+        data-testid="review-draft-input"
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') onCancel();
+          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            onSave(text);
+          }
+        }}
+      />
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="ghost" size="sm" onClick={onCancel} data-testid="review-draft-cancel">
+          {CHAT.cancel}
+        </Button>
+        <Button type="submit" size="sm" disabled={!text.trim()} data-testid="review-draft-save">
+          <MessageSquarePlus className="size-3.5" /> {REVIEWS.saveDraft}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/**
+ * What hangs under a line: its thread and its draft (each once, though in the side-by-side view a line of
+ * context is in both columns).
+ */
+function Under({ anchors, file, revision, ctx }) {
+  const seen = new Set();
+  const out = [];
+  for (const a of anchors) {
+    if (!a) continue;
+    const full = { revision, path: file.path, side: a.side, line: a.line };
+    const key = anchorKey(full);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const thread = ctx.threads.get(key);
+    const draft = ctx.drafts.find((d) => d.key === key) || null;
+    const editing = ctx.editing === key;
+    if (thread && thread.length) out.push(<Thread key={`t-${key}`} comments={thread} canWrite={ctx.canWrite} onResolve={ctx.onResolve} now={ctx.now} />);
+    if (draft || editing) {
+      out.push(
+        <Draft
+          key={`d-${key}-${editing ? 'e' : 'v'}`}
+          anchor={full}
+          draft={draft}
+          editing={editing}
+          onSave={(body) => ctx.onSaveDraft(full, body)}
+          onEdit={() => ctx.onEdit(key)}
+          onRemove={() => ctx.onRemoveDraft(key)}
+          onCancel={() => ctx.onEdit(null)}
+        />,
+      );
+    }
+  }
+  return out.length ? <div className="min-w-0">{out}</div> : null;
+}
+
+function Text({ line, query, wrap }) {
+  return (
+    <span className={cn('pr-4', wrap ? 'min-w-0 break-all whitespace-pre-wrap' : 'whitespace-pre')}>
+      <Marked text={line.text} query={query} />
+    </span>
+  );
+}
+
+function Unified({ file, revision, ctx }) {
+  return file.diff.lines.map((l, i) => {
+    const anchor = lineAnchor(l);
+    const full = anchor ? { revision, path: file.path, ...anchor } : null;
+    const current = ctx.hit && ctx.hit.path === file.path && ctx.hit.index === i;
+    return (
+      <Fragment key={i}>
+        <div className={cn('flex', !ctx.wrap && 'min-w-max', LINE_TONE[l.kind], current && 'outline-2 -outline-offset-2 outline-warning')} data-testid="diff-line" data-kind={l.kind} data-hit={current ? 'current' : undefined}>
+          <LineNo n={l.oldNo} anchor={l.kind === 'del' ? full : null} path={file.path} onLine={ctx.onLine} can={ctx.canWrite} />
+          <LineNo n={l.newNo} anchor={l.kind !== 'del' ? full : null} path={file.path} onLine={ctx.onLine} can={ctx.canWrite} />
+          <span className="w-4 shrink-0 select-none">{SIGN[l.kind] || ' '}</span>
+          <Text line={l} query={ctx.query} wrap={ctx.wrap} />
+        </div>
+        <Under anchors={[anchor]} file={file} revision={revision} ctx={ctx} />
+      </Fragment>
+    );
+  });
+}
+
+function Cell({ line, file, revision, ctx, index }) {
+  if (!line) return <div className="min-w-0 flex-1 basis-0 bg-muted/30" />;
+  const anchor = lineAnchor(line);
+  const full = anchor ? { revision, path: file.path, ...anchor } : null;
+  const left = line.kind === 'del';
+  const n = left ? line.oldNo : line.newNo;
+  const current = ctx.hit && ctx.hit.path === file.path && ctx.hit.index === index;
+  return (
+    <div className={cn('flex min-w-0 flex-1 basis-0 overflow-hidden', LINE_TONE[line.kind], current && 'outline-2 -outline-offset-2 outline-warning')} data-hit={current ? 'current' : undefined}>
+      <LineNo n={n} anchor={full} path={file.path} onLine={ctx.onLine} can={ctx.canWrite} />
+      <span className="w-4 shrink-0 select-none">{SIGN[line.kind] || ' '}</span>
+      <span className={cn('min-w-0 pr-2', ctx.wrap ? 'break-all whitespace-pre-wrap' : 'truncate whitespace-pre')}>
+        <Marked text={line.text} query={ctx.query} />
+      </span>
+    </div>
+  );
+}
+
+function Split({ file, revision, ctx }) {
+  const index = new Map(file.diff.lines.map((l, i) => [l, i]));
+  return splitRows(file.diff.lines).map((r, i) => {
+    if (r.full) {
+      return (
+        <div key={i} className={cn('flex px-2', LINE_TONE[r.full.kind])} data-testid="diff-line" data-kind={r.full.kind}>
+          <span className="whitespace-pre">{r.full.text}</span>
+        </div>
+      );
+    }
+    // A context line is the same line on both sides: one row of numbers each, one thread under it.
+    const same = r.left === r.right;
+    return (
+      <Fragment key={i}>
+        <div className="flex divide-x divide-border" data-testid="diff-line" data-kind={same ? r.left.kind : 'pair'}>
+          {same ? (
+            <>
+              <div className={cn('flex min-w-0 flex-1 basis-0 overflow-hidden', LINE_TONE.ctx)}>
+                <span className="w-10 shrink-0 pr-2 text-right text-dim tabular-nums select-none">{r.left.oldNo}</span>
+                <span className="w-4 shrink-0" />
+                <span className={cn('min-w-0 pr-2', ctx.wrap ? 'break-all whitespace-pre-wrap' : 'truncate whitespace-pre')}>
+                  <Marked text={r.left.text} query={ctx.query} />
+                </span>
+              </div>
+              <Cell line={r.right} file={file} revision={revision} ctx={ctx} index={index.get(r.right)} />
+            </>
+          ) : (
+            <>
+              <Cell line={r.left} file={file} revision={revision} ctx={ctx} index={index.get(r.left)} />
+              <Cell line={r.right} file={file} revision={revision} ctx={ctx} index={index.get(r.right)} />
+            </>
+          )}
+        </div>
+        <Under anchors={[lineAnchor(r.left), lineAnchor(r.right)]} file={file} revision={revision} ctx={ctx} />
+      </Fragment>
+    );
+  });
+}
+
+/**
+ * One file's lines. `ctx`: {layout, wrap, query, hit, threads, drafts, editing, canWrite, now, onLine,
+ * onSaveDraft, onRemoveDraft, onEdit, onResolve}.
+ */
+export function ReviewDiff({ file, revision, ctx, testID }) {
+  return (
+    <div className={cn('border-t border-border bg-code font-mono text-[11px] leading-5', ctx.layout === 'split' ? 'overflow-x-hidden' : 'overflow-x-auto')} data-testid={testID} data-layout={ctx.layout}>
+      {ctx.layout === 'split' ? <Split file={file} revision={revision} ctx={ctx} /> : <Unified file={file} revision={revision} ctx={ctx} />}
+    </div>
+  );
+}

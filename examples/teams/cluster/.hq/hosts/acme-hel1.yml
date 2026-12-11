@@ -1,0 +1,73 @@
+# The first host of acme's gateway, and the owner of its tunnel. The second host
+# (`acme-nbg1.yml`) is the same file with its own `id`, `namePrefix` and
+# compute. Every credential is a `secret:NAME` in this host's own store.
+id: acme-hel1
+namePrefix: acme-hel1
+
+compute:
+  provider: hetzner
+  hetzner:
+    # 8 vCPU and 16 GB: the "5 to 30 pods" tier of docs/known-limits.md.
+    serverType: cpx42
+    location: hel1
+    image: ubuntu-24.04
+    tokenFrom: secret:hetznerToken
+  sshKeyFrom:
+    privateKey: secret:hostSshPrivateKey
+    publicKey: secret:hostSshPublicKey
+
+# A cluster shares one tunnel, so the ingress is `cloudflare-tunnel` and every
+# host of the gateway names the same Cloudflare account.
+ingress:
+  provider: cloudflare-tunnel
+  accountId: 0123456789abcdef0123456789abcdef
+  tokenFrom: secret:cloudflareApiKey
+
+dns:
+  provider: cloudflare
+  zones: [example.dev]
+  tokenFrom: secret:cloudflareApiKey
+
+# A cluster needs the private network: the nodes reach each other by their
+# names on it, and the cluster port is published nowhere else.
+access:
+  provider: tailscale
+  tailscale:
+    tag: tag:dev-env
+    podTag: tag:dev-pod
+    oauthFrom:
+      clientId: secret:tailscaleOAuthClientId
+      clientSecret: secret:tailscaleOAuthClientSecret
+
+secrets:
+  provider: orchestrator
+
+state:
+  provider: orchestrator
+  orchestrator:
+    accountId: 0123456789abcdef0123456789abcdef
+    app: acme-hosts
+
+# At most 10 pods a host; their memory ceilings (10 x 4.5 GiB = 45 GiB) may add
+# up to three times the host's 16 GiB.
+pods:
+  max: 10
+  memoryOvercommit: 3
+  minFreeGib: 20
+
+gateway:
+  host: api.example.dev
+  imageTag: "v1.24.0"
+  appFrom: {}
+  githubOrg: acme
+  cluster:
+    # `s3://<bucket>/[prefix/]`. With no prefix the gateway's own name
+    # (`api.example.dev/`) is the prefix, the same on every host.
+    bucket: s3://acme-hq/
+    endpoint: https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com
+    # The host that creates the tunnel the gateway's name points at. The same
+    # on every host of the gateway; bring this host up first.
+    tunnelOwner: acme-hel1
+    # The three secrets a cluster host reads from its own store, by their
+    # default names: gatewayClusterKey (32 bytes or more, the same value on
+    # every host), gatewayClusterAccessKeyId and gatewayClusterSecretAccessKey.

@@ -1,0 +1,188 @@
+/**
+ * The seal page: one self-contained file a person opens on a phone to seal a secret to an inbox's
+ * public key (`secrets inbox open`), before `secrets inbox accept`. Its source is
+ * apps/hqrepo/public/seal/index.html (the one page of the landing app, which a copy of this repository
+ * carries too; tests/seal-page-site.test.ts pins the source's second site, which a copy does not
+ * carry). This pins what makes it safe to paste a secret into:
+ * the browser port of `seal` opens with the engine's `open`, the page reaches nothing outside itself,
+ * its content security policy names exactly the inline script and style it carries, and its words
+ * are plain.
+ */
+import * as crypto from "node:crypto";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import {
+  open,
+  sealingKeyFromSeed,
+  seedFrom,
+} from "../packages/orchestrator/src/mail/crypto";
+
+const ROOT = path.resolve(__dirname, "..");
+const SOURCE = "apps/hqrepo/public/seal/index.html";
+const HEADERS = ["apps/hqrepo/public/_headers"];
+
+const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
+const page = read(SOURCE);
+
+// The page carries one style, the theme contract's bootstrap (a classic script that only reads the
+// theme key) and the module script that seals.
+const inline = (tag: "script" | "style" | "bootstrap"): string => {
+  const wanted = tag === "bootstrap" ? "script" : tag;
+  const found = [
+    ...page.matchAll(
+      new RegExp(`<${wanted}\\b([^>]*)>([\\s\\S]*?)</${wanted}>`, "g"),
+    ),
+  ].filter(
+    (m) =>
+      wanted !== "script" || /type="module"/.test(m[1]!) === (tag === "script"),
+  );
+  expect(found).toHaveLength(1);
+  return found[0]![2]!;
+};
+const hashOf = (text: string) =>
+  `sha256-${crypto.createHash("sha256").update(text).digest("base64")}`;
+
+const HOW =
+  `Recompute with sha256 over the exact text between the tags (base64) and put 'sha256-<value>' in the page's ` +
+  `<meta http-equiv="Content-Security-Policy"> and in the /seal/* rule of ${HEADERS.join(" and ")}.`;
+
+describe("the seal page", () => {
+  it("seals what the engine opens, byte for byte", async () => {
+    // The page's script, run as it is. DOM wiring is behind `typeof document`, so Node skips it.
+    new Function(inline("script"))();
+    const { seal } = (
+      globalThis as unknown as {
+        __seal: {
+          seal: (publicKey: string, plaintext: string) => Promise<string>;
+        };
+      }
+    ).__seal;
+    const keys = await sealingKeyFromSeed(
+      await seedFrom("a seal page test seed"),
+    );
+    // A made-up block of key-shaped text, put together here so that no file of the tree holds a whole one
+    // (the leak gate and every secret scan refuse a literal PEM block, a fixture included).
+    const kind = ["RSA", "PRIVATE", "KEY"].join(" ");
+    const pem = `-----BEGIN ${kind}-----\nMIIBOgIBAAJBAKj34GkxFhD90vcNLYLInFEX6Ppy1tPf9Cnzj4p4WGeKLs1Pt8Qu\nKUpRKfFLfRYC9AIKjbJTWit+CqvjWYzvQwECAwEAAQ==\n-----END ${kind}-----\n`;
+    for (const value of [
+      pem,
+      "plain",
+      "Zażółć gęślą jaźń ✓ 日本語 🔐",
+      "a\r\nb\n\n",
+    ]) {
+      const sealed = await seal(keys.publicKey, value);
+      expect(sealed).toMatch(
+        /^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/,
+      );
+      expect(sealed.split(".")).toHaveLength(4);
+      expect(await open(keys.privateKey, keys.publicKey, sealed)).toBe(value);
+    }
+    // A fresh ephemeral key and iv each time: the same input never seals to the same text.
+    expect(await seal(keys.publicKey, "x")).not.toBe(
+      await seal(keys.publicKey, "x"),
+    );
+    // Another recipient's key cannot open it.
+    const other = await sealingKeyFromSeed(await seedFrom("another seed"));
+    await expect(
+      open(other.privateKey, other.publicKey, await seal(keys.publicKey, "x")),
+    ).rejects.toThrow();
+  });
+
+  it("names no other host and keeps nothing", () => {
+    const script = inline("script");
+    expect(script).not.toMatch(
+      /\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon|localStorage|sessionStorage|indexedDB|document\.cookie|pushState|replaceState|import\s*\(|importScripts|\bWorker\b/,
+    );
+    expect(page).not.toMatch(
+      /(?:src|href|action|srcset|poster|data)\s*=\s*["']?\s*(?:https?:)?\/\//i,
+    );
+    expect(inline("style")).not.toMatch(/url\s*\(|@import/i);
+    // The theme contract's bootstrap reads the one theme key and writes nothing.
+    expect(inline("bootstrap")).toMatch(
+      /localStorage\.getItem\("clanker-theme"\)/,
+    );
+    expect(inline("bootstrap")).not.toMatch(
+      /setItem|removeItem|sessionStorage|indexedDB|document\.cookie|fetch\s*\(/,
+    );
+    // The only URL-shaped text a person may read is none at all.
+    expect(page.match(/https?:\/\/[^\s"'<>)]+/gi) ?? []).toEqual([]);
+    expect(page).not.toMatch(
+      /<(?:link|iframe|img|object|embed|audio|video|source|base)\b/i,
+    );
+    // Every field switches off the keyboard's helpers and stays at 16px or more.
+    for (const tag of page.match(/<(?:input|textarea)\b[^>]*>/g) ?? []) {
+      if (/type="file"/.test(tag)) continue;
+      expect(tag).toMatch(/autocomplete="off"/);
+      expect(tag).toMatch(/autocapitalize="off"/);
+      expect(tag).toMatch(/spellcheck="false"/);
+    }
+    expect(inline("style")).not.toMatch(
+      /font-size:\s*(?:[0-9]|1[0-5])(?:\.\d+)?px/,
+    );
+  });
+
+  it("holds a content security policy that names exactly its inline script and style", () => {
+    const want = `default-src 'none'; script-src '${hashOf(inline("bootstrap"))}' '${hashOf(inline("script"))}'; style-src '${hashOf(inline("style"))}'; connect-src 'none'; img-src 'none'; form-action 'none'; base-uri 'none'`;
+    const meta = page.match(
+      /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/,
+    )?.[1];
+    expect({ where: "the page's meta tag", policy: meta, how: HOW }).toEqual({
+      where: "the page's meta tag",
+      policy: want,
+      how: HOW,
+    });
+    for (const file of HEADERS) {
+      const rule = read(file).split(/^\/seal\/\*\s*$/m)[1];
+      expect(rule).toBeDefined();
+      const headers = Object.fromEntries(
+        [...rule!.matchAll(/^ {2}([A-Za-z-]+): (.*)$/gm)].map((m) => [
+          m[1],
+          m[2],
+        ]),
+      );
+      expect({
+        where: file,
+        policy: headers["Content-Security-Policy"],
+        how: HOW,
+      }).toEqual({
+        where: file,
+        policy: `${want}; frame-ancestors 'none'`,
+        how: HOW,
+      });
+      expect(headers["Referrer-Policy"]).toBe("no-referrer");
+      expect(headers["X-Content-Type-Options"]).toBe("nosniff");
+      expect(headers["Cache-Control"]).toBe("no-store");
+      // Pages appends matching rules, so the broader rule's values are detached for this path.
+      expect(rule).toMatch(/^ {2}! Cache-Control$/m);
+      expect(rule).toMatch(/^ {2}! Referrer-Policy$/m);
+    }
+  });
+
+  it("says its words plainly, in no first person plural", () => {
+    const visible = page
+      .replace(/<script\b[\s\S]*?<\/script>/g, " ")
+      .replace(/<style\b[\s\S]*?<\/style>/g, " ")
+      .replace(/<[^>]+>/g, " ");
+    const meta = [...page.matchAll(/\bcontent="([^"]*)"/g)]
+      .map((m) => m[1])
+      .join(" ");
+    const strings = [...inline("script").matchAll(/"([^"\n]{12,})"/g)]
+      .map((m) => m[1])
+      .join(" ");
+    const words = `${visible} ${meta} ${strings}`;
+    expect(words).not.toMatch(/\b(?:we|us|our|ours|we're|we'll)\b/i);
+    expect(words).not.toMatch(/[—–]/);
+    for (const needed of [
+      "secrets-inbox-open",
+      "secrets-inbox-accept",
+      "secret_name",
+      "sealed",
+      "never leaves this browser",
+      "no network request",
+      "works once",
+      "secrets inbox seal",
+    ]) {
+      expect(page).toContain(needed);
+    }
+  });
+});

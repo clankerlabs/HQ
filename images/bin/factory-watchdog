@@ -1,0 +1,259 @@
+#!/usr/bin/env bash
+# factory-watchdog -- keep the Procfile windows that serve a declared port
+# actually serving it. Two failures, one cause with two faces, neither of
+# which `factory-start` can see:
+#
+#   DEAD PORT (visible).  A dev server can die mid-rebuild. The port closes
+#     but the tmux pane survives at a dead shell, so `factory-start` -- which
+#     relaunches only a window whose PANE died -- has nothing to relaunch and
+#     nothing re-runs it. The port stays closed. When that port is an inbound
+#     callback (an executor reporting a result), every callback in the window
+#     is lost.
+#   STALE BUILD OUTPUT (invisible).  A worker can serve an old bundle. The
+#     bundler runs its watcher in a separate child process; on a host with no
+#     swap, rebuilding a large bundle plus its sourcemap is an allocation
+#     spike the OOM killer can reach. The child dies, the parent keeps
+#     serving, and every source edit silently does nothing. The port is open
+#     the whole time.
+#
+# Both predicates are DECLARATION-DRIVEN and generic. A port's `name` already
+# equals its Procfile window (`services.primary` is defined as "the Procfile
+# entry the default port belongs to"), so no new field maps one to the other;
+# a port whose name matches no Procfile entry is simply not watched, and
+# `ports[].watchdog: false` opts a window out of BOTH predicates.
+#
+# Two traps the stale-output predicate is built around:
+#
+#   * Staleness keys off the sources' CONTENT HASH, never their mtime.
+#     `factory-auto-sync` fast-forwards every few minutes and rewrites the
+#     mtime of byte-identical files; an mtime rule would fire a needless
+#     16 MB rebuild on every sync.
+#   * The declared output is allowed to be -- and usually should be -- the
+#     SOURCEMAP. A bundler skips rewriting an output whose bytes did not
+#     change, so a comment-only edit rebuilds while `index.js` stays frozen;
+#     `index.js.map` always moves.
+#
+# A predicate must fail on two CONSECUTIVE passes before anything is
+# restarted (a rebuild in flight is not a fault), and each window then sits
+# out a backoff. One log line per restart, so a service that is killed on
+# every start reads as a slow visible drumbeat instead of a hot loop.
+#
+# BACKOFF is a state of the window (the window machine in factory-start's
+# header), and in it the miss counters PAUSE at zero: a port that is closed
+# because the restarted process is still building is not a miss, and when the
+# backoff ends "two consecutive misses" are two consecutive misses AFTER it --
+# before, the counters kept climbing through the backoff and the first pass
+# after it restarted the window at once, in the middle of the same build.
+#
+# A window a developer stopped on purpose is a window this will start again:
+# supervision cannot tell that apart from a crash. `watchdog: false` is the
+# way to say "leave this one to me".
+#
+# Seams, so every rule above is assertable with no container:
+#   FACTORY_WATCHDOG_ONCE=1        one pass, then exit
+#   FACTORY_WATCHDOG_DRY_RUN=1     log the restart, do not run it
+#   FACTORY_WATCHDOG_STATE_DIR     where the per-window state lives
+#   FACTORY_WATCHDOG_PREDICATES    `port`, `build`, or `port,build` (default)
+#   FACTORY_WATCHDOG_INTERVAL      seconds between passes (default 60)
+#   FACTORY_WATCHDOG_MISSES        consecutive failures before acting (default 2)
+#   FACTORY_WATCHDOG_BACKOFF       seconds a window sits out after a restart (default 600)
+#   FACTORY_WATCHDOG_HOST          probe address (default 127.0.0.1)
+set -uo pipefail
+
+# factory-start resolves the manifest, the Procfile, the env file and -- in a
+# pod member -- this member's session and working directory, and returns
+# before its `main` when sourced: ONE copy of that resolution. Its
+# sourced flag is borrowed and put back, because this script has a sourced
+# seam of its own.
+_fwd_sourced="${FACTORY_ENTRYPOINT_SOURCED:-}"
+FACTORY_ENTRYPOINT_SOURCED=1
+# shellcheck source=factory-start
+. factory-start
+if [ -n "$_fwd_sourced" ]; then FACTORY_ENTRYPOINT_SOURCED="$_fwd_sourced"; else unset FACTORY_ENTRYPOINT_SOURCED; fi
+unset _fwd_sourced
+set +e # a long-running loop never dies on one failed probe
+
+shopt -s nullglob globstar
+
+INTERVAL="${FACTORY_WATCHDOG_INTERVAL:-60}"
+# A positive integer only: an empty or non-numeric value would make the loop spin.
+case "$INTERVAL" in
+  "" | 0* | *[!0-9]*)
+    echo "[watchdog] FACTORY_WATCHDOG_INTERVAL is not a positive integer; using 60" >&2
+    INTERVAL=60 ;;
+esac
+MISSES="${FACTORY_WATCHDOG_MISSES:-2}"
+BACKOFF="${FACTORY_WATCHDOG_BACKOFF:-600}"
+PROBE_HOST="${FACTORY_WATCHDOG_HOST:-127.0.0.1}"
+PREDICATES="${FACTORY_WATCHDOG_PREDICATES:-port,build}"
+case ",$PREDICATES," in *,port,*) DO_PORT=1 ;; *) DO_PORT=0 ;; esac
+case ",$PREDICATES," in *,build,*) DO_BUILD=1 ;; *) DO_BUILD=0 ;; esac
+
+STATE_DIR="${FACTORY_WATCHDOG_STATE_DIR:-${XDG_RUNTIME_DIR:-/tmp}/factory-watchdog-$(id -u)}"
+mkdir -p -m 0700 "$STATE_DIR" 2>/dev/null
+# Used only when it is a real directory (not a symlink), ours and writable: in a
+# shared /tmp another user could have planted either.
+if [ -L "$STATE_DIR" ] || [ ! -d "$STATE_DIR" ] || [ ! -O "$STATE_DIR" ] || [ ! -w "$STATE_DIR" ]; then
+  STATE_DIR="$(mktemp -d)"
+fi
+# The rows of the watch list are fields joined by the ASCII unit separator: a tab
+# is IFS whitespace, so `read` would fold two of them and shift every field after
+# an empty one.
+FS=$'\x1f'
+
+say() { echo "[watchdog] $*"; }
+
+# ── the watch list ───────────────────────────────────────────────────────────
+# load_targets -- fills TARGETS with one TSV row per watched port: NAME, PORT,
+# OUTPUT GLOB (empty when the port declares no build), then the SOURCE globs.
+# `watchdog: false` is dropped by the query; a port whose NAME is no Procfile
+# entry is dropped here (a port label already equals its window, so nothing
+# else maps one to the other, and an undeclared window is simply not watched).
+TARGETS=()
+load_targets() {
+  local windows line name _rest
+  windows="$(factory_procfile_entries "$PROCFILE" | cut -f1)"
+  TARGETS=()
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    IFS="$FS" read -r name _rest <<< "$line"
+    printf '%s\n' "$windows" | grep -Fqx -- "$name" || continue
+    TARGETS+=("$line")
+  done < <(jq -r '.ports[]? | select(.watchdog != false) | [.name, (.port | tostring), (.build.output // "")] + (.build.sources // []) | map(tostring | gsub("[\u001f\n\r]"; "")) | join("\u001f")' "$M" 2>/dev/null)
+}
+
+# ── the predicates ───────────────────────────────────────────────────────────
+# port_open PORT -- a bash /dev/tcp connect, so no new dependency. On
+# loopback a connect either completes or is refused at once.
+port_open() {
+  (exec 3<>"/dev/tcp/$PROBE_HOST/$1") 2>/dev/null
+}
+
+# glob_digest PATTERN... -- one digest over the PATHS and the CONTENTS of
+# every file the patterns match under the checkout, `-` when none match.
+# CONTENT, never mtime (see the header). `**` needs globstar, set above.
+glob_digest() {
+  (
+    cd "$WORK_DIR" 2>/dev/null || { printf -- '-'; exit 0; }
+    local pat m out=""
+    for pat in "$@"; do
+      for m in $pat; do
+        [ -f "$m" ] || continue
+        out+="$m $(sha256sum -- "$m" 2>/dev/null | cut -d' ' -f1)"$'\n'
+      done
+    done
+    if [ -n "$out" ]; then
+      printf '%s' "$out" | LC_ALL=C sort | sha256sum | cut -d' ' -f1
+    else
+      printf -- '-'
+    fi
+  )
+}
+
+# The per-window state: consecutive port misses, consecutive stale-output
+# misses, the source digest as of the last move of the output, that
+# output's digest, and the epoch of the last restart (the backoff).
+read_state() {
+  S_PMISS=0 S_BMISS=0 S_SRC="" S_OUT="" S_RESTART=0
+  [ -r "$STATE_DIR/$1" ] || return 0
+  read -r S_PMISS S_BMISS S_SRC S_OUT S_RESTART < "$STATE_DIR/$1" 2>/dev/null
+  # A truncated or hand-edited file must never turn the arithmetic below into
+  # a syntax error: an unreadable counter is simply "no misses yet".
+  case "$S_PMISS" in "" | *[!0-9]*) S_PMISS=0 ;; esac
+  case "$S_BMISS" in "" | *[!0-9]*) S_BMISS=0 ;; esac
+  case "$S_RESTART" in "" | *[!0-9]*) S_RESTART=0 ;; esac
+  return 0
+}
+write_state() {
+  printf '%s %s %s %s %s\n' "$S_PMISS" "$S_BMISS" "${S_SRC:--}" "${S_OUT:--}" "$S_RESTART" > "$STATE_DIR/$1"
+}
+
+# restart NAME REASON -- ONE line, then the primitive (which owns the C-c,
+# the Procfile re-read and the pod's session name).
+restart() {
+  say "$(date '+%Y-%m-%d %H:%M:%S') $1: $2; restarting"
+  [ -z "${FACTORY_WATCHDOG_DRY_RUN:-}" ] || return 0
+  factory-restart-window "$1" 2>&1 | sed 's/^/[watchdog]   /'
+}
+
+watch_pass() {
+  local line name port out now open cur_src cur_out
+  local -a fields srcs
+  for line in "${TARGETS[@]}"; do
+    IFS="$FS" read -r -a fields <<< "$line"
+    name="${fields[0]}" port="${fields[1]}" out="${fields[2]:-}"
+    srcs=("${fields[@]:3}")
+    read_state "$name"
+    now="$(date +%s)"
+    open=1
+
+    # BACKOFF: the window was restarted less than $BACKOFF seconds ago; its
+    # counters do not run (see the header).
+    if window_backoff_active "$name" "$STATE_DIR" "$BACKOFF"; then
+      S_PMISS=0 S_BMISS=0
+      write_state "$name"
+      continue
+    fi
+
+    if [ "$DO_PORT" = 1 ]; then
+      if port_open "$port"; then
+        S_PMISS=0
+      else
+        open=0
+        S_PMISS=$((S_PMISS + 1))
+        if [ "$S_PMISS" -ge "$MISSES" ] && [ $((now - S_RESTART)) -ge "$BACKOFF" ]; then
+          restart "$name" "port $port refused $S_PMISS checks in a row"
+          S_RESTART="$now" S_PMISS=0
+        fi
+      fi
+    fi
+
+    # A closed port already explains everything; comparing build output on
+    # top of it would restart for the wrong reason (and read as a passing
+    # stale-output check in a test that forgot to open the port).
+    if [ "$DO_BUILD" = 1 ] && [ "$open" = 1 ] && [ -n "$out" ] && [ "${#srcs[@]}" -gt 0 ]; then
+      cur_src="$(glob_digest "${srcs[@]}")"
+      cur_out="$(glob_digest "$out")"
+      if [ -z "$S_OUT" ] || [ "$cur_out" != "$S_OUT" ]; then
+        # The output moved (or this is the first pass ever, with no state
+        # recorded yet): whatever the sources say now is what is built. A
+        # recorded `-` is a real value -- "the output glob matches nothing" --
+        # and a build that never produces output is a stale build.
+        S_OUT="$cur_out" S_SRC="$cur_src" S_BMISS=0
+      elif [ "$cur_src" != "$S_SRC" ]; then
+        S_BMISS=$((S_BMISS + 1))
+        if [ "$S_BMISS" -ge "$MISSES" ] && [ $((now - S_RESTART)) -ge "$BACKOFF" ]; then
+          restart "$name" "sources changed and $out has not moved for $S_BMISS checks"
+          S_RESTART="$now" S_BMISS=0 S_SRC="$cur_src"
+        fi
+      else
+        S_BMISS=0
+      fi
+    fi
+
+    write_state "$name"
+  done
+  return 0
+}
+
+[ -n "${FACTORY_ENTRYPOINT_SOURCED:-}" ] && return 0
+
+load_targets
+if [ "${#TARGETS[@]}" -eq 0 ]; then
+  say "nothing to watch: no declared port names a Procfile entry of $PROCFILE"
+  exit 0
+fi
+for line in "${TARGETS[@]}"; do
+  IFS="$FS" read -r name port out _rest <<< "$line"
+  say "watching $name (:$port${out:+, build output $out})"
+done
+say "every ${INTERVAL}s; ${MISSES} consecutive misses act, then ${BACKOFF}s of backoff"
+
+if [ -n "${FACTORY_WATCHDOG_ONCE:-}" ]; then
+  watch_pass
+  exit 0
+fi
+while true; do
+  sleep "$INTERVAL"
+  watch_pass
+done

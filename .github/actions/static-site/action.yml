@@ -1,0 +1,68 @@
+name: Static site deployment contract v1
+description: Versioned environment validation, artifact sealing, credential loading and Pages publishing
+inputs:
+  operation:
+    description: validate, seal, credentials, publish or defaults (prints STATIC_SITE_BASE_URL=<url>)
+    required: true
+  config:
+    description: Explicit product contract in the consumer checkout
+    required: true
+  outputs:
+    description: >-
+      The stage's outputs file (what `orchestrator infra deploy --outputs-out` writes),
+      for a contract that names a Pages project by an output. Validate and seal
+      check shape only; publish and defaults resolve it.
+    required: false
+    default: ""
+outputs:
+  site_url:
+    description: Served public site URL
+    value: ${{ steps.core.outputs.site_url }}
+  app_url:
+    description: Served app URL when configured
+    value: ${{ steps.core.outputs.app_url }}
+runs:
+  using: composite
+  steps:
+    # STATIC_DEPLOY_TOOLKIT is the public adapter contract: a product's own shell
+    # adapter calls `node "$STATIC_DEPLOY_TOOLKIT/cli.mjs" ...`. The name survives the
+    # folder rename on purpose; it points at the `orchestrator/` directory of this action's checkout.
+    #
+    # THE CREDENTIAL. The caller may set REPLICATOR_STATE_TOKEN in the environment of the
+    # `uses:` step that publishes; every step of this composite sees it, so each step but the
+    # last blanks it. Nothing here writes it to GITHUB_ENV or GITHUB_PATH, and the toolkit
+    # hands it to the one upload command (packages/orchestrator/deploy/pages.mjs).
+    - name: Expose the reviewed toolkit path to product adapters
+      shell: bash
+      env:
+        REPLICATOR_STATE_TOKEN: ""
+      run: echo "STATIC_DEPLOY_TOOLKIT=$(cd "$GITHUB_ACTION_PATH/../../../packages/orchestrator/deploy" && pwd)" >> "$GITHUB_ENV"
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      env:
+        REPLICATOR_STATE_TOKEN: ""
+      with:
+        node-version: "22"
+    # pnpm, through corepack (it ships with Node): publishing runs the pinned Wrangler
+    # with it, and the consumer's own package.json pins the pnpm version.
+    - name: Put pnpm on PATH (corepack)
+      shell: bash
+      env:
+        REPLICATOR_STATE_TOKEN: ""
+      run: |
+        echo "COREPACK_ENABLE_DOWNLOAD_PROMPT=0" >> "$GITHUB_ENV"
+        corepack enable pnpm
+    - name: Validate contract before installing tools or reading credentials
+      shell: bash
+      env:
+        REPLICATOR_STATE_TOKEN: ""
+        CONTRACT_PATH: ${{ inputs.config }}
+        OUTPUTS_PATH: ${{ inputs.outputs }}
+      run: node "$GITHUB_ACTION_PATH/../../../packages/orchestrator/deploy/cli.mjs" validate "$CONTRACT_PATH" ${OUTPUTS_PATH:+--outputs "$OUTPUTS_PATH"}
+    - name: Execute the shared operation
+      id: core
+      shell: bash
+      env:
+        CONTRACT_PATH: ${{ inputs.config }}
+        OUTPUTS_PATH: ${{ inputs.outputs }}
+        STATIC_DEPLOY_OPERATION: ${{ inputs.operation }}
+      run: node "$GITHUB_ACTION_PATH/../../../packages/orchestrator/deploy/cli.mjs" "$STATIC_DEPLOY_OPERATION" "$CONTRACT_PATH" ${OUTPUTS_PATH:+--outputs "$OUTPUTS_PATH"}

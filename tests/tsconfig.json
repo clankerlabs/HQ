@@ -1,0 +1,16 @@
+{
+  // Editor + `pnpm run typecheck` config for the repo-level invariant tests.
+  // ts-jest does NOT read this file — jest.config.js hands it an inline config
+  // with `rootDir: "."` (see the comment there). Keeping the two in step is a
+  // small price for tsc catching a type error before jest turns it into a
+  // "test suite failed to run".
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "module": "CommonJS",
+    "moduleResolution": "Bundler",
+    "rootDir": "..",
+    "noEmit": true,
+    "types": ["node", "jest"]
+  },
+  "include": ["./**/*.ts"]
+}

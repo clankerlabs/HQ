@@ -1,0 +1,3 @@
+# The checkouts of the fleet (`workspace.root` in .hq/factory.yml) and one person's own layout.
+repos/
+.hq/hq.local.yml

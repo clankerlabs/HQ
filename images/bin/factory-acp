@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# factory-acp <claude|codex|antigravity> -- the pinned Agent Client Protocol adapter of one coding
+# agent, on stdio, in the repository's directory. A tool on a laptop that speaks ACP registers
+#
+#     ssh dev-<you>-<repository> factory-acp claude
+#
+# as the command of an agent, and the agent then runs here, in the pod, with the developer's own
+# sign-in. It is the developer's own session over their own ssh: it posts nothing to the board and
+# asks no broker for anything.
+#
+# Nothing but the adapter's own bytes reaches stdout: a refusal is one line on stderr. The adapter
+# is started with the environment the chat runner gives it (packages/coordinator/src/agent.mjs,
+# agentEnv and HARNESSES), so the same agent behaves the same from either door: the gateway's own
+# credentials (GATEWAY_TOKEN*, FACTORY_BROKER_*) are removed, GATEWAY_ROLE=agent marks every
+# `coordinator` the agent runs as an agent's, and the Antigravity CLI's updater is off (the image
+# pins its version). tests/ pin that this list and the runner's agree.
+[ -n "${FACTORY_ENTRYPOINT_SOURCED:-}" ] && return 0
+set -u
+
+usage() { echo "usage: factory-acp <claude|codex|antigravity>" >&2; }
+
+[ "$#" -eq 1 ] || { usage; exit 2; }
+case "$1" in
+  claude) adapter=(claude-agent-acp) ;;
+  codex) adapter=(codex-acp) ;;
+  antigravity) adapter=(agy acp); export AGY_CLI_DISABLE_AUTO_UPDATE=true ;;
+  *) usage; exit 2 ;;
+esac
+
+command -v "${adapter[0]}" >/dev/null 2>&1 || { echo "factory-acp: ${adapter[0]} is not on this pod's PATH" >&2; exit 127; }
+
+# The repository's directory: this member's own checkout, as factory-start resolves it (the pod
+# record's path for this repository, else the manifest's). Without a manifest, where ssh put us.
+dir=""
+M="${FACTORY_MANIFEST:-${FACTORY_STATE_DIR:-/etc/factory}/manifest.json}"
+if [ -r "$M" ] && command -v jq >/dev/null 2>&1; then
+  dir="$(jq -r '.repo.path // empty' "$M" 2>/dev/null || true)"
+  POD="${FACTORY_POD_FILE:-}"
+  [ -n "$POD" ] && [ -r "$POD" ] || POD=/opt/factory/pod.json
+  [ -r "$POD" ] || POD="${FACTORY_STATE_DIR:-/etc/factory}/pod.json"
+  if [ -r "$POD" ]; then
+    me="$(jq -r '.repo.name // empty' "$M" 2>/dev/null || true)"
+    own="$(jq -r --arg me "$me" --arg ws "${FACTORY_WORKSPACES_DIR:-/workspace}" '.repos[]? | select(.name == $me) | (.path // ($ws + "/" + .name))' "$POD" 2>/dev/null | head -n1 || true)"
+    [ -z "$own" ] || dir="$own"
+  fi
+fi
+if [ -n "$dir" ]; then
+  # CDPATH is dropped and the output of `cd` discarded: a relative directory found through CDPATH is
+  # printed by `cd`, and nothing but the adapter's bytes may reach stdout.
+  unset CDPATH
+  cd -- "$dir" >/dev/null 2>&1 || { echo "factory-acp: the repository's directory $dir is not there" >&2; exit 1; }
+fi
+
+# The pod's own keys are not the agent's.
+for name in $(compgen -e); do
+  case "$name" in GATEWAY_TOKEN*|FACTORY_BROKER_*) unset "$name" ;; esac
+done
+export GATEWAY_ROLE=agent
+
+exec "${adapter[@]}"

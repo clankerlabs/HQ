@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "summary": "The HQ: your own copy of the hq repository, cloned next to your projects. Its `.hq/` folder holds the fleet file and carries the rules and the skills every coding agent reads, for itself and for the repositories the file lists.",
+  "severity": "error",
+  "files": [
+    {
+      "path": "AGENTS.md",
+      "template": "hq/AGENTS.md.tpl",
+      "why": "the rules every agent reads first, with the pointers to the fleet file and the skills"
+    }
+  ],
+  "rules": {
+    "path": "AGENTS.md",
+    "pointers": [
+      {
+        "text": "{fleetFile}",
+        "why": "the file that lists the repositories"
+      },
+      {
+        "text": "pnpm hq fleet list",
+        "why": "the command that lists the repositories"
+      },
+      {
+        "text": ".agents/skills/setup/SKILL.md",
+        "why": "what to do when there is no fleet file yet"
+      },
+      {
+        "text": "<name>/AGENTS.md",
+        "why": "a sibling's own rules are read before it is changed"
+      },
+      {
+        "text": ".agents/skills",
+        "why": "where the skills are"
+      }
+    ]
+  },
+  "skills": {
+    "dir": ".agents/skills",
+    "file": "SKILL.md",
+    "frontmatter": ["name", "description"],
+    "frontmatterOptional": ["license", "compatibility", "metadata"],
+    "maxLines": 200,
+    "defaults": ["setup", "write-skill"]
+  },
+  "managed": [
+    {
+      "path": ".agents/worker.md",
+      "why": "the rules an agent gets when it is started in one sibling repository"
+    }
+  ]
+}

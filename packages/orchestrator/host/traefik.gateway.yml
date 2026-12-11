@@ -1,0 +1,59 @@
+# Traefik file-provider config for the gateway service. Copied by `factory
+# host converge` to the host's dynamic/gateway.yml (nothing else in
+# this product is called factory.yml -- the fleet manifest owns that name), where
+# Traefik hot-reloads it.
+#
+# STATIC: there is exactly one gateway per host. The ONE substitution is the
+# hostname, which `host converge` takes from the host spec's `gateway.host`
+# and writes in place of GATEWAY_HOST before copying; nothing here is a
+# default, because a default hostname would route someone else's traffic.
+#
+# TLS: none here, on purpose -- host/traefik.yml defines exactly one entrypoint
+# (`web`, plain HTTP on :80) and no certResolver: Cloudflare terminates HTTPS at
+# the edge and the tunnel forwards plain HTTP to it.
+#
+# THE API ROUTER carries no forwardAuth: gateway gates every route of its own
+# itself (a GitHub sign-in token, or a pod's broker capability) and fails
+# closed, and the container network reaches the service directly anyway, so
+# an edge-only gate would protect nothing that matters. WebSocket upgrades
+# pass through as is.
+#
+# THE POD ROUTES are gated HERE, by the `pod-auth` middleware: every router
+# the container engine renders for a pod hostname (`dev-{user}.<zone>`,
+# `{port}-dev-{user}.<zone>`; packages/orchestrator/src/container/routes.ts) names
+# `pod-auth@file`, except a port whose spec says `auth: none` (a webhook or
+# callback target). Traefik asks gateway's `GET /auth/verify` before every
+# request: a valid `__Host-cn_pod` cookie for THAT host (set by the sign-in below;
+# the prefix makes a browser take it only from that exact host, so a sibling
+# pod hostname cannot plant one)
+# whose person still has push access answers 200 with `X-Forwarded-User`,
+# which Traefik copies onto the request; anything else answers 302 to the
+# app's `/auth/pod?next=<the URL>`. The app -- the person's GitHub sign-in --
+# mints a single-use ticket and sends the browser to
+# `https://<pod host>/.cn/auth/callback?ticket=...`, which the engine routes
+# to gateway WITHOUT the middleware (one such router per pod hostname,
+# `service: gateway-svc@file` -- this service, referenced across files of the
+# ONE file provider); gateway turns the ticket into the host-only cookie. The
+# app's own session token never reaches a pod host.
+# `trustForwardHeader: true`: the tunnel sets `X-Forwarded-*`, and the host
+# serves nothing else on :80.
+http:
+  routers:
+    gateway:
+      rule: "Host(`GATEWAY_HOST`)"
+      entryPoints:
+        - web
+      service: gateway-svc
+  middlewares:
+    pod-auth:
+      forwardAuth:
+        address: "http://gateway:8787/auth/verify"
+        trustForwardHeader: true
+        authResponseHeaders:
+          - X-Forwarded-User
+  services:
+    gateway-svc:
+      loadBalancer:
+        passHostHeader: true
+        servers:
+          - url: "http://gateway:8787"

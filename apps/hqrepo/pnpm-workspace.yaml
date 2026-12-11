@@ -1,0 +1,11 @@
+# A standalone unit: its own workspace root and lockfile (the root workspace does not install it).
+packages: []
+
+onlyBuiltDependencies:
+  - esbuild
+
+# The registry occasionally drops a connection mid-install: retry with a generous
+# timeout instead of failing the run.
+fetchRetries: 5
+fetchRetryMaxtimeout: 120000
+fetchTimeout: 600000

@@ -1,0 +1,6 @@
+# A Procfile the golden test feeds factory-start. The second entry keeps
+# two spaces after the colon on purpose: only ONE is stripped.
+web: npm start
+
+worker:  node worker.js
+not an entry

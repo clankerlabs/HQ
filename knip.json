@@ -1,0 +1,52 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "workspaces": {
+    ".": {
+      "entry": [
+        "scripts/*.{mjs,ts}",
+        "tests/**/*.test.ts",
+        ".github/scripts/*.{mjs,py}"
+      ],
+      "project": ["scripts/**", "tests/**", ".agents/**", ".github/scripts/**"],
+      "ignoreDependencies": [
+        "^@[a-z0-9-]+/(common|orchestrator)$",
+        "tsx",
+        "zod"
+      ]
+    },
+    "packages/orchestrator": {
+      "entry": [
+        "bin/*.js",
+        "scripts/*.ts",
+        "test/**/*.test.ts",
+        "src/infra/pod-dns-entry.ts",
+        "src/infra/host-entry.ts",
+        "src/infra/repo-entry.ts",
+        "scripts/*.mjs",
+        "src/mail/service/entry.ts"
+      ],
+      "project": ["src/**", "bin/**", "scripts/**", "test/**"],
+      "ignoreBinaries": ["nft", "gpg", "gpgconf", "script"]
+    },
+    "packages/common": {
+      "entry": ["test/**/*.test.ts"],
+      "project": ["src/**", "test/**"]
+    },
+    "packages/coordinator": {
+      "entry": ["bin/*.mjs", "test/**/*.test.mjs", "src/*.machine.mjs"],
+      "project": ["bin/**", "src/**", "test/**"],
+      "ignoreBinaries": ["vb", "script"]
+    },
+    "packages/hq": {
+      "entry": ["bin/*.mjs", "scripts/*.mjs", "test/**/*.test.mjs"],
+      "project": ["bin/**", "src/**", "scripts/**", "test/**"],
+      "ignoreDependencies": ["@vercel/board"]
+    }
+  },
+  "ignore": ["**/fixtures/**"],
+  "ignoreBinaries": ["jq", "flock", "caddy"],
+  "ignoreIssues": {
+    "packages/orchestrator/src/**": ["exports", "types"],
+    "packages/orchestrator/test/**": ["exports", "types"]
+  }
+}

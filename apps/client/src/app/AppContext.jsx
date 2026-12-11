@@ -1,0 +1,241 @@
+// src/app/AppContext.jsx -- who is signed in, the server's defaults and what
+// this browser remembers.  What is LIVE -- the board, the agents, the
+// repositories -- is the chat provider's (src/chat/ChatProvider.jsx), one
+// level below.  Everything both use (api.js, board-feed.js, socket.js,
+// chat-store.js, settings.js) is plain JavaScript with no React and no DOM,
+// tested under `node --test`.
+//
+// The session is a machine (src/session.machine.js, driven by src/session-control.js):
+// it is asked again when the person comes back to the tab, so an ended sign-in is learned
+// in seconds; an ended one leaves the screen where it is, with what was typed, and offers
+// "Sign in again"; signing out waits for the cookie to be cleared and says so honestly when
+// it could not be. What this browser remembers is kept per person (settings.js `scoped`).
+
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { navigate as browserNavigate } from 'wouter/use-browser-location';
+import { toast } from 'sonner';
+
+import { Button } from '@clankerlabs/common/ui';
+import * as platform from '@/platform.js';
+import * as settingsModule from '@/settings.js';
+import { createApi } from '@/api.js';
+import { gatewayBase, scopedFetch, signInPath } from '@/gateways.js';
+import { LOGIN, LOGIN_PATH } from '@/copy.js';
+import { safeNext } from '@/safe-next.js';
+import { createSession } from '@/session-control.js';
+
+const Ctx = createContext(null);
+
+// A same-origin path to return to after sign-in, or '/' (src/safe-next.js).
+export { safeNext };
+
+// The sign-in has ended while the app is open: a line over the top that keeps the screen
+// (and what is typed on it) and offers the way back in.
+function Expired({ gateway }) {
+  const again = () => {
+    const loc = globalThis.location;
+    const next = safeNext(loc.pathname + (loc.search || ''));
+    loc.assign(signInPath(gateway, next));
+  };
+  return (
+    <div role="alert" data-testid="session-expired" className="fixed inset-x-0 top-0 z-[60] flex items-center gap-3 border-b border-destructive bg-card px-4 py-2 pt-[max(0.5rem,env(safe-area-inset-top))] shadow-md">
+      <span className="min-w-0 flex-1 text-sm text-destructive">{LOGIN.expired}</span>
+      <Button size="sm" onClick={again} data-testid="session-sign-in-again" className="shrink-0 pointer-coarse:h-11">
+        {LOGIN.signInAgain}
+      </Button>
+    </div>
+  );
+}
+
+// `paused` is the login screen: the settings are read, but nothing reads a
+// workspace -- there is no session yet.
+// `gateway` is the id of another gateway of this person's (src/gateways.js): the app inside `/g/<id>` is the
+// same app asking that gateway, with that gateway's own sign-in, its own remembered board and its own marks.
+// Home ('') is the one it always was.
+export function AppProvider({ children, paused = false, gateway = '' }) {
+  const [raw] = useState(() => platform.install());
+  const [settings, setSettings] = useState(null);
+  const [config, setConfig] = useState(null);
+  const [, changed] = useState(0);
+  const [boot, setBoot] = useState(0);
+  const leaving = useRef(false);
+  const ctl = useRef(null);
+
+  // One client for the tab. Any call it makes that comes back 401 tells the session so (a
+  // sign-in that ended is learned by whatever noticed first); who-am-I and sign-out answer for
+  // themselves.
+  const api = useMemo(() => {
+    const base = globalThis.fetch.bind(globalThis);
+    const prefix = gatewayBase(gateway);
+    return createApi({
+      fetch: scopedFetch(async (path, init) => {
+        const res = await base(path, init);
+        if (res.status === 401 && ctl.current && !String(path).startsWith(`${prefix}/auth/`)) ctl.current.unauthorized();
+        return res;
+      }, gateway),
+    });
+  }, [gateway]);
+  if (!ctl.current) {
+    ctl.current = createSession({
+      whoami: () => api.whoami(),
+      logout: () => api.logout(),
+      onChange: () => changed((n) => n + 1),
+    });
+  }
+  const sc = ctl.current;
+  const snap = sc.snapshot();
+  const login = snap.me && (snap.state === 'signed_in' || snap.state === 'expired' || snap.state === 'signing_out') ? snap.me.login : null;
+
+  // What this browser remembers belongs to the person: nothing is read or kept before they are known.
+  const host = useMemo(() => ({ ...raw, storage: settingsModule.scoped(raw.storage, login, gateway) }), [raw, login, gateway]);
+  useEffect(() => {
+    if (!login) {
+      setSettings(null);
+      return undefined;
+    }
+    let cancelled = false;
+    settingsModule.load(host.storage).then((s) => {
+      if (!cancelled) setSettings(s);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [host, login]);
+
+  // The server's defaults, and who is signed in.  Asked once per boot (and again on retry).
+  useEffect(() => {
+    let cancelled = false;
+    api.config().then(
+      (cfg) => !cancelled && setConfig(cfg),
+      (e) => !cancelled && setConfig({ error: e.message }),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [api, boot]);
+  useEffect(() => {
+    sc.check({ force: true });
+  }, [sc]);
+
+  // Back to the tab (focus, visibility, a page restored from the back button, the network
+  // back): ask again whether the sign-in still stands. Throttled by the controller.
+  useEffect(() => {
+    const ask = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') sc.check();
+    };
+    document.addEventListener('visibilitychange', ask);
+    globalThis.addEventListener('focus', ask);
+    globalThis.addEventListener('pageshow', ask);
+    globalThis.addEventListener('online', ask);
+    return () => {
+      document.removeEventListener('visibilitychange', ask);
+      globalThis.removeEventListener('focus', ask);
+      globalThis.removeEventListener('pageshow', ask);
+      globalThis.removeEventListener('online', ask);
+    };
+  }, [sc]);
+
+  // A session that is over for good (the first answer was 401, or signing out) on any screen but
+  // the login one goes to the login. A fresh document, so the worker's gate sees the request.
+  useEffect(() => {
+    if (paused || snap.state !== 'signed_out' || leaving.current) return;
+    const loc = globalThis.location;
+    if (!loc || loc.pathname === LOGIN_PATH) return;
+    const next = safeNext(loc.pathname + (loc.search || ''));
+    // Another gateway has its own sign-in: the worker's redirect flow for it, which comes back here.
+    if (gateway) {
+      leaving.current = true;
+      loc.replace(signInPath(gateway, next));
+      return;
+    }
+    loc.replace(next === '/' ? LOGIN_PATH : `${LOGIN_PATH}?next=${encodeURIComponent(next)}`);
+  }, [paused, snap.state, gateway]);
+
+  // The one workspace the server's fleet coordinates in (`/auth/config`); its
+  // board is the board of the same name.
+  const workspace = (config && config.workspace) || '';
+
+  const persist = useCallback(
+    async (next) => {
+      const merged = Object.assign({}, settings, next);
+      await settingsModule.save(host.storage, merged);
+      setSettings(merged);
+      return merged;
+    },
+    [settings, host],
+  );
+
+  const signOut = useCallback(async () => {
+    leaving.current = true;
+    const r = await sc.signOut();
+    if (r === 'signed_out') {
+      // Signing out of another gateway leaves the others as they are: back to You, where it is listed.
+      globalThis.location.replace(gateway ? '/settings' : LOGIN_PATH);
+      return;
+    }
+    // The cookie could not be cleared: say so, and stay -- nobody is signed out by a swallowed error.
+    leaving.current = false;
+    toast(LOGIN.signOutErrors[sc.snapshot().signOutError] || LOGIN.signOutErrors.failed);
+  }, [sc, gateway]);
+
+  // What the screens that read `session` know of it (the gate's fatal panel, the login route).
+  const state = snap.state;
+  const session =
+    state === 'unknown'
+      ? null
+      : state === 'signed_out'
+        ? { state: 'signed-out' }
+        : state === 'failed'
+          ? { state: 'error', error: snap.error, denied: snap.denied }
+          : { state: 'signed-in', me: snap.me, expired: state === 'expired', signingOut: state === 'signing_out' };
+
+  const value = useMemo(
+    () => ({
+      api,
+      host,
+      settings,
+      config,
+      workspace,
+      session,
+      // Known once the person's own settings are in too: what the app opens first depends on them.
+      me: login && settings !== null ? snap.me : null,
+      // A route's content stays hidden until the session is known to be live.
+      authReady: paused || (state !== 'unknown' && state !== 'signed_out'),
+      expired: state === 'expired',
+      // Some call or live connection came back 401: the sign-in has ended (the screen stays).
+      signedOut: () => sc.unauthorized(),
+      // Before something long (a recording, a big upload): is the sign-in still good? false once it ended.
+      ensureSession: (opts) => sc.ensure(opts),
+      // Remember without starting over (the board, its last channel, notifications).
+      async remember(next) {
+        await persist(next);
+      },
+      signOut,
+      retry() {
+        sc.retry();
+        setConfig(null);
+        setBoot((n) => n + 1);
+      },
+      // An address of the app is relative to the gateway it is in (`/boards/ops` inside `/g/beta`); `go` is
+      // one of the whole app (another gateway's board, home), the same on every screen.
+      gateway: gateway || null,
+      navigate: (to, opts) => browserNavigate(`${gatewayBase(gateway)}${to}`, opts),
+      go: (to, opts) => browserNavigate(to, opts),
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [api, host, settings, config, workspace, state, snap.me, snap.error, snap.denied, login, paused, persist, signOut, sc, gateway],
+  );
+
+  return (
+    <Ctx.Provider value={value}>
+      {children}
+      {state === 'expired' && !paused ? <Expired gateway={gateway} /> : null}
+    </Ctx.Provider>
+  );
+}
+
+export function useApp() {
+  const v = useContext(Ctx);
+  if (!v) throw new Error('useApp outside AppProvider');
+  return v;
+}

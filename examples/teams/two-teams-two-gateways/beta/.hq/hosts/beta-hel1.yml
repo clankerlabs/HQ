@@ -1,0 +1,64 @@
+# The second team's host: the same file as the first team's with `beta` where
+# that says `acme`. It names no guests: the shared board lives on the first
+# team's gateway.
+id: beta-hel1 # own: one host belongs to one fleet
+namePrefix: beta-dev # own: the server, key and firewall names
+
+compute:
+  provider: hetzner
+  hetzner:
+    serverType: cpx32
+    location: hel1
+    image: ubuntu-24.04
+    tokenFrom: secret:hetznerToken
+  sshKeyFrom:
+    privateKey: secret:hostSshPrivateKey
+    publicKey: secret:hostSshPublicKey
+
+ingress:
+  provider: cloudflare-tunnel
+  accountId: 0123456789abcdef0123456789abcdef
+  tokenFrom: secret:cloudflareApiKey
+
+dns:
+  provider: cloudflare
+  # own: the app answers at app.beta.example.dev
+  zones: [beta.example.dev]
+  tokenFrom: secret:cloudflareApiKey
+
+access:
+  provider: tailscale
+  tailscale:
+    # own: the team's own tags and group
+    tag: tag:beta-host
+    podTag: tag:beta-pod
+    group: group:beta-devs
+    oauthFrom:
+      clientId: secret:tailscaleOAuthClientId
+      clientSecret: secret:tailscaleOAuthClientSecret
+
+secrets:
+  provider: orchestrator
+
+state:
+  provider: orchestrator
+  orchestrator:
+    accountId: 0123456789abcdef0123456789abcdef
+    app: beta-hosts # own: the team's own stack of state
+
+# About eight people a team: at most 8 pods, and their memory ceilings
+# (8 x 3.5 GiB = 28 GiB) may add up to four times the host's 8 GiB.
+pods:
+  max: 8
+  memoryOvercommit: 4
+  minFreeGib: 20
+
+gateway:
+  host: api.beta.example.dev # own: the team's own gateway name
+  imageTag: "v1.24.0"
+  appFrom: {}
+  githubOrg: beta
+  cluster:
+    bucket: s3://hq-teams/
+    endpoint: https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com
+    keyFrom: secret:betaClusterKey # own: a key for each team, stored under its own name

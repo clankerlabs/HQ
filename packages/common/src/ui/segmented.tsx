@@ -1,0 +1,86 @@
+// A row of choices where exactly one is on: the Overview's period, which
+// agent's log the Team page shows, the appearance, what a pod's dev URL shows.
+// An option may carry an `icon`, be `disabled`, or be `busy` (a switch on its
+// way); `grid` spreads the options evenly across the width.
+
+import type { ComponentType } from "react";
+
+import { cn } from "./utils.js";
+
+export interface SegmentedOption<V extends string = string> {
+  value: V;
+  label: string;
+  icon?: ComponentType<{ className?: string }>;
+  disabled?: boolean;
+  busy?: boolean;
+  title?: string;
+  testID?: string;
+}
+
+export function Segmented<V extends string = string>({
+  options,
+  value,
+  onChange,
+  label,
+  testID,
+  grid = false,
+  disabled = false,
+}: {
+  options: SegmentedOption<V>[];
+  value: V;
+  onChange: (value: V) => void;
+  label?: string;
+  testID?: string;
+  grid?: boolean;
+  disabled?: boolean;
+}) {
+  return (
+    <div
+      className={cn(
+        "border border-border",
+        grid ? "grid" : "flex flex-wrap self-start",
+      )}
+      style={
+        grid
+          ? {
+              gridTemplateColumns: `repeat(${Math.min(options.length, 3)}, minmax(0, 1fr))`,
+            }
+          : undefined
+      }
+      role="radiogroup"
+      aria-label={label}
+      data-testid={testID}
+    >
+      {options.map((o) => {
+        const on = value === o.value;
+        const Icon = o.icon;
+        return (
+          <button
+            key={o.value}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            disabled={disabled || o.disabled}
+            title={o.title}
+            data-testid={
+              testID ? `${testID}-${o.testID || o.value}` : undefined
+            }
+            onClick={() => onChange(o.value)}
+            className={cn(
+              "flex items-center justify-center gap-1.5 truncate border-r border-border label px-3 py-2.5 transition-colors last:border-r-0 disabled:opacity-50",
+              Icon && "flex-col",
+              on
+                ? "bg-primary text-primary-foreground"
+                : o.busy
+                  ? "bg-warning/20 text-warning"
+                  : "text-muted-foreground hover:bg-accent",
+            )}
+          >
+            {Icon ? <Icon className="size-4" /> : null}
+            {o.busy ? `${o.label} …` : o.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}

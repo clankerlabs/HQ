@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "oldtool": {
+      "command": "oldtool-mcp",
+      "args": [
+        "--space",
+        "${OLDTOOL_SPACE}"
+      ]
+    }
+  }
+}

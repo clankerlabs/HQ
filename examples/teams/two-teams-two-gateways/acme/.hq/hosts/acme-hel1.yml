@@ -1,0 +1,76 @@
+# The first team's host. Every line marked "own" must differ from the second
+# team's: both teams share one cloud account, one private network (a tailnet),
+# one bucket and one DNS provider, and a name there can belong to one team only.
+# Every credential is a `secret:NAME` in this host's own store.
+id: acme-hel1 # own: one host belongs to one fleet
+namePrefix: acme-dev # own: the server, key and firewall names
+
+compute:
+  provider: hetzner
+  hetzner:
+    serverType: cpx32
+    location: hel1
+    image: ubuntu-24.04
+    tokenFrom: secret:hetznerToken
+  sshKeyFrom:
+    privateKey: secret:hostSshPrivateKey
+    publicKey: secret:hostSshPublicKey
+
+ingress:
+  provider: cloudflare-tunnel
+  accountId: 0123456789abcdef0123456789abcdef
+  tokenFrom: secret:cloudflareApiKey
+
+dns:
+  provider: cloudflare
+  # own: the first zone is the app's: it answers at app.acme.example.dev
+  zones: [acme.example.dev]
+  tokenFrom: secret:cloudflareApiKey
+
+access:
+  provider: tailscale
+  tailscale:
+    # own: the team's own tags and group. The tailnet policy lets the group
+    # reach this team's pods and nobody else's.
+    tag: tag:acme-host
+    podTag: tag:acme-pod
+    group: group:acme-devs
+    oauthFrom:
+      clientId: secret:tailscaleOAuthClientId
+      clientSecret: secret:tailscaleOAuthClientSecret
+
+secrets:
+  provider: orchestrator
+
+state:
+  provider: orchestrator
+  orchestrator:
+    accountId: 0123456789abcdef0123456789abcdef
+    app: acme-hosts # own: the team's own stack of state
+
+# About eight people a team: at most 8 pods, and their memory ceilings
+# (8 x 3.5 GiB = 28 GiB) may add up to four times the host's 8 GiB.
+pods:
+  max: 8
+  memoryOvercommit: 4
+  minFreeGib: 20
+
+gateway:
+  host: api.acme.example.dev # own: the team's own gateway name
+  imageTag: "v1.24.0"
+  appFrom: {}
+  githubOrg: acme
+  # The shared board lives on this gateway. These two people of the other team
+  # use it and nothing else here: no pod, no workspace, no other board.
+  boardGuests:
+    shared:
+      - ada-from-beta
+      - grace-from-beta
+  # A cluster of one host, so the second host can be added later with no
+  # change to what is shared. Optional for a team with one host.
+  cluster:
+    # One bucket for every team. With no prefix the gateway's own name is
+    # the prefix, so `api.acme.example.dev/` and `api.beta.example.dev/` never meet.
+    bucket: s3://hq-teams/
+    endpoint: https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com
+    keyFrom: secret:acmeClusterKey # own: a key for each team, stored under its own name

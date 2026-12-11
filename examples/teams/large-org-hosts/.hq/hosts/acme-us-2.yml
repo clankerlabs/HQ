@@ -1,0 +1,66 @@
+# One of the four hosts of the fleet. The four specs differ in `id`,
+# `namePrefix`, `compute.hetzner.location` and the `gateway` block; the rest
+# is the same on purpose. Every credential is a `secret:NAME` in this host's
+# own store (`hq secrets set NAME --host <id>`). The ids, the zone and the tags
+# are placeholders.
+id: acme-us-2
+namePrefix: acme-us-2
+
+compute:
+  provider: hetzner
+  hetzner:
+    # 8 vCPU and 16 GB: the "5 to 30 pods" tier of docs/known-limits.md.
+    serverType: cpx42
+    location: hil
+    image: ubuntu-24.04
+    tokenFrom: secret:hetznerToken
+  sshKeyFrom:
+    privateKey: secret:hostSshPrivateKey
+    publicKey: secret:hostSshPublicKey
+
+ingress:
+  provider: cloudflare-tunnel
+  accountId: 0123456789abcdef0123456789abcdef
+  tokenFrom: secret:cloudflareApiKey
+
+dns:
+  provider: cloudflare
+  zones: [example.dev]
+  tokenFrom: secret:cloudflareApiKey
+
+access:
+  provider: tailscale
+  tailscale:
+    tag: tag:dev-env
+    podTag: tag:dev-pod
+    oauthFrom:
+      clientId: secret:tailscaleOAuthClientId
+      clientSecret: secret:tailscaleOAuthClientSecret
+
+secrets:
+  provider: orchestrator
+
+state:
+  provider: orchestrator
+  orchestrator:
+    accountId: 0123456789abcdef0123456789abcdef
+    app: acme-hosts
+
+# What one host holds. At most 24 pods, and the pods' memory ceilings may add up
+# to four times the host's memory (24 pods at 2.5 GiB is 60 GiB, under the
+# 64 GiB this allows). A new pod is refused before anything is written when it
+# would pass either number, or when the disk has under 20 GiB free.
+pods:
+  max: 24
+  memoryOvercommit: 4
+  minFreeGib: 20
+
+# This host runs no gateway. It asks the one gateway over its public name
+# before every request to a pod, and its pods reach the broker the same way.
+# The GitHub App and the broker secret must be the same values as on the
+# gateway's hosts, stored in this host's own store.
+gateway:
+  host: api.example.dev
+  remote: true
+  imageTag: "v1.24.0"
+  appFrom: {}

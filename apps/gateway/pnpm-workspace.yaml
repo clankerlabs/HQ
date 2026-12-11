@@ -1,0 +1,19 @@
+# A standalone unit: its own workspace root and lockfile (the root workspace does not install it).
+packages: []
+
+onlyBuiltDependencies:
+  - esbuild
+  - workerd
+
+# Held version: the board package's CLI-config dependency brings a `zod` below
+# 4.6.6 (an oversized collection exhausts memory). Remove it when that chain moves
+# past it. better-auth is pinned in package.json, not held here.
+overrides:
+  "zod@>=4 <4.6.6": 4.6.7
+  "cross-spawn@>=7.0.0 <7.1.1": 7.1.1
+
+# The registry occasionally drops a connection mid-install: retry with a generous
+# timeout instead of failing the run.
+fetchRetries: 5
+fetchRetryMaxtimeout: 120000
+fetchTimeout: 600000

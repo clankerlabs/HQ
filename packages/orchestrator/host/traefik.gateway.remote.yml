@@ -1,0 +1,29 @@
+# Traefik file-provider config for a host whose gateway runs on ANOTHER host of
+# the fleet (`gateway.remote: true`). Copied by `orchestrator host converge` to the
+# host's dynamic/gateway.yml. The one substitution is the gateway's public
+# hostname, `GATEWAY_HOST`, from the host spec's `gateway.host`.
+#
+# This host runs no gateway and answers no gateway name. It keeps the two things
+# its pods' routes name (packages/orchestrator/src/container/routes.ts):
+#   - `pod-auth`: Traefik asks the gateway's `GET /auth/verify` over its public
+#     name before every request to a pod. The gateway reads the pod's name from
+#     `X-Forwarded-Host`, which Traefik sets on the call.
+#   - `gateway-svc`: where a pod host's sign-in callback goes. The request keeps
+#     the gateway's own Host (`passHostHeader: false`), and the pod's name travels
+#     in `X-Forwarded-Host`; the gateway turns the ticket into that pod host's cookie.
+# Nothing is opened inbound: both calls leave this host like any other outbound
+# request, through the tunnel client's egress.
+http:
+  middlewares:
+    pod-auth:
+      forwardAuth:
+        address: "https://GATEWAY_HOST/auth/verify"
+        trustForwardHeader: true
+        authResponseHeaders:
+          - X-Forwarded-User
+  services:
+    gateway-svc:
+      loadBalancer:
+        passHostHeader: false
+        servers:
+          - url: "https://GATEWAY_HOST"

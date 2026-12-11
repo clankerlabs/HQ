@@ -1,0 +1,20 @@
+{
+  // The compiler options every package under packages/* extends. Options ONLY:
+  // `include`/`files` in an extended config resolve relative to THIS file, so a
+  // base that listed inputs would silently pull the whole repo (apps/client/, vendor/)
+  // into every package's typecheck. Each package and tests/ names its own inputs.
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "noUncheckedIndexedAccess": true,
+    "types": ["node"]
+  }
+}

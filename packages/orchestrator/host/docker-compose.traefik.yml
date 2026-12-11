@@ -1,0 +1,43 @@
+# Traefik on an orchestrator host. Delivered by `orchestrator host converge` beside
+# host/traefik.yml and started with
+#   FACTORY_HOST_DIR=<dir> docker compose -f docker-compose.traefik.yml up -d
+# where <dir> is the host directory (`/opt/factory`; layout.ts HOST_DIR) —
+# the one interpolation, so a host with a different layout needs no edit
+# here.
+#
+# The image is PINNED by tag AND digest: layout.ts
+# TRAEFIK_IMAGE_PINNED, which a golden test keeps equal to this line. Cloud-init
+# pre-pulls the bare tag (TRAEFIK_IMAGE) to warm the cache.
+#
+# Plain HTTP on :80 only; no 443, no certificates — TLS is the ingress
+# provider's job at the edge. No Docker socket: the file provider is the sole
+# route source (see traefik.yml), so the proxy holds no handle on the daemon.
+services:
+  traefik:
+    image: traefik:v3.3.7@sha256:2cd5cc75530c8d07ae0587c743d23eb30cae2436d07017a5ff78498b1a43d09f
+    container_name: traefik
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    networks:
+      - traefik-public
+    # The one container every pod can reach: nothing it does not use. Root
+    # inside it binds :80 with NET_BIND_SERVICE alone; the root filesystem is
+    # read-only (the routes and the config are read-only mounts); no process
+    # may gain privileges; process and memory ceilings of its own.
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: [/tmp]
+    pids_limit: 512
+    mem_limit: 512m
+    memswap_limit: 512m
+    volumes:
+      - ${FACTORY_HOST_DIR:-/opt/factory}/traefik.yml:/etc/traefik/traefik.yml:ro
+      - ${FACTORY_HOST_DIR:-/opt/factory}/dynamic:/etc/traefik/dynamic:ro
+
+networks:
+  traefik-public:
+    external: true
+    name: traefik-public

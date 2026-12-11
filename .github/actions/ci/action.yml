@@ -1,0 +1,82 @@
+name: ci
+description: >-
+  The standard CI of a repository (docs/standard.md), in the caller's checkout: check the tree
+  against the repository standard it declares, restore and install the workspace
+  (`pnpm install --frozen-lockfile`) and run the package scripts it defines. Used by a
+  repository's own rendered `ci.yml`, from the engine checkout it makes at `.factory/`.
+
+# WHAT THE CALLER HAS DONE. The caller's tree is checked out and `setup-orchestrator` has run
+# (node, pnpm through corepack, the engine installed: FACTORY_BIN is exported). This action
+# checks out nothing, reads no secret and sets no permission; the one credential it can take,
+# `git-token`, is an INPUT: a read token for a private engine repository, which lets pnpm fetch
+# a git dependency of it (rewrites both ssh forms to https, for the install step alone).
+
+inputs:
+  standard:
+    description: "`true` checks the tree against the repository standard the config declares; `false` skips it."
+    required: false
+    default: "true"
+  commands:
+    description: "The package scripts to run, comma-separated, each only when the workspace defines it."
+    required: false
+    default: "lint,knip,check:types,test"
+  git-token:
+    description: "A read token for a private engine repository (its git dependencies are fetched with it), or empty."
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Check the commands
+      shell: bash
+      env:
+        COMMANDS: ${{ inputs.commands }}
+      run: |
+        set -euo pipefail
+        IFS=, read -ra list <<< "$COMMANDS"
+        for c in "${list[@]}"; do
+          case "$c" in
+            ""|[!A-Za-z]*|*[!A-Za-z0-9:_-]*) echo "::error::each command is a package script name: letters, digits, : - and _ (got '$c')"; exit 1 ;;
+          esac
+        done
+
+    - name: Check the tree against the repository standard
+      if: inputs.standard == 'true'
+      shell: bash
+      run: node "$FACTORY_BIN" standard check --dir . --strict
+
+    # pnpm is on PATH from the setup action (corepack); the version is the one the
+    # caller's own package.json pins in `packageManager`. The setup action caches the
+    # ENGINE's store; the caller's own is cached here, keyed on its own lockfile.
+    - name: Restore the workspace's package store
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      with:
+        node-version: "22"
+        cache: pnpm
+        cache-dependency-path: pnpm-lock.yaml
+
+    - name: Install the workspace
+      shell: bash
+      env:
+        # The read token lets pnpm fetch a git dependency of the engine repository
+        # (rewrites both ssh forms to https, for this step alone); count 0 without a token.
+        GIT_CONFIG_COUNT: ${{ inputs.git-token && '2' || '0' }}
+        GIT_CONFIG_KEY_0: url.https://x-access-token:${{ inputs.git-token }}@github.com/.insteadOf
+        GIT_CONFIG_VALUE_0: "git@github.com:"
+        GIT_CONFIG_KEY_1: url.https://x-access-token:${{ inputs.git-token }}@github.com/.insteadOf
+        GIT_CONFIG_VALUE_1: "ssh://git@github.com/"
+      run: pnpm install --frozen-lockfile
+
+    - name: Run the workspace's scripts
+      shell: bash
+      env:
+        COMMANDS: ${{ inputs.commands }}
+      run: |
+        set -euo pipefail
+        IFS=, read -ra list <<< "$COMMANDS"
+        for c in "${list[@]}"; do
+          # `--if-present` is a no-op for a script the root does not define.
+          echo "+ pnpm run --if-present $c"
+          pnpm run --if-present "$c"
+        done

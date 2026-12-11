@@ -1,0 +1,9 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "pages/_worker.js",
+    "e2e/*.mjs",
+    "src/*.test.js",
+    "test-support/*.mjs"
+  ]
+}

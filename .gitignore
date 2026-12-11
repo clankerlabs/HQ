@@ -1,0 +1,52 @@
+# dependencies (root workspaces, packages/*, and apps/client/ which has its own lockfile)
+node_modules/
+# a package manager's store, where a pod's volume puts it inside the checkout
+.pnpm-store/
+
+# the dependency stamps of scripts/factory/install-project-dependencies.sh
+.factory/dependency-stamps/
+
+# build output
+dist/
+build/
+*.tsbuildinfo
+coverage/
+
+
+# local env files — `.env` itself, not only `.env*.local`: that pattern does
+# not match a bare `.env`, the name nearly every tool writes by default.
+.env
+.env*.local
+
+# local scratch (session plans, notes) — never part of the product
+.local/
+
+# What must never land is a decrypted backup or a local passphrase file.
+*.bak
+.pulumi/
+.pulumi-passphrase*
+
+# editors / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# secrets that must never be committed under any name (only ciphertext blobs are
+# committed, never plaintext; git credentials live in the host's
+# secrets provider)
+*.pem
+*.key
+*.p12
+*.p8
+*.jks
+*.mobileprovision
+
+# Agent worktrees: git worktrees of this repository, each on its own branch.
+.claude/worktrees/
+
+# What `orchestrator fleet run` keeps for each run (prompts, logs): local, never committed.
+.orchestrator/
+
+# Expo local state (caches, device lists): never part of the source
+.expo/

@@ -1,0 +1,3443 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/clankerlabs/HQ/main/schema/factory-fleet.v1.json",
+  "title": "factory.yml (fleet)",
+  "description": "CLANKER.NET fleet file: the host plus the repositories whose developer containers it runs, each read from its own devcontainer.json at a pinned ref. Generated from packages/orchestrator/src/schema/fleet.ts — do not edit; run `pnpm run schema:generate` in packages/orchestrator.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "number",
+      "const": 1,
+      "description": "Fleet file format version. Must be `1`."
+    },
+    "host": {
+      "description": "The host this fleet runs on: a `host.ref` form (a `./` path is relative to the fleet file) or the host spec inline. Exactly one of `host` and `hosts`.",
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^(\\.\\/[^\\s]+\\.ya?ml|repo:[^\\s@:/]+\\/[^\\s@:/]+@[^\\s:]+:[^\\s]+\\.ya?ml)$",
+          "description": "Where the host spec is. `./hosts/<name>.yml` (caller repo), `repo:<owner>/<repo>@<ref>:<path>` (a host-owner repo; `FACTORY_GITHUB_TOKEN` if private)."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+              "description": "Host id. Names the host's stack in the orchestrator's state, the DNS ownership tag (`managed-by=factory/<id>`) and the Tailscale device."
+            },
+            "namePrefix": {
+              "type": "string",
+              "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+              "description": "Prefix for every cloud resource name (`{namePrefix}-key`, `{namePrefix}-firewall`, the server and tunnel are `{namePrefix}` itself). A prefix carries NAMES, never state: a host may keep the prefix of the stack it replaces, so a fresh host answers under the same names."
+            },
+            "providers": {
+              "default": {},
+              "description": "The infrastructure provider packages a `custom` provider module uses, each at an exact version. A bare name is the vendor's package of that name; installed and initialised only for this host. A package the engine itself carries may be listed only at the engine's own version.",
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^(@[a-z0-9-]+\\/)?[a-z0-9-]+$"
+              },
+              "additionalProperties": {
+                "type": "string",
+                "pattern": "^\\d+\\.\\d+\\.\\d+$"
+              }
+            },
+            "compute": {
+              "type": "object",
+              "properties": {
+                "provider": {
+                  "type": "string",
+                  "enum": [
+                    "hetzner",
+                    "aws",
+                    "existing-host",
+                    "custom"
+                  ],
+                  "description": "Compute provider. `hetzner` and `aws` create the VM; `existing-host` converges a VM you already run (any cloud); `custom` runs a module of your own that creates it on any cloud with an infrastructure provider package. `existing-host` is experimental: built and tested under mocks only, not yet run on real infrastructure."
+                },
+                "custom": {
+                  "type": "object",
+                  "properties": {
+                    "module": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "\\.(ts|mts|js|mjs)$",
+                      "description": "The module that default-exports your provider, relative to the host spec's own folder (or absolute)."
+                    },
+                    "env": {
+                      "default": {},
+                      "description": "Environment variables your provider package reads its credential from, each a `secret:NAME` of the host's store. Omit to use what the environment already provides.",
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string",
+                        "pattern": "^[A-Z][A-Z0-9_]*$"
+                      },
+                      "additionalProperties": {
+                        "type": "string",
+                        "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                        "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+                      }
+                    },
+                    "settings": {
+                      "default": {},
+                      "description": "Anything your module needs (a size, a region): handed to it as `ctx.settings`, never read by the engine. Not a place for a secret.",
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {}
+                    },
+                    "sshUser": {
+                      "default": "root",
+                      "description": "The login your image gives: root, or a user with passwordless sudo.",
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "module"
+                  ],
+                  "additionalProperties": false
+                },
+                "aws": {
+                  "type": "object",
+                  "properties": {
+                    "region": {
+                      "type": "string",
+                      "pattern": "^[a-z]{2}(-[a-z]+)+-\\d$",
+                      "description": "The region the instance runs in."
+                    },
+                    "instanceType": {
+                      "default": "t3.large",
+                      "description": "The EC2 instance type.",
+                      "type": "string",
+                      "pattern": "^[a-z0-9]+\\.[a-z0-9]+$"
+                    },
+                    "architecture": {
+                      "default": "amd64",
+                      "description": "The instance type's processor architecture (`arm64` for the vendor's own processors); it picks the default image.",
+                      "type": "string",
+                      "enum": [
+                        "amd64",
+                        "arm64"
+                      ]
+                    },
+                    "diskGb": {
+                      "default": 80,
+                      "description": "The root volume's size in GB (pod volumes live on it).",
+                      "type": "integer",
+                      "minimum": 20,
+                      "maximum": 2000
+                    },
+                    "ami": {
+                      "description": "The machine image: an image id, or `ssm:<parameter>` to read one from a parameter (your own image pipeline's, or a vendor's public one). Default: Ubuntu 24.04, looked up from the vendor's public parameter when the host is created. A running host is never replaced for a newer image.",
+                      "type": "string",
+                      "pattern": "^(ami-[0-9a-f]{8,17}|ssm:\\/[A-Za-z0-9_./-]+)$"
+                    },
+                    "credentialsFrom": {
+                      "description": "Stored access keys for the program's AWS calls. Omit to use the credentials the environment already provides (a role, a profile).",
+                      "type": "object",
+                      "properties": {
+                        "accessKeyId": {
+                          "type": "string",
+                          "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                          "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+                        },
+                        "secretAccessKey": {
+                          "type": "string",
+                          "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                          "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+                        }
+                      },
+                      "required": [
+                        "accessKeyId",
+                        "secretAccessKey"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "region"
+                  ],
+                  "additionalProperties": false
+                },
+                "hetzner": {
+                  "type": "object",
+                  "properties": {
+                    "serverType": {
+                      "default": "cpx32",
+                      "description": "Hetzner server type.",
+                      "type": "string",
+                      "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+                    },
+                    "location": {
+                      "default": "hel1",
+                      "description": "Hetzner location, such as `hel1`, `nbg1`, `fsn1`, `ash`, `hil` or `sin`. Which ones your account may use is Hetzner's to say.",
+                      "type": "string",
+                      "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+                    },
+                    "image": {
+                      "default": "ubuntu-24.04",
+                      "description": "Hetzner OS image. The converge script targets Ubuntu 24.04.",
+                      "type": "string"
+                    },
+                    "tokenFrom": {
+                      "default": "secret:hetznerToken",
+                      "type": "string",
+                      "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                      "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "existingHost": {
+                  "type": "object",
+                  "properties": {
+                    "address": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "IP or hostname of the VM to converge (Ubuntu 24.04, root SSH)."
+                    },
+                    "sshUser": {
+                      "default": "root",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "address"
+                  ],
+                  "additionalProperties": false
+                },
+                "sshKeyFrom": {
+                  "default": {
+                    "privateKey": "secret:hostSshPrivateKey",
+                    "publicKey": "secret:hostSshPublicKey"
+                  },
+                  "description": "The host root keypair, held in the secrets provider — never a stack output.",
+                  "type": "object",
+                  "properties": {
+                    "privateKey": {
+                      "default": "secret:hostSshPrivateKey",
+                      "type": "string",
+                      "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                      "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+                    },
+                    "publicKey": {
+                      "default": "secret:hostSshPublicKey",
+                      "type": "string",
+                      "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                      "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "firewall": {
+                  "default": {
+                    "mosh": false
+                  },
+                  "type": "object",
+                  "properties": {
+                    "ssh": {
+                      "description": "Open TCP/22 to the world. Default CLOSED: the converge reaches the host over the tailnet (the runner joins with an ephemeral key for one job). Must be EXPLICITLY true when `access.provider` is `ssh-direct`; under `tailscale` it is an escape hatch the docs advise against.",
+                      "type": "boolean"
+                    },
+                    "sshFrom": {
+                      "description": "Who may open TCP/22 when it is open: these address ranges only (CIDR), in the cloud's firewall and in the host's own table. Default: anyone, with keys as the only gate. Name the range your converge runs from, because a run from anywhere else cannot reach the host.",
+                      "minItems": 1,
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "mosh": {
+                      "default": false,
+                      "description": "Open UDP/60000-61000 to the world for mosh on the PUBLIC address. Default false: mosh over the tailnet (a pod's device, or the host's) needs no rule.",
+                      "type": "boolean"
+                    },
+                    "web": {
+                      "description": "Open TCP/80 and TCP/443 to the world. Default CLOSED. Must be EXPLICITLY true when `ingress.provider` is `direct` on a host whose firewall the engine owns: the host then serves the web itself.",
+                      "type": "boolean"
+                    },
+                    "host": {
+                      "description": "Harden the host itself, not only the cloud's firewall in front of it: a firewall table of its own that drops everything inbound but the tailnet's ssh and what the other `firewall` lines open, keeps containers from reaching the host's ssh or using its own tailnet address, and an sshd drop-in (keys only, no forwarding). Applied by `host converge` over the tailnet with a five-minute rollback that is cancelled only once a fresh connection works. Default: on for a host the engine firewalls that is reached over the tailnet, off for `existing-host` and `ssh-direct`.",
+                      "type": "boolean"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "capacity": {
+                  "description": "What this host can hold, stated by you. Optional, for any provider: a repository's `hostRequirements` are checked against it. Without it the engine uses what it knows about the size the spec names, and says so when it knows nothing.",
+                  "type": "object",
+                  "properties": {
+                    "cpus": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "description": "Virtual CPUs."
+                    },
+                    "memoryGb": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "description": "Memory, in GiB."
+                    },
+                    "diskGb": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "description": "Local disk, in GiB."
+                    }
+                  },
+                  "required": [
+                    "cpus",
+                    "memoryGb",
+                    "diskGb"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "provider"
+              ],
+              "additionalProperties": false
+            },
+            "ingress": {
+              "type": "object",
+              "properties": {
+                "provider": {
+                  "type": "string",
+                  "enum": [
+                    "cloudflare-tunnel",
+                    "direct",
+                    "caddy-direct",
+                    "none"
+                  ],
+                  "description": "`cloudflare-tunnel` fronts Traefik through a tunnel with edge TLS; `direct` has the host terminate TLS itself (Traefik, certificates from an ACME authority, public ports 80 and 443 you open explicitly); `caddy-direct` is the same with Caddy in front of Traefik, obtaining the certificates on first use of each name; `none` means no public ingress at all (Tailscale-only hosts). `caddy-direct` is experimental: built and tested under mocks only, not yet run on real infrastructure."
+                },
+                "tls": {
+                  "description": "`direct` and `caddy-direct` only: how the host obtains its certificates.",
+                  "type": "object",
+                  "properties": {
+                    "email": {
+                      "type": "string",
+                      "format": "email",
+                      "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$",
+                      "description": "The ACME account's contact address (certificate expiry notices)."
+                    },
+                    "caServer": {
+                      "description": "The ACME directory URL. Default: Let's Encrypt production. Set a staging or test authority's URL to try the setup without issuing real certificates.",
+                      "type": "string",
+                      "format": "uri"
+                    }
+                  },
+                  "required": [
+                    "email"
+                  ],
+                  "additionalProperties": false
+                },
+                "accountId": {
+                  "description": "Cloudflare account id (non-secret). Required for `cloudflare-tunnel`.",
+                  "type": "string"
+                },
+                "tokenFrom": {
+                  "default": "secret:cloudflareApiKey",
+                  "description": "Token with Tunnel permissions on the account.",
+                  "type": "string",
+                  "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
+                }
+              },
+              "required": [
+                "provider"
+              ],
+              "additionalProperties": false
+            },
+            "dns": {
+              "type": "object",
+              "properties": {
+                "provider": {
+                  "default": "cloudflare",
+                  "description": "Where the host's names are written. `cloudflare`: the engine writes tagged records through the API (needs `tokenFrom`). `route53`: the host program keeps ONE wildcard record per zone at the host's address in your hosted zone (needs `route53.hostedZoneId` and `ingress.provider: direct`); nothing is written per name. `custom`: a module of your own declares the records, per host and per developer, with any infrastructure provider package. `manual`: it writes nothing and holds no DNS credential; you create the names yourself, typically one wildcard record per zone, and the engine says which.",
+                  "type": "string",
+                  "enum": [
+                    "cloudflare",
+                    "route53",
+                    "manual",
+                    "custom"
+                  ]
+                },
+                "zones": {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+)+$"
+                  },
+                  "description": "Zones the factory may write records into. Only records tagged `managed-by=factory/<host>` are ever touched."
+                },
+                "tokenFrom": {
+                  "default": "secret:cloudflareApiKey",
+                  "description": "`cloudflare`: a token with Zone:DNS edit on the listed zones. Ignored by the other providers.",
+                  "type": "string",
+                  "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
+                },
+                "custom": {
+                  "type": "object",
+                  "properties": {
+                    "module": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "\\.(ts|mts|js|mjs)$",
+                      "description": "The module that default-exports your provider, relative to the host spec's own folder (or absolute)."
+                    },
+                    "env": {
+                      "default": {},
+                      "description": "Environment variables your provider package reads its credential from, each a `secret:NAME` of the host's store. Omit to use what the environment already provides.",
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string",
+                        "pattern": "^[A-Z][A-Z0-9_]*$"
+                      },
+                      "additionalProperties": {
+                        "type": "string",
+                        "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                        "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+                      }
+                    },
+                    "settings": {
+                      "default": {},
+                      "description": "Anything your module needs (a size, a region): handed to it as `ctx.settings`, never read by the engine. Not a place for a secret.",
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {}
+                    },
+                    "records": {
+                      "default": "wildcard",
+                      "description": "`wildcard`: your module's host records cover every name (one wildcard per zone), and nothing is written per developer. `per-name`: each developer's names are records your module declares in that developer's own small program.",
+                      "type": "string",
+                      "enum": [
+                        "wildcard",
+                        "per-name"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "module"
+                  ],
+                  "additionalProperties": false
+                },
+                "records": {
+                  "default": "api",
+                  "description": "`cloudflare` only: how each developer's names are written. `api`: tagged API writes from the runner. `program`: resources of that developer's own small program, applied like the host's (records the `api` way left under those names are removed first).",
+                  "type": "string",
+                  "enum": [
+                    "api",
+                    "program"
+                  ]
+                },
+                "route53": {
+                  "type": "object",
+                  "properties": {
+                    "hostedZoneId": {
+                      "type": "string",
+                      "pattern": "^[A-Z0-9]{8,32}$",
+                      "description": "The hosted zone the wildcard records are written in (an identifier)."
+                    }
+                  },
+                  "required": [
+                    "hostedZoneId"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "zones"
+              ],
+              "additionalProperties": false
+            },
+            "access": {
+              "type": "object",
+              "properties": {
+                "provider": {
+                  "type": "string",
+                  "enum": [
+                    "tailscale",
+                    "ssh-direct"
+                  ],
+                  "description": "How developers reach their containers. `tailscale` joins each container to a tailnet; `ssh-direct` exposes sshd on the host's public address."
+                },
+                "tailscale": {
+                  "type": "object",
+                  "properties": {
+                    "tag": {
+                      "type": "string",
+                      "pattern": "^tag:[a-z0-9-]+$"
+                    },
+                    "oauthFrom": {
+                      "default": {
+                        "clientId": "secret:tailscaleOAuthClientId",
+                        "clientSecret": "secret:tailscaleOAuthClientSecret"
+                      },
+                      "type": "object",
+                      "properties": {
+                        "clientId": {
+                          "default": "secret:tailscaleOAuthClientId",
+                          "type": "string",
+                          "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                          "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+                        },
+                        "clientSecret": {
+                          "default": "secret:tailscaleOAuthClientSecret",
+                          "type": "string",
+                          "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                          "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "podTag": {
+                      "description": "The tag developers' pods join with. Default: `tag`, the host's own. With a tag of their own the tailnet policy can say people reach pods and nothing from the host or a pod reaches anyone (`orchestrator setup tailnet-policy` prints and checks it). A device keeps the tag it joined with until it joins again.",
+                      "type": "string",
+                      "pattern": "^tag:[a-z0-9-]+$"
+                    },
+                    "group": {
+                      "description": "The tailnet group of this team's people, such as `group:acme-devs`. With several teams on one tailnet each names its own group and the policy lets that group reach that team's pods and no one else's (`orchestrator setup tailnet-policy --against`). Default: every member of the tailnet.",
+                      "type": "string",
+                      "pattern": "^group:[a-z0-9-]+$"
+                    },
+                    "registration": {
+                      "default": {
+                        "attempts": 8,
+                        "delayMs": 5000
+                      },
+                      "type": "object",
+                      "properties": {
+                        "attempts": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 12
+                        },
+                        "delayMs": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 60000,
+                          "description": "The wait after the first check that finds nothing. Each wait after it doubles, up to `maxDelayMs`."
+                        },
+                        "maxDelayMs": {
+                          "description": "The longest single wait. Default: 30 000, or `delayMs` when that is longer. Equal to `delayMs`, every wait is the same.",
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 60000
+                        }
+                      },
+                      "required": [
+                        "attempts",
+                        "delayMs"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "tag"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "provider"
+              ],
+              "additionalProperties": false
+            },
+            "secrets": {
+              "type": "object",
+              "properties": {
+                "provider": {
+                  "type": "string",
+                  "enum": [
+                    "orchestrator",
+                    "factory-secrets",
+                    "aws-secrets-manager"
+                  ],
+                  "description": "Where `secret:NAME` references resolve. `orchestrator`: the host's own encrypted secret store, kept beside its state (the reference deployment; CI needs only the state token). `factory-secrets`: a JSON name→value map handed to the workflow as ONE secret. `aws-secrets-manager`: one secret per name in your AWS account's Secrets Manager, read with the runner's own AWS credentials (a role, with `state.orchestrator.oidc`). `aws-secrets-manager` is experimental: built and tested under mocks only, not yet run on real infrastructure."
+                },
+                "awsSecretsManager": {
+                  "description": "`secrets.provider: aws-secrets-manager`: where in AWS the secrets are. Required for it, refused otherwise.",
+                  "type": "object",
+                  "properties": {
+                    "region": {
+                      "type": "string",
+                      "pattern": "^[a-z]{2}(-[a-z]+)+-\\d$",
+                      "description": "The region the secrets are kept in."
+                    },
+                    "prefix": {
+                      "description": "Each name is the secret `<prefix>/<NAME>`. Default `orchestrator/<host id>`. An IAM policy scoped to `<prefix>/*` is the runner's whole access.",
+                      "type": "string",
+                      "maxLength": 256,
+                      "pattern": "^[A-Za-z0-9_+=.@-]+(\\/[A-Za-z0-9_+=.@-]+)*$"
+                    },
+                    "kmsKeyId": {
+                      "description": "The KMS key (id, ARN or alias) a secret `orchestrator secrets set` creates is encrypted with; default the service's own key.",
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "region"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "provider"
+              ],
+              "additionalProperties": false
+            },
+            "state": {
+              "type": "object",
+              "properties": {
+                "provider": {
+                  "type": "string",
+                  "enum": [
+                    "orchestrator"
+                  ],
+                  "description": "Where the host's state lives. `orchestrator`: a bucket in your own Cloudflare account (the reference deployment). State necessarily holds host secrets (SSH key, tunnel token); the control is WHO holds the backend and the decryption key (docs/byoc.md)."
+                },
+                "orchestrator": {
+                  "type": "object",
+                  "properties": {
+                    "backend": {
+                      "default": "cloudflare",
+                      "description": "Where the state lives. `cloudflare`: a bucket in your own Cloudflare account (needs `accountId` and the `REPLICATOR_STATE_TOKEN` the runner passes). `local`: the config folder of the user who runs the verbs (needs no account and no token; the state and the encrypted secrets stay on that one machine, so back it up). `aws`: a bucket in your AWS account in `region`, opened with the ambient AWS credentials (environment, profile or role); no Cloudflare account is involved. `aws` is experimental: built and tested under mocks only, not yet run on real infrastructure.",
+                      "type": "string",
+                      "enum": [
+                        "cloudflare",
+                        "local",
+                        "aws"
+                      ]
+                    },
+                    "accountId": {
+                      "description": "The Cloudflare account that holds the state bucket (`backend: cloudflare`). An identifier, not a credential; the credential is the `REPLICATOR_STATE_TOKEN` the runner passes.",
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{32}$"
+                    },
+                    "region": {
+                      "description": "`backend: aws`: the region of the state bucket. Required for `aws`, refused otherwise.",
+                      "type": "string",
+                      "pattern": "^[a-z]{2}(-[a-z]+)+-\\d$"
+                    },
+                    "oidc": {
+                      "description": "`backend: aws` only: open the state with a role the runner assumes through its identity token (GitHub Actions `id-token: write`, or a token file), instead of keys the environment holds. The engine swaps the token for short-lived credentials before it opens the state; the spec, the store and the repository hold no key. Experimental: built and tested under mocks only, not yet run on real infrastructure.",
+                      "type": "object",
+                      "properties": {
+                        "roleArn": {
+                          "type": "string",
+                          "pattern": "^arn:aws(-cn|-us-gov)?:iam::[0-9]{12}:role\\/[A-Za-z0-9+=,.@_/-]{1,512}$",
+                          "description": "The role the runner assumes with its identity token. An identifier, not a credential: the role's trust policy names the repository (and branch or environment) that may assume it, and its permissions are the state bucket's."
+                        },
+                        "audience": {
+                          "default": "sts.amazonaws.com",
+                          "description": "The `aud` claim of the identity token the runner mints; the role's trust policy must accept it.",
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "sessionName": {
+                          "description": "The role session's name, which the cloud's audit log shows. Default: `orchestrator-<host id>`.",
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9+=,.@_-]{2,64}$"
+                        }
+                      },
+                      "required": [
+                        "roleArn"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "app": {
+                      "default": "orchestrator-host",
+                      "description": "The name the state is kept under: `<app>/<host id>`. Never change it after the first deploy: the state and the secrets stored beside it are keyed by it.",
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]*$"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "provider"
+              ],
+              "additionalProperties": false
+            },
+            "image": {
+              "type": "object",
+              "properties": {
+                "namespace": {
+                  "description": "The registry namespace this host's images come from: the one your own image pipeline pushes to (`ghcr.io/acme`). `gateway.image` defaults to `<namespace>/factory-gateway` and `image.netImage` to `<namespace>/factory-base:<float>`. Absent: this replica's own namespace (`replica.json`), kept as the default for one release; `orchestrator doctor` warns while a host relies on it.",
+                  "type": "string",
+                  "pattern": "^[a-z0-9.-]+(:\\d+)?(\\/[a-z0-9._-]+)+$"
+                },
+                "netImage": {
+                  "description": "The image each pod's `net` service runs. Default: `<image.namespace>/factory-base:<float>`. Set it to a mirror or a fork; it must be the engine's base image (the pod front door, tailnet device and select loop live in it).",
+                  "type": "string",
+                  "pattern": "^[a-z0-9.-]+(:\\d+)?(\\/[a-z0-9._-]+)+:[A-Za-z0-9_][A-Za-z0-9_.-]*$"
+                },
+                "pull": {
+                  "type": "object",
+                  "properties": {
+                    "tokenFrom": {
+                      "type": "string",
+                      "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                      "description": "A registry read token (a GitHub `read:packages` token for ghcr.io). Only if the images your host pulls are private; a host that pulls only public images leaves it unset."
+                    }
+                  },
+                  "required": [
+                    "tokenFrom"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            },
+            "pods": {
+              "description": "What this host admits. Optional: without it a host takes pods until it runs out, which is how a small team starts.",
+              "type": "object",
+              "properties": {
+                "max": {
+                  "description": "The most pods this host holds. `provision` of a NEW pod past it is refused, before anything is written; a pod that exists is never refused its own `provision`. Absent: no ceiling.",
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "memoryOvercommit": {
+                  "description": "How many times the host's memory the pods' memory ceilings may add up to. A ceiling is a limit, not a reservation, so more than 1 is normal (`3` means the ceilings of every pod may total three times the host's memory). `provision` of a NEW pod is refused when its ceilings would pass it. Needs the host's memory to be known (`compute.capacity`, or a server type the engine knows) and `pod.limits.memory` in the fleet. Absent: no check.",
+                  "type": "number",
+                  "minimum": 1,
+                  "maximum": 16
+                },
+                "minFreeGib": {
+                  "description": "The free space, in GiB, the disk that holds the pods' volumes must have for `provision` of a NEW pod to go ahead; under it the pod is refused before anything is written. `fleet sync` reports the same number and each pod's volume usage. Absent: no floor.",
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "additionalProperties": false
+            },
+            "security": {
+              "description": "What this host asks of its container engine. Optional: without it the engine is left as the engine ships it.",
+              "type": "object",
+              "properties": {
+                "userns": {
+                  "default": "off",
+                  "description": "`remap`: the container engine remaps user ids, so root inside a container is an unprivileged user on the host. Only a NEW host is created with it, and the converge refuses to change the setting on a host that already holds containers or volumes: `host down`, then `host up`. `off` (default): the engine runs containers with the host's own ids.",
+                  "type": "string",
+                  "enum": [
+                    "remap",
+                    "off"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            "gateway": {
+              "description": "Optional gateway coordination server on this host: GitHub sign-in, the agents' MCP server and the pod broker.",
+              "type": "object",
+              "properties": {
+                "host": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+)+$",
+                  "description": "The hostname gateway answers (Traefik `Host()` rule + a protected CNAME to the tunnel). For example `api.example.com`."
+                },
+                "image": {
+                  "description": "The gateway image repository, no tag. Default: `<image.namespace>/factory-gateway`. Set it to run a mirror or a fork of the image; a private registry also needs `image.pull`.",
+                  "type": "string",
+                  "pattern": "^[a-z0-9.-]+(:\\d+)?(\\/[a-z0-9._-]+)+$"
+                },
+                "imageTag": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*$",
+                  "description": "Exact release tag of the gateway image (`gateway.image`, default `<image.namespace>/factory-gateway`). Rollback is the previous exact tag."
+                },
+                "remote": {
+                  "description": "`true`: the gateway runs on ANOTHER host of the fleet (`host` is its public name). This host runs no gateway and publishes no record for it: it only asks that gateway whether a person may open a pod's page, over its public name, and its pods reach the broker the same way. The GitHub App and the broker secret must be the same as that host's (stored in this host's own store); the sign-in client and the connect key are the gateway host's alone. Default `false`. docs/fleet.md, \"Several hosts\". Experimental: built and tested under mocks only, not yet run on real infrastructure.",
+                  "type": "boolean"
+                },
+                "app": {
+                  "description": "Who serves the web app people sign in to. Absent means `serve: external`, and the host renders exactly what it did before this key existed.",
+                  "type": "object",
+                  "properties": {
+                    "serve": {
+                      "default": "external",
+                      "description": "`external` (default): the app is published somewhere else and this host only points people at it. `host`: this host serves the app itself, from the gateway image, at the app's name (`app.<first dns zone>`), with its sign-in calls made to the gateway in-process. `host` needs an image release that carries the app (`gateway.imageTag`); a converge on an older one fails saying so and routes nothing.",
+                      "type": "string",
+                      "enum": [
+                        "host",
+                        "external"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "githubOrg": {
+                  "description": "An extra gate: only active members of this organisation, or of any one of the organisations listed, may sign in. The repository gate (push access to a repository of the fleet) always applies.",
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9-]{1,39}$"
+                    },
+                    {
+                      "minItems": 1,
+                      "maxItems": 20,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9-]{1,39}$"
+                      }
+                    }
+                  ]
+                },
+                "boardTeams": {
+                  "description": "Boards tied to GitHub teams: `board-name: org/team-slug`, or a list of teams for a board that two teams share. Only the members of a board's team use that board (its address, the workspace of the same name, its hooks and the person's agents). It is read from GitHub with the GitHub App, which needs the organisation permission \"Members: read\" on each organisation named. A person still has to pass a sign-in gate.",
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                  },
+                  "additionalProperties": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}\\/[A-Za-z0-9][A-Za-z0-9_-]{0,99}$"
+                      },
+                      {
+                        "minItems": 1,
+                        "maxItems": 20,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}\\/[A-Za-z0-9][A-Za-z0-9_-]{0,99}$"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "boardGuests": {
+                  "description": "People of another team who use one board of yours: `board-name: login`, or a list of logins. A guest uses that board and nothing else of the gateway (no pods, no workspace, no tokens for other boards), and loses access at the next converge after the entry is removed. Turns GitHub sign-in on, so an admission gate must be set.",
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                  },
+                  "additionalProperties": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9-]{1,39}$"
+                      },
+                      {
+                        "minItems": 1,
+                        "maxItems": 50,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9-]{1,39}$"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "identity": {
+                  "description": "This gateway's name and signing key among other gateways (peers): it signs short-lived tokens that name it and the gateway they are for. The private key is a stored value of the host (`secret:gatewayIdentityKey`, minted with `orchestrator secrets rotate GATEWAY_IDENTITY_KEY --yes`), the same on every node of a cluster. Needed when `peers` is set. Experimental: built and tested under mocks only, not yet run on real infrastructure.",
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$",
+                      "description": "The name this gateway signs its peer tokens with and the peers pin: the `iss` of every token it sends. Lower-case letters, digits and dashes."
+                    },
+                    "keyFrom": {
+                      "default": "secret:gatewayIdentityKey",
+                      "description": "The gateway's identity key among other gateways: an Ed25519 private key (PKCS#8 PEM). Minted by `orchestrator secrets rotate GATEWAY_IDENTITY_KEY --yes`; its public half is what the peers pin in their `gateway.peers`. The same value on every host of a cluster, stored in each host's own store. Experimental.",
+                      "type": "string",
+                      "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "additionalProperties": false
+                },
+                "peers": {
+                  "description": "The other gateways this one talks to, each pinned by its public key. A gateway that lists no peer answers no peer; a request signed by a gateway that is not listed here is refused. Needs `identity`. Experimental: built and tested under mocks only, not yet run on real infrastructure.",
+                  "minItems": 1,
+                  "maxItems": 50,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$",
+                        "description": "The name the peer signs with (its `gateway.identity.id`). Tokens that name another gateway are refused."
+                      },
+                      "origin": {
+                        "type": "string",
+                        "pattern": "^https:\\/\\/[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\\d{1,5})?$",
+                        "description": "Where the peer's gateway answers (`https://<its gateway.host>`): an https origin, no path."
+                      },
+                      "key": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "pattern": "^ed25519:[A-Za-z0-9_-]{43}$"
+                          },
+                          {
+                            "minItems": 1,
+                            "maxItems": 2,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "pattern": "^ed25519:[A-Za-z0-9_-]{43}$"
+                            }
+                          }
+                        ],
+                        "description": "The peer's public key (`ed25519:<base64url>`), or a list of two while the peer rotates its key: both are accepted, and the `kid` in a token picks."
+                      },
+                      "vouch": {
+                        "description": "The teams (`org/team-slug`) of YOUR organisations this gateway answers membership questions about, for this peer. Default none: the peer learns of no team of yours.",
+                        "maxItems": 50,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}\\/[A-Za-z0-9][A-Za-z0-9_-]{0,99}$"
+                        }
+                      },
+                      "link": {
+                        "description": "`false`: no board is read through this peer by default (its people use a board of yours by signing in to it directly, so the content never passes through the peer's gateway). A `boardPeers` entry may say otherwise. Default true.",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "origin",
+                      "key"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "boardPeers": {
+                  "description": "The teams of a peer that may use one board of this gateway: `board-name: [{ peer, team, can?, link? }]`. The peer's people are not members of this gateway: on the board they are `gateway:peer:<peer>:<login>`, under the ceiling `can` (default `*=read,post,react,label`, never `manage`). A person of the peer's team signs in to this gateway as a guest of that board, or reads it through a link from the peer's gateway. Needs `peers`. Experimental: built and tested under mocks only, not yet run on real infrastructure.",
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                  },
+                  "additionalProperties": {
+                    "minItems": 1,
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "peer": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$",
+                          "description": "The `id` of a peer declared in `gateway.peers`."
+                        },
+                        "team": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}\\/[A-Za-z0-9][A-Za-z0-9_-]{0,99}$",
+                          "description": "The team of the PEER's organisation (`org/team-slug`) whose members may use the board. The peer answers whether a person is in it; this gateway's own GitHub App need not be installed there."
+                        },
+                        "can": {
+                          "description": "The most the peer's people may do on the board, in the board's own form (`*=read,post,react,label`, the default). It is a ceiling over the board's own grants and never includes `manage`.",
+                          "type": "string"
+                        },
+                        "link": {
+                          "description": "`false`: this team uses the board by signing in to this gateway directly, and not through a link from the peer's gateway. Default: the peer's `link`, else true.",
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "peer",
+                        "team"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "cluster": {
+                  "description": "Makes this host one node of a gateway CLUSTER: several hosts that serve one gateway and keep serving when one of them is down or being updated. Every host of the gateway carries the same `bucket` and key and its own address on your tailnet.",
+                  "type": "object",
+                  "properties": {
+                    "bucket": {
+                      "type": "string",
+                      "pattern": "^s3:\\/\\/[a-z0-9][a-z0-9.-]{1,61}[a-z0-9](\\/[A-Za-z0-9._-]+)*\\/?$",
+                      "description": "The S3-compatible bucket the nodes share, `s3://<bucket>/[prefix/]`. A bucket may hold many gateways, each under its own prefix; with no prefix the gateway's own public host name (`gateway.host`) is the prefix, so all hosts of one gateway share it."
+                    },
+                    "endpoint": {
+                      "description": "The https address of an S3-compatible store (R2, MinIO). Unset, the bucket is on AWS itself.",
+                      "type": "string",
+                      "pattern": "^https?:\\/\\/[^\\s/]+(:\\d+)?\\/?$"
+                    },
+                    "region": {
+                      "default": "auto",
+                      "description": "The store's region (default `auto`, what R2 takes).",
+                      "type": "string",
+                      "pattern": "^[a-z0-9-]{2,30}$"
+                    },
+                    "port": {
+                      "default": 7000,
+                      "description": "The cluster port the nodes talk to each other on (default 7000). It is published on this host's tailnet address only: not on the public address and not to any pod.",
+                      "type": "integer",
+                      "minimum": 1024,
+                      "maximum": 65535
+                    },
+                    "advertise": {
+                      "description": "The name or address the OTHER nodes reach this node on (default: this host's `id`, its name on the tailnet). Set it when the gateway's container cannot resolve that name; use the host's tailnet address.",
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$"
+                    },
+                    "tunnelOwner": {
+                      "description": "The `id` of the host of this gateway that owns the tunnel its public name points at; every host of the gateway names the same one. The owner creates the tunnel and the gateway's DNS record, and every host of the gateway (the owner too) runs a client of that tunnel, so the name reaches whichever host is up. Left out, each host keeps the gateway's name on its own tunnel. Needs `ingress.provider: cloudflare-tunnel`, on the same Cloudflare account on every host.",
+                      "type": "string",
+                      "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+                    },
+                    "keyFrom": {
+                      "default": "secret:gatewayClusterKey",
+                      "description": "The cluster key every node of this gateway shares, 32 bytes or more. The same value on every host of the gateway, stored in each host's own store. Each gateway on a bucket has a key of its own.",
+                      "type": "string",
+                      "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
+                    },
+                    "accessKeyIdFrom": {
+                      "default": "secret:gatewayClusterAccessKeyId",
+                      "description": "The access key id for the cluster's bucket (an S3-compatible store). Issued by the store; rotate it there.",
+                      "type": "string",
+                      "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
+                    },
+                    "secretAccessKeyFrom": {
+                      "default": "secret:gatewayClusterSecretAccessKey",
+                      "description": "The secret access key for the cluster's bucket. Issued by the store; rotate it there.",
+                      "type": "string",
+                      "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
+                    }
+                  },
+                  "required": [
+                    "bucket"
+                  ],
+                  "additionalProperties": false
+                },
+                "admit": {
+                  "description": "Who the repository gate admits. `any` (default): push access to ANY enabled repository of the fleet. `all`: push access to EVERY enabled repository. `{ entries, owners }`: push access to any repository named, or owned by a named team, and no other repository counts.",
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "any",
+                        "all"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entries": {
+                          "default": [],
+                          "description": "Fleet repositories (`owner/name`) whose push access admits a person.",
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+$"
+                          }
+                        },
+                        "owners": {
+                          "default": [],
+                          "description": "Teams (the fleet's per-entry `owner`): push access to any repository owned by one of them admits a person.",
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"
+                          }
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                "tokenTtlDays": {
+                  "description": "Lifetime of a person's gateway token, in days (default 30).",
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 365
+                },
+                "accessRecheckSeconds": {
+                  "description": "How often a signed-in person's push access is asked of GitHub again (default 600). Losing push access on GitHub loses gateway within this window.",
+                  "type": "integer",
+                  "minimum": 10,
+                  "maximum": 86400
+                },
+                "brokerTokenTtlDays": {
+                  "description": "Lifetime of the gateway token a pod gets from the broker, in days (default 7).",
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 365
+                },
+                "brokerEpoch": {
+                  "description": "The broker epoch (default 0): a counter that ends every pod's broker capability when it is raised, without rotating the broker secret. gateway accepts only capabilities minted at its epoch, so raise it here, converge, and re-provision the pods (`orchestrator container provision`) to hand out new ones. Every provision also signs the capability an end date 90 days out, and gateway always checks an end date that is present, at every epoch: one that is wrong or past is refused. A capability with no end date (a pod provisioned by an older engine) is accepted unless `brokerRequireExpiry` is on, so a pod must be provisioned again within 90 days.",
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 999999999
+                },
+                "brokerRequireExpiry": {
+                  "description": "Refuse a broker capability that carries no end date (default false). Independent of `brokerEpoch`. Turn it on once every pod has been provisioned again by an engine that signs an end date, in this order: update the gateway, provision the pods again, then set this. While it is off, a leaked capability can be used without its end date and does not expire.",
+                  "type": "boolean"
+                },
+                "deviceFlow": {
+                  "description": "Whether the gateway runs GitHub's device flow for a client that cannot (default true: the CLI's `coordinator login` uses it). The two endpoints are open to anyone who can reach the gateway and hand out a code issued under your sign-in app, so a host nobody signs in to from a CLI sets this to false. Admission is checked after GitHub approves either way.",
+                  "type": "boolean"
+                },
+                "appFrom": {
+                  "description": "The GitHub App gateway acts as: its ONE GitHub credential. It answers the repository gate (`GET /repos/{repo}/collaborators/{login}/permission`) and mints the one-hour, one-repository installation tokens the broker hands pods. The App needs Contents: read and write on every repository a pod pushes, and must be installed on each. `privateKey` is the PEM GitHub issued, multi-line as it is.",
+                  "default": {},
+                  "type": "object",
+                  "properties": {
+                    "appId": {
+                      "default": "secret:gatewayAppId",
+                      "type": "string",
+                      "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                      "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+                    },
+                    "privateKey": {
+                      "default": "secret:gatewayAppPrivateKey",
+                      "type": "string",
+                      "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                      "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "brokerSecretFrom": {
+                  "default": "secret:gatewayBridgeSecret",
+                  "description": "The broker key: each pod's capability is an HMAC under a key derived from it, minted by the engine at provision and recomputed by gateway on every request. The SAME seeded secret the gateway signed capabilities with, so a pod provisioned before the switch keeps working.",
+                  "type": "string",
+                  "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
+                },
+                "githubClientIdFrom": {
+                  "default": "secret:gatewayGithubClientId",
+                  "description": "The client id of a GitHub OAuth app with device flow enabled, for `coordinator login`. Not a secret (a device-flow client has none). The gateway's own pre-existing OAuth app is reused: enable Device Flow on its settings page.",
+                  "type": "string",
+                  "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
+                },
+                "githubClientSecretFrom": {
+                  "default": "secret:gatewayGithubClientSecret",
+                  "description": "The client secret of the GitHub OAuth app whose client id is `githubClientIdFrom`: with it the browser app signs people in with GitHub's redirect (\"Continue with GitHub\"), the app's callback `https://<app origin>/auth/callback/github` registered on the OAuth app. The gateway's own pre-existing secret is reused. Unset = the redirect flow is off.",
+                  "type": "string",
+                  "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
+                },
+                "connectKeyFrom": {
+                  "default": "secret:gatewayConnectKey",
+                  "description": "The connect key: the gateway encrypts each developer's connected credentials (the `agents.http[].connect` servers) at rest under a key derived from it, so a copied volume holds nothing readable. Minted by `orchestrator secrets rotate GATEWAY_CONNECT_KEY --yes`. Unset = Connect is off.",
+                  "type": "string",
+                  "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
+                }
+              },
+              "required": [
+                "host",
+                "imageTag"
+              ],
+              "additionalProperties": false
+            },
+            "resources": {
+              "default": {
+                "r2": [],
+                "upstash": []
+              },
+              "description": "Shared backends this host provides on its stack, `{ protect: true }`.",
+              "type": "object",
+              "properties": {
+                "r2": {
+                  "default": [],
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+                        "description": "The bucket name, exactly as manifests reference it in `resources.r2[].name`."
+                      },
+                      "location": {
+                        "default": "WNAM",
+                        "description": "R2 location hint. Immutable after create.",
+                        "type": "string",
+                        "enum": [
+                          "WNAM",
+                          "ENAM",
+                          "WEUR",
+                          "EEUR",
+                          "APAC",
+                          "OC"
+                        ]
+                      },
+                      "credentialsFrom": {
+                        "default": {
+                          "accessKeyId": "secret:R2_ACCESS_KEY_ID",
+                          "secretAccessKey": "secret:R2_SECRET_ACCESS_KEY"
+                        },
+                        "description": "The S3-API token pair for this bucket (an R2 API token is not a Pulumi resource; it is minted once in the dashboard and held in the secrets provider). Read by containers via `exports` and by `orchestrator resources destroy` to empty the bucket.",
+                        "type": "object",
+                        "properties": {
+                          "accessKeyId": {
+                            "default": "secret:R2_ACCESS_KEY_ID",
+                            "type": "string",
+                            "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                            "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+                          },
+                          "secretAccessKey": {
+                            "default": "secret:R2_SECRET_ACCESS_KEY",
+                            "type": "string",
+                            "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                            "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "name"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "upstash": {
+                  "default": [],
+                  "description": "Redis databases the host provides. Each entry is EITHER `existing` (a database you already run; the host stack declares nothing) OR the create form (the host program creates it; needs the Upstash management credential).",
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+                            "description": "The logical name manifests reference in `resources.upstash[].name`."
+                          },
+                          "existing": {
+                            "type": "object",
+                            "properties": {
+                              "restUrlFrom": {
+                                "type": "string",
+                                "pattern": "^(?:secret:[A-Za-z_][A-Za-z0-9_]*|https:\\/\\/[A-Za-z0-9.-]+(:\\d+)?\\/?)$",
+                                "description": "The REST endpoint: `secret:NAME` (a name in the secrets provider) or the plain `https://<db>.upstash.io` URL — an address, not a credential."
+                              },
+                              "restTokenFrom": {
+                                "type": "string",
+                                "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                                "description": "The REST token: always `secret:NAME`, never a value."
+                              }
+                            },
+                            "required": [
+                              "restUrlFrom",
+                              "restTokenFrom"
+                            ],
+                            "additionalProperties": false,
+                            "description": "A database you already run. The host stack declares no resource; `resources destroy` refuses it (not ours to destroy)."
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "existing"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+                            "description": "The logical name manifests reference in `resources.upstash[].name`."
+                          },
+                          "databaseName": {
+                            "description": "The Upstash database name. Defaults to `{namePrefix}-{name}`. Immutable after create: changing it plans a replace.",
+                            "type": "string",
+                            "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+                          },
+                          "primaryRegion": {
+                            "default": "us-east-1",
+                            "description": "Primary region of the global database (legacy `upstashRegion`).",
+                            "type": "string"
+                          },
+                          "credentialsFrom": {
+                            "default": {
+                              "email": "secret:upstashEmail",
+                              "apiKey": "secret:upstashApiKey"
+                            },
+                            "description": "The Upstash management API credential that creates the database (the provider reads UPSTASH_EMAIL / UPSTASH_API_KEY).",
+                            "type": "object",
+                            "properties": {
+                              "email": {
+                                "default": "secret:upstashEmail",
+                                "type": "string",
+                                "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                                "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+                              },
+                              "apiKey": {
+                                "default": "secret:upstashApiKey",
+                                "type": "string",
+                                "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                                "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+                              }
+                            },
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "name"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "id",
+            "namePrefix",
+            "compute",
+            "ingress",
+            "dns",
+            "access",
+            "secrets",
+            "state"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "hosts": {
+      "description": "Several hosts under one fleet: a name for each host (a `host.ref` form or an inline spec). Every person's pod lives on the one host `place` names for them. Needs `place`; docs/fleet.md. Experimental: built and tested under mocks only, not yet run on real infrastructure.",
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{0,30}$"
+      },
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "string",
+            "pattern": "^(\\.\\/[^\\s]+\\.ya?ml|repo:[^\\s@:/]+\\/[^\\s@:/]+@[^\\s:]+:[^\\s]+\\.ya?ml)$",
+            "description": "Where the host spec is. `./hosts/<name>.yml` (caller repo), `repo:<owner>/<repo>@<ref>:<path>` (a host-owner repo; `FACTORY_GITHUB_TOKEN` if private)."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+                "description": "Host id. Names the host's stack in the orchestrator's state, the DNS ownership tag (`managed-by=factory/<id>`) and the Tailscale device."
+              },
+              "namePrefix": {
+                "type": "string",
+                "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+                "description": "Prefix for every cloud resource name (`{namePrefix}-key`, `{namePrefix}-firewall`, the server and tunnel are `{namePrefix}` itself). A prefix carries NAMES, never state: a host may keep the prefix of the stack it replaces, so a fresh host answers under the same names."
+              },
+              "providers": {
+                "default": {},
+                "description": "The infrastructure provider packages a `custom` provider module uses, each at an exact version. A bare name is the vendor's package of that name; installed and initialised only for this host. A package the engine itself carries may be listed only at the engine's own version.",
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "pattern": "^(@[a-z0-9-]+\\/)?[a-z0-9-]+$"
+                },
+                "additionalProperties": {
+                  "type": "string",
+                  "pattern": "^\\d+\\.\\d+\\.\\d+$"
+                }
+              },
+              "compute": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": "string",
+                    "enum": [
+                      "hetzner",
+                      "aws",
+                      "existing-host",
+                      "custom"
+                    ],
+                    "description": "Compute provider. `hetzner` and `aws` create the VM; `existing-host` converges a VM you already run (any cloud); `custom` runs a module of your own that creates it on any cloud with an infrastructure provider package. `existing-host` is experimental: built and tested under mocks only, not yet run on real infrastructure."
+                  },
+                  "custom": {
+                    "type": "object",
+                    "properties": {
+                      "module": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "\\.(ts|mts|js|mjs)$",
+                        "description": "The module that default-exports your provider, relative to the host spec's own folder (or absolute)."
+                      },
+                      "env": {
+                        "default": {},
+                        "description": "Environment variables your provider package reads its credential from, each a `secret:NAME` of the host's store. Omit to use what the environment already provides.",
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string",
+                          "pattern": "^[A-Z][A-Z0-9_]*$"
+                        },
+                        "additionalProperties": {
+                          "type": "string",
+                          "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                          "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+                        }
+                      },
+                      "settings": {
+                        "default": {},
+                        "description": "Anything your module needs (a size, a region): handed to it as `ctx.settings`, never read by the engine. Not a place for a secret.",
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "additionalProperties": {}
+                      },
+                      "sshUser": {
+                        "default": "root",
+                        "description": "The login your image gives: root, or a user with passwordless sudo.",
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "module"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "aws": {
+                    "type": "object",
+                    "properties": {
+                      "region": {
+                        "type": "string",
+                        "pattern": "^[a-z]{2}(-[a-z]+)+-\\d$",
+                        "description": "The region the instance runs in."
+                      },
+                      "instanceType": {
+                        "default": "t3.large",
+                        "description": "The EC2 instance type.",
+                        "type": "string",
+                        "pattern": "^[a-z0-9]+\\.[a-z0-9]+$"
+                      },
+                      "architecture": {
+                        "default": "amd64",
+                        "description": "The instance type's processor architecture (`arm64` for the vendor's own processors); it picks the default image.",
+                        "type": "string",
+                        "enum": [
+                          "amd64",
+                          "arm64"
+                        ]
+                      },
+                      "diskGb": {
+                        "default": 80,
+                        "description": "The root volume's size in GB (pod volumes live on it).",
+                        "type": "integer",
+                        "minimum": 20,
+                        "maximum": 2000
+                      },
+                      "ami": {
+                        "description": "The machine image: an image id, or `ssm:<parameter>` to read one from a parameter (your own image pipeline's, or a vendor's public one). Default: Ubuntu 24.04, looked up from the vendor's public parameter when the host is created. A running host is never replaced for a newer image.",
+                        "type": "string",
+                        "pattern": "^(ami-[0-9a-f]{8,17}|ssm:\\/[A-Za-z0-9_./-]+)$"
+                      },
+                      "credentialsFrom": {
+                        "description": "Stored access keys for the program's AWS calls. Omit to use the credentials the environment already provides (a role, a profile).",
+                        "type": "object",
+                        "properties": {
+                          "accessKeyId": {
+                            "type": "string",
+                            "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                            "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+                          },
+                          "secretAccessKey": {
+                            "type": "string",
+                            "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                            "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+                          }
+                        },
+                        "required": [
+                          "accessKeyId",
+                          "secretAccessKey"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "region"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "hetzner": {
+                    "type": "object",
+                    "properties": {
+                      "serverType": {
+                        "default": "cpx32",
+                        "description": "Hetzner server type.",
+                        "type": "string",
+                        "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+                      },
+                      "location": {
+                        "default": "hel1",
+                        "description": "Hetzner location, such as `hel1`, `nbg1`, `fsn1`, `ash`, `hil` or `sin`. Which ones your account may use is Hetzner's to say.",
+                        "type": "string",
+                        "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+                      },
+                      "image": {
+                        "default": "ubuntu-24.04",
+                        "description": "Hetzner OS image. The converge script targets Ubuntu 24.04.",
+                        "type": "string"
+                      },
+                      "tokenFrom": {
+                        "default": "secret:hetznerToken",
+                        "type": "string",
+                        "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                        "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "existingHost": {
+                    "type": "object",
+                    "properties": {
+                      "address": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "IP or hostname of the VM to converge (Ubuntu 24.04, root SSH)."
+                      },
+                      "sshUser": {
+                        "default": "root",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "address"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "sshKeyFrom": {
+                    "default": {
+                      "privateKey": "secret:hostSshPrivateKey",
+                      "publicKey": "secret:hostSshPublicKey"
+                    },
+                    "description": "The host root keypair, held in the secrets provider — never a stack output.",
+                    "type": "object",
+                    "properties": {
+                      "privateKey": {
+                        "default": "secret:hostSshPrivateKey",
+                        "type": "string",
+                        "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                        "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+                      },
+                      "publicKey": {
+                        "default": "secret:hostSshPublicKey",
+                        "type": "string",
+                        "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                        "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "firewall": {
+                    "default": {
+                      "mosh": false
+                    },
+                    "type": "object",
+                    "properties": {
+                      "ssh": {
+                        "description": "Open TCP/22 to the world. Default CLOSED: the converge reaches the host over the tailnet (the runner joins with an ephemeral key for one job). Must be EXPLICITLY true when `access.provider` is `ssh-direct`; under `tailscale` it is an escape hatch the docs advise against.",
+                        "type": "boolean"
+                      },
+                      "sshFrom": {
+                        "description": "Who may open TCP/22 when it is open: these address ranges only (CIDR), in the cloud's firewall and in the host's own table. Default: anyone, with keys as the only gate. Name the range your converge runs from, because a run from anywhere else cannot reach the host.",
+                        "minItems": 1,
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "mosh": {
+                        "default": false,
+                        "description": "Open UDP/60000-61000 to the world for mosh on the PUBLIC address. Default false: mosh over the tailnet (a pod's device, or the host's) needs no rule.",
+                        "type": "boolean"
+                      },
+                      "web": {
+                        "description": "Open TCP/80 and TCP/443 to the world. Default CLOSED. Must be EXPLICITLY true when `ingress.provider` is `direct` on a host whose firewall the engine owns: the host then serves the web itself.",
+                        "type": "boolean"
+                      },
+                      "host": {
+                        "description": "Harden the host itself, not only the cloud's firewall in front of it: a firewall table of its own that drops everything inbound but the tailnet's ssh and what the other `firewall` lines open, keeps containers from reaching the host's ssh or using its own tailnet address, and an sshd drop-in (keys only, no forwarding). Applied by `host converge` over the tailnet with a five-minute rollback that is cancelled only once a fresh connection works. Default: on for a host the engine firewalls that is reached over the tailnet, off for `existing-host` and `ssh-direct`.",
+                        "type": "boolean"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "capacity": {
+                    "description": "What this host can hold, stated by you. Optional, for any provider: a repository's `hostRequirements` are checked against it. Without it the engine uses what it knows about the size the spec names, and says so when it knows nothing.",
+                    "type": "object",
+                    "properties": {
+                      "cpus": {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "description": "Virtual CPUs."
+                      },
+                      "memoryGb": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "description": "Memory, in GiB."
+                      },
+                      "diskGb": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "description": "Local disk, in GiB."
+                      }
+                    },
+                    "required": [
+                      "cpus",
+                      "memoryGb",
+                      "diskGb"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "provider"
+                ],
+                "additionalProperties": false
+              },
+              "ingress": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": "string",
+                    "enum": [
+                      "cloudflare-tunnel",
+                      "direct",
+                      "caddy-direct",
+                      "none"
+                    ],
+                    "description": "`cloudflare-tunnel` fronts Traefik through a tunnel with edge TLS; `direct` has the host terminate TLS itself (Traefik, certificates from an ACME authority, public ports 80 and 443 you open explicitly); `caddy-direct` is the same with Caddy in front of Traefik, obtaining the certificates on first use of each name; `none` means no public ingress at all (Tailscale-only hosts). `caddy-direct` is experimental: built and tested under mocks only, not yet run on real infrastructure."
+                  },
+                  "tls": {
+                    "description": "`direct` and `caddy-direct` only: how the host obtains its certificates.",
+                    "type": "object",
+                    "properties": {
+                      "email": {
+                        "type": "string",
+                        "format": "email",
+                        "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$",
+                        "description": "The ACME account's contact address (certificate expiry notices)."
+                      },
+                      "caServer": {
+                        "description": "The ACME directory URL. Default: Let's Encrypt production. Set a staging or test authority's URL to try the setup without issuing real certificates.",
+                        "type": "string",
+                        "format": "uri"
+                      }
+                    },
+                    "required": [
+                      "email"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "accountId": {
+                    "description": "Cloudflare account id (non-secret). Required for `cloudflare-tunnel`.",
+                    "type": "string"
+                  },
+                  "tokenFrom": {
+                    "default": "secret:cloudflareApiKey",
+                    "description": "Token with Tunnel permissions on the account.",
+                    "type": "string",
+                    "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
+                  }
+                },
+                "required": [
+                  "provider"
+                ],
+                "additionalProperties": false
+              },
+              "dns": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "default": "cloudflare",
+                    "description": "Where the host's names are written. `cloudflare`: the engine writes tagged records through the API (needs `tokenFrom`). `route53`: the host program keeps ONE wildcard record per zone at the host's address in your hosted zone (needs `route53.hostedZoneId` and `ingress.provider: direct`); nothing is written per name. `custom`: a module of your own declares the records, per host and per developer, with any infrastructure provider package. `manual`: it writes nothing and holds no DNS credential; you create the names yourself, typically one wildcard record per zone, and the engine says which.",
+                    "type": "string",
+                    "enum": [
+                      "cloudflare",
+                      "route53",
+                      "manual",
+                      "custom"
+                    ]
+                  },
+                  "zones": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+)+$"
+                    },
+                    "description": "Zones the factory may write records into. Only records tagged `managed-by=factory/<host>` are ever touched."
+                  },
+                  "tokenFrom": {
+                    "default": "secret:cloudflareApiKey",
+                    "description": "`cloudflare`: a token with Zone:DNS edit on the listed zones. Ignored by the other providers.",
+                    "type": "string",
+                    "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
+                  },
+                  "custom": {
+                    "type": "object",
+                    "properties": {
+                      "module": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "\\.(ts|mts|js|mjs)$",
+                        "description": "The module that default-exports your provider, relative to the host spec's own folder (or absolute)."
+                      },
+                      "env": {
+                        "default": {},
+                        "description": "Environment variables your provider package reads its credential from, each a `secret:NAME` of the host's store. Omit to use what the environment already provides.",
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string",
+                          "pattern": "^[A-Z][A-Z0-9_]*$"
+                        },
+                        "additionalProperties": {
+                          "type": "string",
+                          "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                          "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+                        }
+                      },
+                      "settings": {
+                        "default": {},
+                        "description": "Anything your module needs (a size, a region): handed to it as `ctx.settings`, never read by the engine. Not a place for a secret.",
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "additionalProperties": {}
+                      },
+                      "records": {
+                        "default": "wildcard",
+                        "description": "`wildcard`: your module's host records cover every name (one wildcard per zone), and nothing is written per developer. `per-name`: each developer's names are records your module declares in that developer's own small program.",
+                        "type": "string",
+                        "enum": [
+                          "wildcard",
+                          "per-name"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "module"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "records": {
+                    "default": "api",
+                    "description": "`cloudflare` only: how each developer's names are written. `api`: tagged API writes from the runner. `program`: resources of that developer's own small program, applied like the host's (records the `api` way left under those names are removed first).",
+                    "type": "string",
+                    "enum": [
+                      "api",
+                      "program"
+                    ]
+                  },
+                  "route53": {
+                    "type": "object",
+                    "properties": {
+                      "hostedZoneId": {
+                        "type": "string",
+                        "pattern": "^[A-Z0-9]{8,32}$",
+                        "description": "The hosted zone the wildcard records are written in (an identifier)."
+                      }
+                    },
+                    "required": [
+                      "hostedZoneId"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "zones"
+                ],
+                "additionalProperties": false
+              },
+              "access": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": "string",
+                    "enum": [
+                      "tailscale",
+                      "ssh-direct"
+                    ],
+                    "description": "How developers reach their containers. `tailscale` joins each container to a tailnet; `ssh-direct` exposes sshd on the host's public address."
+                  },
+                  "tailscale": {
+                    "type": "object",
+                    "properties": {
+                      "tag": {
+                        "type": "string",
+                        "pattern": "^tag:[a-z0-9-]+$"
+                      },
+                      "oauthFrom": {
+                        "default": {
+                          "clientId": "secret:tailscaleOAuthClientId",
+                          "clientSecret": "secret:tailscaleOAuthClientSecret"
+                        },
+                        "type": "object",
+                        "properties": {
+                          "clientId": {
+                            "default": "secret:tailscaleOAuthClientId",
+                            "type": "string",
+                            "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                            "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+                          },
+                          "clientSecret": {
+                            "default": "secret:tailscaleOAuthClientSecret",
+                            "type": "string",
+                            "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                            "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      "podTag": {
+                        "description": "The tag developers' pods join with. Default: `tag`, the host's own. With a tag of their own the tailnet policy can say people reach pods and nothing from the host or a pod reaches anyone (`orchestrator setup tailnet-policy` prints and checks it). A device keeps the tag it joined with until it joins again.",
+                        "type": "string",
+                        "pattern": "^tag:[a-z0-9-]+$"
+                      },
+                      "group": {
+                        "description": "The tailnet group of this team's people, such as `group:acme-devs`. With several teams on one tailnet each names its own group and the policy lets that group reach that team's pods and no one else's (`orchestrator setup tailnet-policy --against`). Default: every member of the tailnet.",
+                        "type": "string",
+                        "pattern": "^group:[a-z0-9-]+$"
+                      },
+                      "registration": {
+                        "default": {
+                          "attempts": 8,
+                          "delayMs": 5000
+                        },
+                        "type": "object",
+                        "properties": {
+                          "attempts": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 12
+                          },
+                          "delayMs": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 60000,
+                            "description": "The wait after the first check that finds nothing. Each wait after it doubles, up to `maxDelayMs`."
+                          },
+                          "maxDelayMs": {
+                            "description": "The longest single wait. Default: 30 000, or `delayMs` when that is longer. Equal to `delayMs`, every wait is the same.",
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 60000
+                          }
+                        },
+                        "required": [
+                          "attempts",
+                          "delayMs"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "tag"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "provider"
+                ],
+                "additionalProperties": false
+              },
+              "secrets": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": "string",
+                    "enum": [
+                      "orchestrator",
+                      "factory-secrets",
+                      "aws-secrets-manager"
+                    ],
+                    "description": "Where `secret:NAME` references resolve. `orchestrator`: the host's own encrypted secret store, kept beside its state (the reference deployment; CI needs only the state token). `factory-secrets`: a JSON name→value map handed to the workflow as ONE secret. `aws-secrets-manager`: one secret per name in your AWS account's Secrets Manager, read with the runner's own AWS credentials (a role, with `state.orchestrator.oidc`). `aws-secrets-manager` is experimental: built and tested under mocks only, not yet run on real infrastructure."
+                  },
+                  "awsSecretsManager": {
+                    "description": "`secrets.provider: aws-secrets-manager`: where in AWS the secrets are. Required for it, refused otherwise.",
+                    "type": "object",
+                    "properties": {
+                      "region": {
+                        "type": "string",
+                        "pattern": "^[a-z]{2}(-[a-z]+)+-\\d$",
+                        "description": "The region the secrets are kept in."
+                      },
+                      "prefix": {
+                        "description": "Each name is the secret `<prefix>/<NAME>`. Default `orchestrator/<host id>`. An IAM policy scoped to `<prefix>/*` is the runner's whole access.",
+                        "type": "string",
+                        "maxLength": 256,
+                        "pattern": "^[A-Za-z0-9_+=.@-]+(\\/[A-Za-z0-9_+=.@-]+)*$"
+                      },
+                      "kmsKeyId": {
+                        "description": "The KMS key (id, ARN or alias) a secret `orchestrator secrets set` creates is encrypted with; default the service's own key.",
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "region"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "provider"
+                ],
+                "additionalProperties": false
+              },
+              "state": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": "string",
+                    "enum": [
+                      "orchestrator"
+                    ],
+                    "description": "Where the host's state lives. `orchestrator`: a bucket in your own Cloudflare account (the reference deployment). State necessarily holds host secrets (SSH key, tunnel token); the control is WHO holds the backend and the decryption key (docs/byoc.md)."
+                  },
+                  "orchestrator": {
+                    "type": "object",
+                    "properties": {
+                      "backend": {
+                        "default": "cloudflare",
+                        "description": "Where the state lives. `cloudflare`: a bucket in your own Cloudflare account (needs `accountId` and the `REPLICATOR_STATE_TOKEN` the runner passes). `local`: the config folder of the user who runs the verbs (needs no account and no token; the state and the encrypted secrets stay on that one machine, so back it up). `aws`: a bucket in your AWS account in `region`, opened with the ambient AWS credentials (environment, profile or role); no Cloudflare account is involved. `aws` is experimental: built and tested under mocks only, not yet run on real infrastructure.",
+                        "type": "string",
+                        "enum": [
+                          "cloudflare",
+                          "local",
+                          "aws"
+                        ]
+                      },
+                      "accountId": {
+                        "description": "The Cloudflare account that holds the state bucket (`backend: cloudflare`). An identifier, not a credential; the credential is the `REPLICATOR_STATE_TOKEN` the runner passes.",
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{32}$"
+                      },
+                      "region": {
+                        "description": "`backend: aws`: the region of the state bucket. Required for `aws`, refused otherwise.",
+                        "type": "string",
+                        "pattern": "^[a-z]{2}(-[a-z]+)+-\\d$"
+                      },
+                      "oidc": {
+                        "description": "`backend: aws` only: open the state with a role the runner assumes through its identity token (GitHub Actions `id-token: write`, or a token file), instead of keys the environment holds. The engine swaps the token for short-lived credentials before it opens the state; the spec, the store and the repository hold no key. Experimental: built and tested under mocks only, not yet run on real infrastructure.",
+                        "type": "object",
+                        "properties": {
+                          "roleArn": {
+                            "type": "string",
+                            "pattern": "^arn:aws(-cn|-us-gov)?:iam::[0-9]{12}:role\\/[A-Za-z0-9+=,.@_/-]{1,512}$",
+                            "description": "The role the runner assumes with its identity token. An identifier, not a credential: the role's trust policy names the repository (and branch or environment) that may assume it, and its permissions are the state bucket's."
+                          },
+                          "audience": {
+                            "default": "sts.amazonaws.com",
+                            "description": "The `aud` claim of the identity token the runner mints; the role's trust policy must accept it.",
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "sessionName": {
+                            "description": "The role session's name, which the cloud's audit log shows. Default: `orchestrator-<host id>`.",
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9+=,.@_-]{2,64}$"
+                          }
+                        },
+                        "required": [
+                          "roleArn"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "app": {
+                        "default": "orchestrator-host",
+                        "description": "The name the state is kept under: `<app>/<host id>`. Never change it after the first deploy: the state and the secrets stored beside it are keyed by it.",
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9-]*$"
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "provider"
+                ],
+                "additionalProperties": false
+              },
+              "image": {
+                "type": "object",
+                "properties": {
+                  "namespace": {
+                    "description": "The registry namespace this host's images come from: the one your own image pipeline pushes to (`ghcr.io/acme`). `gateway.image` defaults to `<namespace>/factory-gateway` and `image.netImage` to `<namespace>/factory-base:<float>`. Absent: this replica's own namespace (`replica.json`), kept as the default for one release; `orchestrator doctor` warns while a host relies on it.",
+                    "type": "string",
+                    "pattern": "^[a-z0-9.-]+(:\\d+)?(\\/[a-z0-9._-]+)+$"
+                  },
+                  "netImage": {
+                    "description": "The image each pod's `net` service runs. Default: `<image.namespace>/factory-base:<float>`. Set it to a mirror or a fork; it must be the engine's base image (the pod front door, tailnet device and select loop live in it).",
+                    "type": "string",
+                    "pattern": "^[a-z0-9.-]+(:\\d+)?(\\/[a-z0-9._-]+)+:[A-Za-z0-9_][A-Za-z0-9_.-]*$"
+                  },
+                  "pull": {
+                    "type": "object",
+                    "properties": {
+                      "tokenFrom": {
+                        "type": "string",
+                        "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                        "description": "A registry read token (a GitHub `read:packages` token for ghcr.io). Only if the images your host pulls are private; a host that pulls only public images leaves it unset."
+                      }
+                    },
+                    "required": [
+                      "tokenFrom"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "additionalProperties": false
+              },
+              "pods": {
+                "description": "What this host admits. Optional: without it a host takes pods until it runs out, which is how a small team starts.",
+                "type": "object",
+                "properties": {
+                  "max": {
+                    "description": "The most pods this host holds. `provision` of a NEW pod past it is refused, before anything is written; a pod that exists is never refused its own `provision`. Absent: no ceiling.",
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "memoryOvercommit": {
+                    "description": "How many times the host's memory the pods' memory ceilings may add up to. A ceiling is a limit, not a reservation, so more than 1 is normal (`3` means the ceilings of every pod may total three times the host's memory). `provision` of a NEW pod is refused when its ceilings would pass it. Needs the host's memory to be known (`compute.capacity`, or a server type the engine knows) and `pod.limits.memory` in the fleet. Absent: no check.",
+                    "type": "number",
+                    "minimum": 1,
+                    "maximum": 16
+                  },
+                  "minFreeGib": {
+                    "description": "The free space, in GiB, the disk that holds the pods' volumes must have for `provision` of a NEW pod to go ahead; under it the pod is refused before anything is written. `fleet sync` reports the same number and each pod's volume usage. Absent: no floor.",
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "additionalProperties": false
+              },
+              "security": {
+                "description": "What this host asks of its container engine. Optional: without it the engine is left as the engine ships it.",
+                "type": "object",
+                "properties": {
+                  "userns": {
+                    "default": "off",
+                    "description": "`remap`: the container engine remaps user ids, so root inside a container is an unprivileged user on the host. Only a NEW host is created with it, and the converge refuses to change the setting on a host that already holds containers or volumes: `host down`, then `host up`. `off` (default): the engine runs containers with the host's own ids.",
+                    "type": "string",
+                    "enum": [
+                      "remap",
+                      "off"
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              },
+              "gateway": {
+                "description": "Optional gateway coordination server on this host: GitHub sign-in, the agents' MCP server and the pod broker.",
+                "type": "object",
+                "properties": {
+                  "host": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+)+$",
+                    "description": "The hostname gateway answers (Traefik `Host()` rule + a protected CNAME to the tunnel). For example `api.example.com`."
+                  },
+                  "image": {
+                    "description": "The gateway image repository, no tag. Default: `<image.namespace>/factory-gateway`. Set it to run a mirror or a fork of the image; a private registry also needs `image.pull`.",
+                    "type": "string",
+                    "pattern": "^[a-z0-9.-]+(:\\d+)?(\\/[a-z0-9._-]+)+$"
+                  },
+                  "imageTag": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*$",
+                    "description": "Exact release tag of the gateway image (`gateway.image`, default `<image.namespace>/factory-gateway`). Rollback is the previous exact tag."
+                  },
+                  "remote": {
+                    "description": "`true`: the gateway runs on ANOTHER host of the fleet (`host` is its public name). This host runs no gateway and publishes no record for it: it only asks that gateway whether a person may open a pod's page, over its public name, and its pods reach the broker the same way. The GitHub App and the broker secret must be the same as that host's (stored in this host's own store); the sign-in client and the connect key are the gateway host's alone. Default `false`. docs/fleet.md, \"Several hosts\". Experimental: built and tested under mocks only, not yet run on real infrastructure.",
+                    "type": "boolean"
+                  },
+                  "app": {
+                    "description": "Who serves the web app people sign in to. Absent means `serve: external`, and the host renders exactly what it did before this key existed.",
+                    "type": "object",
+                    "properties": {
+                      "serve": {
+                        "default": "external",
+                        "description": "`external` (default): the app is published somewhere else and this host only points people at it. `host`: this host serves the app itself, from the gateway image, at the app's name (`app.<first dns zone>`), with its sign-in calls made to the gateway in-process. `host` needs an image release that carries the app (`gateway.imageTag`); a converge on an older one fails saying so and routes nothing.",
+                        "type": "string",
+                        "enum": [
+                          "host",
+                          "external"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "githubOrg": {
+                    "description": "An extra gate: only active members of this organisation, or of any one of the organisations listed, may sign in. The repository gate (push access to a repository of the fleet) always applies.",
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9-]{1,39}$"
+                      },
+                      {
+                        "minItems": 1,
+                        "maxItems": 20,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9-]{1,39}$"
+                        }
+                      }
+                    ]
+                  },
+                  "boardTeams": {
+                    "description": "Boards tied to GitHub teams: `board-name: org/team-slug`, or a list of teams for a board that two teams share. Only the members of a board's team use that board (its address, the workspace of the same name, its hooks and the person's agents). It is read from GitHub with the GitHub App, which needs the organisation permission \"Members: read\" on each organisation named. A person still has to pass a sign-in gate.",
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                    },
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}\\/[A-Za-z0-9][A-Za-z0-9_-]{0,99}$"
+                        },
+                        {
+                          "minItems": 1,
+                          "maxItems": 20,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}\\/[A-Za-z0-9][A-Za-z0-9_-]{0,99}$"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  "boardGuests": {
+                    "description": "People of another team who use one board of yours: `board-name: login`, or a list of logins. A guest uses that board and nothing else of the gateway (no pods, no workspace, no tokens for other boards), and loses access at the next converge after the entry is removed. Turns GitHub sign-in on, so an admission gate must be set.",
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                    },
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9-]{1,39}$"
+                        },
+                        {
+                          "minItems": 1,
+                          "maxItems": 50,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9-]{1,39}$"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  "identity": {
+                    "description": "This gateway's name and signing key among other gateways (peers): it signs short-lived tokens that name it and the gateway they are for. The private key is a stored value of the host (`secret:gatewayIdentityKey`, minted with `orchestrator secrets rotate GATEWAY_IDENTITY_KEY --yes`), the same on every node of a cluster. Needed when `peers` is set. Experimental: built and tested under mocks only, not yet run on real infrastructure.",
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$",
+                        "description": "The name this gateway signs its peer tokens with and the peers pin: the `iss` of every token it sends. Lower-case letters, digits and dashes."
+                      },
+                      "keyFrom": {
+                        "default": "secret:gatewayIdentityKey",
+                        "description": "The gateway's identity key among other gateways: an Ed25519 private key (PKCS#8 PEM). Minted by `orchestrator secrets rotate GATEWAY_IDENTITY_KEY --yes`; its public half is what the peers pin in their `gateway.peers`. The same value on every host of a cluster, stored in each host's own store. Experimental.",
+                        "type": "string",
+                        "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
+                      }
+                    },
+                    "required": [
+                      "id"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "peers": {
+                    "description": "The other gateways this one talks to, each pinned by its public key. A gateway that lists no peer answers no peer; a request signed by a gateway that is not listed here is refused. Needs `identity`. Experimental: built and tested under mocks only, not yet run on real infrastructure.",
+                    "minItems": 1,
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$",
+                          "description": "The name the peer signs with (its `gateway.identity.id`). Tokens that name another gateway are refused."
+                        },
+                        "origin": {
+                          "type": "string",
+                          "pattern": "^https:\\/\\/[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\\d{1,5})?$",
+                          "description": "Where the peer's gateway answers (`https://<its gateway.host>`): an https origin, no path."
+                        },
+                        "key": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "pattern": "^ed25519:[A-Za-z0-9_-]{43}$"
+                            },
+                            {
+                              "minItems": 1,
+                              "maxItems": 2,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "pattern": "^ed25519:[A-Za-z0-9_-]{43}$"
+                              }
+                            }
+                          ],
+                          "description": "The peer's public key (`ed25519:<base64url>`), or a list of two while the peer rotates its key: both are accepted, and the `kid` in a token picks."
+                        },
+                        "vouch": {
+                          "description": "The teams (`org/team-slug`) of YOUR organisations this gateway answers membership questions about, for this peer. Default none: the peer learns of no team of yours.",
+                          "maxItems": 50,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}\\/[A-Za-z0-9][A-Za-z0-9_-]{0,99}$"
+                          }
+                        },
+                        "link": {
+                          "description": "`false`: no board is read through this peer by default (its people use a board of yours by signing in to it directly, so the content never passes through the peer's gateway). A `boardPeers` entry may say otherwise. Default true.",
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "origin",
+                        "key"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "boardPeers": {
+                    "description": "The teams of a peer that may use one board of this gateway: `board-name: [{ peer, team, can?, link? }]`. The peer's people are not members of this gateway: on the board they are `gateway:peer:<peer>:<login>`, under the ceiling `can` (default `*=read,post,react,label`, never `manage`). A person of the peer's team signs in to this gateway as a guest of that board, or reads it through a link from the peer's gateway. Needs `peers`. Experimental: built and tested under mocks only, not yet run on real infrastructure.",
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                    },
+                    "additionalProperties": {
+                      "minItems": 1,
+                      "maxItems": 50,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "peer": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$",
+                            "description": "The `id` of a peer declared in `gateway.peers`."
+                          },
+                          "team": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}\\/[A-Za-z0-9][A-Za-z0-9_-]{0,99}$",
+                            "description": "The team of the PEER's organisation (`org/team-slug`) whose members may use the board. The peer answers whether a person is in it; this gateway's own GitHub App need not be installed there."
+                          },
+                          "can": {
+                            "description": "The most the peer's people may do on the board, in the board's own form (`*=read,post,react,label`, the default). It is a ceiling over the board's own grants and never includes `manage`.",
+                            "type": "string"
+                          },
+                          "link": {
+                            "description": "`false`: this team uses the board by signing in to this gateway directly, and not through a link from the peer's gateway. Default: the peer's `link`, else true.",
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "peer",
+                          "team"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "cluster": {
+                    "description": "Makes this host one node of a gateway CLUSTER: several hosts that serve one gateway and keep serving when one of them is down or being updated. Every host of the gateway carries the same `bucket` and key and its own address on your tailnet.",
+                    "type": "object",
+                    "properties": {
+                      "bucket": {
+                        "type": "string",
+                        "pattern": "^s3:\\/\\/[a-z0-9][a-z0-9.-]{1,61}[a-z0-9](\\/[A-Za-z0-9._-]+)*\\/?$",
+                        "description": "The S3-compatible bucket the nodes share, `s3://<bucket>/[prefix/]`. A bucket may hold many gateways, each under its own prefix; with no prefix the gateway's own public host name (`gateway.host`) is the prefix, so all hosts of one gateway share it."
+                      },
+                      "endpoint": {
+                        "description": "The https address of an S3-compatible store (R2, MinIO). Unset, the bucket is on AWS itself.",
+                        "type": "string",
+                        "pattern": "^https?:\\/\\/[^\\s/]+(:\\d+)?\\/?$"
+                      },
+                      "region": {
+                        "default": "auto",
+                        "description": "The store's region (default `auto`, what R2 takes).",
+                        "type": "string",
+                        "pattern": "^[a-z0-9-]{2,30}$"
+                      },
+                      "port": {
+                        "default": 7000,
+                        "description": "The cluster port the nodes talk to each other on (default 7000). It is published on this host's tailnet address only: not on the public address and not to any pod.",
+                        "type": "integer",
+                        "minimum": 1024,
+                        "maximum": 65535
+                      },
+                      "advertise": {
+                        "description": "The name or address the OTHER nodes reach this node on (default: this host's `id`, its name on the tailnet). Set it when the gateway's container cannot resolve that name; use the host's tailnet address.",
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$"
+                      },
+                      "tunnelOwner": {
+                        "description": "The `id` of the host of this gateway that owns the tunnel its public name points at; every host of the gateway names the same one. The owner creates the tunnel and the gateway's DNS record, and every host of the gateway (the owner too) runs a client of that tunnel, so the name reaches whichever host is up. Left out, each host keeps the gateway's name on its own tunnel. Needs `ingress.provider: cloudflare-tunnel`, on the same Cloudflare account on every host.",
+                        "type": "string",
+                        "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+                      },
+                      "keyFrom": {
+                        "default": "secret:gatewayClusterKey",
+                        "description": "The cluster key every node of this gateway shares, 32 bytes or more. The same value on every host of the gateway, stored in each host's own store. Each gateway on a bucket has a key of its own.",
+                        "type": "string",
+                        "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
+                      },
+                      "accessKeyIdFrom": {
+                        "default": "secret:gatewayClusterAccessKeyId",
+                        "description": "The access key id for the cluster's bucket (an S3-compatible store). Issued by the store; rotate it there.",
+                        "type": "string",
+                        "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
+                      },
+                      "secretAccessKeyFrom": {
+                        "default": "secret:gatewayClusterSecretAccessKey",
+                        "description": "The secret access key for the cluster's bucket. Issued by the store; rotate it there.",
+                        "type": "string",
+                        "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
+                      }
+                    },
+                    "required": [
+                      "bucket"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "admit": {
+                    "description": "Who the repository gate admits. `any` (default): push access to ANY enabled repository of the fleet. `all`: push access to EVERY enabled repository. `{ entries, owners }`: push access to any repository named, or owned by a named team, and no other repository counts.",
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "any",
+                          "all"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entries": {
+                            "default": [],
+                            "description": "Fleet repositories (`owner/name`) whose push access admits a person.",
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+$"
+                            }
+                          },
+                          "owners": {
+                            "default": [],
+                            "description": "Teams (the fleet's per-entry `owner`): push access to any repository owned by one of them admits a person.",
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"
+                            }
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "tokenTtlDays": {
+                    "description": "Lifetime of a person's gateway token, in days (default 30).",
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 365
+                  },
+                  "accessRecheckSeconds": {
+                    "description": "How often a signed-in person's push access is asked of GitHub again (default 600). Losing push access on GitHub loses gateway within this window.",
+                    "type": "integer",
+                    "minimum": 10,
+                    "maximum": 86400
+                  },
+                  "brokerTokenTtlDays": {
+                    "description": "Lifetime of the gateway token a pod gets from the broker, in days (default 7).",
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 365
+                  },
+                  "brokerEpoch": {
+                    "description": "The broker epoch (default 0): a counter that ends every pod's broker capability when it is raised, without rotating the broker secret. gateway accepts only capabilities minted at its epoch, so raise it here, converge, and re-provision the pods (`orchestrator container provision`) to hand out new ones. Every provision also signs the capability an end date 90 days out, and gateway always checks an end date that is present, at every epoch: one that is wrong or past is refused. A capability with no end date (a pod provisioned by an older engine) is accepted unless `brokerRequireExpiry` is on, so a pod must be provisioned again within 90 days.",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 999999999
+                  },
+                  "brokerRequireExpiry": {
+                    "description": "Refuse a broker capability that carries no end date (default false). Independent of `brokerEpoch`. Turn it on once every pod has been provisioned again by an engine that signs an end date, in this order: update the gateway, provision the pods again, then set this. While it is off, a leaked capability can be used without its end date and does not expire.",
+                    "type": "boolean"
+                  },
+                  "deviceFlow": {
+                    "description": "Whether the gateway runs GitHub's device flow for a client that cannot (default true: the CLI's `coordinator login` uses it). The two endpoints are open to anyone who can reach the gateway and hand out a code issued under your sign-in app, so a host nobody signs in to from a CLI sets this to false. Admission is checked after GitHub approves either way.",
+                    "type": "boolean"
+                  },
+                  "appFrom": {
+                    "description": "The GitHub App gateway acts as: its ONE GitHub credential. It answers the repository gate (`GET /repos/{repo}/collaborators/{login}/permission`) and mints the one-hour, one-repository installation tokens the broker hands pods. The App needs Contents: read and write on every repository a pod pushes, and must be installed on each. `privateKey` is the PEM GitHub issued, multi-line as it is.",
+                    "default": {},
+                    "type": "object",
+                    "properties": {
+                      "appId": {
+                        "default": "secret:gatewayAppId",
+                        "type": "string",
+                        "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                        "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+                      },
+                      "privateKey": {
+                        "default": "secret:gatewayAppPrivateKey",
+                        "type": "string",
+                        "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                        "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "brokerSecretFrom": {
+                    "default": "secret:gatewayBridgeSecret",
+                    "description": "The broker key: each pod's capability is an HMAC under a key derived from it, minted by the engine at provision and recomputed by gateway on every request. The SAME seeded secret the gateway signed capabilities with, so a pod provisioned before the switch keeps working.",
+                    "type": "string",
+                    "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
+                  },
+                  "githubClientIdFrom": {
+                    "default": "secret:gatewayGithubClientId",
+                    "description": "The client id of a GitHub OAuth app with device flow enabled, for `coordinator login`. Not a secret (a device-flow client has none). The gateway's own pre-existing OAuth app is reused: enable Device Flow on its settings page.",
+                    "type": "string",
+                    "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
+                  },
+                  "githubClientSecretFrom": {
+                    "default": "secret:gatewayGithubClientSecret",
+                    "description": "The client secret of the GitHub OAuth app whose client id is `githubClientIdFrom`: with it the browser app signs people in with GitHub's redirect (\"Continue with GitHub\"), the app's callback `https://<app origin>/auth/callback/github` registered on the OAuth app. The gateway's own pre-existing secret is reused. Unset = the redirect flow is off.",
+                    "type": "string",
+                    "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
+                  },
+                  "connectKeyFrom": {
+                    "default": "secret:gatewayConnectKey",
+                    "description": "The connect key: the gateway encrypts each developer's connected credentials (the `agents.http[].connect` servers) at rest under a key derived from it, so a copied volume holds nothing readable. Minted by `orchestrator secrets rotate GATEWAY_CONNECT_KEY --yes`. Unset = Connect is off.",
+                    "type": "string",
+                    "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
+                  }
+                },
+                "required": [
+                  "host",
+                  "imageTag"
+                ],
+                "additionalProperties": false
+              },
+              "resources": {
+                "default": {
+                  "r2": [],
+                  "upstash": []
+                },
+                "description": "Shared backends this host provides on its stack, `{ protect: true }`.",
+                "type": "object",
+                "properties": {
+                  "r2": {
+                    "default": [],
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+                          "description": "The bucket name, exactly as manifests reference it in `resources.r2[].name`."
+                        },
+                        "location": {
+                          "default": "WNAM",
+                          "description": "R2 location hint. Immutable after create.",
+                          "type": "string",
+                          "enum": [
+                            "WNAM",
+                            "ENAM",
+                            "WEUR",
+                            "EEUR",
+                            "APAC",
+                            "OC"
+                          ]
+                        },
+                        "credentialsFrom": {
+                          "default": {
+                            "accessKeyId": "secret:R2_ACCESS_KEY_ID",
+                            "secretAccessKey": "secret:R2_SECRET_ACCESS_KEY"
+                          },
+                          "description": "The S3-API token pair for this bucket (an R2 API token is not a Pulumi resource; it is minted once in the dashboard and held in the secrets provider). Read by containers via `exports` and by `orchestrator resources destroy` to empty the bucket.",
+                          "type": "object",
+                          "properties": {
+                            "accessKeyId": {
+                              "default": "secret:R2_ACCESS_KEY_ID",
+                              "type": "string",
+                              "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                              "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+                            },
+                            "secretAccessKey": {
+                              "default": "secret:R2_SECRET_ACCESS_KEY",
+                              "type": "string",
+                              "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                              "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "name"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "upstash": {
+                    "default": [],
+                    "description": "Redis databases the host provides. Each entry is EITHER `existing` (a database you already run; the host stack declares nothing) OR the create form (the host program creates it; needs the Upstash management credential).",
+                    "type": "array",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+                              "description": "The logical name manifests reference in `resources.upstash[].name`."
+                            },
+                            "existing": {
+                              "type": "object",
+                              "properties": {
+                                "restUrlFrom": {
+                                  "type": "string",
+                                  "pattern": "^(?:secret:[A-Za-z_][A-Za-z0-9_]*|https:\\/\\/[A-Za-z0-9.-]+(:\\d+)?\\/?)$",
+                                  "description": "The REST endpoint: `secret:NAME` (a name in the secrets provider) or the plain `https://<db>.upstash.io` URL — an address, not a credential."
+                                },
+                                "restTokenFrom": {
+                                  "type": "string",
+                                  "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                                  "description": "The REST token: always `secret:NAME`, never a value."
+                                }
+                              },
+                              "required": [
+                                "restUrlFrom",
+                                "restTokenFrom"
+                              ],
+                              "additionalProperties": false,
+                              "description": "A database you already run. The host stack declares no resource; `resources destroy` refuses it (not ours to destroy)."
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "existing"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+                              "description": "The logical name manifests reference in `resources.upstash[].name`."
+                            },
+                            "databaseName": {
+                              "description": "The Upstash database name. Defaults to `{namePrefix}-{name}`. Immutable after create: changing it plans a replace.",
+                              "type": "string",
+                              "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+                            },
+                            "primaryRegion": {
+                              "default": "us-east-1",
+                              "description": "Primary region of the global database (legacy `upstashRegion`).",
+                              "type": "string"
+                            },
+                            "credentialsFrom": {
+                              "default": {
+                                "email": "secret:upstashEmail",
+                                "apiKey": "secret:upstashApiKey"
+                              },
+                              "description": "The Upstash management API credential that creates the database (the provider reads UPSTASH_EMAIL / UPSTASH_API_KEY).",
+                              "type": "object",
+                              "properties": {
+                                "email": {
+                                  "default": "secret:upstashEmail",
+                                  "type": "string",
+                                  "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                                  "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+                                },
+                                "apiKey": {
+                                  "default": "secret:upstashApiKey",
+                                  "type": "string",
+                                  "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                                  "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+                                }
+                              },
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "id",
+              "namePrefix",
+              "compute",
+              "ingress",
+              "dns",
+              "access",
+              "secrets",
+              "state"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "place": {
+      "description": "Who holds a pod on which of `hosts`, first match wins: a rule with `users` names those GitHub logins, a rule with `team` names a GitHub team (`org/slug`), a rule with neither is the default and is last. Placement is stated, never chosen by load. Experimental: built and tested under mocks only, not yet run on real infrastructure.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "host": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,30}$",
+            "description": "A name from `hosts`."
+          },
+          "users": {
+            "description": "GitHub logins held on this host. A rule has `users`, or `team`, or neither: without either the rule is the default (everyone no earlier rule names) and it must be last.",
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "team": {
+            "description": "A GitHub team held on this host, `org/slug`: every member of the team is placed here, unless an earlier rule names them. Not with `users`. The members are read once per run with the GitHub App (organisation permission \"Members: read\", installed on the organisation) before any host is opened; a team that cannot be read refuses the run.",
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*\\/[A-Za-z0-9][A-Za-z0-9._-]*$"
+          }
+        },
+        "required": [
+          "host"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "repos": {
+      "default": [],
+      "description": "The repositories whose developer containers this host runs. Each carries its own devcontainer.json at `ref`. With `discover` rules, `repos` may be empty or carry only per-repository overrides (an entry here always wins over the rule's expansion).",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "The repository, as its https GitHub URL or the bare `owner/name` slug. Normalised to both."
+          },
+          "ref": {
+            "type": "string",
+            "pattern": "^(?![-/.])(?!.*\\.\\.)(?!.*\\/\\/)(?!.*@\\{)(?!.*\\.lock(?:\\/|$))(?!.*[/.]$)[A-Za-z0-9._/+@-]{1,255}$",
+            "description": "Branch or tag (resolved to a sha at every sync and recorded in the summary) or a 40-hex sha (pinned). `ref: develop` means whatever develop is at sync time."
+          },
+          "devcontainer": {
+            "default": ".devcontainer/devcontainer.json",
+            "description": "Path of the dev-container file inside the repo, read at `ref` through the GitHub contents API — or `false` for a workspace-only entry: no container, a clone at `/workspace/<name>` in every member of the developer's pod (needs `pod:`).",
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!\\/)(?!.*(^|\\/)\\.\\.(\\/|$))[^\\s]+\\.json$"
+              },
+              {
+                "type": "boolean",
+                "const": false
+              }
+            ]
+          },
+          "access": {
+            "type": "object",
+            "properties": {
+              "github": {
+                "type": "object",
+                "properties": {
+                  "org": {
+                    "description": "Only members of this org may provision (checked with the host's GitHub App, which needs Organization \"Members: read\" and an installation on the org).",
+                    "type": "string",
+                    "pattern": "^[a-zA-Z0-9]([a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$"
+                  },
+                  "users": {
+                    "description": "An explicit allow-list; needs no PAT.",
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-zA-Z0-9]([a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$"
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              "ssh": {
+                "default": {
+                  "keySource": "github-keys"
+                },
+                "type": "object",
+                "properties": {
+                  "keySource": {
+                    "default": "github-keys",
+                    "description": "`github-keys`: https://github.com/<login>.keys (default). `sshid`: sshid.io passkeys (opt-in). `list`: static keys under `users`.",
+                    "type": "string",
+                    "enum": [
+                      "github-keys",
+                      "sshid",
+                      "list"
+                    ]
+                  },
+                  "users": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "pattern": "^[a-zA-Z0-9]([a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$"
+                    },
+                    "additionalProperties": {
+                      "type": "object",
+                      "properties": {
+                        "sshid": {
+                          "description": "sshid.io username override (default: the login).",
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+                        },
+                        "keys": {
+                          "description": "Static authorized keys (for `list`).",
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 512
+                          }
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              "tailscale": {
+                "type": "object",
+                "properties": {
+                  "hostname": {
+                    "type": "string",
+                    "pattern": "^(\\{[a-z]+\\}|[a-z0-9-])+(\\.(\\{[a-z]+\\}|[a-z0-9-])+)*$",
+                    "description": "Tailscale device name template, e.g. `dev-{user}`. Matched EXACTLY on purge."
+                  }
+                },
+                "required": [
+                  "hostname"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          },
+          "allow": {
+            "description": "What the HOST OWNER grants this entry beyond a plain container: `env.computed` scripts on the runner (`computed`), the stored secrets its `env.secrets` may read (`secrets`), the one pull token and registry (`pullToken`), the secrets the egress proxy may attach and where (`egressSecrets`), the host's shared resources (`resources`). Default: nothing; a request in the repository's dev-container file outside the grant is refused by `validate` and by every verb.",
+            "type": "object",
+            "properties": {
+              "computed": {
+                "description": "May this entry's `env.computed` scripts run on the runner? They are the repository's code and run with the runner's authority, so only grant it for a repository whose every committer you would give the runner to. Default: no.",
+                "type": "boolean"
+              },
+              "computedEnv": {
+                "description": "Runner environment variables (beyond a minimal `PATH`) the computed scripts may read, by name; never a credential. Default: none.",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9_]*$"
+                }
+              },
+              "secrets": {
+                "description": "Stored secrets the entry's `env.secrets` and `env.optionalSecrets` may name. Default: none.",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9_]*$"
+                }
+              },
+              "pullToken": {
+                "description": "The stored secret the entry's image pull may use and the registry it is sent to. Default: none (the host spec's own `image.pull`, for the registry of the engine's own images only).",
+                "type": "object",
+                "properties": {
+                  "tokenFrom": {
+                    "type": "string",
+                    "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                    "description": "The stored secret the entry's image pull logs in with, as `secret:NAME`."
+                  },
+                  "registry": {
+                    "type": "string",
+                    "maxLength": 253,
+                    "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?$",
+                    "description": "The registry the token may be sent to. The entry's image must live there, or the pull is refused: a token is never sent to a host the member chose."
+                  }
+                },
+                "required": [
+                  "tokenFrom",
+                  "registry"
+                ],
+                "additionalProperties": false
+              },
+              "egressSecrets": {
+                "description": "Secrets the egress proxy may attach for this entry, each with the hosts it may be attached to (`*.example.com` covers every subdomain). Default: none.",
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9_]*$"
+                },
+                "additionalProperties": {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 253,
+                    "pattern": "^(\\*\\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+                  }
+                }
+              },
+              "resources": {
+                "description": "Names of the host's shared `resources.r2` / `resources.upstash` the entry may be handed. Default: none.",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          "enabled": {
+            "default": true,
+            "description": "`false` keeps the entry in the file but excludes it from every read and sync — containers of a disabled repo are neither converged nor torn down.",
+            "type": "boolean"
+          },
+          "pod": {
+            "type": "object",
+            "properties": {
+              "sshPort": {
+                "description": "The sshd port of this repo's container inside the developer's pod (`ssh -p <port> developer@dev-<user>`). Default: 2200 + this entry's 1-based position among container entries (disabled entries counted). Pin it to survive reordering.",
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              },
+              "sibling": {
+                "default": true,
+                "description": "With `pod.siblings` on, this repo's checkout is mounted read-write in every member at `/workspace/<name>`. `false` keeps this one tree inside its own container (that member still sees the others).",
+                "type": "boolean"
+              },
+              "isolated": {
+                "description": "`true` runs this repo's container in its OWN network namespace instead of the pod's shared one (`network_mode: service:net`): it may run inner Docker and own 5432/6379, and it is reached with `ssh -J` through the pod (`ssh -J <user>@dev-<user> -p <sshPort> <user>@<its address>`), never by `:22` or `select`. It stays behind the pod's egress proxy: its only exit is the same proxy, it has no tailnet device, and the pod must run the proxy (docs/fleet.md). Experimental: built and tested under mocks only, not yet run on real infrastructure.",
+                "type": "boolean"
+              },
+              "start": {
+                "description": "How this repo joins a developer's pod. `auto` (the default): its container is always part of the pod. `on-demand`: the repo is a workspace clone at `/workspace/<name>` until a developer selects it (`container select --entry`), which starts that one container and leaves every other member as it is; it stays started until the pod is rebuilt without it. `clone`: a workspace clone only — its dev-container file is never read and no container ever starts.",
+                "type": "string",
+                "enum": [
+                  "auto",
+                  "on-demand",
+                  "clone"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "description": "Per-member pod settings (needs a top-level `pod:`)."
+          },
+          "owner": {
+            "description": "The team that owns this repository (a slug). `orchestrator plan` and `fleet status` group by it, and the host's `gateway.admit.owners` admits by it. Optional.",
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"
+          },
+          "agent": {
+            "description": "The worker `fleet run` starts in this repository: a key of `agents.workers`. Default: `agents.default`.",
+            "type": "string",
+            "pattern": "^[a-z0-9]([a-z0-9_-]{0,38}[a-z0-9])?$"
+          }
+        },
+        "required": [
+          "url",
+          "ref",
+          "access"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "discover": {
+      "description": "Rules that expand to entries at read time: every repository of an organisation with a topic (minus `exclude`), joined only with `autoJoin: join`.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9]([a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$",
+            "description": "The GitHub organisation (or user) whose repositories are listed."
+          },
+          "topic": {
+            "description": "Only repositories carrying this GitHub topic. Omit to take every repository of `org` (archived ones are never taken) — then `exclude` is how you narrow it.",
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,49}$"
+          },
+          "exclude": {
+            "default": [],
+            "description": "Repository names (or globs: `*`, `?`) the rule skips. Matched against the bare name and against `owner/name`.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "ref": {
+            "description": "The ref every discovered entry is read at. Default: the repository's own default branch.",
+            "type": "string",
+            "pattern": "^(?![-/.])(?!.*\\.\\.)(?!.*\\/\\/)(?!.*@\\{)(?!.*\\.lock(?:\\/|$))(?!.*[/.]$)[A-Za-z0-9._/+@-]{1,255}$"
+          },
+          "devcontainer": {
+            "default": ".devcontainer/devcontainer.json",
+            "description": "Path of the dev-container file inside the repo, read at `ref` through the GitHub contents API — or `false` for a workspace-only entry: no container, a clone at `/workspace/<name>` in every member of the developer's pod (needs `pod:`).",
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!\\/)(?!.*(^|\\/)\\.\\.(\\/|$))[^\\s]+\\.json$"
+              },
+              {
+                "type": "boolean",
+                "const": false
+              }
+            ]
+          },
+          "access": {
+            "type": "object",
+            "properties": {
+              "github": {
+                "type": "object",
+                "properties": {
+                  "org": {
+                    "description": "Only members of this org may provision (checked with the host's GitHub App, which needs Organization \"Members: read\" and an installation on the org).",
+                    "type": "string",
+                    "pattern": "^[a-zA-Z0-9]([a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$"
+                  },
+                  "users": {
+                    "description": "An explicit allow-list; needs no PAT.",
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-zA-Z0-9]([a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$"
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              "ssh": {
+                "default": {
+                  "keySource": "github-keys"
+                },
+                "type": "object",
+                "properties": {
+                  "keySource": {
+                    "default": "github-keys",
+                    "description": "`github-keys`: https://github.com/<login>.keys (default). `sshid`: sshid.io passkeys (opt-in). `list`: static keys under `users`.",
+                    "type": "string",
+                    "enum": [
+                      "github-keys",
+                      "sshid",
+                      "list"
+                    ]
+                  },
+                  "users": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "pattern": "^[a-zA-Z0-9]([a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$"
+                    },
+                    "additionalProperties": {
+                      "type": "object",
+                      "properties": {
+                        "sshid": {
+                          "description": "sshid.io username override (default: the login).",
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+                        },
+                        "keys": {
+                          "description": "Static authorized keys (for `list`).",
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 512
+                          }
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              "tailscale": {
+                "type": "object",
+                "properties": {
+                  "hostname": {
+                    "type": "string",
+                    "pattern": "^(\\{[a-z]+\\}|[a-z0-9-])+(\\.(\\{[a-z]+\\}|[a-z0-9-])+)*$",
+                    "description": "Tailscale device name template, e.g. `dev-{user}`. Matched EXACTLY on purge."
+                  }
+                },
+                "required": [
+                  "hostname"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          },
+          "allow": {
+            "description": "What the HOST OWNER grants this entry beyond a plain container: `env.computed` scripts on the runner (`computed`), the stored secrets its `env.secrets` may read (`secrets`), the one pull token and registry (`pullToken`), the secrets the egress proxy may attach and where (`egressSecrets`), the host's shared resources (`resources`). Default: nothing; a request in the repository's dev-container file outside the grant is refused by `validate` and by every verb. Every discovered entry gets this same grant: write it for a rule only when you would give every repository the rule matches those secrets.",
+            "type": "object",
+            "properties": {
+              "computed": {
+                "description": "May this entry's `env.computed` scripts run on the runner? They are the repository's code and run with the runner's authority, so only grant it for a repository whose every committer you would give the runner to. Default: no.",
+                "type": "boolean"
+              },
+              "computedEnv": {
+                "description": "Runner environment variables (beyond a minimal `PATH`) the computed scripts may read, by name; never a credential. Default: none.",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9_]*$"
+                }
+              },
+              "secrets": {
+                "description": "Stored secrets the entry's `env.secrets` and `env.optionalSecrets` may name. Default: none.",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9_]*$"
+                }
+              },
+              "pullToken": {
+                "description": "The stored secret the entry's image pull may use and the registry it is sent to. Default: none (the host spec's own `image.pull`, for the registry of the engine's own images only).",
+                "type": "object",
+                "properties": {
+                  "tokenFrom": {
+                    "type": "string",
+                    "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                    "description": "The stored secret the entry's image pull logs in with, as `secret:NAME`."
+                  },
+                  "registry": {
+                    "type": "string",
+                    "maxLength": 253,
+                    "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?$",
+                    "description": "The registry the token may be sent to. The entry's image must live there, or the pull is refused: a token is never sent to a host the member chose."
+                  }
+                },
+                "required": [
+                  "tokenFrom",
+                  "registry"
+                ],
+                "additionalProperties": false
+              },
+              "egressSecrets": {
+                "description": "Secrets the egress proxy may attach for this entry, each with the hosts it may be attached to (`*.example.com` covers every subdomain). Default: none.",
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9_]*$"
+                },
+                "additionalProperties": {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 253,
+                    "pattern": "^(\\*\\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+                  }
+                }
+              },
+              "resources": {
+                "description": "Names of the host's shared `resources.r2` / `resources.upstash` the entry may be handed. Default: none.",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          "enabled": {
+            "default": true,
+            "description": "`false` expands to disabled entries (listed, never read).",
+            "type": "boolean"
+          },
+          "pod": {
+            "description": "Per-member pod settings every discovered entry gets (`start`, `sibling`; a `sshPort` pin makes no sense for a rule and is refused).",
+            "type": "object",
+            "properties": {
+              "sshPort": {
+                "description": "The sshd port of this repo's container inside the developer's pod (`ssh -p <port> developer@dev-<user>`). Default: 2200 + this entry's 1-based position among container entries (disabled entries counted). Pin it to survive reordering.",
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              },
+              "sibling": {
+                "default": true,
+                "description": "With `pod.siblings` on, this repo's checkout is mounted read-write in every member at `/workspace/<name>`. `false` keeps this one tree inside its own container (that member still sees the others).",
+                "type": "boolean"
+              },
+              "isolated": {
+                "description": "`true` runs this repo's container in its OWN network namespace instead of the pod's shared one (`network_mode: service:net`): it may run inner Docker and own 5432/6379, and it is reached with `ssh -J` through the pod (`ssh -J <user>@dev-<user> -p <sshPort> <user>@<its address>`), never by `:22` or `select`. It stays behind the pod's egress proxy: its only exit is the same proxy, it has no tailnet device, and the pod must run the proxy (docs/fleet.md). Experimental: built and tested under mocks only, not yet run on real infrastructure.",
+                "type": "boolean"
+              },
+              "start": {
+                "description": "How this repo joins a developer's pod. `auto` (the default): its container is always part of the pod. `on-demand`: the repo is a workspace clone at `/workspace/<name>` until a developer selects it (`container select --entry`), which starts that one container and leaves every other member as it is; it stays started until the pod is rebuilt without it. `clone`: a workspace clone only — its dev-container file is never read and no container ever starts.",
+                "type": "string",
+                "enum": [
+                  "auto",
+                  "on-demand",
+                  "clone"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "owner": {
+            "description": "The team slug every discovered entry carries as its `owner`.",
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"
+          },
+          "autoJoin": {
+            "default": "plan-only",
+            "description": "`plan-only` (the default): discovered repositories are shown by `validate`/`plan`/`fleet status` and nothing is read or run for them, so a topic drifting never starts a container. `join`: they are entries of the fleet like any other (the next `fleet sync` brings them into every pod).",
+            "type": "string",
+            "enum": [
+              "plan-only",
+              "join"
+            ]
+          }
+        },
+        "required": [
+          "org",
+          "access"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "sync": {
+      "default": {},
+      "description": "How the host is kept converged with the fleet.",
+      "type": "object",
+      "properties": {
+        "schedule": {
+          "type": "string",
+          "pattern": "^(\\*|[0-9]+(-[0-9]+)?)(\\/[0-9]+)?(,(\\*|[0-9]+(-[0-9]+)?)(\\/[0-9]+)?)*( (\\*|[0-9]+(-[0-9]+)?)(\\/[0-9]+)?(,(\\*|[0-9]+(-[0-9]+)?)(\\/[0-9]+)?)*){4}$",
+          "description": "When the sync workflow re-reads every repo at its ref and converges the host (`orchestrator fleet sync`). Optional; GitHub Actions `schedule:` syntax."
+        },
+        "offboard": {
+          "description": "What `fleet sync` does about a pod whose owner is no longer allowed by any entry (left the organisation, removed from `users`). `close` (the default) stops every container of the pod the first run that sees it and on every run after, removing nothing, and says in the summary how long its owner has been unauthorised; being allowed again starts it on the next sync. `report` leaves the pod running and only says how long. `teardown` closes it and removes it after `offboardAfterDays` days (its volumes are kept unless a member opted out), so a person who left does not keep a machine running for good.",
+          "type": "string",
+          "enum": [
+            "report",
+            "close",
+            "teardown"
+          ]
+        },
+        "offboardAfterDays": {
+          "description": "With `offboard: teardown`: how many days a pod's owner must have been unauthorised, as seen by `fleet sync` runs, before the pod is removed. Default 14. A person who is allowed again before then clears it.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3650
+        },
+        "concurrency": {
+          "description": "How many pods `fleet sync` converges at the same time. Each pod is already under its own lock, so this only bounds the load on the host and on the services every pod asks. Default 4.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        }
+      },
+      "additionalProperties": false
+    },
+    "pod": {
+      "type": "object",
+      "properties": {
+        "hostnames": {
+          "default": {},
+          "type": "object",
+          "properties": {
+            "default": {
+              "default": "dev-{user}.{zone}",
+              "description": "The pod's apex — the ONE public name that loads the SELECTED repo. Must contain `{user}`, must not contain `{repo}`, must end in `.{zone}`.",
+              "type": "string",
+              "pattern": "^(\\{[a-z]+\\}|[a-z0-9-])+(\\.(\\{[a-z]+\\}|[a-z0-9-])+)*$"
+            },
+            "port": {
+              "default": "{port}-dev-{user}.{zone}",
+              "description": "Every other public port of the selected member, by the port's NAME. Must contain `{user}` and `{port}`, must end in `.{zone}`; with `portScope: member` it may also contain `{repo}` (the member's name).",
+              "type": "string",
+              "pattern": "^(\\{[a-z]+\\}|[a-z0-9-])+(\\.(\\{[a-z]+\\}|[a-z0-9-])+)*$"
+            },
+            "portScope": {
+              "description": "Who owns a public port name. `shared` (the default): a name belongs to ONE member of the pod and the same name in two members is refused. `member`: names are per member — put `{repo}` in `port` so two repos can both declare `app` and still render distinct hostnames; the apex still belongs to the selected member.",
+              "type": "string",
+              "enum": [
+                "shared",
+                "member"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "tailscale": {
+          "default": {},
+          "type": "object",
+          "properties": {
+            "hostname": {
+              "default": "dev-{user}",
+              "description": "The pod's ONE tailnet device name (a single label with `{user}`); every member's sshd is a port on it.",
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false
+        },
+        "default": {
+          "description": "The repo a fresh pod shows at the apex (and behind `:22`) before anyone selects one — a CONTAINER entry of this file. Default: the first container entry.",
+          "type": "string"
+        },
+        "siblings": {
+          "default": true,
+          "description": "Every member's checkout is mounted read-write in every member at `/workspace/<name>` (one developer, one uid, one trust domain; every member must declare the same `repo.user`). `false` keeps each tree inside its own container — the single-container shape's isolation.",
+          "type": "boolean"
+        },
+        "maxMembers": {
+          "description": "The most containers one developer's pod may run at once (entries with `pod.start: auto`, plus the on-demand ones a developer has started). Over the limit, `validate` and `provision` refuse and name the entries.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "enforceBudget": {
+          "description": "`true` turns the check of the members' summed `hostRequirements` against the host from a warning into a refusal. Default `false`.",
+          "type": "boolean"
+        },
+        "limits": {
+          "description": "A ceiling on each member container: processes (always, default 4096), memory and cpus (when named).",
+          "type": "object",
+          "properties": {
+            "pids": {
+              "description": "The most processes (threads included) one member may run. Default 4096.",
+              "type": "integer",
+              "minimum": 64,
+              "maximum": 9007199254740991
+            },
+            "memory": {
+              "description": "The most memory (and swap) one member may use: a size like `8g` or `2048m`. Absent = no cap.",
+              "type": "string",
+              "pattern": "^[1-9][0-9]*[mg]$"
+            },
+            "cpus": {
+              "description": "The most CPUs one member may use, fractions allowed (`2`, `1.5`). Absent = no cap.",
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "additionalProperties": false
+        },
+        "sudo": {
+          "description": "What a member's developer user may do as root. `none` (the default): no sudo at all, no docker group, and no process may gain privileges through a setuid program (`no-new-privileges`). A coding agent runs as that user, so `none` is what keeps a prompt-injected agent from becoming root in its container. `narrow`: only the few commands the pod itself offers. `full`: passwordless sudo for everything; a fleet whose hooks or tools need root says so by name.",
+          "type": "string",
+          "enum": [
+            "full",
+            "narrow",
+            "none"
+          ]
+        },
+        "tailnet": {
+          "description": "`deny` (the default): a process of a member cannot open a NEW connection to the tailnet (your laptop, the host, other pods); replies to what reaches the pod (ssh, mosh, a dev server) still pass. `allow` restores the open tailnet.",
+          "type": "string",
+          "enum": [
+            "deny",
+            "allow"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "description": "Present → every developer holds a POD on this host: one container per repo with a dev-container file, a workspace clone per repo without one, ONE public name and ONE tailnet device for all of them. Absent → one container per developer per repo (the single-container shape)."
+    },
+    "policy": {
+      "description": "Rules the host owner sets for every repository environment of the fleet (allowed regions, required labels, protected kinds, a stage cap).",
+      "type": "object",
+      "properties": {
+        "allowedRegions": {
+          "description": "The only locations a server, database or bucket may be created in (compared case-insensitively with the component's `location` or `region`). A program asking for another is refused naming the rule `region`.",
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "requiredLabels": {
+          "description": "Labels every labelled resource (servers) must carry. A value of `\"\"` only requires the key. Refused naming the rule `label`.",
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.-]{1,63}$"
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "protectedKinds": {
+          "description": "Kinds of resource that are never deleted or replaced on ANY stage (a protected stage already protects every kind). A caller's `--allow-destroy` does not lift it. Refused naming the rule `protected-kind`.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "bucket",
+              "database",
+              "dns",
+              "site",
+              "secrets",
+              "server"
+            ]
+          }
+        },
+        "maxStages": {
+          "description": "The most stages one repository's environments file may declare. Refused naming the rule `stage-count`.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      },
+      "additionalProperties": false
+    },
+    "agents": {
+      "type": "object",
+      "properties": {
+        "default": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([a-z0-9_-]{0,38}[a-z0-9])?$",
+          "description": "The worker every repository gets unless its entry names another (`repos[].agent`). A key of `workers`."
+        },
+        "workers": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([a-z0-9_-]{0,38}[a-z0-9])?$"
+          },
+          "additionalProperties": {
+            "minItems": 2,
+            "maxItems": 64,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            }
+          },
+          "description": "The workers by name. Each is an argument list, never a shell string: the program (a name or a path), then its arguments. `{prompt}` in an argument is replaced by the prompt's text and `{promptFile}` by the path of the file that holds it; these are the only two slots and at least one must appear."
+        },
+        "rules": {
+          "default": ".agents/worker.md",
+          "description": "The file of this repository whose text opens every worker's prompt: the rules a worker follows. A path relative to the fleet file.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "^(?!\\/)(?!.*(?:^|\\/)\\.\\.(?:\\/|$))[A-Za-z0-9._+@/-]+$"
+        }
+      },
+      "required": [
+        "default",
+        "workers"
+      ],
+      "additionalProperties": false,
+      "description": "Which command a worker is, for `fleet run`: one worker per repository, started in that repository's checkout next to this one. Absent, `fleet run` says what to add and every other verb is unchanged."
+    },
+    "workspace": {
+      "type": "object",
+      "properties": {
+        "root": {
+          "default": "../..",
+          "description": "The folder that holds the checkouts, relative to the folder of this file. Default `../..` (every repository is a folder next to the repository that holds `.hq/`). `../repos` puts them inside that repository (it must be git-ignored); `../../..` is a folder one level above the repository's parent.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "paths": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]*$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "description": "A checkout whose folder is not its member name: the member name (what `fleet list` shows under NAME) → a folder relative to `root`. A repository not named here is `<root>/<name>`."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Where the checkouts are on a person's disk. Absent: next to this repository. A person may override it, narrower, in the git-ignored `hq.local.yml` beside this file, with `HQ_WORKSPACE_ROOT`, or with `--workspace-root`. Never read inside a pod, which keeps every repository at `/workspace/<name>`."
+    },
+    "agentFiles": {
+      "description": "Which agent files the engine writes and checks in the HQ folder. `pointer` (the default): the HQ folder's own AGENTS.md and skills; the repository's rules file must point at it, and the engine never edits that file. `none`: no agent file is written or checked.",
+      "type": "string",
+      "enum": [
+        "pointer",
+        "none"
+      ]
+    }
+  },
+  "required": [
+    "version"
+  ],
+  "additionalProperties": false
+}

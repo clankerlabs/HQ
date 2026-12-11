@@ -1,0 +1,14 @@
+{
+  // The base's options, with what a browser bundle needs instead of Node's: the DOM,
+  // JSX and the bundler's module resolution. Vite builds; this only type-checks.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "types": ["vite/client", "node"],
+    "noEmit": true
+  },
+  "include": ["src", "vite.config.ts"]
+}

@@ -1,0 +1,63 @@
+# A host on a cloud the engine does not ship: the server and the names are
+# declared by a module of YOUR OWN (`../../providers/host-provider.ts`), with any
+# infrastructure provider package. The engine runs it inside its own program,
+# keeps its state, and does everything after the server exists exactly as on
+# every other cloud.
+#
+# Copy both files, change the package and the resources to your cloud's, and
+# list the package under `providers:` at an exact version.
+id: acme-custom
+namePrefix: acme-custom
+
+# The packages your module imports.
+providers:
+  aws: 7.20.0
+
+compute:
+  provider: custom
+  custom:
+    module: ../../providers/host-provider.ts
+    # The login your image gives: root, or a user with passwordless sudo.
+    sshUser: ubuntu
+    # Handed to your module as `ctx.settings`; the engine never reads it.
+    settings:
+      size: t3.large
+      image: ami-0123456789abcdef0
+    # Your package's credential, from the host's own secret store. Omit it to
+    # use what the environment already provides (a role, a profile):
+    # env:
+    #   EXAMPLE_CLOUD_TOKEN: secret:exampleCloudToken
+  firewall:
+    ssh: true
+    web: true
+  sshKeyFrom:
+    privateKey: secret:hostSshPrivateKey
+    publicKey: secret:hostSshPublicKey
+
+ingress:
+  provider: direct
+  tls:
+    email: ops@example.com
+
+dns:
+  provider: custom
+  zones: [dev.example.com]
+  custom:
+    module: ../../providers/host-provider.ts
+    # One record per developer name, each developer's in a small program of
+    # their own. `wildcard` instead: your module's `hostRecords` covers them.
+    records: per-name
+    settings:
+      zoneId: Z0123456789ABCDEFGHIJ
+
+access:
+  provider: ssh-direct
+
+secrets:
+  provider: orchestrator
+
+state:
+  provider: orchestrator
+  orchestrator:
+    backend: local
+    app: acme-custom-host

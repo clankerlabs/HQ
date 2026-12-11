@@ -1,0 +1,90 @@
+{
+  "id": "hq-repo",
+  "extends": "repo",
+  "version": 1,
+  "summary": "The repo standard plus what the repositories built on this engine share: the common package in every new unit, one formatter and editor config, the commit hook, the lockfile check, the engine checkout action and the dev tools pinned once, each the same bytes everywhere.",
+  "files": [
+    {
+      "path": ".prettierrc",
+      "template": "hq-repo/prettierrc.tpl",
+      "why": "one formatter, one configuration: a reformat is never a diff between two repositories"
+    },
+    {
+      "path": ".editorconfig",
+      "template": "hq-repo/editorconfig.tpl",
+      "why": "the editor-side half of the formatter's configuration"
+    },
+    {
+      "path": "package.json",
+      "template": "hq-repo/package.json.tpl",
+      "why": "the workspace root: units, the scripts the pipeline runs and the dev tools the standard pins"
+    },
+    {
+      "path": "knip.json",
+      "template": "hq-repo/knip.json.tpl",
+      "why": "the configuration of the dead-code and dependency check: a repository starts from the workspace's own layout and adds what it needs"
+    },
+    {
+      "path": ".oxlintrc.json",
+      "template": "hq-repo/oxlintrc.json.tpl",
+      "why": "the linter's configuration: a repository starts from the family's rules and adds its own"
+    },
+    {
+      "path": ".env.schema",
+      "template": "hq-repo/env.schema.tpl",
+      "why": "the names of the credentials this repository's tooling reads: the secret scan looks for their values, never keeps one"
+    }
+  ],
+  "managed": [
+    {
+      "path": ".husky/commit-msg",
+      "template": "hq-repo/commit-msg.tpl",
+      "why": "conventional commits, the same rule in every repository"
+    },
+    {
+      "path": "renovate.json",
+      "template": "hq-repo/renovate.json.tpl",
+      "why": "no bot opens a pull request: one trunk, the author pushes"
+    },
+    {
+      "path": "scripts/check-lockfile-registry.mjs",
+      "template": "hq-repo/check-lockfile-registry.mjs.tpl",
+      "why": "every lockfile resolves to the public registry; it finds the lockfiles itself, so one copy serves every layout"
+    },
+    {
+      "path": ".github/actions/checkout-toolkit/action.yml",
+      "template": "hq-repo/checkout-toolkit.yml.tpl",
+      "why": "the one way a repository reaches the engine: a pinned checkout through a read-only token minted from the stored GitHub App, every value an input"
+    }
+  ],
+  "unitFiles": [
+    {
+      "path": "package.json",
+      "template": "hq-repo/unit/package.json.tpl"
+    }
+  ],
+  "toolDirs": [".toolkit"],
+  "tools": [
+    {
+      "name": "knip",
+      "version": "6.49.0",
+      "script": "knip",
+      "config": "knip.json",
+      "why": "a dependency nothing imports, an import nothing declares and a binary nothing installs fail the pipeline instead of rotting"
+    },
+    {
+      "name": "oxlint",
+      "version": "1.95.0",
+      "script": "lint",
+      "config": ".oxlintrc.json",
+      "why": "one linter for the family: the same rules in half a second, with the formatter kept a separate check"
+    },
+    {
+      "name": "varlock",
+      "version": "1.25.0",
+      "script": "scan:secrets",
+      "config": ".env.schema",
+      "why": "a credential value set in the shell never lands in a tracked file: the scan names the file, and a name in the schema is all a repository keeps"
+    }
+  ]
+}

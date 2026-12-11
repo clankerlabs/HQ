@@ -1,0 +1,14 @@
+{
+  // Compiler options come from the repo base (NodeNext, strict, no unchecked
+  // index access). This package is CommonJS-emitting on purpose: the CLI is
+  // run through `tsx` (bin/orchestrator.js) and the tests through ts-jest, both of
+  // which hand CJS to Node, so `__dirname` works in every runtime the code
+  // meets and there is no `import.meta` to trip the jest transform.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "noEmit": true,
+    "types": ["node", "jest"]
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts", "scripts/**/*.ts"]
+}

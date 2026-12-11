@@ -1,0 +1,673 @@
+import { ingressProvider } from "../providers/ingress/index.js";
+import type { HostSpec } from "../schema/host.js";
+import {
+  coordinationRepo,
+  memberName,
+  normaliseRepoUrl,
+} from "../schema/fleet.js";
+import { secretName } from "../schema/refs.js";
+import { GATEWAY_IMAGE_REPOSITORY } from "../replica.js";
+import type { ResolvedManifest } from "../schema/resolved.js";
+import { tailscaleHostname } from "./layout.js";
+import {
+  GATEWAY_APP_DIR,
+  GATEWAY_APP_PORT,
+  GATEWAY_CONFIG,
+  GATEWAY_CLUSTER_BIND_FALLBACK,
+  GATEWAY_CLUSTER_DEFAULT_PORT,
+  clusterBucketUrl,
+  clusterIdentity,
+  GATEWAY_ENV_NAMES as TABLE_ENV_NAMES,
+  GATEWAY_SECRET_ENV_NAMES as TABLE_SECRET_ENV_NAMES,
+  appHostname,
+  gatewayFieldValue,
+  gatewayRowsFor,
+  gatewayRowsOf,
+  gatewayValueText,
+  hostServesApp,
+  podGateDefaults,
+  type GatewayConfigEntry,
+} from "../schema/gateway-config.js";
+
+/**
+ * gateway as a host-stack service: `packages/orchestrator/host/docker-compose.gateway.yml` plus
+ * the route file `packages/orchestrator/host/traefik.gateway.yml`, deployed by `orchestrator host
+ * converge` on a host whose spec carries a `gateway:` block and nothing on a
+ * host whose spec does not.
+ *
+ * gateway (`apps/gateway/` in this repository) is the coordination server the
+ * pods talk to: GitHub sign-in, per-workspace repository heads, agent presence,
+ * the boards, an MCP server for the agents (`coordinator mcp`), and the
+ * pod broker that hands a pod a GitHub App installation token per git
+ * operation. It is ONE image (`<imageNamespace>/factory-gateway`) running workerd
+ * with its state in a named volume; this engine only configures and rolls it.
+ *
+ * SECRETS reach it resolved on the runner, delivered inside the converge
+ * script over SSH stdin, as 0400 files mounted with compose `secrets:`; the
+ * container's environment names the file (`NAME_FILE=/run/secrets/<name>`) and
+ * never holds a value. Never in the compose file, never in cloud-init, never a
+ * stack output.
+ *
+ * ONE TABLE. Every name, its source field and whether it is a secret is a row
+ * of `schema/gateway-config.ts`; this module derives every list from it.
+ *
+ * REUSES THE SEEDED NAMES the gateway had: the GitHub App (`gatewayAppId`,
+ * `gatewayAppPrivateKey`), the OAuth app's client id
+ * (`gatewayGithubClientId`) and the broker key (`gatewayBridgeSecret`). A host
+ * that ran the gateway needs no re-seeding, and every pod capability minted
+ * before the switch still verifies.
+ */
+
+/** The names whose values are CREDENTIALS (derived from the declaration table). */
+export const GATEWAY_SECRET_ENV_NAMES = TABLE_SECRET_ENV_NAMES;
+/** Every name gateway is configured with, in table order. */
+export const GATEWAY_ENV_NAMES = TABLE_ENV_NAMES;
+
+export type GatewayEnv = Partial<Record<string, string>>;
+
+/** The refusal for a fleet with nothing enabled. */
+const NO_GATEWAY_REPO =
+  "the fleet has no enabled repository, so nobody could sign in to gateway — enable at least one `repos[]` entry";
+
+/**
+ * The repositories that gate sign-in: EVERY enabled entry of the fleet, as
+ * `owner/name` (lowercased), the pod's coordination repository first
+ * (`coordinationRepo`, whose member name is the gateway workspace), then
+ * file order. Push access to any one of them admits a person: the people who
+ * can push what the pod tracks.
+ */
+export function gatewayRepos(
+  fleet: {
+    pod?: { default?: string | undefined } | undefined;
+    repos: readonly { url: string; enabled?: boolean; owner?: string }[];
+  },
+  admit?: GatewayAdmit,
+): string[] {
+  const enabled = fleet.repos
+    .filter((r) => r.enabled !== false)
+    .map((r) => {
+      const id = normaliseRepoUrl(r.url);
+      if (!id)
+        throw new Error(`fleet repo \`${r.url}\` is not a GitHub repository`);
+      return { slug: id.slug.toLowerCase(), owner: r.owner };
+    });
+  if (enabled.length === 0) throw new Error(NO_GATEWAY_REPO);
+  let chosen = enabled;
+  if (admit && typeof admit === "object") {
+    const entries = new Set(admit.entries.map((e) => e.toLowerCase()));
+    const owners = new Set(admit.owners);
+    chosen = enabled.filter(
+      (r) =>
+        entries.has(r.slug) || (r.owner !== undefined && owners.has(r.owner)),
+    );
+    if (chosen.length === 0)
+      throw new Error(
+        `gateway.admit names no enabled repository of the fleet (entries: ${admit.entries.join(", ") || "none"}; owners: ${admit.owners.join(", ") || "none"}) — nobody could sign in`,
+      );
+  }
+  const slugs = [...new Set(chosen.map((r) => r.slug))];
+  const first = coordinationRepo(fleet)?.slug.toLowerCase();
+  return first && slugs.includes(first)
+    ? [first, ...slugs.filter((r) => r !== first)]
+    : slugs;
+}
+
+/** The host spec's `gateway.admit`. */
+export type GatewayAdmit =
+  | "any"
+  | "all"
+  | { entries: readonly string[]; owners: readonly string[] };
+
+/** The mode the service gets (`GATEWAY_ADMIT`): `all` only for the string form. */
+function gatewayAdmitMode(admit?: GatewayAdmit): "any" | "all" {
+  return admit === "all" ? "all" : "any";
+}
+
+/**
+ * `orchestrator validate`'s note for a host that HAS a `gateway:` block while the
+ * fleet enables no repository: `host up|converge` would refuse, so say so
+ * early. A warning, not an error: the same file also drives pod provision and
+ * sync.
+ */
+export function gatewayFleetWarnings(
+  fleet: { repos: readonly { enabled?: boolean }[] },
+  host: { id: string; gateway?: unknown } | undefined,
+): string[] {
+  if (!host?.gateway) return [];
+  if (fleet.repos.some((r) => r.enabled !== false)) return [];
+  return [`host ${host.id}: ${NO_GATEWAY_REPO}`];
+}
+
+/**
+ * One entry of `GATEWAY_CONNECT_SERVERS`: a connect-capable HTTP MCP server
+ * (`agents.http[].connect`) as the gateway needs it. Nothing
+ * here is a secret and nothing is resolved at converge: the
+ * gateway discovers the issuer from `url` and is its own client id.
+ */
+export interface GatewayConnectServer {
+  name: string;
+  /** The entry name, shown by the app. */
+  label: string;
+  /** The server's MCP endpoint, which the gateway discovers the issuer from. */
+  url: string;
+  scopes: string[];
+  mintUrl: string | null;
+  revokeUrl: string | null;
+  /**
+   * An APP-ONLY connection (`agents.http[].connect.app[]`): the gateway acts
+   * with it for the signed-in person (running a workflow from the chat); the
+   * pod broker never lists it and no pod holds it. Absent for the pod's own.
+   */
+  appOnly?: true;
+  /** Where the server's own app answers, for links to what the gateway started there. */
+  appUrl?: string | null;
+}
+
+/** A server as the fleet DECLARES it: the entry plus who declared it, for messages. */
+export interface GatewayConnectDecl extends GatewayConnectServer {
+  /** The fleet entry that declared it (`owner/name`). */
+  declaredBy: string;
+}
+
+/**
+ * The connect-capable servers of a fleet, ONE per name across its enabled
+ * container entries' resolved files (fleet order). A name declared twice is
+ * one server: the first declaration stands, and a later one that DIFFERS
+ * is a warning naming both entries — the app shows one row per name, and
+ * two issuers behind one name would be one of them silently.
+ */
+export function gatewayConnectDecls(
+  members: readonly {
+    slug: string;
+    manifest: Pick<ResolvedManifest, "agents">;
+  }[],
+): { decls: GatewayConnectDecl[]; warnings: string[] } {
+  const decls: GatewayConnectDecl[] = [];
+  const warnings: string[] = [];
+  for (const m of members) {
+    for (const h of m.manifest.agents.http) {
+      if (!h.connect) continue;
+      const decl: GatewayConnectDecl = {
+        name: h.name,
+        label: h.name,
+        url: h.url,
+        scopes: [...h.connect.scopes],
+        mintUrl: h.connect.mintUrl ?? null,
+        revokeUrl: h.connect.revokeUrl ?? null,
+        declaredBy: m.slug,
+      };
+      const all: GatewayConnectDecl[] = [
+        decl,
+        // The app-only connections of the same server: the same MCP url (the
+        // one host they may call), their own name, scopes and no mint.
+        ...(h.connect.app ?? []).map(
+          (a): GatewayConnectDecl => ({
+            name: a.name,
+            label: a.label ?? a.name,
+            url: h.url,
+            scopes: [...a.scopes],
+            mintUrl: null,
+            revokeUrl: null,
+            appOnly: true,
+            appUrl: a.appUrl ?? null,
+            declaredBy: m.slug,
+          }),
+        ),
+      ];
+      for (const d of all) {
+        const first = decls.find((x) => x.name === d.name);
+        if (!first) {
+          decls.push(d);
+          continue;
+        }
+        const same =
+          first.url === d.url &&
+          first.scopes.join(" ") === d.scopes.join(" ") &&
+          first.mintUrl === d.mintUrl &&
+          first.revokeUrl === d.revokeUrl &&
+          first.appOnly === d.appOnly &&
+          (first.appUrl ?? null) === (d.appUrl ?? null);
+        if (!same)
+          warnings.push(
+            `connect server \`${d.name}\`: ${m.slug} declares it differently from ${first.declaredBy}; ${first.declaredBy}'s declaration stands`,
+          );
+      }
+    }
+  }
+  return { decls, warnings };
+}
+
+/** What `GATEWAY_CONNECT_SERVERS` carries: the declarations, without who declared them. */
+export function gatewayConnectServers(
+  decls: readonly GatewayConnectDecl[],
+): GatewayConnectServer[] {
+  return decls.map((d) => ({
+    name: d.name,
+    label: d.label,
+    url: d.url,
+    scopes: d.scopes,
+    mintUrl: d.mintUrl,
+    revokeUrl: d.revokeUrl,
+    ...(d.appOnly ? { appOnly: true as const, appUrl: d.appUrl ?? null } : {}),
+  }));
+}
+
+/**
+ * Every gateway value for a host, from the spec (plain values), the fleet's
+ * repositories, the fleet's connect-capable servers
+ * and the runner-resolved secret VALUES, driven by the declaration table.
+ * Throws on a spec without a `gateway:` block and on a fleet with nothing
+ * enabled. `GATEWAY_CONNECT_SERVERS` is written only when there is one (the
+ * compose default `[]` stands otherwise), so a fleet without `connect`
+ * renders the env file it always did.
+ */
+export function gatewayEnv(
+  spec: HostSpec,
+  secrets: Readonly<Record<string, string>>,
+  repos: readonly string[],
+  connect: readonly GatewayConnectServer[] = [],
+  admit?: GatewayAdmit,
+  /** The coordination repository (`owner/name`) when it is not the first gate repository (a restricted `admit`). */
+  workspaceRepo?: string,
+): GatewayEnv {
+  const block = spec.gateway;
+  if (!block) throw new Error(`host ${spec.id} has no \`gateway:\` block`);
+  if (repos.length === 0)
+    throw new Error(`host ${spec.id}: ${NO_GATEWAY_REPO}`);
+  const gate = podGateDefaults(spec);
+  const computed: Record<string, string> = {
+    GATEWAY_GITHUB_REPOS: repos.join(","),
+    GATEWAY_PUBLIC_ORIGIN: `https://${block.host}`,
+    // `coordinationRepo`'s choice (listed first): the pod's workspace.
+    GATEWAY_DEFAULT_WORKSPACE: memberName(workspaceRepo ?? repos[0]!),
+    // The pod gate: the zone the pods' hostnames are rendered in, and the app
+    // (`https://app.<zone>`) a browser without a pod cookie signs in at.
+    GATEWAY_POD_ZONE: gate.zone,
+    GATEWAY_APP_ORIGIN: gate.appOrigin,
+    // The web app served by this host (`gateway.app.serve: host`): where the
+    // image holds it and the port it answers on. Absent otherwise, so the
+    // server serves no app and the env file is what it was.
+    ...(hostServesApp(spec)
+      ? {
+          GATEWAY_APP_DIR,
+          GATEWAY_APP_PORT: String(GATEWAY_APP_PORT),
+        }
+      : {}),
+    // The connect-capable servers: MCP urls and the mint/revoke URLs, nothing
+    // secret (the gateway discovers the rest and is its own client id).
+    ...(connect.length
+      ? { GATEWAY_CONNECT_SERVERS: JSON.stringify(connect) }
+      : {}),
+    ...(gatewayAdmitMode(admit) === "all" ? { GATEWAY_ADMIT: "all" } : {}),
+    ...clusterComputed(spec),
+  };
+  const env: GatewayEnv = {};
+  for (const row of gatewayRowsOf(spec)) {
+    let value: string | undefined;
+    if (row.source === "computed") {
+      value = computed[row.env];
+    } else if (row.source === "value") {
+      const v = gatewayFieldValue(block, row.field!);
+      value = v === undefined ? row.default : gatewayValueText(v, row.format);
+    } else {
+      const ref = refOf(block, row);
+      const name = ref ? secretName(ref) : undefined;
+      const resolved = name ? secrets[name] : undefined;
+      if (row.required && !resolved) {
+        throw new Error(
+          `secret \`${name}\` (${row.why}) was not resolved before converge — hostSecretNames() must include every gateway secret`,
+        );
+      }
+      value = resolved;
+      if (row.env === "GATEWAY_CLUSTER_KEY" && value !== undefined)
+        refuseShortClusterKey(spec, value);
+    }
+    if (value === undefined || value === "") continue;
+    env[row.env] = value;
+  }
+  return env;
+}
+
+/** The bytes the server wants of the cluster key (`apps/gateway/lib/serve.mjs`, `CLUSTER_KEY_MIN_BYTES`). */
+export const CLUSTER_KEY_MIN_BYTES = 32;
+
+/**
+ * A key the server would refuse at start is refused here, before the host is
+ * touched: every converge reads the resolved value anyway.
+ */
+function refuseShortClusterKey(spec: HostSpec, key: string): void {
+  if (Buffer.byteLength(key) >= CLUSTER_KEY_MIN_BYTES) return;
+  throw new Error(
+    `host ${spec.id}: the cluster key (\`gateway.cluster.keyFrom\`, stored as \`${clusterIdentity(spec)?.keyRef}\`) is ${Buffer.byteLength(key)} bytes and the gateway needs at least ${CLUSTER_KEY_MIN_BYTES} (it refuses to start otherwise): store a longer one on every host of the cluster, for example \`openssl rand -hex 32 | orchestrator secrets set ${clusterIdentity(spec)?.keyRef} --host hosts/${spec.id}.yml\``,
+  );
+}
+
+/**
+ * The computed cluster values of a host: the bucket with its prefix, the address this node listens on
+ * inside its container, and the address the other nodes reach it on (its tailnet name).
+ */
+function clusterComputed(spec: HostSpec): Record<string, string> {
+  const cluster = spec.gateway?.cluster;
+  const id = clusterIdentity(spec);
+  if (!cluster || !id) return {};
+  const port = cluster.port ?? GATEWAY_CLUSTER_DEFAULT_PORT;
+  return {
+    GATEWAY_CLUSTER_BUCKET: clusterBucketUrl(id),
+    GATEWAY_CLUSTER_ADDRESS: `0.0.0.0:${port}`,
+    GATEWAY_CLUSTER_ADVERTISE: `${cluster.advertise ?? tailscaleHostname(spec)}:${port}`,
+  };
+}
+
+function refOf(block: object, row: GatewayConfigEntry): string | undefined {
+  const v = gatewayFieldValue(block, row.field!);
+  return typeof v === "string" ? v : row.defaultRef;
+}
+
+/**
+ * `KEY='value'` lines for `docker compose --env-file`: the PLAIN values compose
+ * interpolates into the service. Not one credential: those travel as files
+ * (`gatewaySecretFiles`). Single-quoted so compose applies no interpolation;
+ * a value the quoting cannot carry is refused rather than mangled.
+ */
+export function renderGatewayEnvFile(env: GatewayEnv): string {
+  const lines: string[] = [];
+  for (const row of GATEWAY_CONFIG) {
+    if (row.sensitive) continue;
+    const v = env[row.env];
+    if (v === undefined) continue;
+    if (/[\n\r']/.test(v)) {
+      throw new Error(
+        `gateway env ${row.env}: the value contains a newline or a single quote, which the env file cannot carry`,
+      );
+    }
+    lines.push(`${row.env}='${v}'`);
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+/** The compose secret NAME a credential travels as (`gateway_github_app_key`). */
+function gatewaySecretFileName(env: string): string {
+  return env.toLowerCase();
+}
+
+/**
+ * The credentials, one file each, under the host's `gateway-secrets/`
+ * directory. The compose file mounts EVERY credential row, so an OPTIONAL one
+ * that is not seeded (the OAuth client secret) still gets its file -- empty,
+ * which the server reads as "not set" -- or `compose up` would fail on a
+ * missing secret file.
+ */
+export function gatewaySecretFiles(
+  env: GatewayEnv,
+  /** The host is a cluster node: its three cluster credentials are files too. */
+  clustered = false,
+  /** The host's gateway has an identity (`gateway.identity`): its identity key is a file too. */
+  identified = false,
+): { name: string; content: string }[] {
+  const out: { name: string; content: string }[] = [];
+  for (const row of gatewayRowsFor(false, clustered, identified)) {
+    if (!row.sensitive) continue;
+    const v = env[row.env];
+    if (v === undefined) {
+      if (!row.required)
+        out.push({ name: gatewaySecretFileName(row.env), content: "" });
+      continue;
+    }
+    out.push({ name: gatewaySecretFileName(row.env), content: v });
+  }
+  return out;
+}
+
+/** Every credential VALUE in a resolved env: what the remote-output masker must hold. */
+export function gatewaySecretValues(env: GatewayEnv): string[] {
+  const out: string[] = [];
+  for (const row of GATEWAY_CONFIG) {
+    const v = env[row.env];
+    if (row.sensitive && v !== undefined) out.push(v);
+  }
+  return out;
+}
+
+/**
+ * How a route template's ONE router attaches to this host's ingress: behind a
+ * tunnel it sits on the plain `web` entry point (the template's own line); on a
+ * host serving the web itself it sits on the TLS entry point with the
+ * certificate resolver. The ingress seam decides, for every route file alike.
+ */
+function attachToIngress(spec: HostSpec, text: string, file: string): string {
+  const r = ingressProvider(spec).routers(spec);
+  if (r.entryPoints.join() === "web" && !r.tls) return text;
+  const lines = [
+    ...r.entryPoints.map((e) => `        - ${e}\n`),
+    ...(r.tls
+      ? [`      tls:\n        certResolver: ${r.tls.certResolver}\n`]
+      : []),
+  ].join("");
+  if (!text.includes("        - web\n"))
+    throw new Error(`${file} has no \`web\` entry point line`);
+  return text.replace("        - web\n", lines);
+}
+
+/**
+ * The web app's route file (`packages/orchestrator/host/traefik.app.yml` → `dynamic/app.yml`), for a
+ * host that serves the app itself (`gateway.app.serve: host`): the app's
+ * hostname to the gateway container's app port. Two substitutions, `APP_HOST`
+ * and `APP_PORT`, and the ingress's entry points. No forwardAuth: the app's
+ * own worker gates every route but its sign-in page.
+ */
+export function renderAppRoute(spec: HostSpec, template: string): string {
+  if (!spec.gateway)
+    throw new Error(`host ${spec.id} has no \`gateway:\` block`);
+  if (!hostServesApp(spec))
+    throw new Error(
+      `host ${spec.id} does not serve the app (\`gateway.app.serve\` is not \`host\`), so it has no app route`,
+    );
+  for (const placeholder of ["APP_HOST", "APP_PORT"])
+    if (!template.includes(placeholder))
+      throw new Error(
+        `packages/orchestrator/host/traefik.app.yml has no ${placeholder} placeholder to substitute`,
+      );
+  return attachToIngress(
+    spec,
+    template
+      .split("APP_HOST")
+      .join(appHostname(spec))
+      .split("APP_PORT")
+      .join(String(GATEWAY_APP_PORT)),
+    "packages/orchestrator/host/traefik.app.yml",
+  );
+}
+
+/** The Traefik route file with the ONE substitution: `GATEWAY_HOST` → `gateway.host`. */
+export function renderGatewayRoute(spec: HostSpec, template: string): string {
+  if (!spec.gateway)
+    throw new Error(`host ${spec.id} has no \`gateway:\` block`);
+  if (!template.includes("GATEWAY_HOST")) {
+    throw new Error(
+      "packages/orchestrator/host/traefik.gateway.yml has no GATEWAY_HOST placeholder to substitute",
+    );
+  }
+  let out = attachToIngress(
+    spec,
+    template.split("GATEWAY_HOST").join(spec.gateway.host),
+    "packages/orchestrator/host/traefik.gateway.yml",
+  );
+  const r = ingressProvider(spec).routers(spec);
+  if (!r.trustForwardedHeaders) {
+    // The key line, not the comment above it that quotes it.
+    const key = "        trustForwardHeader: true\n";
+    if (!out.includes(key))
+      throw new Error(
+        "packages/orchestrator/host/traefik.gateway.yml has no trustForwardHeader line",
+      );
+    out = out.replace(key, "        trustForwardHeader: false\n");
+  }
+  return out;
+}
+
+/**
+ * The route file of a host whose gateway runs elsewhere (`gateway.remote`,
+ * `packages/orchestrator/host/traefik.gateway.remote.yml` → `dynamic/gateway.yml`): the pod gate and the
+ * sign-in callback service, both pointed at the gateway's public name. The ONE substitution is
+ * `GATEWAY_HOST`; a host on `ingress.provider: direct` does not trust forwarded headers, as in
+ * `renderGatewayRoute`.
+ */
+export function renderRemoteGatewayRoute(
+  spec: HostSpec,
+  template: string,
+): string {
+  if (!spec.gateway?.remote)
+    throw new Error(`host ${spec.id} has no \`gateway.remote\``);
+  if (!template.includes("GATEWAY_HOST"))
+    throw new Error(
+      "packages/orchestrator/host/traefik.gateway.remote.yml has no GATEWAY_HOST placeholder to substitute",
+    );
+  let out = template.split("GATEWAY_HOST").join(spec.gateway.host);
+  if (!ingressProvider(spec).routers(spec).trustForwardedHeaders) {
+    const key = "        trustForwardHeader: true\n";
+    if (!out.includes(key))
+      throw new Error(
+        "packages/orchestrator/host/traefik.gateway.remote.yml has no trustForwardHeader line",
+      );
+    out = out.replace(key, "        trustForwardHeader: false\n");
+  }
+  return out;
+}
+
+const IMAGE_MARKER = "@@GATEWAY_IMAGE@@";
+
+const COMPOSE_MARKERS = {
+  environment: "    # @@GATEWAY_ENVIRONMENT@@",
+  serviceSecrets: "    # @@GATEWAY_SERVICE_SECRETS@@",
+  secrets: "# @@GATEWAY_SECRETS@@",
+  clusterPorts: "    # @@GATEWAY_CLUSTER_PORTS@@",
+} as const;
+
+/**
+ * The compose variable a clustered host's cluster port is published on: the
+ * host's OWN tailnet address, which the converge reads from the host
+ * (`tailscale ip -4`) and exports before it runs compose. Unset it is the loopback
+ * address, so a compose project that is only read (an image pull, `config`)
+ * and a host that failed to read its address never publish the port anywhere else.
+ */
+export const GATEWAY_CLUSTER_BIND_VAR = "FACTORY_GATEWAY_CLUSTER_BIND";
+/** The dedicated bridge a cluster node's container is on, and the interface name the host firewall matches. */
+const GATEWAY_CLUSTER_NETWORK = "gateway-cluster";
+export const GATEWAY_CLUSTER_BRIDGE = "br-gateway";
+
+const commentLines = (note: string, indent: string): string =>
+  note
+    .split("\n")
+    .map((l) => `${indent}# ${l}`)
+    .join("\n");
+
+/**
+ * The compose file with its three derived sections filled from the
+ * declaration table: the service's `environment:` (each plain value as a
+ * `${VAR}` interpolation from `gateway.env`, each credential as
+ * `VAR_FILE: /run/secrets/<file>`), the service's `secrets:` list and the
+ * top-level `secrets:`. No credential value is ever in the result.
+ */
+export function renderGatewayCompose(
+  template: string,
+  image: string = GATEWAY_IMAGE_REPOSITORY,
+  /** The host serves the web app (`hostServesApp`): the app's rows are rendered too. */
+  servesApp = false,
+  /** The host is a cluster node (`hostIsClustered`): its rows, the published cluster port and the cluster's own network are rendered too. */
+  clusterPort?: number,
+  /** The host's gateway has an identity (`gateway.identity`): its rows are rendered too. */
+  identified = false,
+): string {
+  const clustered = clusterPort !== undefined;
+  if (!template.includes(IMAGE_MARKER))
+    throw new Error(
+      `packages/orchestrator/host/docker-compose.gateway.yml has no \`${IMAGE_MARKER}\` marker to substitute`,
+    );
+  for (const m of Object.values(COMPOSE_MARKERS)) {
+    if (!template.includes(m))
+      throw new Error(
+        `packages/orchestrator/host/docker-compose.gateway.yml has no \`${m.trim()}\` marker to substitute`,
+      );
+  }
+  const env: string[] = [];
+  for (const row of gatewayRowsFor(servesApp, clustered, identified)) {
+    if (row.consumer !== "service") continue;
+    if (row.note) env.push(commentLines(row.note, "      "));
+    if (row.sensitive) {
+      const path = `/run/secrets/${gatewaySecretFileName(row.env)}`;
+      env.push(`      ${row.env}_FILE: ${path}`);
+      continue;
+    }
+    const expr = row.default
+      ? `\${${row.env}:-${row.default}}`
+      : row.required
+        ? `\${${row.env}}`
+        : `\${${row.env}:-}`;
+    env.push(`      ${row.env}: ${expr}`);
+  }
+  const files = gatewayRowsFor(servesApp, clustered, identified)
+    .filter((r) => r.sensitive)
+    .map((r) => gatewaySecretFileName(r.env));
+  const svc = ["    secrets:", ...files.map((f) => `      - ${f}`)];
+  const top = [
+    "secrets:",
+    ...files.map((f) => `  ${f}:\n    file: ./gateway-secrets/${f}`),
+  ];
+  let out = template
+    .split(IMAGE_MARKER)
+    .join(image)
+    .replace(
+      COMPOSE_MARKERS.environment,
+      ["    environment:", ...env].join("\n"),
+    )
+    .replace(COMPOSE_MARKERS.serviceSecrets, svc.join("\n"))
+    .replace(COMPOSE_MARKERS.secrets, top.join("\n"));
+  if (!clustered) return out.replace(`${COMPOSE_MARKERS.clusterPorts}\n`, "");
+  const sharedNetwork = "    networks: [traefik-public]\n";
+  if (!out.includes(sharedNetwork))
+    throw new Error(
+      "packages/orchestrator/host/docker-compose.gateway.yml has no `networks: [traefik-public]` line to add the cluster network to",
+    );
+  out = out
+    .replace(
+      `${COMPOSE_MARKERS.clusterPorts}\n`,
+      [
+        "    # THE CLUSTER PORT (`gateway.cluster`): published on this host's tailnet address",
+        "    # only (read at converge, `tailscale ip -4`), never on the public address; the host",
+        "    # firewall lets nothing but the tailnet reach it and drops it from every pod.",
+        "    ports:",
+        `      - "\${${GATEWAY_CLUSTER_BIND_VAR}:-${GATEWAY_CLUSTER_BIND_FALLBACK}}:${clusterPort}:${clusterPort}"`,
+        "",
+      ].join("\n"),
+    )
+    .replace(
+      sharedNetwork,
+      `    # The cluster network is the one bridge the host firewall lets reach the other nodes.\n    networks: [traefik-public, ${GATEWAY_CLUSTER_NETWORK}]\n`,
+    );
+  return out.replace(
+    /\nnetworks:\n/,
+    `\nnetworks:\n  ${GATEWAY_CLUSTER_NETWORK}:\n    driver: bridge\n    driver_opts:\n      com.docker.network.bridge.name: ${GATEWAY_CLUSTER_BRIDGE}\n`,
+  );
+}
+
+/** The compose project name: `gateway`, so `--remove-orphans` touches nothing else on the host. */
+export const GATEWAY_COMPOSE_PROJECT = "gateway";
+
+/** The named volume that holds ALL of the gateway's state (`<project>_gateway-data`). */
+export const GATEWAY_DATA_VOLUME = `${GATEWAY_COMPOSE_PROJECT}_gateway-data`;
+
+/** The uid of the image's non-root `gateway` user (gateway's Dockerfile): the owner of every credential file. */
+export const GATEWAY_UID = 10001;
+
+/** Every secret name a host's `gateway:` block refers to, for the runner to resolve (table order). */
+export function gatewaySecretNames(spec: HostSpec): string[] {
+  const block = spec.gateway;
+  if (!block) return [];
+  const names: string[] = [];
+  for (const row of gatewayRowsOf(spec)) {
+    if (row.source !== "ref") continue;
+    const ref = refOf(block, row);
+    if (ref) names.push(secretName(ref));
+  }
+  return names;
+}

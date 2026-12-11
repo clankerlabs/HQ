@@ -1,0 +1,176 @@
+#!/bin/sh
+# Ask GitHub about THIS pod's repositories, with a credential the pod never
+# holds.
+#
+# WHY THIS EXISTS. A session in a member has no GitHub credential and must not
+# have one: the entrypoint hands hooks only their env file, and nothing
+# long-lived reaches a shell. So "what did CI
+# say about my push" was unanswerable from inside the pod -- the one place the
+# question is actually asked. gateway already brokers the deployment's
+# GitHub App token for git (factory-git-credential); this asks the same broker,
+# on its JSON path (/broker/github-token), for an ACTIONS-scoped token instead.
+#
+# WHAT IT IS WORTH. The token is the App's, not a person's: scoped to one
+# repository, carrying Actions permission and nothing else, expiring within the
+# hour, and minted only after gateway confirms the signed-in person still
+# has write access. It cannot read or write repository contents -- that is a
+# different scope and a different credential (gateway's src/github-app.js,
+# SCOPES).
+#
+# THE TOKEN IS NEVER PRINTED and never reaches argv. Every subcommand but
+# `token` makes the API call itself, so the credential stays inside this process
+# and out of a session's scrollback. `token` prints it on purpose, for `gh`.
+#
+#   factory-gh runs [owner/name] [count]   latest workflow runs, newest first
+#   factory-gh api GET <path>              any REST path, raw JSON
+#   factory-gh token [owner/name]          print a token, for `gh auth login`
+#
+# Sourced by the entrypoint for its helpers: do nothing then.
+[ -n "${FACTORY_ENTRYPOINT_SOURCED:-}" ] && return 0
+set -eu
+
+die() { printf 'factory-gh: %s\n' "$1" >&2; exit 1; }
+
+env_file="${FACTORY_BROKER_ENV:-${HOME:-/nonexistent}/.config/factory/broker.env}"
+[ -r "$env_file" ] || die "no broker credential at $env_file: this member was not provisioned with one"
+# shellcheck disable=SC1090
+. "$env_file"
+[ -n "${FACTORY_BROKER_URL:-}" ] || die "broker.env names no FACTORY_BROKER_URL"
+[ -n "${FACTORY_BROKER_SECRET:-}" ] || die "broker.env carries no capability"
+[ -n "${FACTORY_BROKER_REPOS:-}" ] || die "broker.env names no repositories"
+# The secret is written inside quotes in a curl config: one that holds a quote,
+# a backslash or a line break could end the value, so it is not used.
+nl='
+'
+cr=$(printf '\r')
+case "$FACTORY_BROKER_SECRET" in *'"'*|*\\*|*"$nl"*|*"$cr"*) die "broker.env has a capability that cannot be sent safely" ;; esac
+
+# The same shapes factory-git-credential refuses on: these end up in a quoted
+# curl config, so a value that could break out of the quotes is not sent.
+case "${FACTORY_BROKER_SUBJECT:-}" in ""|*[!A-Za-z0-9._:-]*) die "broker.env has no usable subject" ;; esac
+case "$FACTORY_BROKER_REPOS" in *[!A-Za-z0-9_./,-]*|,*|*,|*,,*) die "broker.env has a malformed repository list" ;; esac
+case "${FACTORY_BROKER_EXPIRY:-}" in *[!0-9a-f.]*) FACTORY_BROKER_EXPIRY="" ;; esac
+case "${FACTORY_BROKER_ACCESS_ID:-}${FACTORY_BROKER_ACCESS_SECRET:-}" in *[!A-Za-z0-9._-]*) FACTORY_BROKER_ACCESS_ID="" ;; esac
+
+# The JSON path sits beside the git one; the engine renders only the git URL.
+token_url="${FACTORY_BROKER_URL%/broker/git-credential}/broker/github-token"
+
+# `owner/name` for a bare name, from the pod's own signed list: a member knows
+# its repository's NAME (FACTORY_REPO) but not its owner.
+# A repository is owner/name from the characters of factory-git-credential, and
+# nothing else: it ends up in a URL, so `&`, `=`, `%` and `?` never get in.
+valid_repo() {
+  case "$1" in
+    ""|*[!A-Za-z0-9_./-]*|*/*/*|/*|*/|.|..|./*|../*|*/.|*/..) return 1 ;;
+    */*) return 0 ;;
+  esac
+  return 1
+}
+# in_pod_list OWNER/NAME -- it is one of FACTORY_BROKER_REPOS.
+in_pod_list() {
+  IFS=,
+  for r in $FACTORY_BROKER_REPOS; do
+    if [ "$r" = "$1" ]; then unset IFS; return 0; fi
+  done
+  unset IFS
+  return 1
+}
+resolve_repo() {
+  want="${1:-${FACTORY_REPO:-}}"
+  [ -n "$want" ] || die "name a repository: factory-gh runs <owner/name>"
+  case "$want" in
+    */*)
+      valid_repo "$want" || die "not a repository name: owner/name"
+      in_pod_list "$want" || die "$want is not one of this pod's repositories ($FACTORY_BROKER_REPOS)"
+      printf '%s\n' "$want"; return 0 ;;
+  esac
+  found=""
+  IFS=,
+  for r in $FACTORY_BROKER_REPOS; do
+    case "$r" in */"$want") found="$r" ;; esac
+  done
+  unset IFS
+  [ -n "$found" ] || die "$want is not one of this pod's repositories ($FACTORY_BROKER_REPOS)"
+  valid_repo "$found" || die "not a repository name: owner/name"
+  printf '%s\n' "$found"
+}
+
+# Every header carrying a secret goes to curl on STDIN as a config, never as an
+# argument: argv is visible to every process of the container. printf is a
+# builtin, so the values are not in an argv on the way in either.
+broker_headers() {
+  printf 'header = "authorization: Bearer %s"\n' "$FACTORY_BROKER_SECRET"
+  printf 'header = "x-factory-subject: %s"\n' "$FACTORY_BROKER_SUBJECT"
+  printf 'header = "x-factory-repos: %s"\n' "$FACTORY_BROKER_REPOS"
+  if [ -n "${FACTORY_BROKER_EXPIRY:-}" ]; then printf 'header = "x-factory-expiry: %s"\n' "$FACTORY_BROKER_EXPIRY"; fi
+  if [ -n "${FACTORY_BROKER_ACCESS_ID:-}" ] && [ -n "${FACTORY_BROKER_ACCESS_SECRET:-}" ]; then
+    printf 'header = "CF-Access-Client-Id: %s"\n' "$FACTORY_BROKER_ACCESS_ID"
+    printf 'header = "CF-Access-Client-Secret: %s"\n' "$FACTORY_BROKER_ACCESS_SECRET"
+  fi
+}
+
+# An Actions token for one repository, on stdout. The caller keeps it in a
+# variable; it is never written anywhere.
+mint() {
+  repo="$1"
+  body=$(broker_headers | curl -fsS -m 15 -X POST --config - \
+    "$token_url?repo=$repo&scope=actions" 2>&1) || {
+    printf 'factory-gh: the broker refused a token for %s\n' "$repo" >&2
+    # The broker's own refusals say what an operator must do; relay them, and
+    # a 404 is gateway's own answer: no such GitHub account, or the
+    # repository is not on this pod's list.
+    printf '%s\n' "$body" | sed 's/^/  /' >&2
+    printf '  (a 404: not one of this pod'"'"'s repositories; a 403: no push access)\n' >&2
+    exit 1
+  }
+  printf '%s' "$body" | jq -re '.token' 2>/dev/null \
+    || die "the broker answered no token for $repo"
+}
+
+# A GitHub REST call with that token, again with the secret on stdin only.
+api() {
+  method="$1" path="$2" tok="$3"
+  printf 'header = "authorization: Bearer %s"\n' "$tok" \
+    | curl -fsS -m 20 -X "$method" --config - \
+        -H 'accept: application/vnd.github+json' \
+        -H 'x-github-api-version: 2022-11-28' \
+        "https://api.github.com$path"
+}
+
+cmd="${1:-runs}"
+case "$cmd" in
+  runs)
+    repo=$(resolve_repo "${2:-}") || exit 1
+    count="${3:-10}"
+    case "$count" in ''|*[!0-9]*) die "count must be a number" ;; esac
+    tok=$(mint "$repo")
+    # Formatted by jq itself: `column` is not in the base image, and a
+    # pipeline that needs it prints nothing at all where it is missing.
+    api GET "/repos/$repo/actions/runs?per_page=$count" "$tok" | jq -r '
+      .workflow_runs[]
+      | ((.conclusion // .status // "?") | . + " " * (12 - length))
+        + ((.head_branch // "-") | . + " " * (18 - length))
+        + ((.run_started_at // .created_at // "-") | .[0:19] + "  ")
+        + (.name // "-")
+        + "  " + (.html_url // "-")'
+    ;;
+  api)
+    [ $# -ge 3 ] || die "usage: factory-gh api <METHOD> <path>"
+    method="$2" path="$3"
+    case "$path" in /*) ;; *) die "path must start with /" ;; esac
+    # The repository is the one the path names, so the token is scoped to it.
+    # Only a name of the allowed characters, followed by the end, a `/` or a `?`.
+    repo=$(printf '%s\n' "$path" | sed -n 's#^/repos/\([A-Za-z0-9_.-]*/[A-Za-z0-9_.-]*\)\([/?].*\)\{0,1\}$#\1#p')
+    [ -n "$repo" ] || die "only /repos/<owner>/<name>/... paths are brokered"
+    full=$(resolve_repo "$repo") || exit 1
+    tok=$(mint "$full")
+    api "$method" "$path" "$tok"
+    ;;
+  token)
+    # Prints the credential on purpose: `factory-gh token | gh auth login
+    # --with-token`. Everything else keeps it in-process.
+    full=$(resolve_repo "${2:-}") || exit 1
+    mint "$full"
+    ;;
+  *) die "unknown command: $cmd (runs, api, token)" ;;
+esac

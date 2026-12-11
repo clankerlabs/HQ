@@ -1,0 +1,333 @@
+{
+  "id": "repo",
+  "version": 4,
+  "summary": "Deployable programs under apps/, shared libraries under packages/, one root that holds the workspace, the base configs and the pipeline.",
+  "root": {
+    "required": [
+      {
+        "path": "package.json",
+        "why": "the workspace root"
+      },
+      {
+        "path": "tsconfig.base.json",
+        "why": "the one base every unit's tsconfig extends"
+      },
+      {
+        "path": "README.md",
+        "why": "what the repository is and how to start"
+      },
+      {
+        "path": ".gitignore",
+        "why": "what is never committed"
+      },
+      {
+        "path": ".github/workflows/ci.yml",
+        "why": "the pipeline every change passes"
+      },
+      {
+        "anyOf": ["CLAUDE.md", "AGENTS.md"],
+        "why": "the instructions an agent reads before it works here"
+      }
+    ],
+    "gitignore": ["node_modules"],
+    "workspaces": ["apps/*", "packages/*"]
+  },
+  "packageManager": {
+    "name": "pnpm",
+    "version": "10.28.0",
+    "lockfile": "pnpm-lock.yaml",
+    "workspaceFile": "pnpm-workspace.yaml",
+    "forbidden": [
+      "package-lock.json",
+      "npm-shrinkwrap.json",
+      "yarn.lock",
+      "bun.lock",
+      "bun.lockb"
+    ]
+  },
+  "units": [
+    {
+      "dir": "apps",
+      "kind": "app"
+    },
+    {
+      "dir": "packages",
+      "kind": "package"
+    }
+  ],
+  "unit": {
+    "required": ["package.json", "src"],
+    "tsconfig": "tsconfig.json",
+    "extends": "tsconfig.base.json"
+  },
+  "nonUnitDirs": [
+    "deploy",
+    "docs",
+    "e2e",
+    "examples",
+    "hosts",
+    "images",
+    "migrations",
+    "public",
+    "replicas",
+    "schemas",
+    "scripts",
+    "test",
+    "tests",
+    "workspace"
+  ],
+  "rules": {
+    "root-required": "error",
+    "root-gitignore": "warn",
+    "workspaces": "error",
+    "package-manager": "error",
+    "unit-location": "error",
+    "root-folder": "warn",
+    "build-output": "error",
+    "unit-contract": "error",
+    "unit-tsconfig": "error",
+    "unit-name": "warn",
+    "managed-file": "error",
+    "dev-tools": "error",
+    "stale-exemption": "warn",
+    "standard-version": "warn",
+    "rendered-file": "error",
+    "stale-own": "warn",
+    "workflow-pin": "error",
+    "workflow-permissions": "error",
+    "workflow-trigger": "error",
+    "workflow-secrets": "error",
+    "workflow-injection": "error",
+    "workflow-concurrency": "error"
+  },
+  "files": [
+    {
+      "path": "package.json",
+      "template": "repo/package.json.tpl",
+      "why": "the workspace root: units, and the scripts the pipeline runs"
+    },
+    {
+      "path": "pnpm-workspace.yaml",
+      "template": "repo/pnpm-workspace.yaml.tpl",
+      "why": "the workspace's members: the units the root lockfile installs"
+    },
+    {
+      "path": "tsconfig.base.json",
+      "template": "repo/tsconfig.base.json.tpl",
+      "why": "the one base every unit's tsconfig extends"
+    },
+    {
+      "path": ".gitignore",
+      "template": "repo/gitignore.tpl",
+      "why": "what is never committed"
+    },
+    {
+      "path": "README.md",
+      "template": "repo/README.md.tpl",
+      "why": "what the repository is and how to start"
+    },
+    {
+      "path": "CLAUDE.md",
+      "template": "repo/CLAUDE.md.tpl",
+      "why": "the instructions an agent reads before it works here"
+    }
+  ],
+  "managed": [
+    {
+      "path": ".github/scripts/read-orchestrator-secret.mjs",
+      "template": "repo/read-orchestrator-secret.mjs.tpl",
+      "why": "the one reader of the orchestrator's store that runs before the engine can be checked out; the same bytes everywhere"
+    }
+  ],
+  "unitFiles": [
+    {
+      "path": "package.json",
+      "template": "repo/unit/package.json.tpl"
+    },
+    {
+      "path": "tsconfig.json",
+      "template": "repo/unit/tsconfig.json.tpl"
+    },
+    {
+      "path": "src/index.ts",
+      "template": "repo/unit/index.ts.tpl"
+    }
+  ],
+  "toolDirs": [".local", ".expo", ".factory"],
+  "secretsAllowed": [
+    "REPLICATOR_STATE_TOKEN",
+    "FACTORY_GITHUB_TOKEN",
+    "FACTORY_SECRETS"
+  ],
+  "init": {
+    "orchestrator.config.ts.tpl": "repo/init/orchestrator.config.ts.tpl",
+    "orchestrator.config.standard.ts.tpl": "repo/init/orchestrator.config.standard.ts.tpl",
+    "orchestrator.config.static.ts.tpl": "repo/init/orchestrator.config.static.ts.tpl",
+    "orchestrator.config.worker.ts.tpl": "repo/init/orchestrator.config.worker.ts.tpl",
+    "orchestrator.config.site-and-worker.ts.tpl": "repo/init/orchestrator.config.site-and-worker.ts.tpl"
+  },
+  "values": {
+    "engineRef": {
+      "type": "commit",
+      "why": "the engine commit the pipelines check out and run; moved by `orchestrator fleet bump`"
+    },
+    "engineSelf": {
+      "type": "boolean",
+      "default": false,
+      "why": "whether this repository IS the engine (a copy or a fork of it): the pipelines then run the engine from the commit they run on, and `engineRef` is not needed"
+    },
+    "ciCommands": {
+      "type": "string",
+      "default": "lint,knip,check:types,test",
+      "why": "the package scripts the CI runs, comma-separated"
+    },
+    "deploy": {
+      "type": "boolean",
+      "default": false,
+      "why": "whether this repository releases: renders deploy.yml and infra.yml"
+    },
+    "stage": {
+      "type": "string",
+      "default": "production",
+      "why": "the stage a push to the production branch releases"
+    },
+    "stateAccount": {
+      "type": "string",
+      "default": "",
+      "why": "the Cloudflare account that holds the stage state; empty: the config names it"
+    },
+    "buildCommand": {
+      "type": "string",
+      "default": "",
+      "why": "the command that builds the artifacts a release publishes; empty: none"
+    },
+    "workersCommand": {
+      "type": "string",
+      "default": "",
+      "why": "the command that deploys the Workers after the static sites; empty: none"
+    },
+    "runtimeCommand": {
+      "type": "string",
+      "default": "",
+      "why": "the command that deploys the runtime after the Workers; empty: none"
+    },
+    "smokeCommand": {
+      "type": "string",
+      "default": "",
+      "why": "the command that checks the release once it is live; empty: none"
+    },
+    "stateSecret": {
+      "type": "secret",
+      "default": "REPLICATOR_STATE_TOKEN",
+      "why": "the name of the GitHub Actions secret that holds the state token: the pipelines read it as `secrets.<name>` and hand it to the engine as REPLICATOR_STATE_TOKEN"
+    },
+    "environment": {
+      "type": "environment",
+      "default": "",
+      "why": "the GitHub environment the jobs that hold REPLICATOR_STATE_TOKEN run in (deploy, infra, drift, previews): keep the token as that environment's secret and limit the environment to the production branch, so no other branch can read it; empty: the token is a repository secret and any branch with write access can read it"
+    },
+    "hostApp": {
+      "type": "string",
+      "default": "",
+      "why": "a GitHub App kept in a host store whose token reads the private engine (needs the checkout-toolkit action, which hq-repo manages); empty: FACTORY_GITHUB_TOKEN or the workflow token does"
+    },
+    "hostStage": {
+      "type": "string",
+      "default": "",
+      "why": "the host store stage the App is read from, with hostApp"
+    },
+    "hostAccount": {
+      "type": "string",
+      "default": "",
+      "why": "the account of the host store, with hostApp"
+    },
+    "drift": {
+      "type": "boolean",
+      "default": false,
+      "why": "whether this repository checks its stages for drift: renders drift.yml"
+    },
+    "driftStages": {
+      "type": "string",
+      "default": "production",
+      "why": "the stages the drift check refreshes and compares, comma-separated"
+    },
+    "driftCron": {
+      "type": "string",
+      "default": "27 5 * * 1",
+      "why": "the cron of the drift check (UTC); empty: by hand only"
+    },
+    "previews": {
+      "type": "boolean",
+      "default": false,
+      "why": "whether this repository expires its previews: renders previews.yml"
+    },
+    "previewsCron": {
+      "type": "string",
+      "default": "",
+      "why": "the cron of the preview expiry (UTC); empty: by hand only"
+    },
+    "previewsRemove": {
+      "type": "boolean",
+      "default": false,
+      "why": "whether a scheduled run removes the expired previews; false: it only lists them"
+    },
+    "images": {
+      "type": "boolean",
+      "default": false,
+      "why": "whether this repository builds its own factory-base and factory-gateway images from the engine at its pin and pushes them to its own registry: renders images.yml"
+    },
+    "imagesNamespace": {
+      "type": "string",
+      "default": "",
+      "why": "the registry namespace the images are pushed to, on ghcr.io and in lower case (`ghcr.io/acme`); empty: ghcr.io and the owner of the repository"
+    },
+    "replicasOnTag": {
+      "type": "boolean",
+      "default": true,
+      "why": "whether replicas.yml starts by itself on a release tag pushed to this repository; false: only by a dispatch (a release workflow of this repository that cuts its own tags and starts replicas.yml once the release is verified)"
+    }
+  },
+  "rendered": [
+    {
+      "path": ".github/workflows/ci.yml",
+      "template": "repo/pipelines/ci.yml.tpl",
+      "why": "the pipeline every change passes: the standard check, the install and the scripts, run from the pinned engine"
+    },
+    {
+      "path": ".github/workflows/deploy.yml",
+      "template": "repo/pipelines/deploy.yml.tpl",
+      "why": "the release: infrastructure, build, publish, smoke, after the CI has passed",
+      "when": "deploy"
+    },
+    {
+      "path": ".github/workflows/infra.yml",
+      "template": "repo/pipelines/infra.yml.tpl",
+      "why": "the stage infrastructure by hand: a plan, a removal, or clearing a stale state lock",
+      "when": "deploy"
+    },
+    {
+      "path": ".github/workflows/drift.yml",
+      "template": "repo/pipelines/drift.yml.tpl",
+      "why": "the scheduled drift check of the stages: refreshed from the cloud and compared, nothing applied",
+      "when": "drift"
+    },
+    {
+      "path": ".github/workflows/previews.yml",
+      "template": "repo/pipelines/previews.yml.tpl",
+      "why": "the preview expiry: the previews listed with their age, the expired ones removed when asked",
+      "when": "previews"
+    },
+    {
+      "path": ".github/workflows/images.yml",
+      "template": "repo/pipelines/images.yml.tpl",
+      "why": "the HQ's own images: factory-base and factory-gateway built from the engine at its pin and pushed to the repository's own registry, private by default",
+      "when": "images"
+    },
+    {
+      "path": ".github/workflows/replicas.yml",
+      "template": "repo/pipelines/replicas.yml.tpl",
+      "why": "the replicas: on a release tag, one job per replica the config declares exports the tag, checks the copy and publishes it to the replica's repository",
+      "when": "replicas"
+    }
+  ]
+}

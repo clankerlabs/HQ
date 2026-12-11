@@ -1,0 +1,12 @@
+{
+  "engineRepository": "clankerlabs/HQ",
+  "ownerName": "Clanker Labs",
+  "imageNamespace": "ghcr.io/clankerlabs",
+  "baseImage": "factory-base",
+  "baseImageFloat": "1",
+  "gatewayImage": "factory-gateway",
+  "docsUrl": "https://github.com/clankerlabs/HQ/blob/main/docs/",
+  "schemaBase": "https://raw.githubusercontent.com/clankerlabs/HQ/main/schema",
+  "defaultApiOrigin": "https://api.example.com",
+  "standardSets": ["packages/common/standards"]
+}

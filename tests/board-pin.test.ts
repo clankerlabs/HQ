@@ -1,0 +1,40 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
+
+/**
+ * ONE board version on three sides (docs/board.md): the server runs `@vercel/board` as an exact
+ * dependency of the gateway, the coordinator client declares the version it is tested with
+ * (`config.board`), and the base image installs the `vb` CLI a pod's `coordinator board` hands its
+ * verbs to (`ARG BOARD_CLI_VERSION`). A bump moves all three in one commit, or the client and the
+ * server speak different protocol versions.
+ */
+const ROOT = path.resolve(__dirname, "..");
+const json = (
+  rel: string,
+): Record<string, unknown> & {
+  dependencies?: Record<string, string>;
+  config?: { board?: string };
+} => JSON.parse(fs.readFileSync(path.join(ROOT, rel), "utf8"));
+
+describe("the board version is pinned once on each side, and the sides agree", () => {
+  const server = json("apps/gateway/package.json").dependencies?.[
+    "@vercel/board"
+  ];
+  const client = json("packages/coordinator/package.json").config?.board;
+  const image = /^ARG BOARD_CLI_VERSION=(\S+)$/m.exec(
+    fs.readFileSync(path.join(ROOT, "images/base/Dockerfile"), "utf8"),
+  )?.[1];
+
+  it("each is an exact version", () => {
+    for (const v of [server, client, image])
+      expect(v).toMatch(/^\d+\.\d+\.\d+$/);
+  });
+
+  it("the gateway, the client and the base image name the same one", () => {
+    expect({ server, client, image }).toEqual({
+      server,
+      client: server,
+      image: server,
+    });
+  });
+});

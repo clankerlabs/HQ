@@ -1,0 +1,56 @@
+# Prettier reads .gitignore too (node_modules, dist, coverage). What is
+# listed here is TRACKED and still never formatted.
+
+# Vendored code is someone else's: a formatted byte is drift. Never lint, never
+# format.
+vendor/
+
+# The web app is its own package with its own tooling (never a root workspace).
+apps/client/
+
+# The landing page is its own package (own lockfile, never a root workspace), with its own checks.
+apps/hqrepo/
+
+# gateway is its own package (own lockfile, plain ES modules, `node --test`);
+# its source is written as it is and is not formatted by this repo's prettier.
+apps/gateway/
+
+# The coordinator client: plain ES modules, `node --test`, written as they are and
+# neither formatted by this repo's prettier nor linted by its oxlint.
+packages/coordinator/
+
+# The static-site toolkit is its own dependency-free package (plain ES modules,
+# `node --test`); consumers pin its commit, so a reformat is a diff in each.
+/packages/orchestrator/deploy/
+
+# Generated from the engine's zod schemas; packages/orchestrator/test/json-schema.test.ts
+# asserts the committed bytes equal a fresh generation.
+schemas/factory-fleet.v1.json
+schemas/factory-fleet-list.v1.json
+schemas/devcontainer-customizations.v1.json
+
+# The mail service Worker, bundled from packages/orchestrator/src/mail/service/
+# by packages/orchestrator/scripts/build-mail-service.mjs; the committed bytes are
+# pinned by packages/orchestrator/test/mail-service-bundle.test.ts.
+packages/orchestrator/mail/service.mjs
+
+# The official schemas and grammars the standards tests check against (tests/standards/<name>/README.md
+# says where each came from): someone else's files, kept byte for byte.
+tests/standards/
+
+# Golden fixtures compared byte-for-byte: a formatted byte breaks the pin.
+packages/*/test/fixtures/
+tests/fixtures/
+
+# Lockfiles are npm's to write.
+pnpm-lock.yaml
+**/pnpm-lock.yaml
+
+# Agent-authoring assets — skill-authoring forbids formatting them.
+.claude/
+
+# Scratch.
+.local/
+
+# The engine checkout the CI makes of this repository (a second copy of the tree, at `.factory/`).
+.factory/

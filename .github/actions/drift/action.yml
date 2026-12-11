@@ -1,0 +1,188 @@
+name: drift
+description: >-
+  The scheduled drift check of a repository's stages (docs/environments.md, "Drift on a schedule"):
+  for each stage named, `orchestrator infra drift` refreshes the stage's state from the cloud and
+  compares it with `orchestrator.config.ts`, applying nothing. Writes each stage's summary to the job
+  summary, keeps them as the artifact `orchestrator-drift` and fails the job when a stage drifted or a
+  check could not run. Used by a repository's own rendered `drift.yml`, from the engine checkout at `.factory/`.
+
+# WHAT THE CALLER HAS DONE. The caller's tree is checked out and `setup-orchestrator` has run
+# (FACTORY_BIN is exported). This action refuses a pull request (a rendered workflow has no wrapper),
+# checks every input and runs the verb; it opens no issue, because what to do about drift is the
+# repository's own policy.
+#
+# THE CREDENTIAL. `state-token` is an INPUT, the one the caller reads from its secrets. It is the
+# `env:` of the one step that runs the verb, never written to GITHUB_ENV, never in argv; the state
+# account is an identifier, not a secret. The action reads no `secrets` context and sets no
+# permission. Every input reaches the shell as an environment variable, never spliced into a script.
+#
+# EXIT CODES of the verb: 0 clean, 2 drift, anything else a run that failed. Every stage is checked
+# before the job is failed. A refresh writes the cloud's truth into the stage's state, so the caller
+# holds a queued, never cancelled concurrency group.
+
+inputs:
+  stages:
+    description: "The stages to check, comma-separated (`staging,production`)."
+    required: true
+  config:
+    description: "The path, in the caller's checkout, of the repository's environment file."
+    required: false
+    default: orchestrator.config.ts
+  state-token:
+    description: "The credential that opens the stage's state (REPLICATOR_STATE_TOKEN)."
+    required: true
+  state-account:
+    description: "The 32-character id of the account that holds the state, when the config does not name it. An identifier, not a secret."
+    required: false
+    default: ""
+  policy:
+    description: "A fleet file in the caller's checkout whose `policy:` block the program is judged by. Empty: the built-in rules only."
+    required: false
+    default: ""
+
+outputs:
+  drifted:
+    description: "The stages that drifted, space-separated (empty when none)."
+    value: ${{ steps.drift.outputs.drifted }}
+  failed:
+    description: "The stages whose check could not run, space-separated (empty when none)."
+    value: ${{ steps.drift.outputs.failed }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check the inputs
+      shell: bash
+      env:
+        STAGES: ${{ inputs.stages }}
+        CONFIG: ${{ inputs.config }}
+        STATE_ACCOUNT: ${{ inputs.state-account }}
+        POLICY: ${{ inputs.policy }}
+      run: |
+        set -euo pipefail
+        # A pull request holds no secret: this reads the account's state with the state token and
+        # runs the repository's own config.
+        case "${GITHUB_EVENT_NAME:-}" in
+          pull_request|pull_request_target)
+            echo "::error::this workflow holds credentials and is not run for a pull request (event ${GITHUB_EVENT_NAME}): call it from a schedule, a push or a workflow_dispatch"; exit 1 ;;
+        esac
+        [ -n "$STAGES" ] || { echo "::error::stages is required"; exit 1; }
+        IFS=, read -ra list <<< "$STAGES"
+        for s in "${list[@]}"; do
+          case "$s" in
+            ""|[!A-Za-z0-9]*|*[!A-Za-z0-9_-]*) echo "::error::each stage must be an identifier: letters, digits, - and _ (got '$s')"; exit 1 ;;
+          esac
+        done
+        for path in "$CONFIG"; do
+          case "$path" in
+            ""|/*|*..*) echo "::error::config must stay inside the caller's checkout (got '$path')"; exit 1 ;;
+          esac
+        done
+        case "$POLICY" in
+          /*|*..*) echo "::error::policy must be a path inside the caller's checkout (got '$POLICY')"; exit 1 ;;
+        esac
+        if [ -n "$STATE_ACCOUNT" ]; then
+          case "$STATE_ACCOUNT" in
+            *[!A-Fa-f0-9]*) echo "::error::state_account is a 32-character account id"; exit 1 ;;
+          esac
+          [ "${#STATE_ACCOUNT}" -eq 32 ] || { echo "::error::state_account is a 32-character account id"; exit 1; }
+        fi
+
+    - name: orchestrator infra drift
+      id: drift
+      # One verb per stage and nothing around it. The state credential is in this
+      # step's environment only.
+      shell: bash
+      env:
+        STAGES: ${{ inputs.stages }}
+        CONFIG: ${{ inputs.config }}
+        POLICY: ${{ inputs.policy }}
+        REPLICATOR_STATE_TOKEN: ${{ inputs.state-token }}
+        ORCHESTRATOR_STATE_ACCOUNT: ${{ inputs.state-account }}
+      run: |
+        set -uo pipefail
+        if [ -z "${REPLICATOR_STATE_TOKEN:-}" ]; then
+          echo "::error::pass the REPLICATOR_STATE_TOKEN secret"; exit 1
+        fi
+        [ -f "$CONFIG" ] || { echo "::error::$CONFIG is not in the caller's checkout"; exit 1; }
+        [ -z "$POLICY" ] || [ -f "$POLICY" ] || { echo "::error::$POLICY is not in the caller's checkout"; exit 1; }
+        results="$RUNNER_TEMP/drift"
+        mkdir -p "$results"
+        prefix="${GITHUB_REPOSITORY//\//__}"
+        drifted=""; failed=""
+        IFS=, read -ra list <<< "$STAGES"
+        for stage in "${list[@]}"; do
+          file="$results/${prefix}__${stage}.md"
+          args=(infra drift --config "$CONFIG" --stage "$stage" --summary-out "$file")
+          if [ -n "$POLICY" ]; then args+=(--policy "$POLICY"); fi
+          echo "+ orchestrator ${args[*]}"
+          # `|| code=$?`: a bare failing command (exit 2 = drift) would end the step before
+          # the other stages are checked and before the outputs below are written.
+          code=0
+          node "$FACTORY_BIN" "${args[@]}" || code=$?
+          case "$code" in
+            0) ;;
+            2) drifted="$drifted $stage" ;;
+            *) failed="$failed $stage" ;;
+          esac
+          # The time the check ran, for `fleet status --drift-dir`.
+          if [ -f "$file" ]; then printf '\n<!-- checked: %s -->\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$file"; fi
+        done
+        {
+          echo "drifted=${drifted# }"
+          echo "failed=${failed# }"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Job summary
+      if: always()
+      shell: bash
+      env:
+        DRIFTED: ${{ steps.drift.outputs.drifted }}
+        FAILED: ${{ steps.drift.outputs.failed }}
+        STAGES: ${{ inputs.stages }}
+        CONFIG: ${{ inputs.config }}
+      run: |
+        # The engine's own markdown: names of resources and of their properties, never a value.
+        engine="$(git -C "${FACTORY_ROOT:-.factory}" rev-parse HEAD 2>/dev/null || echo "?")"
+        {
+          echo "## orchestrator drift"
+          echo
+          echo "| | |"
+          echo "|---|---|"
+          echo "| app | \`$GITHUB_REPOSITORY\` \`$CONFIG\` |"
+          echo "| stages | \`$STAGES\` |"
+          echo "| drifted | \`${DRIFTED:-none}\` |"
+          echo "| failed to run | \`${FAILED:-none}\` |"
+          echo "| engine | \`$engine\` |"
+          echo
+          for f in "$RUNNER_TEMP"/drift/*.md; do
+            [ -f "$f" ] || continue
+            cat "$f"
+            echo
+          done
+        } >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Keep the summaries
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: orchestrator-drift
+        path: ${{ runner.temp }}/drift
+        if-no-files-found: ignore
+        retention-days: 30
+
+    - name: Fail the job when a stage drifted or a check could not run
+      # Red on purpose: the run is where people look. No issue is opened here.
+      shell: bash
+      env:
+        DRIFTED: ${{ steps.drift.outputs.drifted }}
+        FAILED: ${{ steps.drift.outputs.failed }}
+      run: |
+        set -euo pipefail
+        if [ -n "${FAILED:-}" ]; then
+          echo "::error::the drift check could not run for: $FAILED"
+        fi
+        if [ -n "${DRIFTED:-}" ]; then
+          echo "::error::drift in: $DRIFTED (see the job summary)"
+        fi
+        [ -z "${DRIFTED:-}" ] && [ -z "${FAILED:-}" ]

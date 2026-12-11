@@ -1,0 +1,106 @@
+---
+title: Stability
+description: What stays the same from one release to the next, what may still change, and how a removal is announced.
+---
+
+# Stability
+
+Releases are numbered `MAJOR.MINOR.PATCH`. A patch release fixes things. A minor release adds things and may
+deprecate others. A major release is the only one that may break what this page calls stable. Every release,
+and what is in it, is in [CHANGELOG.md](../CHANGELOG.md).
+
+## Stable
+
+Across every release of one major version these keep working as they are. A file that was valid against one
+release is valid against every later one of the same major version, and anything new in them is optional.
+
+- **The fleet file.** `.hq/factory.yml`, version 1: its keys, their meaning and their defaults
+  ([Fleet](fleet.md)). Its schema is `schemas/factory-fleet.v1.json`.
+- **The host spec.** `.hq/hosts/<name>.yml`: its keys, their meaning and their defaults ([Hosts](hosts.md)).
+- **The command line.** Every `hq` verb in [the CLI page](cli.md), its flags and its exit codes, except the
+  `hq replicator` verbs, which are [experimental](#experimental).
+- **The standard-set format.** The shape of a set of rules and templates a repository's standard is read
+  from, and the values a repository gives it ([Standard](standard.md)).
+
+Stable covers the shape and the meaning of the keys and verbs. It does not say that every provider behind
+them has run on real infrastructure: [the table below](#where-each-part-has-run) says which have, and many
+rows of it are covered by tests only. Those rows are the next ones to run live, and a key on the list below can
+change in any minor release.
+
+The base image your HQ builds also carries the tag `MAJOR`, which follows the highest release of the line your HQ
+has built; the gateway image has the exact release tag only. Pin an exact tag or an image digest for a build that
+must not move.
+
+## Where each part has run
+
+**Run live** means it has run on real accounts in the reference deployment. **Covered by tests** means the
+test suite drives it against fakes (a faked cloud, a faked token service, rendered files) and its first run on
+the real service is still to come. Where the record does not say which, the table claims the weaker one.
+
+| Capability              | Provider or feature                                       | Status                             |
+| ----------------------- | --------------------------------------------------------- | ---------------------------------- |
+| Compute (`compute`)     | `hetzner`                                                 | run live                           |
+|                         | `aws`                                                     | covered by tests                   |
+|                         | `existing-host`                                           | covered by tests, **experimental** |
+|                         | `custom` (a module of your own)                           | covered by tests                   |
+| Ingress (`ingress`)     | `cloudflare-tunnel`                                       | run live                           |
+|                         | `direct`                                                  | covered by tests                   |
+|                         | `caddy-direct`                                            | covered by tests, **experimental** |
+|                         | `none`                                                    | covered by tests                   |
+| DNS (`dns`)             | `cloudflare`                                              | run live                           |
+|                         | `route53`, `manual`, `custom`                             | covered by tests                   |
+| Access (`access`)       | `tailscale`                                               | run live                           |
+|                         | `ssh-direct`                                              | covered by tests                   |
+| Secrets (`secrets`)     | `orchestrator` (the store beside the state)               | run live                           |
+|                         | `factory-secrets`                                         | covered by tests                   |
+|                         | `aws-secrets-manager`                                     | covered by tests, **experimental** |
+| State (`state`)         | `orchestrator`, `backend: cloudflare`                     | run live                           |
+|                         | `orchestrator`, `backend: local`                          | covered by tests                   |
+|                         | `orchestrator`, `backend: aws`, with or without `oidc`    | covered by tests, **experimental** |
+| Pods                    | a pod, its egress proxy and its hardening                 | run live                           |
+|                         | host admission (`pods`) and the bounded fleet sync        | run live                           |
+|                         | `pod.isolated`                                            | covered by tests, **experimental** |
+| Several hosts           | `hosts`, `place` and `gateway.remote`                     | covered by tests, **experimental** |
+| Gateways and peers      | `gateway.identity`, `gateway.peers`, `gateway.boardPeers` | covered by tests, **experimental** |
+| The gateway             | on a host, behind the host's proxy, brokering git tokens  | run live                           |
+|                         | sign-in, boards, `gateway.app.serve: host`                | covered by tests                   |
+| Repository environments | `cloudflare`, `hetzner` and `neon` stages                 | run live                           |
+|                         | host `resources`: `r2` buckets and `upstash` databases    | covered by tests                   |
+|                         | static-site publishing (`static`)                         | covered by tests                   |
+|                         | the mail service (`MailService`, `MailClient`)            | covered by tests                   |
+| One cloud account       | `compute: aws` with `dns: route53`                        | covered by tests                   |
+| Images                  | `factory-base`, `factory-gateway`, built by your HQ       | covered by tests                   |
+| Replicas                | the `replicas` block and the `hq replicator` verbs        | covered by tests, **experimental** |
+
+A row labelled **experimental** is on the list below. A label comes off with the live run that proves it, and
+the other rows that are covered by tests are the next ones to run live.
+
+## Experimental
+
+These are not covered by the promise above. They have not been run on real infrastructure the way the rest
+has, and they may change or be removed in any minor release. The list is:
+
+- several hosts in one fleet, the `hosts` key and `place`;
+- `gateway.remote`;
+- `gateway.identity`, `gateway.peers` and `gateway.boardPeers` (gateways that talk to each other);
+- `pod.isolated`;
+- the AWS state provider (`state.orchestrator.backend: aws`, with or without `oidc`), and the
+  `aws-secrets-manager` secrets provider;
+- the `caddy-direct` ingress provider;
+- the `existing-host` compute provider;
+- `replicas`: the `replicas` block of `orchestrator.config.ts`, the rendered `replicas.yml` and the
+  `hq replicator` verbs ([Replicas](replicas.md)). The label comes off after a chain of three repositories has
+  published in turn on real accounts.
+
+Which parts have run live, and which are covered by tests so far, is [the table above](#where-each-part-has-run). An
+item leaves this list when the live run that proves it has been made.
+
+## Deprecation
+
+Nothing stable is removed without warning. A feature that is going away is deprecated first: the release that
+deprecates it keeps it working, says so in the changelog and in the output of the command that touches it, and
+names what replaces it. At least one minor release carries that warning before the feature is removed, and
+because removing a stable file key or verb breaks what this page promises, the removal is made in a new major
+version.
+
+An experimental feature has no such period. When it changes or goes, the changelog says so.

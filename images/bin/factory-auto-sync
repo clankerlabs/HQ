@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# factory-auto-sync -- every sync.autoSyncSeconds, fetch origin and run
+# factory-sync when origin/<branch> is strictly ahead of HEAD. Exits at once when the
+# manifest says 0: the window is then never created (factory-start), and a
+# hand-run says why.
+set -uo pipefail
+
+M="${FACTORY_MANIFEST:-${FACTORY_STATE_DIR:-/etc/factory}/manifest.json}"
+[ -r "$M" ] || { echo "factory-auto-sync: no resolved manifest at $M" >&2; exit 1; }
+REPO_DIR="$(jq -er '.repo.path' "$M")"
+BRANCH="$(jq -r '.sync.branch // .repo.defaultBranch' "$M")"
+INTERVAL="${FACTORY_AUTO_SYNC_SECONDS:-$(jq -er '.sync.autoSyncSeconds' "$M")}"
+
+[ -n "${FACTORY_ENTRYPOINT_SOURCED:-}" ] && return 0
+
+# Anything but a positive integer means "off": an empty or non-numeric interval
+# would make the loop below spin.
+case "$INTERVAL" in
+  "" | *[!0-9]*)
+    echo "[auto-sync] disabled (sync.autoSyncSeconds is not a positive integer)" >&2; exit 0 ;;
+esac
+if [ "$INTERVAL" -le 0 ]; then
+  echo "[auto-sync] disabled (sync.autoSyncSeconds is 0)"; exit 0
+fi
+[ -n "$REPO_DIR" ] || { echo "factory-auto-sync: the manifest names no repo.path" >&2; exit 1; }
+case "$BRANCH" in
+  "" | -*) echo "factory-auto-sync: refusing the branch '$BRANCH'" >&2; exit 1 ;;
+esac
+echo "[auto-sync] watching origin/$BRANCH every ${INTERVAL}s"
+cd "$REPO_DIR"
+# A sync owes its hooks while `.git/factory-sync.pending` says PENDING
+# (factory-sync writes it before it moves HEAD and clears it when hooks.sync
+# has passed). "HEAD is at origin" does not mean "the sync was applied": a fatal
+# hook leaves the checkout at origin's commit with the hooks undone, so the debt
+# is retried every interval, whether or not origin moved.
+pending_file() {
+  printf '%s/factory-sync.pending\n' "$(git rev-parse --absolute-git-dir 2>/dev/null || echo "$REPO_DIR/.git")"
+}
+while true; do
+  sleep "$INTERVAL"
+  if [ "$(head -n 1 "$(pending_file)" 2>/dev/null)" = PENDING ]; then
+    echo "[auto-sync] $(date '+%H:%M:%S') a sync left hooks.sync unfinished; retrying"
+    factory-sync "$BRANCH" 2>&1 | sed 's/^/[auto-sync]   /'
+    continue
+  fi
+  git fetch --quiet origin -- "$BRANCH" 2>/dev/null || continue
+  [ "$(git rev-parse --abbrev-ref HEAD 2>/dev/null)" = "$BRANCH" ] || continue
+  local_sha="$(git rev-parse HEAD 2>/dev/null)" || continue
+  remote_sha="$(git rev-parse "origin/$BRANCH" 2>/dev/null)" || continue
+  if [ "$local_sha" != "$remote_sha" ] && git merge-base --is-ancestor "$local_sha" "$remote_sha"; then
+    echo "[auto-sync] $(date '+%H:%M:%S') new commits on origin/$BRANCH"
+    factory-sync "$BRANCH" 2>&1 | sed 's/^/[auto-sync]   /'
+  fi
+done

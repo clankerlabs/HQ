@@ -1,0 +1,264 @@
+#!/bin/sh
+# factory-pod-front PORT [TARGET] -- the pod's front door. Runs in the pod's `net` container (NET_ADMIN):
+# TCP :22 arriving on the tailnet interface is REDIRECTed to PORT, the selected member's sshd,
+# in the shared network namespace. A kernel rule, not `tailscale serve`:
+# serve breaks mosh (mosh-server binds loopback when the ssh hop is
+# loopback), and a REDIRECT keeps the client's address, so sshd's logs and
+# mosh's UDP handshake see the real peer.
+#
+# Both address families: the tailnet hands every device an IPv4 AND an IPv6
+# address, so the rule is written with iptables AND ip6tables (both ship in
+# the iptables package docker-ce depends on). The chain FACTORY_FRONT is
+# REPLACED in ONE transaction on every run (`iptables-restore --noflush` of a
+# complete one-rule chain: the kernel swaps the chain's contents atomically, so
+# there is never an instant with no rule and :22 never refuses a connection
+# mid-switch; a failed restore changes nothing); the PREROUTING hook is added
+# once. Established sessions keep their conntrack mapping: only the NEXT
+# connection lands on the new port.
+#
+# TARGET defaults to 127.0.0.1 (a REDIRECT). Any other value is reserved
+# for phase 2 (an isolated member in its own namespace): a DNAT to
+# TARGET:PORT, IPv4 only unless TARGET is an IPv6 literal.
+#
+# STATE/front-door.applied is the front door's state, one machine: ABSENT (not
+# applied) or the PORT (applied; the pod's healthcheck waits for the file). It
+# moves with state_move, under one lock for the whole apply, to the port when
+# the IPv4 rule is in, and it is REMOVED whenever an apply fails, so the health
+# check can never pass over a front door that is not the one asked for.
+#
+#   state     apply ok   apply failed
+#   ABSENT    PORT       ABSENT
+#   PORT      PORT'      ABSENT
+#
+# THE SSH GUARD. It also reads back the egress chain (below). Every member's sshd listens
+# in this one network namespace, on :22's target and on its own port, and the
+# namespace has other interfaces than the tailnet: the pod's front network
+# (Traefik's way in to the app ports) and, with egress, the proxy's network.
+# The filter chain FACTORY_SSH_IN, hooked once from INPUT, lets loopback and the
+# tailnet interface through and REFUSES (a TCP reset) every new connection to
+# an ssh port arriving anywhere else, so nothing on a Docker network can reach
+# an sshd, whatever the host's own firewall says. The ports are the front
+# door's and each container member's `sshPort` in the pod record
+# (FACTORY_POD_FILE). Written in the same kind of one-transaction restore as the
+# front door, on every apply, and alone with `factory-pod-front --guard` (net's
+# loop re-runs it when the record's ports change). A guard that cannot be
+# written FAILS the apply: the front-door marker is removed, so the pod's
+# healthcheck never passes and a provision fails, rather than leave an ssh port
+# answering on a Docker network.
+#
+# POSIX sh, sourceable: with FACTORY_ENTRYPOINT_SOURCED the functions are
+# defined and nothing runs (packages/orchestrator/test/entrypoint.golden.test.ts).
+set -eu
+
+STATE="${FACTORY_POD_STATE_DIR:-/opt/factory/pod/state}"
+IFACE="${FACTORY_POD_TAILNET_IFACE:-tailscale0}"
+FRONT_PORT="${FACTORY_POD_FRONT_PORT:-22}"
+CHAIN=FACTORY_FRONT
+
+# front_hook TOOL -- one jump from PREROUTING into the chain; idempotent.
+front_hook() {
+  "$1" -t nat -C PREROUTING -i "$IFACE" -p tcp --dport "$FRONT_PORT" -j "$CHAIN" 2>/dev/null \
+    || "$1" -t nat -I PREROUTING 1 -i "$IFACE" -p tcp --dport "$FRONT_PORT" -j "$CHAIN"
+}
+
+# front_swap TOOL ARGS... -- replace the chain with exactly ONE rule, atomically:
+# `TOOL-restore --noflush` of `:CHAIN` (an existing user chain is emptied) and its
+# one `-A`, in a single COMMIT. Not `-F` then `-A`: that leaves the chain empty
+# for the moment between them, and an apply that dies there leaves :22 open to
+# nothing. The same transaction creates the chain on the first apply.
+front_swap() {
+  _tool="$1"; shift
+  command -v "$_tool-restore" >/dev/null 2>&1 || return 1
+  printf '*nat\n:%s - [0:0]\n-A %s -p tcp -j %s\nCOMMIT\n' "$CHAIN" "$CHAIN" "$*" \
+    | "$_tool-restore" --noflush
+}
+
+# front_apply TOOL PORT TARGET -- (re)write the chain for one family. The
+# restore exiting 0 means the kernel accepted the transaction, not that the rule
+# is the one we asked for -- read it back with `-C` (the exact same idiom
+# front_hook already uses for its own idempotency check) before calling this
+# family done. Caught live: a select reported "front door ok" on an `-A` that
+# had in fact not stuck, and :22 refused every connection after.
+front_apply() {
+  if [ "$3" = "127.0.0.1" ]; then
+    front_swap "$1" REDIRECT --to-ports "$2" || return 1
+    "$1" -t nat -C "$CHAIN" -p tcp -j REDIRECT --to-ports "$2" || return 1
+  else
+    case "$1:$3" in
+      ip6tables:*:*)
+        front_swap "$1" DNAT --to-destination "[$3]:$2" || return 1
+        "$1" -t nat -C "$CHAIN" -p tcp -j DNAT --to-destination "[$3]:$2" || return 1
+        ;;
+      ip6tables:*)   echo "factory-pod-front: $3 is not an IPv6 literal; no IPv6 forward" >&2; return 0 ;;
+      *)
+        front_swap "$1" DNAT --to-destination "$3:$2" || return 1
+        "$1" -t nat -C "$CHAIN" -p tcp -j DNAT --to-destination "$3:$2" || return 1
+        ;;
+    esac
+  fi
+  front_hook "$1" || return 1
+}
+
+GUARD=FACTORY_SSH_IN
+
+# guard_ports -- the ssh ports of this pod, one per line, numeric and unique.
+guard_ports() {
+  {
+    printf '%s\n' "$FRONT_PORT"
+    if [ -n "${FACTORY_POD_FILE:-}" ] && [ -r "$FACTORY_POD_FILE" ] && command -v jq >/dev/null 2>&1; then
+      jq -r '.repos[]? | select(.kind == "container") | .sshPort // empty' "$FACTORY_POD_FILE" 2>/dev/null || true
+    fi
+  } | grep -xE '[0-9]{1,5}' | sort -un
+}
+
+# guard_apply TOOL PORTS -- replace the guard chain for one family in ONE
+# transaction, hook it from INPUT once, and read the tailnet rule back.
+guard_apply() {
+  command -v "$1-restore" >/dev/null 2>&1 || return 1
+  {
+    printf '*filter\n:%s - [0:0]\n' "$GUARD"
+    printf -- '-A %s -i lo -j RETURN\n' "$GUARD"
+    printf -- '-A %s -i %s -j RETURN\n' "$GUARD" "$IFACE"
+    for _p in $2; do
+      printf -- '-A %s -p tcp --syn --dport %s -j REJECT --reject-with tcp-reset\n' "$GUARD" "$_p"
+    done
+    printf 'COMMIT\n'
+  } | "$1-restore" --noflush || return 1
+  "$1" -C INPUT -j "$GUARD" 2>/dev/null || "$1" -I INPUT 1 -j "$GUARD" || return 1
+  "$1" -C "$GUARD" -i "$IFACE" -j RETURN
+}
+
+# THE EGRESS CHAIN (hardening.md, stage 0). `net`'s entrypoint writes the OUTPUT
+# chain FACTORY_EGRESS before it asks for the front door, when the pod asked for
+# one (a proxy address is named, or the tailnet is refused, which is the
+# default). The front door READS IT BACK here, in both families, and refuses
+# its marker when it is not in force: a pod whose egress is not closed never
+# becomes healthy and no member starts. Proxy on: the chain ends in a reject of
+# everything; proxy off: it ends in a reject of the tailnet interface.
+EGRESS=FACTORY_EGRESS
+
+# egress_wanted -- did the pod ask for the chain (the same question the
+# entrypoint's factory_lockdown_wanted answers from the same two settings).
+egress_wanted() {
+  [ -n "${FACTORY_EGRESS_PROXY_IP:-}" ] || [ "${FACTORY_TAILNET:-deny}" != allow ]
+}
+
+# egress_read TOOL -- the OUTPUT jump and the chain's last rule are present.
+egress_read() {
+  "$1" -C OUTPUT -j "$EGRESS" 2>/dev/null || return 1
+  if [ -n "${FACTORY_EGRESS_PROXY_IP:-}" ]; then
+    "$1" -C "$EGRESS" -j REJECT 2>/dev/null
+  else
+    "$1" -C "$EGRESS" -o "$IFACE" -j REJECT 2>/dev/null
+  fi
+}
+
+# egress_locked -- both families, when the pod asked for the chain.
+egress_locked() {
+  egress_wanted || return 0
+  for _t in iptables ip6tables; do
+    if ! command -v "$_t" >/dev/null 2>&1 || ! egress_read "$_t"; then
+      echo "factory-pod-front: the egress chain is not in force ($_t); refusing to call this pod ready with its outbound open" >&2
+      return 1
+    fi
+  done
+}
+
+# guard_locked -- both families; a family that has its tool must take it. The
+# egress chain is read back with it: the two layers hold together or not at all.
+guard_locked() {
+  egress_locked || return 1
+  _ports="$(guard_ports | tr '\n' ' ')"
+  if ! guard_apply iptables "$_ports"; then
+    echo "factory-pod-front: the ssh guard was not written (filter table?); refusing to leave ssh ports open to every interface" >&2
+    return 1
+  fi
+  if ! guard_apply ip6tables "$_ports"; then
+    echo "factory-pod-front: the IPv6 ssh guard was not written; refusing to leave ssh ports open to every interface" >&2
+    return 1
+  fi
+  echo "ssh guard: ${_ports% } only from lo and $IFACE"
+}
+
+STATE_LIB="${FACTORY_STATE_LIB:-/usr/local/lib/factory/state.sh}"
+# shellcheck disable=SC1090
+[ -r "$STATE_LIB" ] && . "$STATE_LIB"
+
+# front_marker_set PORT -- ABSENT/PORT -> PORT, one atomic write.
+front_marker_set() {
+  mkdir -p "$STATE" || return 1
+  _m="$STATE/front-door.applied"
+  if command -v state_move >/dev/null 2>&1; then
+    _cur=-
+    if [ -f "$_m" ]; then
+      _cur="$(state_read "$_m")"
+      [ -n "$_cur" ] || { rm -f "$_m"; _cur=-; }
+    fi
+    state_move "$_m" "$_cur" "$1" && return 0
+  fi
+  printf '%s\n' "$1" > "$_m.tmp.$$" && mv -f "$_m.tmp.$$" "$_m"
+}
+
+# front_marker_clear -- the front door is not (known to be) applied.
+front_marker_clear() {
+  rm -f "$STATE/front-door.applied"
+}
+
+# front_locked PORT TARGET -- the whole apply, with the lock held.
+front_locked() {
+  if ! front_apply iptables "$1" "$2"; then
+    front_marker_clear
+    echo "factory-pod-front: could not write the IPv4 front door (NET_ADMIN? nat table?)" >&2
+    return 1
+  fi
+  # The tailnet hands the pod an IPv6 address too: both families or neither.
+  if ! command -v ip6tables >/dev/null 2>&1; then
+    front_marker_clear
+    echo "factory-pod-front: ip6tables is not installed; the tailnet's IPv6 address would bypass the front door" >&2
+    return 1
+  fi
+  if ! front_apply ip6tables "$1" "$2"; then
+    front_marker_clear
+    echo "factory-pod-front: could not write the IPv6 front door" >&2
+    return 1
+  fi
+  # The guard before the marker: a pod whose ssh ports are not guarded is not
+  # a pod whose front door is applied.
+  if ! guard_locked; then
+    front_marker_clear
+    return 1
+  fi
+  if ! front_marker_set "$1"; then
+    echo "factory-pod-front: could not write $STATE/front-door.applied" >&2
+    return 1
+  fi
+  echo "front door: :$FRONT_PORT on $IFACE -> $2:$1"
+}
+
+factory_pod_front() { # PORT [TARGET]
+  port="$1"; target="${2:-127.0.0.1}"
+  case "$port" in *[!0-9]*|"") echo "factory-pod-front: PORT must be a number (got '$port')" >&2; return 2 ;; esac
+  command -v iptables >/dev/null 2>&1 || { echo "factory-pod-front: iptables is not installed" >&2; return 1; }
+  mkdir -p "$STATE" 2>/dev/null || true
+  # One apply at a time (a select and the boot's apply must not interleave).
+  if command -v flock >/dev/null 2>&1 && [ -d "$STATE" ]; then
+    ( flock 8 || exit 1; front_locked "$port" "$target" ) 8>>"$STATE/front-door.lock"
+  else
+    front_locked "$port" "$target"
+  fi
+}
+
+[ -n "${FACTORY_ENTRYPOINT_SOURCED:-}" ] && return 0
+
+[ $# -ge 1 ] || { echo "usage: factory-pod-front PORT [TARGET] | --guard" >&2; exit 2; }
+if [ "$1" = --guard ]; then
+  command -v iptables >/dev/null 2>&1 || { echo "factory-pod-front: iptables is not installed" >&2; exit 1; }
+  mkdir -p "$STATE" 2>/dev/null || true
+  if command -v flock >/dev/null 2>&1 && [ -d "$STATE" ]; then
+    ( flock 8 || exit 1; guard_locked ) 8>>"$STATE/front-door.lock"
+  else
+    guard_locked
+  fi
+  exit $?
+fi
+factory_pod_front "$@"

@@ -1,0 +1,47 @@
+# CI speed
+
+What the budget is and how it is measured. The measuring tool is
+`hq ci audit` ([the CLI page](cli.md#ci-audit)): it reads a repository's
+completed runs and splits every job into **waiting** (queued for a runner),
+**setup** (set up, checkout, setup-\*, cache, install, containers) and **running**
+(the checks), at p50 and p95, plus the slowest steps. The biggest bucket is the
+one to fix first. `packages/orchestrator/test/ci-audit.test.ts` pins the split against a real run. The tool is part of the engine, so
+every repository runs the same copy and keeps no script of its own.
+
+No workflow runs the audit. Run it by hand, with a token that may read the repository's Actions runs
+in `GITHUB_TOKEN` (export it in your own shell; it is read and never printed). It writes nothing.
+
+```sh
+pnpm hq ci audit --repo <owner/name> --workflow ci.yml --runs 150
+```
+
+## Three rules that outrank speed
+
+1. The full suite runs before anything reaches `main` (it is the deploy gate).
+2. A failure is never hidden: no retry that turns red into green, no skipped test.
+3. Nothing is checked less: a faster tool replaces a slower one only where it
+   catches the same defects, shown on seeded violations.
+
+## Measured 2026-12-09
+
+Read from the completed runs of a fleet's repositories (job and step times, in seconds).
+
+- **A push ran the CI twice** where the repository renders `deploy.yml`: `ci.yml` had its own `push` trigger and
+  `deploy.yml` called it for the same commit (on a static site, 41 to 47 of 160 job-seconds, about a quarter, were
+  the second run). The standard's `ci.yml` now has a `push` trigger only when the repository has no release workflow
+  (`ciPushTrigger`, `standard-rendered.test.ts`).
+- **A large application's validation was one serial job**: 629 s, of which the unit tests were 338 s. They now run as two
+  parallel shards beside it (`unit-tests`), and the required checks finish in about 5 minutes instead of 10.5. The
+  `validate / ` prefix still covers every job, so a reused verdict (`prior`) cannot hide a failed shard.
+- **The disk clean-up before the image build** took 95 s, deleting five trees one after another; the deletions now start
+  together.
+- **Left, with the number that decides it:** `publish-static-site` waits for the whole CI (then installs and builds the
+  Expo export again, 57 + 67 s) although only its publish step needs the verdict; building in parallel with the CI and
+  gating only the publish would take about 3 minutes off the deploy. `build-dev-image` (459 s) already runs beside the
+  deploy. The staging apply (`Provision the stage` 110 s, `Build and push Docker image` 99 s) is the next biggest
+  bucket after that.
+
+## Measure before you change
+
+Run the audit first: the p50 / p95 table over the last 150 runs is what the command above prints. Paste it here
+when you measure, and fix the biggest bucket first.

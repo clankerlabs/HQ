@@ -1,0 +1,40 @@
+# Traefik file-provider config for the web app, on a host that serves the app
+# itself (`gateway.app.serve: host` in the host spec). Copied by `orchestrator
+# host converge` to the host's dynamic/app.yml, and only on such a host: every
+# other host has no such file, and a converge removes one it finds.
+#
+# The app is served by the SAME container as the gateway, on a second port:
+# the gateway image carries the built app and its worker, and with the app
+# switched on its process answers the app's hostname there. The app's calls to
+# the gateway are made inside that process, so this route is the only thing the
+# app adds to the host.
+#
+# TWO substitutions, both from the host spec: APP_HOST is the app's hostname
+# (the host of the origin the gateway sends people to sign in at,
+# `app.<first dns zone>`) and APP_PORT the container port. Nothing here is a
+# default, because a default hostname would route someone else's traffic.
+#
+# ENTRY POINTS AND TLS follow the host's ingress exactly as the gateway's own
+# router does (host/traefik.gateway.yml): `web` behind a tunnel that terminates
+# TLS at the edge, the TLS entry point with the certificate resolver on a host
+# that terminates it itself. The engine rewrites the `web` line below.
+#
+# NO forwardAuth: the app's worker gates every route but its sign-in page
+# itself, and proxies the workspace routes with the session it holds in an
+# HttpOnly cookie. `passHostHeader` forwards the request as it
+# arrived, but nothing is trusted from it: the worker takes its own origin from
+# the server's configuration, never from the Host header or the scheme of this
+# hop (apps/gateway/src/app/entry.js). WebSocket upgrades pass through as is.
+http:
+  routers:
+    app:
+      rule: "Host(`APP_HOST`)"
+      entryPoints:
+        - web
+      service: app-svc
+  services:
+    app-svc:
+      loadBalancer:
+        passHostHeader: true
+        servers:
+          - url: "http://gateway:APP_PORT"

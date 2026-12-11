@@ -1,0 +1,209 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+/* The shared kit's classes (@clankerlabs/common/ui) live outside this folder: scan them too. */
+@source "../../../packages/common/src/ui";
+
+@custom-variant dark (&:is(.dark *));
+
+/* The wordmark's face (bundled, never fetched). */
+@font-face {
+  font-family: "Tiny5";
+  src: url("/fonts/Tiny5-Regular.ttf") format("truetype");
+  font-display: swap;
+}
+
+/*
+ * The NERV design system on CLANKER.NET's
+ * own palette: every value is a token of the site (apps/site/src/html/home.html,
+ * `:root` and `:root[data-theme="light"]`), named beside it. Dense,
+ * geometric, monospace for everything tactical, square chrome, colour only
+ * as signal: pink = action, green = online / positive, amber = working,
+ * red = failure, purple = the rule under the header. Dark first.
+ */
+:root {
+  --radius: 0rem;
+  --background: #f7f7f8; /* --bg-app */
+  --foreground: #0a0a0a; /* --text-primary */
+  --body: #3f3f46; /* --text-body */
+  --card: #ffffff; /* --bg-card */
+  --card-foreground: #0a0a0a;
+  --popover: #ffffff;
+  --popover-foreground: #0a0a0a;
+  --primary: #d6006e; /* --accent-pink */
+  --primary-foreground: #ffffff;
+  --secondary: #f4f4f5; /* --bg-card-alt */
+  --secondary-foreground: #0a0a0a;
+  --muted: #f4f4f5;
+  /* The greys are the site's, one step darker in the app: every text colour
+     reads at 4.5:1 or better on every surface it sits on (WCAG AA). */
+  --muted-foreground: #5f5f68; /* site --text-muted #71717a */
+  --subtle-foreground: #52525b; /* --text-secondary */
+  --dim: #6b6b74; /* site --text-dim #a1a1aa */
+  --accent: #f4f4f5;
+  --accent-foreground: #0a0a0a;
+  --destructive: #dc2626;
+  --success: #00a82d; /* --accent-green */
+  --warning: #b45309;
+  --rule: #7c3aed; /* --accent-purple */
+  --border: #e4e4e7; /* --border */
+  --input: #e4e4e7;
+  --ring: #d6006e;
+  --code: #f4f4f5; /* --bg-code */
+  --sidebar: #ffffff;
+}
+
+.dark {
+  --background: #0a0a0f; /* --bg-app */
+  --foreground: #ffffff; /* --text-primary */
+  --body: #d4d4d8; /* --text-body */
+  --card: #0a0a0a; /* --bg-card */
+  --card-foreground: #ffffff;
+  --popover: #0a0a0a;
+  --popover-foreground: #ffffff;
+  --primary: #ff1493; /* --accent-pink */
+  --primary-foreground: #ffffff;
+  --secondary: #18181b; /* --bg-card-alt */
+  --secondary-foreground: #ffffff;
+  --muted: #18181b;
+  /* One step lighter than the site's, for the same 4.5:1 floor. */
+  --muted-foreground: #a1a1aa; /* site --text-muted #71717a */
+  --subtle-foreground: #c4c4cc; /* site --text-secondary #a1a1aa */
+  --dim: #8a8a94; /* site --text-dim #52525b */
+  --accent: #18181b;
+  --accent-foreground: #ffffff;
+  --destructive: #ef4444;
+  --success: #00ff41; /* --accent-green */
+  --warning: #fbbf24;
+  --rule: #a855f7; /* --accent-purple */
+  --border: #27272a; /* --border */
+  --input: #27272a;
+  --ring: #ff1493;
+  --code: #050505; /* --bg-code */
+  --sidebar: #0a0a0f;
+}
+
+/* Reading sizes: what a person reads is 16px, what sits beside it 14px; only a
+   LABEL (the uppercase mono ones) and a time are smaller. `text-sm` is the body,
+   `text-xs` the secondary line. */
+@theme {
+  --text-sm: 1rem;
+  --text-sm--line-height: 1.5rem;
+  --text-xs: 0.875rem;
+  --text-xs--line-height: 1.25rem;
+}
+
+@theme inline {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  --font-brand: "Tiny5", ui-monospace, monospace;
+  /* Chrome is square. `xs` is the one radius the language keeps (tiny badges). */
+  --radius-xs: 2px;
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-xl: 0px;
+  --radius-2xl: 0px;
+  --radius-3xl: 0px;
+  --radius-4xl: 0px;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-body: var(--body);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-subtle-foreground: var(--subtle-foreground);
+  --color-dim: var(--dim);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-rule: var(--rule);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-code: var(--code);
+  --color-sidebar: var(--sidebar);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  /* The visible viewport (the keyboard shrinks it on a phone). */
+  #root {
+    height: var(--app-height, 100dvh);
+  }
+  ::selection {
+    @apply bg-primary text-primary-foreground;
+  }
+}
+
+@layer components {
+  /*
+   * Type, read by people first: UPPERCASE MONO is for a LABEL only -- a
+   * screen's or section's title, a badge, a button, a panel's head. What is
+   * read rather than scanned (times, counts, hints, subtitles, links) is
+   * normal case, 12px or larger, never letter-spaced. Nothing is under 11px.
+   */
+  .label {
+    @apply font-mono text-[11px] font-semibold tracking-[0.08em] uppercase;
+  }
+  /* A section's eyebrow: `// MY POD`. */
+  .eyebrow {
+    @apply font-mono text-[11px] font-semibold tracking-[0.1em] text-muted-foreground uppercase;
+  }
+  /* Data beside the words: a time, a count, a sha, a file's language. */
+  .meta {
+    @apply font-mono text-xs tabular-nums;
+  }
+  /* A link that does something in place ("3 replies", "See what changed"). */
+  .link-action {
+    @apply text-[13px] font-medium text-primary hover:underline;
+  }
+  .eyebrow::before {
+    content: "// ";
+    @apply text-dim;
+  }
+  /* The accent rule under a header (the old SectionHeader's line). */
+  .rule {
+    @apply h-px bg-rule/70;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* The two sizes written in pixels beside them (messages, rows): the same two steps. */
+.text-\[15px\] {
+  font-size: 1rem;
+  line-height: 1.5rem;
+}
+.text-\[13px\] {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}

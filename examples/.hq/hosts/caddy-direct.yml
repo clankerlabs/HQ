@@ -1,0 +1,45 @@
+# The vendor-free host of `vendor-free.yml` with Caddy in front of Traefik
+# terminating TLS: certificates are requested the first time a name is
+# visited, for the names under `dns.zones` only.
+#
+# What it needs beyond `vendor-free.yml`: nothing. The VM's firewall allows
+# TCP/80 and TCP/443 (Caddy publishes them, not Traefik), and every
+# name of the zone resolves to the VM, which is what the certificate authority
+# checks. Do not point a wildcard record at it from a zone you share with
+# others' names: any name under the zone that reaches the host can ask for a
+# certificate. Add `caServer:` under `tls` to rehearse against a staging
+# authority first.
+id: cd
+namePrefix: cd
+
+compute:
+  provider: existing-host
+  existingHost:
+    address: 203.0.113.10
+    sshUser: root
+  firewall:
+    ssh: true
+  sshKeyFrom:
+    privateKey: secret:hostSshPrivateKey
+    publicKey: secret:hostSshPublicKey
+
+ingress:
+  provider: caddy-direct
+  tls:
+    email: ops@example.com
+
+dns:
+  provider: manual
+  zones: [dev.example.com]
+
+access:
+  provider: ssh-direct
+
+secrets:
+  provider: orchestrator
+
+state:
+  provider: orchestrator
+  orchestrator:
+    backend: local
+    app: cd-host

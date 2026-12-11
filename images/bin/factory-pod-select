@@ -1,0 +1,419 @@
+#!/usr/bin/env bash
+# factory-pod-select SLUG_OR_NAME -- the ONE applier of a pod's public switch.
+# Runs in the pod's `net` container, from two triggers that both end here: the in-host `factory-select` (a member's
+# request, applied by main_net's loop) and the workflow's
+# `docker exec <pod>-net-1 factory-pod-select <slug>`.
+# factory-pod-select --recover finishes or reverts a switch a crash left open
+# (main_net runs it on every boot, before the front door is applied).
+#
+# Under the pod's flock (the same file the engine's verbs take on the host),
+# it: refuses anything but a RUNNING `kind: container` member (its sshd port
+# answers on loopback -- the shared namespace, no docker needed); then, as ONE
+# recorded intent (images/lib/state.sh), installs that member's pre-rendered
+# routes as the pod's ONE Traefik file with an atomic rename (the directory
+# watch hot-loads it); points the :22 front door at the member's sshd
+# (factory-pod-front); and ONLY THEN rewrites `selected`, `selectedAt`, `repo`
+# and `pod.frontDoor.target` in the record IN PLACE (`jq > tmp && cat tmp >
+# file`: the inode is what every member's read-only mount of the record
+# follows). The record is the commit point and is written LAST: the apex, :22
+# and `selected` are three artifacts of one decision, and after a crash at any
+# step the intent says which step was reached. A step that fails is undone (the
+# routes and the front door go back to what the record says) and the switch is
+# FAILED, not half applied. Then it probes Traefik over the pod's own front
+# network with the pod's apex as Host and the member's health path, and prints
+# one line. Both containers keep running: only the route moves.
+#
+# The selection machine (its state is the word in STATE/selection/selection.state,
+# absent = IDLE; the open intent is STATE/selection/select.intent, whose payload
+# is the member being selected as one line of JSON):
+#
+#   state               meaning
+#   IDLE                no switch has ever run
+#   REQUESTED           the intent is open; nothing is applied yet
+#   ROUTES_APPLIED      the new member's routes are the apex file
+#   FRONT_DOOR_APPLIED  :22 points at the new member; the record is still the old
+#   COMMITTED           the record names the new member; the switch is done
+#   FAILED              the switch was undone (or refused after it began)
+#
+#   event            meaning
+#   request          a switch begins (an intent is opened)
+#   routes_done      the apex file was installed
+#   front_done       the front door was moved
+#   commit_done      the record was rewritten
+#   fail             a step failed and the artifacts were put back
+#   recover_forward  boot recovery finishes a switch that only lacked its record
+#   recover_back     boot recovery puts the artifacts back to what the record says
+#
+#   state               request    routes_done  front_done  commit_done  fail    recover_forward  recover_back
+#   IDLE                REQUESTED  refused      refused     refused      refused refused          refused
+#   REQUESTED           refused    ROUTES_APPL  refused     refused      FAILED  refused          FAILED
+#   ROUTES_APPLIED      refused    refused      FRONT_DOOR  refused      FAILED  refused          FAILED
+#   FRONT_DOOR_APPLIED  refused    refused      refused     COMMITTED    FAILED  COMMITTED        FAILED
+#   COMMITTED           REQUESTED  refused      refused     refused      refused COMMITTED        refused
+#   FAILED              REQUESTED  refused      refused     refused      refused refused          refused
+#
+# (ROUTES_APPL = ROUTES_APPLIED, FRONT_DOOR = FRONT_DOOR_APPLIED.) Every state has
+# a way out: a request (IDLE, COMMITTED, FAILED) or a recovery (the three in
+# flight). The state word moves with state_move, so a crash between two moves
+# leaves a state ONE BEHIND the artifacts, never ahead: recovery reverts from
+# any state before FRONT_DOOR_APPLIED, which is always safe because it reads
+# what to restore from the record, not from the intent.
+#
+# Exit: 0 ok | 1 applied but the probe failed, or a step failed and was undone
+#       (named) | 2 refused (unknown, workspace, not running, no routes) | 3 no pod.
+#
+# Mounts (host/docker-compose of the pod): /opt/factory/pod/host is the
+# pod's containers/<project> dir (container.json, routes/<service>.yml),
+# /opt/factory/pod/dynamic the host's Traefik dynamic dir. The lock file is
+# containers/.<project>.lock, reached as host/../.<project>.lock -- so the
+# compose must mount it there (a bind mount of the file), or the lock only
+# serialises selects with each other, not with a provision on the host.
+set -uo pipefail
+
+HOST_DIR="${FACTORY_POD_HOST_DIR:-/opt/factory/pod/host}"
+DYNAMIC_DIR="${FACTORY_POD_DYNAMIC_DIR:-/opt/factory/pod/dynamic}"
+STATE="${FACTORY_POD_STATE_DIR:-/opt/factory/pod/state}"
+RECORD="${FACTORY_POD_RECORD:-$HOST_DIR/container.json}"
+LOCK_DIR="${FACTORY_POD_LOCK_DIR:-$(dirname "$HOST_DIR")}"
+# Set-but-empty skips the probe (a smoke without Traefik); unset is the host's proxy.
+TRAEFIK_URL="${FACTORY_POD_TRAEFIK_URL-http://traefik:80}"
+SEL_DIR="$STATE/selection"
+SEL_STATE="$SEL_DIR/selection.state"
+SEL_INTENT=select
+STATE_LIB="${FACTORY_STATE_LIB:-/usr/local/lib/factory/state.sh}"
+# shellcheck disable=SC1090
+[ -r "$STATE_LIB" ] && . "$STATE_LIB"
+
+# selection_transition STATE EVENT -- the machine of the header: the next state
+# on stdout, or status 1 (refused). Data, no side effect.
+selection_transition() {
+  case "$1:$2" in
+    IDLE:request | COMMITTED:request | FAILED:request) echo REQUESTED ;;
+    REQUESTED:routes_done) echo ROUTES_APPLIED ;;
+    ROUTES_APPLIED:front_done) echo FRONT_DOOR_APPLIED ;;
+    FRONT_DOOR_APPLIED:commit_done | FRONT_DOOR_APPLIED:recover_forward | COMMITTED:recover_forward) echo COMMITTED ;;
+    REQUESTED:fail | ROUTES_APPLIED:fail | FRONT_DOOR_APPLIED:fail) echo FAILED ;;
+    REQUESTED:recover_back | ROUTES_APPLIED:recover_back | FRONT_DOOR_APPLIED:recover_back) echo FAILED ;;
+    *) return 1 ;;
+  esac
+}
+
+# sel_state -- the machine's state: the file's word, IDLE when absent or not one of ours.
+sel_state() {
+  local s
+  s="$(state_read "$SEL_STATE")"
+  case "$s" in
+    REQUESTED | ROUTES_APPLIED | FRONT_DOOR_APPLIED | COMMITTED | FAILED) printf '%s\n' "$s" ;;
+    *) echo IDLE ;;
+  esac
+}
+
+# sel_move EVENT -- one transition, ONE atomic write. 1 = refused (named), 2 = could not write.
+sel_move() {
+  local cur next raw
+  raw="$(state_read "$SEL_STATE")"
+  cur="$(sel_state)"
+  if [ "$raw" != "$cur" ]; then
+    # absent, or a word that is none of ours: start from IDLE.
+    rm -f "$SEL_STATE"
+    state_move "$SEL_STATE" - IDLE || return 2
+  fi
+  next="$(selection_transition "$cur" "$1")" || {
+    echo "selection: '$1' is refused in state $cur" >&2
+    return 1
+  }
+  [ "$next" != "$cur" ] || return 0
+  state_move "$SEL_STATE" "$cur" "$next"
+}
+
+# crash_point NAME -- a TEST seam: FACTORY_POD_SELECT_CRASH_AT=NAME ends this
+# process at once (SIGKILL, so no cleanup runs), the way a crash would.
+crash_point() {
+  [ "${FACTORY_POD_SELECT_CRASH_AT:-}" != "$1" ] || kill -KILL "$$"
+}
+
+# factory_pod_member RECORD NAME -- the container member named by slug,
+# name or service (slug case-insensitively), as one JSON line, or nothing.
+factory_pod_member() {
+  # A member in its OWN network namespace (netns "isolated", repos[].pod.isolated)
+  # is never selectable: the apex and the :22 front door are net's.
+  jq -c --arg n "$2" '
+    [.repos[]? | select(.kind == "container" and (.netns // "shared") != "isolated")
+     | select(.slug == $n or .name == $n or .service == $n
+              or ((.slug | ascii_downcase) == ($n | ascii_downcase)))] | first // empty' "$1"
+}
+
+# port_answers PORT -- something accepts TCP on 127.0.0.1:PORT (bash's own
+# /dev/tcp; the image has no netcat).
+port_answers() {
+  timeout 2 bash -c "exec 3<>/dev/tcp/127.0.0.1/$1" 2>/dev/null
+}
+
+# probe_traefik APEX PATH -- the HTTP status Traefik answers for the pod's
+# apex, retried while the file provider picks the new file up (~1s).
+probe_traefik() {
+  local code="" _
+  for _ in $(seq 1 15); do
+    code="$(curl -s -o /dev/null -m 5 -w '%{http_code}' -H "Host: $1" "$TRAEFIK_URL$2" 2>/dev/null || true)"
+    [ "$code" = 200 ] && break
+    sleep 1
+  done
+  printf '%s\n' "${code:-000}"
+}
+
+# install_routes SERVICE -- the member's pre-rendered routes become the pod's ONE
+# Traefik file, by an atomic rename in the watched directory. Nothing to do (0)
+# when the file already holds those bytes: a reconcile must not touch Traefik's watch.
+install_routes() {
+  local src="$HOST_DIR/routes/$1.yml" dst="$DYNAMIC_DIR/$PROJECT.yml"
+  [ -f "$src" ] || return 2
+  if [ -f "$dst" ] && cmp -s "$src" "$dst"; then return 0; fi
+  cp "$src" "$DYNAMIC_DIR/.$PROJECT.yml.tmp" && mv -f "$DYNAMIC_DIR/.$PROJECT.yml.tmp" "$dst"
+}
+
+# commit_record PAYLOAD -- the record's selection, in place (the commit point).
+commit_record() {
+  local now tmp="$HOST_DIR/.container.json.tmp"
+  now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  if jq --argjson m "$1" --arg at "$now" '
+       .selected = $m.slug | .selectedAt = $at
+       | .repo = ((.repo // {}) + {url: $m.url, slug: $m.slug, name: $m.name})
+       | .pod.frontDoor.target = $m.sshPort' "$RECORD" > "$tmp" && cat "$tmp" > "$RECORD"; then
+    rm -f "$tmp"
+    return 0
+  fi
+  rm -f "$tmp"
+  return 1
+}
+
+# revert_to_record WITH_FRONT -- put the artifacts back to what the RECORD says:
+# the apex file is the recorded member's routes, and (WITH_FRONT=1) :22 points at
+# the recorded member's sshd. At boot the front door is applied from the record
+# right after this, so recovery passes 0.
+revert_to_record() {
+  local sel member service port rc=0
+  sel="$(jq -r '.selected // empty' "$RECORD" 2>/dev/null)"
+  member="$(factory_pod_member "$RECORD" "$sel")"
+  if [ -z "$member" ]; then
+    echo "selection: the record names no container member to go back to ('$sel')" >&2
+    return 1
+  fi
+  service="$(jq -r '.service // .name' <<< "$member")"
+  port="$(jq -r '.sshPort' <<< "$member")"
+  install_routes "$service" || { echo "selection: could not put the routes of $service back" >&2; rc=1; }
+  if [ "$1" = 1 ]; then
+    factory-pod-front "$port" >/dev/null || { echo "selection: could not put the front door back to :$port" >&2; rc=1; }
+  fi
+  return "$rc"
+}
+
+# selection_recover_locked WITH_FRONT -- the pod lock is held. Finish or revert
+# whatever a crash left in flight, until the machine is at rest:
+#   - the record already names the intent's member: the commit happened; the
+#     routes follow it and the intent closes (COMMITTED);
+#   - FRONT_DOOR_APPLIED and the member is still in the record: only the record
+#     write was missing; finish it (forward);
+#   - anything else (REQUESTED, ROUTES_APPLIED, an intent with no state, a state
+#     with no intent): revert to the record (back).
+# Then, always, the apex file follows the record (a provision that died between
+# its two writes is repaired here too). 0 = at rest, 1 = could not.
+selection_recover_locked() {
+  local pend name payload slug recorded cur rc=0 acted=0
+  mkdir -p "$SEL_DIR" 2>/dev/null || return 0
+  recorded="$(jq -r '.selected // empty' "$RECORD" 2>/dev/null)"
+  pend="$(state_intent_pending "$SEL_DIR" 2>/dev/null)"
+  cur="$(sel_state)"
+  if [ -z "$pend" ]; then
+    case "$cur" in
+      REQUESTED | ROUTES_APPLIED | FRONT_DOOR_APPLIED)
+        # in flight with no intent to say what: back to the record.
+        acted=1
+        revert_to_record "$1" || rc=1
+        sel_move recover_back || true
+        echo "selection: $cur had no intent; put the apex and :22 back to $recorded"
+        ;;
+    esac
+  fi
+  for name in $pend; do
+    acted=1
+    payload="$(state_intent_payload "$SEL_DIR" "$name" 2>/dev/null)"
+    slug="$(jq -r '.slug // empty' <<< "$payload" 2>/dev/null)"
+    if [ "$name" != "$SEL_INTENT" ] || [ -z "$slug" ]; then
+      echo "selection: dropping the unreadable intent '$name'"
+      state_intent_abort "$SEL_DIR" "$name" || rc=1
+      continue
+    fi
+    cur="$(sel_state)"
+    if [ "$recorded" = "$slug" ]; then
+      # the record was written: the switch is done; make the routes follow it.
+      case "$cur" in COMMITTED | FRONT_DOOR_APPLIED) ;; *) cur="" ;; esac
+      if [ -n "$cur" ]; then sel_move recover_forward || rc=1; else
+        sel_move request >/dev/null 2>&1; sel_move routes_done >/dev/null 2>&1; sel_move front_done >/dev/null 2>&1
+        sel_move recover_forward || rc=1
+      fi
+      revert_to_record "$1" || rc=1
+      state_intent_commit "$SEL_DIR" "$name" || rc=1
+      echo "selection: finished the switch to $slug (the record already named it)"
+    elif [ "$cur" = FRONT_DOOR_APPLIED ] && [ -n "$(factory_pod_member "$RECORD" "$slug")" ]; then
+      if commit_record "$payload"; then
+        sel_move recover_forward || rc=1
+        revert_to_record "$1" || rc=1
+        state_intent_commit "$SEL_DIR" "$name" || rc=1
+        echo "selection: finished the switch to $slug (only its record was missing)"
+      else
+        rc=1
+        echo "selection: could not write the record for $slug" >&2
+      fi
+    else
+      case "$cur" in IDLE | COMMITTED | FAILED) sel_move request >/dev/null 2>&1 || true ;; esac
+      if revert_to_record "$1"; then
+        sel_move recover_back || true
+        state_intent_abort "$SEL_DIR" "$name" || rc=1
+        echo "selection: undid the unfinished switch to $slug (state $cur); the apex and :22 follow $recorded"
+      else
+        rc=1
+      fi
+    fi
+  done
+  # the apex follows the record, intent or not.
+  if [ "$acted" = 0 ] && [ -n "$recorded" ]; then
+    local member service
+    member="$(factory_pod_member "$RECORD" "$recorded")"
+    if [ -n "$member" ]; then
+      service="$(jq -r '.service // .name' <<< "$member")"
+      if [ -f "$DYNAMIC_DIR/$PROJECT.yml" ] && [ -f "$HOST_DIR/routes/$service.yml" ] \
+        && ! cmp -s "$HOST_DIR/routes/$service.yml" "$DYNAMIC_DIR/$PROJECT.yml"; then
+        install_routes "$service" && echo "selection: the apex file did not match $recorded's routes; reinstalled" || rc=1
+      fi
+    fi
+  fi
+  return "$rc"
+}
+
+# open_pod -- the record, the project, the apex; the lock (WAIT seconds). 3 / 2 on refusal.
+open_pod() {
+  [ -f "$RECORD" ] || { echo "no pod: $RECORD is missing" >&2; return 3; }
+  jq -e '.v == 2 and .kind == "pod"' "$RECORD" >/dev/null 2>&1 \
+    || { echo "no pod: $RECORD is not a v2 pod record" >&2; return 3; }
+  PROJECT="$(jq -r '.project' "$RECORD")"
+  APEX="$(jq -r '.pod.hostname // empty' "$RECORD")"
+  local lock="$LOCK_DIR/.$PROJECT.lock" wait="$1"
+  exec 9>>"$lock" || { echo "failed: cannot open the pod lock $lock" >&2; return 1; }
+  if ! flock -w "$wait" 9; then
+    echo "refused: another factory verb (a provision, fleet-sync or teardown) holds $lock (waited ${wait}s) -- retry when it finishes" >&2
+    return 2
+  fi
+  return 0
+}
+
+factory_pod_recover() {
+  open_pod "${FACTORY_POD_LOCK_WAIT:-20}" || return $?
+  mkdir -p "$SEL_DIR"
+  selection_recover_locked 0 || return 1
+  return 0
+}
+
+factory_pod_select() {
+  local name="$1"
+  # The lock wait: 120s for the workflow's `docker exec`; main_net's loop
+  # passes the in-host requester's remaining patience instead, so a switch
+  # is never applied after the developer's factory-select gave up.
+  open_pod "${FACTORY_POD_LOCK_WAIT:-120}" || return $?
+  local project="$PROJECT" apex="$APEX"
+  mkdir -p "$SEL_DIR" 2>/dev/null || { echo "failed: cannot create $SEL_DIR" >&2; return 1; }
+  # A switch an earlier crash (or a killed applier) left in flight is settled FIRST.
+  if ! selection_recover_locked 1 >/dev/null; then
+    echo "failed: an earlier switch is unfinished and could not be undone; nothing was changed" >&2
+    return 1
+  fi
+
+  local member
+  member="$(factory_pod_member "$RECORD" "$name")"
+  if [ -z "$member" ]; then
+    local iso_note=""
+    if jq -e '[.repos[]? | select(.kind == "container" and .netns == "isolated")] | length > 0' "$RECORD" >/dev/null 2>&1; then
+      iso_note="; an isolated member (own network namespace) is reached through the pod with a jump host and is never selected"
+    fi
+    echo "refused: '$name' is not a container member of pod $project (members: $(jq -r '[.repos[]? | select(.kind == "container" and (.netns // "shared") != "isolated") | .slug] | join(", ")' "$RECORD"); a workspace repo has no container to select$iso_note)" >&2
+    return 2
+  fi
+  local slug service sshPort health mname url prev
+  slug="$(jq -r '.slug' <<< "$member")"
+  mname="$(jq -r '.name' <<< "$member")"
+  service="$(jq -r '.service // .name' <<< "$member")"
+  sshPort="$(jq -r '.sshPort' <<< "$member")"
+  health="$(jq -r '.health // "/"' <<< "$member")"
+  url="$(jq -r '.url // ("https://github.com/" + .slug)' <<< "$member")"
+  prev="$(jq -r '.selected // empty' "$RECORD")"
+  case "$sshPort" in *[!0-9]*|"") echo "refused: member $slug has no sshPort in the record" >&2; return 2 ;; esac
+  if ! port_answers "$sshPort"; then
+    echo "refused: $slug ($service) is not running: nothing answers on 127.0.0.1:$sshPort" >&2
+    return 2
+  fi
+  local routes="$HOST_DIR/routes/$service.yml"
+  [ -f "$routes" ] || { echo "refused: no routes file $routes for $service (provision renders one per member)" >&2; return 2; }
+
+  # The intent first, then the three artifacts in order, the record LAST.
+  local payload
+  payload="$(jq -nc --arg slug "$slug" --arg name "$mname" --arg service "$service" --arg url "$url" --argjson sshPort "$sshPort" \
+    '{slug: $slug, name: $name, service: $service, url: $url, sshPort: $sshPort}')"
+  state_intent_begin "$SEL_DIR" "$SEL_INTENT" "$payload" || { echo "failed: could not record the switch intent in $SEL_DIR" >&2; return 1; }
+  sel_move request || { state_intent_abort "$SEL_DIR" "$SEL_INTENT" >/dev/null 2>&1; echo "failed: the selection machine refused a new switch" >&2; return 1; }
+  crash_point after-begin
+
+  # undo STEP -- put the artifacts back to the record's, close the intent as failed.
+  undo() {
+    local note=""
+    revert_to_record 1 >/dev/null 2>&1 || note=" (and could not fully put it back: the next boot or switch retries)"
+    sel_move fail || true
+    state_intent_abort "$SEL_DIR" "$SEL_INTENT" >/dev/null 2>&1 || true
+    echo "failed: $1; the apex and :22 stay on ${prev:-the previous member}$note" >&2
+  }
+
+  # 1. the ONE Traefik file for this pod: atomic rename in the watched dir.
+  if ! install_routes "$service"; then
+    undo "could not install $routes as $DYNAMIC_DIR/$project.yml"
+    return 1
+  fi
+  sel_move routes_done || true
+  crash_point after-routes
+
+  # 2. the front door.
+  if ! factory-pod-front "$sshPort" >/dev/null; then
+    undo "the front door could not be moved to :$sshPort"
+    return 1
+  fi
+  sel_move front_done || true
+  crash_point after-front
+
+  # 3. the record, in place (same inode) -- the commit point, LAST.
+  if ! commit_record "$payload"; then
+    undo "could not rewrite $RECORD for $slug"
+    return 1
+  fi
+  crash_point after-record
+  sel_move commit_done || true
+  state_intent_commit "$SEL_DIR" "$SEL_INTENT" >/dev/null 2>&1 || true
+
+  # 4. the probe, and the one line.
+  local code="skipped" rc=0
+  if [ -n "$TRAEFIK_URL" ] && [ -n "$apex" ]; then
+    code="$(probe_traefik "$apex" "$health")"
+    [ "$code" = 200 ] || rc=1
+  fi
+  echo "selected $slug ($service, ssh :$sshPort): routes $DYNAMIC_DIR/$project.yml, front door ok, https://$apex$health -> $code"
+  return $rc
+}
+
+[ -n "${FACTORY_ENTRYPOINT_SOURCED:-}" ] && return 0
+
+if ! command -v state_move >/dev/null 2>&1; then
+  echo "failed: the state library $STATE_LIB is missing (images/lib/state.sh); the pod's image is incomplete" >&2
+  exit 1
+fi
+if [ "${1:-}" = "--recover" ] && [ $# -eq 1 ]; then
+  factory_pod_recover
+  exit $?
+fi
+[ $# -eq 1 ] || { echo "usage: factory-pod-select SLUG_OR_NAME | --recover" >&2; exit 2; }
+factory_pod_select "$1"

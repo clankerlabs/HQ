@@ -1,0 +1,11 @@
+{
+  "_comment": "A made-up retired tool, for the tests of the boot cleanup (FACTORY_RETIRED points here). The image's own list is images/workspace/retired.json.",
+  "mcpServers": [
+    "oldtool"
+  ],
+  "skills": [
+    "oldtool",
+    "oldtool-board",
+    "oldtool-review"
+  ]
+}

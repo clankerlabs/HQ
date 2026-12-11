@@ -1,0 +1,263 @@
+name: build-images
+description: >-
+  Builds the two images an HQ runs, `factory-base` (the developer-container image) and
+  `factory-gateway` (the host's gateway server), from the engine checkout the caller made, and
+  pushes them to the HQ's own registry namespace, private by default.
+  Each image gets the exact tag `v<version>` and BuildKit provenance and a bill of materials; the
+  base image also gets the HQ's own `:<major>` float, moved forward only. Used by a repository's own
+  rendered `images.yml`, from the engine checkout at `.factory/`.
+
+# WHAT THE CALLER HAS DONE. The caller's job has `contents: read` and `packages: write`, the engine is
+# checked out at the path `engine` (the commit the repository pins, or the commit the run is on when the
+# repository is the engine) and the caller refuses a pull request. This action checks every input and
+# builds; it opens no pull request and writes nothing to the repository.
+#
+# THE CREDENTIAL. The only credential is the workflow's own token, an input that defaults to
+# `github.token`: it logs in to the registry for the pushes and is never written to a file or an
+# environment file. No secret is read and none is stored, so the namespace must be on `ghcr.io`, the one
+# registry that token can push to. The images are pushed linked to the CALLING repository
+# (`org.opencontainers.image.source`), so they take that repository's visibility: a private repository
+# keeps its packages private. Making a package public is a choice made in the package's own settings.
+#
+# TAGS. The exact tag `v<version>` is never moved: where it already exists the push is skipped (a run on
+# a commit that changed nothing about the engine is a no-op) unless `rebuild` is `true`. The float
+# `:<major>` of the base image follows the HIGHEST version pushed to it (`sort -V`, a pre-release never
+# moves it), so a rebuild of an older release cannot take it back. The gateway image has exact tags
+# only: a host pins one.
+#
+# THE VERSION is the engine's own (`ENGINE_VERSION` in packages/orchestrator/src/engine-range.ts, which a
+# release commit sets to its tag), unless the caller names one.
+
+inputs:
+  engine:
+    description: "The path, in the caller's workspace, of the engine checkout (the build context)."
+    required: false
+    default: .factory
+  namespace:
+    description: "The registry namespace the images are pushed to (`ghcr.io/acme`). Empty: `ghcr.io/` and the owner of the calling repository, in lower case."
+    required: false
+    default: ""
+  version:
+    description: "The version to tag (`1.45.0`, no leading `v`). Empty: the engine checkout's own version."
+    required: false
+    default: ""
+  push:
+    description: "`true` pushes the images; `false` builds both and pushes nothing."
+    required: false
+    default: "true"
+  rebuild:
+    description: "`true` pushes an exact tag that already exists again; `false` leaves it as it is."
+    required: false
+    default: "false"
+  token:
+    description: "The token that logs in to the registry for the pushes. The workflow's own."
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  tag:
+    description: "The exact tag the images carry (`v1.45.0`)."
+    value: ${{ steps.resolve.outputs.tag }}
+  base-image:
+    description: "The base image's repository (`ghcr.io/acme/factory-base`)."
+    value: ${{ steps.resolve.outputs.base }}
+  gateway-image:
+    description: "The gateway image's repository (`ghcr.io/acme/factory-gateway`)."
+    value: ${{ steps.resolve.outputs.gateway }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check the inputs and name the images
+      id: resolve
+      shell: bash
+      env:
+        ENGINE: ${{ inputs.engine }}
+        NAMESPACE: ${{ inputs.namespace }}
+        VERSION: ${{ inputs.version }}
+        PUSH: ${{ inputs.push }}
+        REBUILD: ${{ inputs.rebuild }}
+      run: |
+        set -euo pipefail
+        # A pull request holds no write token to a package and runs code nobody reviewed.
+        case "${GITHUB_EVENT_NAME:-}" in
+          pull_request|pull_request_target)
+            echo "::error::this workflow pushes packages and is not run for a pull request (event ${GITHUB_EVENT_NAME}): call it from a push or a workflow_dispatch"; exit 1 ;;
+        esac
+        case "$PUSH" in true|false) ;; *) echo "::error::push is true or false"; exit 1 ;; esac
+        case "$REBUILD" in true|false) ;; *) echo "::error::rebuild is true or false"; exit 1 ;; esac
+        case "$ENGINE" in
+          ""|/*|*..*) echo "::error::engine must be a folder inside the workspace (got '$ENGINE')"; exit 1 ;;
+        esac
+        [ -f "$ENGINE/images/base/Dockerfile" ] || { echo "::error::$ENGINE/images/base/Dockerfile is not there: check the engine out first"; exit 1; }
+        [ -f "$ENGINE/apps/gateway/Dockerfile" ] || { echo "::error::$ENGINE/apps/gateway/Dockerfile is not there: check the engine out first"; exit 1; }
+        if [ -z "$NAMESPACE" ]; then
+          owner="${GITHUB_REPOSITORY_OWNER:?}"
+          NAMESPACE="ghcr.io/${owner,,}"
+        fi
+        # The registry and the path below it, lower case, as a registry names them. Only ghcr.io: the
+        # workflow's token pushes there and this action holds no other credential.
+        printf '%s' "$NAMESPACE" | grep -Eq '^ghcr\.io(/[a-z0-9][a-z0-9._-]*)+$' \
+          || { echo "::error::namespace must be on ghcr.io, in lower case (for example ghcr.io/acme); the workflow's own token can push nowhere else"; exit 1; }
+        if [ -z "$VERSION" ]; then
+          VERSION="$(sed -n 's/^export const ENGINE_VERSION = "\([^"]*\)";.*/\1/p' "$ENGINE/packages/orchestrator/src/engine-range.ts" | head -n 1)"
+        fi
+        printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' \
+          || { echo "::error::the version '$VERSION' is not a release version (1.45.0, no leading v)"; exit 1; }
+        base="$(jq -er .baseImage "$ENGINE/replica.json")"
+        gateway="$(jq -er .gatewayImage "$ENGINE/replica.json")"
+        {
+          echo "namespace=$NAMESPACE"
+          echo "registry=${NAMESPACE%%/*}"
+          echo "version=$VERSION"
+          echo "tag=v$VERSION"
+          echo "major=${VERSION%%.*}"
+          echo "base=$NAMESPACE/$base"
+          echo "gateway=$NAMESPACE/$gateway"
+          echo "revision=$(git -C "$ENGINE" rev-parse HEAD 2>/dev/null || true)"
+        } >> "$GITHUB_OUTPUT"
+
+    # The base image is large: the hosted runner's 14 GB root, less the toolchains it ships. Those
+    # toolchains are not used here; dropping them doubles the headroom.
+    - name: Free the runner's disk
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
+        sudo docker image prune -af >/dev/null 2>&1 || true
+        df -h / | tail -n 1
+
+    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+    - name: Log in to the registry
+      uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+      with:
+        registry: ${{ steps.resolve.outputs.registry }}
+        username: ${{ github.actor }}
+        password: ${{ inputs.token }}
+
+    - name: Which exact tags are already there
+      id: exists
+      shell: bash
+      env:
+        BASE: ${{ steps.resolve.outputs.base }}
+        GATEWAY: ${{ steps.resolve.outputs.gateway }}
+        TAG: ${{ steps.resolve.outputs.tag }}
+        PUSH: ${{ inputs.push }}
+        REBUILD: ${{ inputs.rebuild }}
+      run: |
+        set -uo pipefail
+        # An exact tag is never moved: where it exists, the push is skipped. Only "not there" counts as
+        # absent; any other failure (no access, no network) stops the run rather than overwrite a tag.
+        present() {
+          local out
+          if out="$(docker buildx imagetools inspect "$1:$TAG" 2>&1)"; then echo true; return 0; fi
+          if printf '%s' "$out" | grep -Eiq 'not found|manifest unknown|name unknown'; then echo false; return 0; fi
+          echo "::error::could not read $1:$TAG: $(printf '%s' "$out" | head -n 1)" >&2
+          return 1
+        }
+        if [ "$PUSH" = true ] && [ "$REBUILD" = false ]; then
+          base="$(present "$BASE")" || exit 1
+          gateway="$(present "$GATEWAY")" || exit 1
+        else
+          base=false; gateway=false
+        fi
+        {
+          echo "base=$base"
+          echo "gateway=$gateway"
+        } >> "$GITHUB_OUTPUT"
+        if [ "$base" = true ]; then echo "::notice::$BASE:$TAG already exists and is left as it is (rebuild: true pushes it again)"; fi
+        if [ "$gateway" = true ]; then echo "::notice::$GATEWAY:$TAG already exists and is left as it is (rebuild: true pushes it again)"; fi
+
+    - name: Build and push factory-base
+      id: base
+      if: steps.exists.outputs.base != 'true'
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        # The context is the root of the engine checkout, under its own `.dockerignore` (an allow-list
+        # of exactly what the Dockerfile COPYs).
+        context: ${{ inputs.engine }}
+        file: ${{ inputs.engine }}/images/base/Dockerfile
+        push: ${{ inputs.push }}
+        tags: ${{ steps.resolve.outputs.base }}:${{ steps.resolve.outputs.tag }}
+        labels: |
+          org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          org.opencontainers.image.version=${{ steps.resolve.outputs.tag }}
+          org.opencontainers.image.revision=${{ steps.resolve.outputs.revision }}
+        cache-from: type=gha,scope=images-base
+        cache-to: type=gha,mode=max,scope=images-base
+        # BuildKit-native provenance and bill of materials, attached to the image as OCI referrers.
+        provenance: mode=max
+        sbom: true
+
+    - name: Build and push factory-gateway
+      id: gateway
+      if: steps.exists.outputs.gateway != 'true'
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: ${{ inputs.engine }}
+        file: ${{ inputs.engine }}/apps/gateway/Dockerfile
+        push: ${{ inputs.push }}
+        tags: ${{ steps.resolve.outputs.gateway }}:${{ steps.resolve.outputs.tag }}
+        labels: |
+          org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          org.opencontainers.image.version=${{ steps.resolve.outputs.tag }}
+          org.opencontainers.image.revision=${{ steps.resolve.outputs.revision }}
+        cache-from: type=gha,scope=images-gateway
+        cache-to: type=gha,mode=max,scope=images-gateway
+        provenance: mode=max
+        sbom: true
+
+    - name: Move the base image's float forward
+      if: inputs.push == 'true'
+      shell: bash
+      env:
+        BASE: ${{ steps.resolve.outputs.base }}
+        TAG: ${{ steps.resolve.outputs.tag }}
+        VERSION: ${{ steps.resolve.outputs.version }}
+        MAJOR: ${{ steps.resolve.outputs.major }}
+      run: |
+        set -uo pipefail
+        # `:<major>` follows the highest release pushed to it, never a pre-release and never backwards.
+        case "$VERSION" in
+          *-*) echo "::notice::$VERSION is a pre-release: the float :$MAJOR is not moved"; exit 0 ;;
+        esac
+        current=""
+        if out="$(docker buildx imagetools inspect "$BASE:$MAJOR" --format '{{json .Image}}' 2>&1)"; then
+          current="$(printf '%s' "$out" | jq -r '.config.Labels["org.opencontainers.image.version"] // empty' | sed 's/^v//')"
+          if ! printf '%s' "$current" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::warning::$BASE:$MAJOR exists and does not say which version it is: it is not moved"; exit 0
+          fi
+        elif ! printf '%s' "$out" | grep -Eiq 'not found|manifest unknown|name unknown'; then
+          echo "::error::could not read $BASE:$MAJOR: $(printf '%s' "$out" | head -n 1)"; exit 1
+        fi
+        if [ -n "$current" ]; then
+          highest="$(printf '%s\n%s\n' "$current" "$VERSION" | sort -V | tail -n 1)"
+          if [ "$highest" != "$VERSION" ]; then
+            echo "::notice::$BASE:$MAJOR holds $current, newer than $VERSION: it stays"; exit 0
+          fi
+        fi
+        docker buildx imagetools create --tag "$BASE:$MAJOR" "$BASE:$TAG"
+        echo "::notice::$BASE:$MAJOR now points at $TAG"
+
+    - name: Job summary
+      if: always()
+      shell: bash
+      env:
+        BASE: ${{ steps.resolve.outputs.base }}
+        GATEWAY: ${{ steps.resolve.outputs.gateway }}
+        TAG: ${{ steps.resolve.outputs.tag }}
+        BASE_DIGEST: ${{ steps.base.outputs.digest }}
+        GATEWAY_DIGEST: ${{ steps.gateway.outputs.digest }}
+        PUSH: ${{ inputs.push }}
+      run: |
+        {
+          echo "## images"
+          echo
+          echo "| image | tag | digest |"
+          echo "|---|---|---|"
+          echo "| \`${BASE:-?}\` | \`${TAG:-?}\` | \`${BASE_DIGEST:-none (not built in this run)}\` |"
+          echo "| \`${GATEWAY:-?}\` | \`${TAG:-?}\` | \`${GATEWAY_DIGEST:-none (not built in this run)}\` |"
+          echo
+          if [ "$PUSH" = true ]; then echo "Pushed to the namespace above: a host pulls them from there."; else echo "Built, not pushed."; fi
+        } >> "$GITHUB_STEP_SUMMARY"

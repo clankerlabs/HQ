@@ -1,0 +1,153 @@
+{
+  "name": "storefront",
+  "image": "ghcr.io/acme/storefront:factory",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {}
+  },
+  "remoteUser": "developer",
+  "workspaceFolder": "/home/developer/storefront",
+  "forwardPorts": [5000, 8081, 3000, 8787, 8790, 8789, 9000],
+  "portsAttributes": {
+    "5000": { "label": "server", "onAutoForward": "notify" },
+    "8081": { "label": "expo", "onAutoForward": "silent" },
+    "3000": { "label": "jobs", "onAutoForward": "ignore" },
+    "8787": { "label": "catalog", "onAutoForward": "silent" },
+    "8790": { "label": "search", "onAutoForward": "silent" },
+    "8789": { "label": "preview", "onAutoForward": "silent" },
+    "9000": { "label": "s3", "onAutoForward": "silent" }
+  },
+  "onCreateCommand": {
+    "link image node_modules": "[ -e node_modules ] || { ln -s /app/node_modules node_modules && echo \"node_modules -> /app/node_modules\"; }",
+    "install repo helpers on PATH": "sudo install -m 0755 scripts/dev/bin/restart-server scripts/dev/bin/wait-for-server /usr/local/bin/"
+  },
+  "postCreateCommand": {
+    "write derived env": "bash scripts/dev/write-env.sh",
+    "migrate": "npm run db:migrate",
+    "seed catalog": "bash scripts/dev/seed-catalog.sh",
+    "test schema": "DATABASE_URL=\"$TEST_DATABASE_URL\" npm run db:migrate",
+    "build search index": "npm run search:index",
+    "boot check": "npm run check:boot",
+    "playwright chromium": "npx --yes playwright install chromium",
+    "expo tunnel": "sudo npm install -g @expo/ngrok@^4.1.0"
+  },
+  "updateContentCommand": "npm run db:migrate",
+  "containerEnv": {
+    "APP_ENV": "dev",
+    "APP_DOMAIN": "shop.example",
+    "PORT": "5000",
+    "NODE_ENV": "development",
+    "QUEUE_DEV_URL": "http://localhost:8288",
+    "SEARCH_BACKEND": "local",
+    "MAIL_TRANSPORT": "log",
+    "TELEMETRY_DISABLED": "1"
+  },
+  "hostRequirements": { "cpus": 4, "memory": "8gb" },
+  "customizations": {
+    "vscode": {
+      "extensions": ["dbaeumer.vscode-eslint", "esbenp.prettier-vscode"]
+    },
+    "orchestrator": {
+      "$schema": "https://raw.githubusercontent.com/clankerlabs/HQ/main/schema/devcontainer-customizations.v1.json",
+      "repo": {
+        "name": "storefront",
+        "url": "https://github.com/acme/storefront",
+        "defaultBranch": "develop"
+      },
+      "image": { "base": "ghcr.io/clankerlabs/factory-base:1" },
+      "hostnames": {
+        "default": "dev-{user}.{zone}",
+        "port": "{port}-dev-{user}.{zone}"
+      },
+      "ports": {
+        "server": { "public": true, "default": true, "health": "/api/health/ready" },
+        "expo": {
+          "public": true,
+          "paths": { "prefixes": ["/_expo", "/assets", "/hot"], "regexps": ["\\.(bundle|map)$"] }
+        },
+        "catalog": { "public": true },
+        "search": { "public": true },
+        "preview": { "public": true },
+        "s3": { "public": true }
+      },
+      "services": {
+        "postgres": {
+          "version": "image-provided",
+          "databases": ["shop_dev", "shop_test"],
+          "exports": {
+            "DATABASE_URL": "shop_dev",
+            "DIRECT_URL": "shop_dev",
+            "TEST_DATABASE_URL": "shop_test"
+          }
+        },
+        "redis": {
+          "exports": { "restUrl": "UPSTASH_REDIS_REST_URL", "restToken": "UPSTASH_REDIS_REST_TOKEN" }
+        },
+        "s3": {
+          "buckets": ["shop-media"],
+          "public": "s3",
+          "exports": {
+            "endpoint": "S3_ENDPOINT",
+            "accessKeyId": "S3_ACCESS_KEY_ID",
+            "secretAccessKey": "S3_SECRET_ACCESS_KEY",
+            "buckets": { "S3_BUCKET_NAME": "shop-media" }
+          }
+        },
+        "primary": "server",
+        "tmuxSession": "dev"
+      },
+      "env": {
+        "file": ".env.local",
+        "templated": {
+          "EXPO_PUBLIC_DOMAIN": "{hostname}",
+          "REACT_NATIVE_PACKAGER_HOSTNAME": "{hostname}",
+          "EXPO_PACKAGER_PROXY_URL": "https://{hostname}",
+          "EXPO_PUBLIC_APP_URL": "https://{hostname}",
+          "STATIC_SITE_URL": "https://{hostname}",
+          "CATALOG_URL": "https://{port:catalog}",
+          "SEARCH_URL": "https://{port:search}",
+          "PREVIEW_URL": "https://{port:preview}",
+          "CLOUDFLARE_ACCOUNT_ID": "{host:accountId}",
+          "IMAGE_CDN_URL": "https://images.shop.example/{host:accountId}/shop"
+        },
+        "secrets": [
+          "SESSION_SECRET",
+          "CLOUDFLARE_API_TOKEN",
+          "GITHUB_CLIENT_ID",
+          "GITHUB_CLIENT_SECRET",
+          "STRIPE_SECRET_KEY",
+          "STRIPE_PUBLISHABLE_KEY",
+          "STRIPE_WEBHOOK_SECRET",
+          "OPENAI_API_KEY",
+          "ANTHROPIC_API_KEY",
+          "MAIL_API_KEY",
+          "SEARCH_API_KEY",
+          "JOBS_AUTH_TOKEN",
+          "QUEUE_EVENT_KEY",
+          "QUEUE_SIGNING_KEY",
+          "SEARCH_DOMAIN",
+          "APPLE_CLIENT_ID",
+          "MEDIA_SIGNING_KEY",
+          "SIGNING_MASTER_KEY"
+        ],
+        "computed": [
+          { "script": "scripts/dev/resolve-search-index.sh", "exports": ["SEARCH_INDEX"] }
+        ]
+      },
+      "hooks": { "env": ["FACTORY_BROKER_SECRET"] },
+      "lifecycle": {
+        "bestEffort": ["test schema", "build search index", "boot check", "playwright chromium", "expo tunnel"]
+      },
+      "procfile": "Procfile.dev",
+      "agents": {
+        "claude": { "mcp": ["expo"] },
+        "plugins": ["expo@claude-plugins-official"]
+      },
+      "features": { "mosh": true },
+      "coordination": {
+        "actorLabel": "dev-{user}"
+      },
+      "sync": { "branch": "develop", "autoSyncSeconds": 300, "restart": ["server"] },
+      "teardown": { "preserveVolumes": true }
+    }
+  }
+}

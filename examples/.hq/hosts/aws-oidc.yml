@@ -1,0 +1,56 @@
+# The AWS host of `aws.yml` with no key held anywhere.
+#
+# The runner proves who it is with the identity token its CI mints (in GitHub
+# Actions, a job with `permissions: id-token: write`), and the engine swaps
+# that for short-lived credentials of the role named under
+# `state.orchestrator.oidc` before it opens the state. The role's trust policy,
+# in your account, names the repository (and branch or environment) allowed to
+# assume it; its permissions are the state bucket, and whatever the host's own
+# AWS calls need. Nothing here, in the repository or in the secrets store is a
+# key: the secrets are read from the account's own Secrets Manager.
+id: acme-aws
+namePrefix: acme-aws
+
+compute:
+  provider: aws
+  aws:
+    region: eu-west-1
+    instanceType: t3.large
+  firewall:
+    ssh: true
+    web: true
+  sshKeyFrom:
+    privateKey: secret:hostSshPrivateKey
+    publicKey: secret:hostSshPublicKey
+
+ingress:
+  provider: direct
+  tls:
+    email: ops@example.com
+
+dns:
+  provider: route53
+  zones: [dev.example.com]
+  route53:
+    hostedZoneId: Z0123456789ABCDEFGHIJ
+
+access:
+  provider: ssh-direct
+
+# One Secrets Manager secret per name, `acme/hosts/<NAME>`, read with the same
+# role: grant it `secretsmanager:GetSecretValue`, `CreateSecret`,
+# `PutSecretValue` and `ListSecrets` on that prefix.
+secrets:
+  provider: aws-secrets-manager
+  awsSecretsManager:
+    region: eu-west-1
+    prefix: acme/hosts
+
+state:
+  provider: orchestrator
+  orchestrator:
+    backend: aws
+    region: eu-west-1
+    app: acme-aws-host
+    oidc:
+      roleArn: arn:aws:iam::123456789012:role/orchestrator-state

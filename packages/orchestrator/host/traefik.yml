@@ -1,0 +1,36 @@
+# Traefik static configuration — the ONE definition for every orchestrator host
+# Delivered by `orchestrator host converge` to `$FACTORY_HOST_DIR/traefik.yml`
+# (`/opt/clanker-dev` on an adopted host, `/opt/factory` elsewhere).
+#
+# HTTP ONLY. The ingress provider (cloudflare-tunnel) terminates TLS at the
+# edge and forwards plain HTTP to :80; the host firewall opens no 80/443.
+#
+# FILE PROVIDER ONLY. Every container's routes are one generated file in
+# `dynamic/` (`dynamic/<user>.yml`; the optional gateway is
+# `dynamic/gateway.yml`), hot-reloaded from the watched directory.
+# The Docker provider is deliberately off: Traefik's Docker SDK can negotiate an API
+# version older than the daemon accepts and fall into a permanent provider
+# error loop, and a file per container is also what makes a route reviewable
+# before it is live.
+api:
+  dashboard: false
+
+log:
+  level: INFO
+
+accessLog: {}
+
+providers:
+  file:
+    directory: /etc/traefik/dynamic
+    watch: true
+
+entryPoints:
+  web:
+    address: ":80"
+    transport:
+      respondingTimeouts:
+        # Long-lived SSE streams and Metro bundles: never cut a response on
+        # a read timeout; idle at 6 minutes matches the legacy host.
+        readTimeout: "0s"
+        idleTimeout: "360s"

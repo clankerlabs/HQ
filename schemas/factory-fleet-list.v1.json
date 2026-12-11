@@ -1,0 +1,183 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/clankerlabs/HQ/main/schema/factory-fleet-list.v1.json",
+  "title": "factory.yml (fleet list --json)",
+  "description": "The output of `orchestrator fleet list --json`: the HQ, where its checkouts are, and each repository. Generated from packages/orchestrator/src/schema/fleet-list.ts — do not edit; run `pnpm run schema:generate` in packages/orchestrator.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "number",
+      "const": 1
+    },
+    "hq": {
+      "type": "object",
+      "properties": {
+        "repository": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "entry": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "root": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "repository",
+        "entry",
+        "root"
+      ],
+      "additionalProperties": false
+    },
+    "layout": {
+      "type": "object",
+      "properties": {
+        "root": {
+          "type": "string"
+        },
+        "rootValue": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "flag",
+            "env",
+            "local-file",
+            "fleet-file",
+            "default"
+          ]
+        },
+        "readable": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "root",
+        "rootValue",
+        "source",
+        "readable"
+      ],
+      "additionalProperties": false
+    },
+    "agents": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "default": {
+              "type": "string"
+            },
+            "workers": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "rules": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "default",
+            "workers",
+            "rules"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "repos": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "ref": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "container",
+              "workspace",
+              "disabled"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "dir": {
+            "type": "string"
+          },
+          "hq": {
+            "type": "boolean"
+          },
+          "present": {
+            "type": "boolean"
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "agent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "slug",
+          "url",
+          "ref",
+          "kind",
+          "path",
+          "dir",
+          "hq",
+          "present",
+          "rules",
+          "agent"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "discover": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    }
+  },
+  "required": [
+    "version",
+    "hq",
+    "layout",
+    "agents",
+    "repos",
+    "discover"
+  ],
+  "additionalProperties": false
+}

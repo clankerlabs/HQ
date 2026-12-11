@@ -1,0 +1,74 @@
+# One host, one gateway, two organisations. The boards are in `gateway`.
+# Every credential is a `secret:NAME` in the host's own store; the ids, the
+# zone and the tags are placeholders.
+id: acme-dev
+namePrefix: acme-dev
+
+compute:
+  provider: hetzner
+  hetzner:
+    # 8 vCPU and 16 GB, for about fifteen pods: the "5 to 30 pods" tier of
+    # docs/known-limits.md, which sets the `pods` block below.
+    serverType: cpx42
+    location: hel1
+    image: ubuntu-24.04
+    tokenFrom: secret:hetznerToken
+  sshKeyFrom:
+    privateKey: secret:hostSshPrivateKey
+    publicKey: secret:hostSshPublicKey
+
+ingress:
+  provider: cloudflare-tunnel
+  accountId: 0123456789abcdef0123456789abcdef
+  tokenFrom: secret:cloudflareApiKey
+
+dns:
+  provider: cloudflare
+  zones: [example.dev]
+  tokenFrom: secret:cloudflareApiKey
+
+access:
+  provider: tailscale
+  tailscale:
+    tag: tag:dev-env
+    podTag: tag:dev-pod
+    oauthFrom:
+      clientId: secret:tailscaleOAuthClientId
+      clientSecret: secret:tailscaleOAuthClientSecret
+
+secrets:
+  provider: orchestrator
+
+state:
+  provider: orchestrator
+  orchestrator:
+    accountId: 0123456789abcdef0123456789abcdef
+    app: acme-host
+
+# At most 16 pods; their memory ceilings (16 x 4.5 GiB = 72 GiB) may add up to
+# five times the host's memory (80 GiB). A new pod past either number, or on a
+# disk with under 20 GiB free, is refused before anything is written.
+pods:
+  max: 16
+  memoryOvercommit: 5
+  minFreeGib: 20
+
+gateway:
+  host: api.example.dev
+  imageTag: "v1.24.0"
+  appFrom: {}
+  # A person in any one of these organisations may sign in. The GitHub App
+  # must be installed on both, with the organisation permission "Members: read".
+  githubOrg: [acme, acme-labs]
+  # A board for each team. A board name is lower-case letters, digits and
+  # dashes; a team is `organisation/team-slug`.
+  boardTeams:
+    platform: acme/platform
+    product: acme/product
+    ops: acme-labs/ops
+    # One board two teams share: a list of teams.
+    shared: [acme/platform, acme-labs/ops]
+  # One person from outside both organisations, on one board and nothing else.
+  # The gateway never admits a guest to a pod, a workspace or another board.
+  boardGuests:
+    shared: guest-ada

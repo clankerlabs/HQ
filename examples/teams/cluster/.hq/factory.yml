@@ -1,0 +1,32 @@
+# yaml-language-server: $schema=../../../../schemas/factory-fleet.v1.json
+#
+# One team, two hosts, ONE gateway that runs on both of them as a cluster. If
+# one host is down or being updated, the other keeps the sign-in and the boards
+# answering. Several hosts in one fleet (`hosts` and `place`) is experimental:
+# see the README.
+version: 1
+
+hosts:
+  hel1: ./hosts/acme-hel1.yml
+  nbg1: ./hosts/acme-nbg1.yml
+
+# Where each person's pod lives. The first rule that names a login wins; the
+# last rule, with no `users`, is the default. Every host needs a rule.
+place:
+  - host: nbg1
+    users: [carol, dave]
+  - host: hel1
+
+pod:
+  default: acme/app
+  limits: { memory: 4g, cpus: 2 }
+
+repos:
+  - url: acme/app
+    ref: main
+    access:
+      github:
+        org: acme
+
+sync:
+  schedule: "0 6 * * *"

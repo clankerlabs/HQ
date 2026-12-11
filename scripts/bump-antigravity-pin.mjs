@@ -1,0 +1,171 @@
+#!/usr/bin/env node
+// Move the Antigravity CLI pin (images/base/antigravity.pin.json) to the version Google's
+// release manifests name now, and show what changes.
+//
+//   node scripts/bump-antigravity-pin.mjs            show the change, write nothing
+//   node scripts/bump-antigravity-pin.mjs --write    write the pin file
+//   node scripts/bump-antigravity-pin.mjs --verify   also download each tarball and check its SHA-512
+//
+// The base image installs exactly the file the pin names and checks its SHA-512 (images/base/Dockerfile),
+// so a bump is a reviewed change to one file, named in the release notes. This script is run by a
+// person; no workflow calls it. It reads two small manifests (and, with --verify, the tarballs).
+
+import { createHash } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+export const MANIFEST_BASE =
+  "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests";
+/** The image's architectures (`dpkg --print-architecture`) and the manifest platform each one is. */
+export const PLATFORMS = { amd64: "linux_amd64", arm64: "linux_arm64" };
+const PIN_FILE = path.join("images", "base", "antigravity.pin.json");
+
+/** What a manifest must carry; anything else is refused rather than written into the pin. */
+function entryOf(platform, manifest) {
+  const { version, url, sha512 } = manifest ?? {};
+  if (typeof version !== "string" || !/^\d+\.\d+\.\d+$/.test(version))
+    throw new Error(
+      `${platform}: the manifest has no exact version (${JSON.stringify(version)})`,
+    );
+  if (
+    typeof url !== "string" ||
+    !/^https:\/\/storage\.googleapis\.com\/antigravity-public\//.test(url)
+  )
+    throw new Error(
+      `${platform}: the manifest names a download outside Google's release bucket (${JSON.stringify(url)})`,
+    );
+  if (typeof sha512 !== "string" || !/^[0-9a-f]{128}$/.test(sha512))
+    throw new Error(
+      `${platform}: the manifest has no SHA-512 (${JSON.stringify(sha512)})`,
+    );
+  return { version, entry: { url, sha512 } };
+}
+
+/** The pin the manifests describe: one version, one entry per architecture. Both must agree on the version. */
+export function pinFromManifests(manifests) {
+  let version = null;
+  const pin = {};
+  for (const arch of Object.keys(PLATFORMS)) {
+    const got = entryOf(PLATFORMS[arch], manifests[arch]);
+    if (version !== null && got.version !== version)
+      throw new Error(
+        `the manifests name two versions (${version} and ${got.version}); try again later`,
+      );
+    version = got.version;
+    pin[arch] = got.entry;
+  }
+  return { version, ...pin };
+}
+
+/** The pin as the file holds it (stable key order, a final newline). */
+export const render = (pin) =>
+  `${JSON.stringify({ version: pin.version, amd64: pin.amd64, arm64: pin.arm64 }, null, 2)}\n`;
+
+/** Human-readable lines for what a bump changes; empty when nothing does. */
+export function describeChange(before, after) {
+  const lines = [];
+  if (before.version !== after.version)
+    lines.push(`version: ${before.version} -> ${after.version}`);
+  for (const arch of Object.keys(PLATFORMS)) {
+    for (const key of ["url", "sha512"]) {
+      if (before[arch]?.[key] !== after[arch][key])
+        lines.push(
+          `${arch} ${key}:\n  - ${before[arch]?.[key]}\n  + ${after[arch][key]}`,
+        );
+    }
+  }
+  return lines;
+}
+
+/** SHA-512 of what `url` serves, streamed (the tarball is ~100 MB). */
+export async function sha512Of(url, fetchImpl = fetch) {
+  const res = await fetchImpl(url);
+  if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+  const hash = createHash("sha512");
+  for await (const chunk of res.body) hash.update(chunk);
+  return hash.digest("hex");
+}
+
+/**
+ * The whole bump with its effects handed in, so a test runs it with no network and no file.
+ * Returns {changed, lines, text}.
+ */
+export async function bump({
+  readPin,
+  writePin,
+  fetchJson,
+  download = sha512Of,
+  write = false,
+  verify = false,
+}) {
+  const before = JSON.parse(readPin());
+  const manifests = {};
+  for (const arch of Object.keys(PLATFORMS))
+    manifests[arch] = await fetchJson(
+      `${MANIFEST_BASE}/${PLATFORMS[arch]}.json`,
+    );
+  const after = pinFromManifests(manifests);
+  if (verify) {
+    for (const arch of Object.keys(PLATFORMS)) {
+      const actual = await download(after[arch].url);
+      if (actual !== after[arch].sha512)
+        throw new Error(
+          `${arch}: the download's SHA-512 (${actual}) is not the manifest's (${after[arch].sha512}); nothing was written`,
+        );
+    }
+  }
+  const lines = describeChange(before, after);
+  const text = render(after);
+  const changed = lines.length > 0;
+  if (changed && write) writePin(text);
+  return { changed, lines, text };
+}
+
+async function main(argv) {
+  const flags = new Set(argv);
+  const unknown = argv.filter((a) => !["--write", "--verify"].includes(a));
+  if (unknown.length > 0) {
+    console.error(
+      `usage: bump-antigravity-pin.mjs [--write] [--verify]  (unknown: ${unknown.join(" ")})`,
+    );
+    return 2;
+  }
+  const file = path.resolve(PIN_FILE);
+  const fetchJson = async (url) => {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+    return res.json();
+  };
+  const r = await bump({
+    readPin: () => readFileSync(file, "utf8"),
+    writePin: (text) => writeFileSync(file, text),
+    fetchJson,
+    write: flags.has("--write"),
+    verify: flags.has("--verify"),
+  });
+  if (!r.changed) {
+    console.log("the pin is already what Google's manifests name");
+    return 0;
+  }
+  console.log(r.lines.join("\n"));
+  console.log(
+    flags.has("--write")
+      ? `\nwrote ${PIN_FILE}. Name the new version in the release notes; the base-image job builds and runs it.`
+      : "\nnothing written (--write writes the pin file).",
+  );
+  return 0;
+}
+
+// Run only as the command, never when a test imports the functions.
+if (
+  process.argv[1] &&
+  path.basename(process.argv[1]) === "bump-antigravity-pin.mjs"
+) {
+  main(process.argv.slice(2)).then(
+    (code) => process.exit(code),
+    (e) => {
+      console.error(e.message);
+      process.exit(1);
+    },
+  );
+}

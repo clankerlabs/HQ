@@ -1,0 +1,626 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { spawnSync } from "node:child_process";
+import { parse as parseYaml } from "yaml";
+import {
+  checkHq,
+  loadHqSet,
+} from "../packages/orchestrator/src/standard/hq.js";
+import { STANDARDS_DIR } from "../packages/orchestrator/src/standard/load.js";
+import { run, type Io } from "../packages/orchestrator/src/cli";
+import {
+  FLEET_DIR,
+  FLEET_FILE,
+} from "../packages/orchestrator/src/fleet/fleet-file.js";
+
+/**
+ * This repository holds an HQ (its `.hq/` folder holds the fleet file) and is the one source of the default
+ * skills every other HQ is given (`.agents/skills`, `packages/orchestrator/standards/hq/`). The
+ * defaults are two (`setup`, `write-skill`); the other skills are this repository's own, kept out of
+ * the public copy, and the checks that need the whole set (the owner table, the scripts) run only
+ * where it is.
+ *
+ * - its `.hq/` passes the rule it ships (`hq-skills`), except for the findings about its own
+ *   rules files and skills (the exemptions in `orchestrator.config.ts`);
+ * - every script a skill ships parses, and the ones that decide something are EXECUTED on
+ *   small fixtures;
+ * - the default skills, the worker rules and the HQ templates name nobody: the names are
+ *   read from `replica.json` and the fleet file, never written here.
+ */
+const ROOT = path.resolve(__dirname, "..");
+const set = loadHqSet();
+const SKILLS = path.join(ROOT, set.skills.dir);
+const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
+/** Every skill on disk: the defaults, and in this repository the ones it keeps for itself. */
+const SKILL_NAMES = fs
+  .readdirSync(SKILLS, { withFileTypes: true })
+  .filter((e) => e.isDirectory())
+  .map((e) => e.name)
+  .sort();
+/** The owner table belongs to the whole set, so it marks the copy that holds it. */
+const FULL = fs.existsSync(path.join(SKILLS, "owners.json"));
+const itFull = FULL ? it : it.skip;
+const describeFull = FULL ? describe : describe.skip;
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "hq-skills-"));
+
+function filesUnder(dir: string): string[] {
+  return fs
+    .readdirSync(dir, { withFileTypes: true })
+    .flatMap((e) =>
+      e.isDirectory()
+        ? filesUnder(path.join(dir, e.name))
+        : [path.join(dir, e.name)],
+    );
+}
+
+const node = (args: string[], opts: { cwd?: string; env?: object } = {}) =>
+  spawnSync(process.execPath, args, {
+    encoding: "utf8",
+    cwd: opts.cwd ?? ROOT,
+    env: { ...process.env, ...opts.env },
+  });
+
+describe("this repository holds an HQ", () => {
+  // This repository is the SOURCE of the default skills, not a user of them: its own agent
+  // context is the one minimal rules file (a comparison of three sets of agent text found no run
+  // that opened a skill), so the HQ's rules file and skills folder, and the line in its own rules
+  // file that names them, are exempted in orchestrator.config.ts, each with a reason. The public
+  // copy holds no HQ of its own (an adopter's is made by `init fleet`) and exempts nothing.
+  const HQ = path.join(ROOT, FLEET_DIR);
+  const hasHq = fs.existsSync(path.join(HQ, FLEET_FILE));
+  const itHq = hasHq ? it : it.skip;
+
+  itHq(
+    "`.hq/` passes hq-skills, bar what orchestrator.config.ts exempts with a reason",
+    () => {
+      const exempt = ["AGENTS.md", ".agents/skills", "CLAUDE.md"];
+      const findings = checkHq({ dir: HQ });
+      expect(findings.filter((f) => !exempt.includes(f.path))).toEqual([]);
+      // A copy of a default skill inside this `.hq/` would be a second copy: there is one, at the root.
+      expect(fs.existsSync(path.join(HQ, set.skills.dir))).toBe(false);
+    },
+  );
+
+  it("holds every default skill", () => {
+    for (const name of set.skills.defaults)
+      expect([
+        name,
+        fs.existsSync(path.join(SKILLS, name, set.skills.file)),
+      ]).toEqual([name, true]);
+  });
+
+  itFull("the owner table names a skill for every command it lists", () => {
+    // Who explains which command (`owners.json`). That each command a skill cites is a real
+    // one, shown by its owner alone, is checked where the whole CLI is known.
+    const owners = JSON.parse(read(`${set.skills.dir}/owners.json`)) as {
+      hq: Record<string, string>;
+    };
+    // One table, for the one command: the parts' own names have none.
+    expect(Object.keys(owners).sort()).toEqual(["comment", "hq"]);
+    const all = Object.entries(owners.hq);
+    expect(all.length).toBeGreaterThan(20);
+    for (const [command, skill] of all)
+      expect([command, SKILL_NAMES.includes(skill)]).toEqual([command, true]);
+  });
+});
+
+describeFull("the scripts the skills ship", () => {
+  const scripts = filesUnder(SKILLS).filter((f) =>
+    f.includes(`${path.sep}scripts${path.sep}`),
+  );
+
+  it("there are some, each named by its own skill's steps", () => {
+    expect(scripts.length).toBeGreaterThanOrEqual(2);
+    for (const f of scripts) {
+      const skillDir = path.dirname(path.dirname(f));
+      const rel = path.relative(ROOT, f).split(path.sep).join("/");
+      expect([
+        rel,
+        fs
+          .readFileSync(path.join(skillDir, set.skills.file), "utf8")
+          .includes(rel),
+      ]).toEqual([rel, true]);
+    }
+  });
+
+  it.each(scripts.map((f) => path.relative(ROOT, f)))("%s parses", (rel) => {
+    const r = node(["--check", rel]);
+    expect([r.status, r.stderr]).toEqual([0, ""]);
+  });
+
+  describe("verify.mjs, executed with a stand-in package manager", () => {
+    const script = path.join(SKILLS, "verify", "scripts", "verify.mjs");
+
+    /** A repository whose scripts are run by `fakepm`, which records what it was asked and fails where told. */
+    function repo(pkg: object, failing: string[] = []) {
+      const dir = tmp();
+      const bin = path.join(dir, "bin");
+      fs.mkdirSync(bin);
+      const log = path.join(dir, "calls.log");
+      fs.writeFileSync(
+        path.join(bin, "fakepm"),
+        `#!/usr/bin/env node
+const fs = require("node:fs");
+fs.appendFileSync(${JSON.stringify(log)}, process.argv.slice(2).join(" ") + " @" + process.cwd() + "\\n");
+process.exit(${JSON.stringify(failing)}.includes(process.argv[3]) ? 7 : 0);
+`,
+        { mode: 0o755 },
+      );
+      fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify(pkg));
+      fs.mkdirSync(path.join(dir, "src", "deep"), { recursive: true });
+      const run = (args: string[] = [], cwd = dir) =>
+        node([script, ...args], {
+          cwd,
+          env: { PATH: `${bin}${path.delimiter}${process.env.PATH}` },
+        });
+      const calls = () =>
+        fs.existsSync(log)
+          ? fs
+              .readFileSync(log, "utf8")
+              .trim()
+              .split("\n")
+              .map((l) => l.split(" @")[0])
+          : [];
+      return { dir, run, calls, log };
+    }
+    const scriptsOf = (...names: string[]) =>
+      Object.fromEntries(names.map((n) => [n, "true"]));
+
+    it("runs lint, knip, the type check and the tests in that order, with the package manager the file names", () => {
+      const r = repo({
+        packageManager: "fakepm@1.0.0",
+        scripts: scriptsOf("test", "build", "knip", "check:types", "lint"),
+      });
+      const out = r.run();
+      expect(out.status).toBe(0);
+      expect(r.calls()).toEqual([
+        "run lint",
+        "run knip",
+        "run check:types",
+        "run test",
+      ]);
+    });
+
+    it("a `verify` script is the whole check; `typecheck` stands in for `check:types`", () => {
+      const withVerify = repo({
+        packageManager: "fakepm@1.0.0",
+        scripts: scriptsOf("verify", "lint", "test"),
+      });
+      expect(withVerify.run().status).toBe(0);
+      expect(withVerify.calls()).toEqual(["run verify"]);
+      const other = repo({
+        packageManager: "fakepm@1.0.0",
+        scripts: scriptsOf("typecheck", "test"),
+      });
+      expect(other.run().status).toBe(0);
+      expect(other.calls()).toEqual(["run typecheck", "run test"]);
+    });
+
+    it("stops at the first failure and exits with that command's code", () => {
+      const r = repo(
+        {
+          packageManager: "fakepm@1.0.0",
+          scripts: scriptsOf("lint", "check:types", "test"),
+        },
+        ["check:types"],
+      );
+      const out = r.run();
+      expect(out.status).toBe(7);
+      expect(r.calls()).toEqual(["run lint", "run check:types"]);
+      expect(out.stderr).toContain("FAILED at fakepm run check:types");
+    });
+
+    it("--list prints what would run and runs nothing; pnpm is the default", () => {
+      const r = repo({ scripts: scriptsOf("lint", "test") });
+      const out = r.run(["--list"]);
+      expect(out.status).toBe(0);
+      expect(out.stdout.trim().split("\n")).toEqual([
+        "pnpm run lint",
+        "pnpm run test",
+      ]);
+      expect(r.calls()).toEqual([]);
+    });
+
+    it("finds the nearest package.json from a folder below it, and from --dir", () => {
+      const r = repo({
+        packageManager: "fakepm@1.0.0",
+        scripts: scriptsOf("test"),
+      });
+      expect(r.run([], path.join(r.dir, "src", "deep")).status).toBe(0);
+      expect(
+        r.run(["--dir", path.join(r.dir, "src")], os.tmpdir()).status,
+      ).toBe(0);
+      expect(fs.readFileSync(r.log, "utf8").trim().split("\n")).toEqual([
+        `run test @${fs.realpathSync(r.dir)}`,
+        `run test @${fs.realpathSync(r.dir)}`,
+      ]);
+    });
+
+    it("a repository with none of the scripts is not reported as verified", () => {
+      const r = repo({ scripts: scriptsOf("build") });
+      const out = r.run();
+      expect(out.status).toBe(2);
+      expect(out.stderr).toContain("nothing was checked");
+    });
+  });
+
+  describe("ci-audit.mjs, with nothing run", () => {
+    const script = path.join(SKILLS, "diagnose-ci", "scripts", "ci-audit.mjs");
+
+    it("--print fills in the repository from the folder's remote and passes the audit's flags through", () => {
+      const dir = tmp();
+      spawnSync("git", ["init", "-q"], { cwd: dir });
+      spawnSync(
+        "git",
+        ["remote", "add", "origin", "git@example.test:acme/api.git"],
+        { cwd: dir },
+      );
+      const out = node([script, "--dir", dir, "--print", "--runs", "20"], {
+        env: { GITHUB_REPOSITORY: "" },
+      });
+      expect([out.status, out.stdout.trim()]).toEqual([
+        0,
+        "pnpm hq ci audit --runs 20 --repo acme/api",
+      ]);
+      const given = node(
+        [script, "--dir", dir, "--print", "--repo", "acme/web", "--json"],
+        { env: { GITHUB_REPOSITORY: "" } },
+      );
+      expect(given.stdout.trim()).toBe(
+        "pnpm hq ci audit --repo acme/web --json",
+      );
+    });
+
+    it("without a token it stops before the engine is started, and names no value", () => {
+      const out = node([script, "--repo", "acme/api"], {
+        env: { GITHUB_TOKEN: "", GITHUB_REPOSITORY: "" },
+      });
+      expect(out.status).toBe(2);
+      expect(out.stderr).toContain("GITHUB_TOKEN is not set");
+    });
+  });
+});
+
+describe("the HQ is named nowhere", () => {
+  /** The names this replica and its fleet go by: read, never written here. */
+  function ours(): string[] {
+    const names = new Set<string>();
+    const repository = (slug: string) =>
+      slug.split("/").forEach((p) => names.add(p));
+    const d = JSON.parse(read("replica.json")) as Record<string, unknown>;
+    const engine = String(d.engineRepository);
+    names.add(engine);
+    repository(engine);
+    // `registry/namespace`: the namespace is ours, the registry is not.
+    String(d.imageNamespace)
+      .split("/")
+      .slice(1)
+      .forEach((p) => names.add(p));
+    for (const key of ["docsUrl", "schemaBase", "defaultApiOrigin"]) {
+      const url = new URL(String(d[key]));
+      // A page kept on a code host lives under the repository's path there: the host is not ours.
+      if (url.pathname.toLowerCase().includes(engine.toLowerCase())) continue;
+      names.add(url.hostname);
+      names.add(url.hostname.split(".").slice(-2).join("."));
+    }
+    const fleetFile = path.join(ROOT, FLEET_DIR, FLEET_FILE);
+    if (fs.existsSync(fleetFile)) {
+      const fleet = parseYaml(fs.readFileSync(fleetFile, "utf8")) as {
+        repos?: { url?: string }[];
+      };
+      for (const r of fleet.repos ?? []) {
+        const m = /([^/:]+)\/([^/]+?)(?:\.git)?$/.exec(r.url ?? "");
+        if (m) repository(`${m[1]}/${m[2]}`);
+      }
+    }
+    return [...names].filter((n) => n.length > 2);
+  }
+
+  const SCANNED = [
+    ...SKILL_NAMES.flatMap((n) => filesUnder(path.join(SKILLS, n))),
+    ...(FULL ? [path.join(SKILLS, "owners.json")] : []),
+    ...set.managed.map((m) => path.join(ROOT, m.path)),
+    ...filesUnder(path.join(STANDARDS_DIR, "hq")),
+    // What the public copy carries in place of this repository's own rules: its template here, the
+    // root file there (the copy has no replicas folder).
+    path.join(
+      ROOT,
+      fs.existsSync(path.join(ROOT, "replicas", "hq", "public", "AGENTS.md"))
+        ? path.join("replicas", "hq", "public", "AGENTS.md")
+        : "AGENTS.md",
+    ),
+  ];
+  const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // The fleet file's own name is taken out of a line before the line is read.
+  const matchers = ours().map(
+    (n) => new RegExp(`(?<![A-Za-z0-9])${escape(n)}(?![A-Za-z0-9])`, "i"),
+  );
+  const named = (line: string) => {
+    const rest = line.split(FLEET_FILE).join("");
+    return matchers.find((re) => re.test(rest))?.exec(rest)?.[0];
+  };
+
+  it("the names are read from the replica and the fleet, and the guard can see one", () => {
+    expect(ours().length).toBeGreaterThan(1);
+    const [first] = ours();
+    expect(named(`see ${first} for more`)).toBeDefined();
+    expect(named(`cd ../${first} && ls`)).toBe(first);
+    expect(named(`edit ${FLEET_FILE}, then validate`)).toBeUndefined();
+  });
+
+  it("no default skill, worker rule, owner table or HQ template carries one", () => {
+    expect(SCANNED.length).toBeGreaterThan(FULL ? 15 : 5);
+    const hits: string[] = [];
+    for (const file of SCANNED) {
+      const text = fs.readFileSync(file, "utf8");
+      text.split("\n").forEach((line, i) => {
+        const hit = named(line);
+        if (hit) hits.push(`${path.relative(ROOT, file)}:${i + 1}: ${hit}`);
+      });
+    }
+    expect(hits).toEqual([]);
+  });
+});
+
+describe("the default skills stand alone", () => {
+  // The public copy ships the defaults and none of this repository's other skills, so a default
+  // skill, the worker rules and the HQ templates never send the reader to one of those.
+  const others = SKILL_NAMES.filter((n) => !set.skills.defaults.includes(n));
+  const namesSkill = (text: string, name: string) =>
+    new RegExp(
+      `\\.agents/skills/${name}\\b|\`${name}\` skill|skill \`${name}\`|--skill ${name}\\b|the ${name} skill`,
+    ).test(text);
+
+  it("name no skill the copy does not ship", () => {
+    const files = [
+      ...set.skills.defaults.flatMap((n) => filesUnder(path.join(SKILLS, n))),
+      ...set.managed.map((m) => path.join(ROOT, m.path)),
+      ...filesUnder(path.join(STANDARDS_DIR, "hq")),
+      path.join(ROOT, "packages/orchestrator/templates/repo/AGENTS.md.tpl"),
+    ];
+    const hits = files.flatMap((file) =>
+      others
+        .filter((n) => namesSkill(fs.readFileSync(file, "utf8"), n))
+        .map((n) => `${path.relative(ROOT, file)}: ${n}`),
+    );
+    expect(hits).toEqual([]);
+  });
+
+  it("the guard can see one", () => {
+    expect(namesSkill("use the `example` skill", "example")).toBe(true);
+    expect(namesSkill("see .agents/skills/example/scripts/x", "example")).toBe(
+      true,
+    );
+    expect(namesSkill("an example skillet", "example")).toBe(false);
+  });
+});
+
+/**
+ * The commands the skills show are the CLI's own. A skill that drifts from the CLI is an agent
+ * that fails on step four, so every `hq …` line in a shell block of a skill is a verb `hq` has
+ * (its verb table, `packages/hq/src/hq.mjs`), and, for the part `hq` passes it to, a verb (and
+ * flags) that part's own usage text has: the engine's `help`, or the coordinator's header comment.
+ * No skill shows the parts' own command names, and every verb of the engine that is not an internal
+ * one, and `hq status` and `hq doctor`, has exactly one skill that explains it.
+ */
+describe("the commands the skills show are the CLI's own", () => {
+  const help = (() => {
+    const out: string[] = [];
+    const io: Io = {
+      out: (s) => out.push(s),
+      err: (s) => out.push(s),
+      env: {} as NodeJS.ProcessEnv,
+    };
+    void run(["help"], io);
+    return out.join("\n");
+  })();
+  const coordinator = fs.readFileSync(
+    path.join(ROOT, "packages/coordinator/bin/coordinator.mjs"),
+    "utf8",
+  );
+  /** hq's verb table, read from the module itself (it is plain ESM, so a child node loads it). */
+  const HQ = (() => {
+    const r = node([
+      "--input-type=module",
+      "-e",
+      `import * as m from ${JSON.stringify(
+        `file://${path.join(ROOT, "packages/hq/src/hq.mjs")}`,
+      )};\n` +
+        "console.log(JSON.stringify({ coordinator: Object.values(m.COORDINATOR_GROUPS).flat(), pod: m.POD_VERBS, engine: m.ENGINE_VERBS, both: m.BOTH_VERBS }));",
+    ]);
+    if (r.status !== 0) throw new Error(r.stderr);
+    return JSON.parse(r.stdout) as {
+      coordinator: string[];
+      pod: string[];
+      engine: string[];
+      both: string[];
+    };
+  })();
+  const owners = (
+    FULL ? JSON.parse(read(`${set.skills.dir}/owners.json`)) : { hq: {} }
+  ) as { hq: Record<string, string> };
+
+  // A verb the skills name before the CLI has it (a change of its own). It is
+  // checked the day the usage text names it: nothing here fails when it does.
+  const ARRIVING: string[] = [];
+  const ARRIVING_FLAGS: string[] = [];
+
+  /** `<tool> …` lines of the shell blocks, with the skill they are in. */
+  function commands(tool: "hq" | "orchestrator" | "coordinator") {
+    const found: { skill: string; line: string }[] = [];
+    for (const name of SKILL_NAMES) {
+      const text = fs.readFileSync(
+        path.join(SKILLS, name, set.skills.file),
+        "utf8",
+      );
+      for (const block of text.matchAll(/```(?:sh|bash|shell)\n([\s\S]*?)```/g))
+        for (const raw of block[1]!.split("\n")) {
+          const m = new RegExp(`^\\s*(?:\\$ )?(?:pnpm )?${tool} (.+)$`).exec(
+            raw,
+          );
+          if (m) found.push({ skill: name, line: m[1]!.trim() });
+        }
+    }
+    return found;
+  }
+  // The verbs the engine's usage text names, `a b|c` read as `a b` and `a c`: [first word, second word?].
+  const usageVerbs = new Set<string>();
+  for (const m of help.matchAll(
+    /^ {2,10}([a-z][a-z-]*)(?: ([a-z][a-z-]*(?:\|[a-z][a-z-]*)*))?(?=[ \n])/gm,
+  )) {
+    usageVerbs.add(m[1]!);
+    for (const second of (m[2] ?? "").split("|").filter(Boolean))
+      usageVerbs.add(`${m[1]} ${second}`);
+  }
+  /** The verb a command line starts with: its words up to the first flag, argument or file. */
+  const verbOf = (line: string) => {
+    const verb: string[] = [];
+    for (const w of line.replace(/\[[^\]]*\]/g, "").split(/\s+/)) {
+      if (w.startsWith("-") || w.startsWith("<") || w.startsWith("./")) break;
+      if (w.endsWith(".yml") || w.endsWith(".ts") || w.includes("/")) break;
+      verb.push(w);
+      if (verb.length === 2) break;
+    }
+    return verb;
+  };
+  /** The skill that owns a command: the most specific key (a verb, or a verb and one flag) it matches. */
+  const ownerOf = (line: string) => {
+    const words = line.split(/\s+/);
+    const keys = Object.keys(owners.hq)
+      .filter((k) => {
+        const [verb, ...flags] = k.split(" --");
+        return (
+          (line === verb || line.startsWith(`${verb} `)) &&
+          flags.every((f) => words.includes(`--${f}`))
+        );
+      })
+      .sort((a, b) => b.length - a.length);
+    return keys[0] ? owners.hq[keys[0]] : undefined;
+  };
+  /** Why `hq <line>` is not a command hq and its part have, or null when it is. */
+  const refusal = (line: string): string | null => {
+    const [first, second] = verbOf(line);
+    if (!first) return "no verb";
+    // What follows a bare `--` is the wrapped command's own (`fleet exec -- git status --short`).
+    const flags = line.split(/\s--(?:\s|$)/)[0]!.match(/--[a-z][a-z-]*/g) ?? [];
+    // The engine's verbs, and `doctor`, whose options are the engine doctor's.
+    if (HQ.engine.includes(first) || first === "doctor") {
+      const name = verbOf(line).join(" ");
+      // An arriving verb is checked whole the day the usage text names it.
+      if (ARRIVING.includes(name) && !usageVerbs.has(name)) return null;
+      if (!usageVerbs.has(name)) return `the engine has no \`${name}\``;
+      const unknown = flags.filter(
+        (f) => !ARRIVING_FLAGS.includes(f) && !help.includes(f),
+      );
+      return unknown.length ? `the engine has no ${unknown.join(" ")}` : null;
+    }
+    // A verb of the coordinator, as it is or under `pod`: `board` hands the rest to the board's
+    // own CLI; every other verb is in the header comment of the CLI, which is its usage text.
+    const coordinatorHas = (verb: string) =>
+      new RegExp(`^// +coordinator .*\\b${verb}\\b`, "m").test(coordinator);
+    if (HQ.coordinator.includes(first))
+      return coordinatorHas(first) ? null : `the coordinator has no ${first}`;
+    if (first === "pod") {
+      if (!second || !HQ.pod.includes(second)) return `hq has no pod ${second}`;
+      return new RegExp(`^// +coordinator pod .*\\b${second}\\b`, "m").test(
+        coordinator,
+      )
+        ? null
+        : `the coordinator has no pod ${second}`;
+    }
+    if (first === "status")
+      return flags.every((f) => f === "--json") ? null : "status takes --json";
+    if (HQ.both.includes(first)) return null;
+    return `hq has no \`${first}\``;
+  };
+
+  const shown = commands("hq");
+  const old = [...commands("orchestrator"), ...commands("coordinator")];
+
+  it("finds the commands, and the verbs of hq and its parts", () => {
+    expect(shown.length).toBeGreaterThan(FULL ? 30 : 5);
+    const toCoordinator = shown.filter((c) => {
+      const [first] = verbOf(c.line);
+      return first === "pod" || HQ.coordinator.includes(first ?? "");
+    });
+    if (FULL) expect(toCoordinator.length).toBeGreaterThan(5);
+    expect(usageVerbs.has("host converge")).toBe(true);
+    expect(usageVerbs.has("container purge")).toBe(true);
+    expect(HQ.engine).toContain("fleet");
+    expect(HQ.coordinator).toContain("board");
+    expect(HQ.pod).toContain("sync");
+    expect(HQ.both).toEqual(expect.arrayContaining(["status", "doctor"]));
+  });
+
+  it("the check refuses what hq or its part does not have (break) and passes what it has (fix)", () => {
+    for (const bad of [
+      "frobnicate",
+      "fleet frobnicate",
+      "fleet list --frobnicate",
+      "pod frobnicate",
+      "pod",
+      "sync --once",
+      "status --all",
+    ])
+      expect({ bad, refused: refusal(bad) !== null }).toEqual({
+        bad,
+        refused: true,
+      });
+    for (const ok of [
+      "fleet list --json",
+      "doctor --dir .",
+      "pod sync --once",
+      "board list --all",
+      "login",
+      "status --json",
+      "version",
+    ])
+      expect({ ok, refusal: refusal(ok) }).toEqual({ ok, refusal: null });
+  });
+
+  it("no skill shows the parts' own commands: the command is hq", () => {
+    expect(old.map((c) => `${c.skill}: ${c.line}`)).toEqual([]);
+  });
+
+  it.each(shown.map((c) => [c.skill, c.line]))("%s: hq %s", (_skill, line) => {
+    expect({ line, refusal: refusal(line!) }).toEqual({ line, refusal: null });
+  });
+
+  itFull(
+    "every verb the usage text names has an owning skill, which exists",
+    () => {
+      // Verbs the owner of a host meets, never a journey: they are in the maintainer skills.
+      const INTERNAL = new Set(["resources destroy", "tailnet cleanup"]);
+      const missing = [
+        ...[...usageVerbs].filter(
+          (v) =>
+            v.includes(" ") &&
+            !INTERNAL.has(v) &&
+            /^(ci|container|doctor|fleet|host|infra|init|plan|repo|secrets|setup|standard|validate) /.test(
+              v,
+            ),
+        ),
+        // hq's own reports of both parts.
+        "status",
+        "doctor",
+      ].filter(
+        (v) =>
+          !ownerOf(v) &&
+          // a verb with sub-verbs the table names one by one (`infra secrets check`, …)
+          !Object.keys(owners.hq).some((k) => k.startsWith(`${v} `)),
+      );
+      expect(missing).toEqual([]);
+      for (const skill of Object.values(owners.hq))
+        expect(SKILL_NAMES).toContain(skill);
+    },
+  );
+
+  itFull("every command a skill shows has an owner", () => {
+    // The owner explains it; another skill that shows it names the owner (read in review).
+    const unowned = shown
+      .filter((c) => !ownerOf(c.line))
+      .map((c) => `${c.skill}: hq ${c.line}`);
+    expect(unowned).toEqual([]);
+  });
+});

@@ -1,0 +1,75 @@
+# A host spec for the organisation `acme` -- the generic starting point
+# (docs/hosts.md, docs/quickstart.md). Copy it to `.hq/hosts/<your-id>.yml`.
+#
+# NON-SECRET by construction: every credential is a `secret:NAME` into the
+# host's own encrypted store (`hq secrets set NAME --host <id>`, the
+# names are in docs/first-week.md). No credential of any kind is ever
+# committed.
+#
+# Every account identifier below is a PLACEHOLDER: the Cloudflare account id,
+# the zone, the tailnet tag and the gateway hostname are yours.
+id: acme-dev
+namePrefix: acme-dev
+
+compute:
+  provider: hetzner
+  hetzner:
+    serverType: cpx32
+    location: hel1
+    image: ubuntu-24.04
+    tokenFrom: secret:hetznerToken
+  # Minted on the runner by the first `host up` and stored under these two
+  # names; nothing seeds them.
+  sshKeyFrom:
+    privateKey: secret:hostSshPrivateKey
+    publicKey: secret:hostSshPublicKey
+  # No `firewall.ssh`, no `firewall.mosh`: the cloud firewall carries ICMP and
+  # nothing else. The converge reaches the host over the tailnet, web traffic
+  # arrives through the outbound tunnel, and a developer reaches their pod on
+  # the pod's own tailnet device.
+
+ingress:
+  provider: cloudflare-tunnel
+  # The Cloudflare account that holds the zone (an identifier, not a credential).
+  accountId: 0123456789abcdef0123456789abcdef
+  tokenFrom: secret:cloudflareApiKey
+
+dns:
+  provider: cloudflare
+  zones: [dev.example.com]
+  tokenFrom: secret:cloudflareApiKey
+
+access:
+  provider: tailscale
+  tailscale:
+    # Define both tags in your tailnet policy (`tagOwners`) first.
+    tag: tag:dev-env
+    # Pods join with a tag of their own, so the policy can let people reach pods
+    # and keep the host and the pods from starting any connection
+    # (`hq setup tailnet-policy --host acme-dev` prints it).
+    podTag: tag:dev-pod
+    oauthFrom:
+      clientId: secret:tailscaleOAuthClientId
+      clientSecret: secret:tailscaleOAuthClientSecret
+
+secrets:
+  # The host's own encrypted secret store, kept beside its state.
+  provider: orchestrator
+
+state:
+  provider: orchestrator
+  orchestrator:
+    # The Cloudflare account that holds the state bucket (an identifier, not a credential).
+    accountId: 0123456789abcdef0123456789abcdef
+    app: acme-host
+
+# The coordination server the pods talk to: GitHub sign-in, repository heads,
+# agent presence, the agents' MCP server and the pod broker. `host converge`
+# deploys it because this block exists. Who may sign in is not spelled here:
+# push access to any repository of the fleet file, asked of GitHub with the App.
+gateway:
+  host: api.dev.example.com
+  # An exact release tag of the gateway image; rollback is the previous one.
+  # `image:` names a mirror or a fork of the image (default: `<image.namespace>/factory-gateway`).
+  imageTag: "v1.24.0"
+  appFrom: {}

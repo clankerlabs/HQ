@@ -1,0 +1,71 @@
+{
+  "schemaVersion": 1,
+  "toolkitVersion": "3.2.0",
+  "product": "example-split",
+  "adapter": "astro",
+  "environmentProfile": {
+    "environments": [
+      "production",
+      "preview"
+    ],
+    "appOrigin": true
+  },
+  "wranglerVersion": "4.107.0",
+  "buildCommands": [
+    "pnpm --dir site run verify",
+    "pnpm --dir app run build"
+  ],
+  "apiBoundary": "A static public site and a separate app artifact; the app's own worker proxies its API. The public site never becomes the API.",
+  "environments": {
+    "production": {
+      "appOrigin": "https://app.example.test",
+      "baseUrl": "https://example.test",
+      "releaseRef": "refs/heads/main",
+      "orchestrator": {
+        "tokenEnv": "REPLICATOR_STATE_TOKEN",
+        "accountId": "00000000000000000000000000000000"
+      }
+    },
+    "preview": {
+      "appOrigin": "https://app.example.test",
+      "orchestrator": {
+        "tokenEnv": "REPLICATOR_STATE_TOKEN",
+        "accountId": "00000000000000000000000000000000"
+      }
+    }
+  },
+  "targets": [
+    {
+      "key": "site",
+      "outputDirectory": "site/dist",
+      "artifactName": "site-dist",
+      "smokeCommand": "node scripts/smoke.mjs site \"$STATIC_DEPLOY_URL\"",
+      "environments": {
+        "production": {
+          "project": "example-public",
+          "productionBranch": "main"
+        },
+        "preview": {
+          "project": "example-public",
+          "productionBranch": "main"
+        }
+      }
+    },
+    {
+      "key": "app",
+      "outputDirectory": "app/dist",
+      "artifactName": "app-dist",
+      "smokeCommand": "node scripts/smoke.mjs app \"$STATIC_DEPLOY_URL\"",
+      "environments": {
+        "production": {
+          "project": "example-app",
+          "productionBranch": "main"
+        },
+        "preview": {
+          "project": "example-app",
+          "productionBranch": "main"
+        }
+      }
+    }
+  ]
+}

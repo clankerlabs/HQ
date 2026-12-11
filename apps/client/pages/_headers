@@ -1,0 +1,56 @@
+# SECURITY + CACHE HEADERS for the web app on
+# Cloudflare Pages. Copied into apps/client/dist next to _worker.js by
+# .github/workflows/deploy.yml. Shape follows a static site's
+# `_headers` file; content is this origin's own.
+#
+# Pages applies `_headers` to responses it serves from the static assets
+# (everything _worker.js fetches through env.ASSETS). Responses the worker
+# PROXIES from gateway (/w/*, /auth/*) do not pass through this file; the
+# worker marks those no-store itself.
+#
+# Pages APPENDS every matching rule rather than letting the most specific
+# win, so a more specific Cache-Control needs `! Cache-Control` first, and
+# its `_headers` honours only a TRAILING `*` -- a wildcard in the middle of a
+# path matches nothing, silently.
+#
+# The ENFORCED policy is the narrow part that cannot lose a screen: scripts load from this
+# origin only (the build writes one external module script and no inline script, eval or
+# `new Function`), the app frames nothing, nothing frames the app, no plugins and no <base>.
+# The rest of the policy below is REPORT-ONLY on purpose: a blocking policy written blind
+# against a bundler-generated app is how the login screen goes missing with no failing
+# check. Promote it to Content-Security-Policy once the reports are quiet. `base-uri` and
+# `frame-ancestors` have no fallback to `default-src`, so they are enforced above.
+# What the build needs: its bundle and stylesheet from /assets/ ('self'; Vite
+# writes no inline script); the inline `style` attributes React and the UI
+# primitives set ('unsafe-inline' for styles only); people's GitHub pictures
+# (img-src avatars.githubusercontent.com); gateway and its socket on THIS
+# origin, because the worker proxies them (connect-src 'self'); GitHub sign-in
+# is a top-level navigation to github.com and back, not a frame, a form or a
+# fetch, so nothing else is listed.
+#
+# The app frames nothing (`frame-src 'none'`) and
+# stays unframeable itself (X-Frame-Options DENY, frame-ancestors 'none').
+#
+# `includeSubDomains` reaches every dev-{user}.example.com environment
+# -- orchestrator containers behind Traefik, all HTTPS. Drop it before introducing
+# a plain-HTTP subdomain. No `preload`: effectively irreversible.
+/*
+  Cache-Control: no-cache
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  Content-Security-Policy: script-src 'self'; frame-src 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'
+  Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://avatars.githubusercontent.com; font-src 'self' data:; connect-src 'self'; frame-src 'none'; object-src 'none'; form-action 'self'
+
+# Everything else -- the HTML shell, the icon, the manifest, the font -- is
+# `no-cache`: revalidated on every use, because Cloudflare's edge cache is not purged
+# by a new deployment and an `s-maxage` would serve the previous build's HTML
+# (pages/_worker.js, SHELL_PATH).
+#
+# Everything the build writes under /assets/ carries a content hash in its
+# name, so a new build never reuses a URL: cache it forever. The `!` unsets
+# the `/*` rule above, which would otherwise be appended alongside.
+/assets/*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable

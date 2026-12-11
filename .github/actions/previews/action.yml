@@ -1,0 +1,112 @@
+name: previews
+description: >-
+  Preview expiry (docs/environments.md, "Preview expiry"): lists the repository's preview stages in
+  the state bucket with each one's age against the `ttl` its config declares, and with `remove: true`
+  removes the expired ones. A stage the preview pattern does not make (a listed stage, a protected
+  one) is never touched. Used by a repository's own rendered `previews.yml`, from the engine
+  checkout at `.factory/`.
+
+# WHAT THE CALLER HAS DONE. The caller's tree is checked out and `setup-orchestrator` has run
+# (FACTORY_BIN is exported). This action refuses a pull request (a rendered workflow has no wrapper),
+# checks every input and runs the verb; `remove` defaults to false, so the first runs only list.
+#
+# THE CREDENTIAL. `state-token` is an INPUT, the one the caller reads from its secrets. It is the
+# `env:` of the one step that runs the verb, never written to GITHUB_ENV, never in argv; the state
+# account is an identifier, not a secret. The action reads no `secrets` context and sets no
+# permission. Every input reaches the shell as an environment variable, never spliced into a script.
+# A removal can in principle meet a release of the same preview stage; a stage is only removed once
+# its last write is older than its ttl (days), so that needs a push in the same minute.
+
+inputs:
+  config:
+    description: "The path, in the caller's checkout, of the repository's environment file."
+    required: false
+    default: orchestrator.config.ts
+  state-token:
+    description: "The credential that opens the state (REPLICATOR_STATE_TOKEN)."
+    required: true
+  state-account:
+    description: "The 32-character id of the account that holds the state, when the config does not name it. An identifier, not a secret."
+    required: false
+    default: ""
+  remove:
+    description: "`true` removes the expired previews; `false` (the default) only lists them."
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Check the inputs
+      shell: bash
+      env:
+        CONFIG: ${{ inputs.config }}
+        STATE_ACCOUNT: ${{ inputs.state-account }}
+        REMOVE: ${{ inputs.remove }}
+      run: |
+        set -euo pipefail
+        # A pull request holds no secret: this reads the account's state with the state token and
+        # runs the repository's own config.
+        case "${GITHUB_EVENT_NAME:-}" in
+          pull_request|pull_request_target)
+            echo "::error::this workflow holds credentials and is not run for a pull request (event ${GITHUB_EVENT_NAME}): call it from a schedule, a push or a workflow_dispatch"; exit 1 ;;
+        esac
+        case "$CONFIG" in
+          ""|/*|*..*) echo "::error::config must stay inside the caller's checkout (got '$CONFIG')"; exit 1 ;;
+        esac
+        case "$REMOVE" in
+          true|false) ;;
+          *) echo "::error::remove is true or false (got '$REMOVE')"; exit 1 ;;
+        esac
+        if [ -n "$STATE_ACCOUNT" ]; then
+          case "$STATE_ACCOUNT" in
+            *[!A-Fa-f0-9]*) echo "::error::state_account is a 32-character account id"; exit 1 ;;
+          esac
+          [ "${#STATE_ACCOUNT}" -eq 32 ] || { echo "::error::state_account is a 32-character account id"; exit 1; }
+        fi
+
+    - name: orchestrator infra previews
+      # The one verb and nothing around it. The state credential is in this
+      # step's environment only; argv carries the config path and two flags.
+      shell: bash
+      env:
+        CONFIG: ${{ inputs.config }}
+        REMOVE: ${{ inputs.remove }}
+        REPLICATOR_STATE_TOKEN: ${{ inputs.state-token }}
+        ORCHESTRATOR_STATE_ACCOUNT: ${{ inputs.state-account }}
+      run: |
+        set -euo pipefail
+        if [ -z "${REPLICATOR_STATE_TOKEN:-}" ]; then
+          echo "::error::pass the REPLICATOR_STATE_TOKEN secret"; exit 1
+        fi
+        [ -f "$CONFIG" ] || { echo "::error::$CONFIG is not in the caller's checkout"; exit 1; }
+        args=(infra previews --config "$CONFIG")
+        if [ "$REMOVE" = true ]; then args+=(--remove --yes); fi
+        echo "+ orchestrator ${args[*]}"
+        node "$FACTORY_BIN" "${args[@]}" | tee "$RUNNER_TEMP/previews.txt"
+
+    - name: Job summary
+      if: always()
+      shell: bash
+      env:
+        STATUS: ${{ job.status }}
+        CONFIG: ${{ inputs.config }}
+        REMOVE: ${{ inputs.remove }}
+      run: |
+        # Names, ages and counts only: the verb prints no value.
+        engine="$(git -C "${FACTORY_ROOT:-.factory}" rev-parse HEAD 2>/dev/null || echo "?")"
+        {
+          echo "## orchestrator previews: $STATUS"
+          echo
+          echo "| | |"
+          echo "|---|---|"
+          echo "| app | \`$GITHUB_REPOSITORY\` \`$CONFIG\` |"
+          echo "| removal | \`$REMOVE\` |"
+          echo "| engine | \`$engine\` |"
+          if [ -f "$RUNNER_TEMP/previews.txt" ]; then
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/previews.txt"
+            echo '```'
+          fi
+        } >> "$GITHUB_STEP_SUMMARY"

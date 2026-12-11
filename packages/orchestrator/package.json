@@ -1,0 +1,62 @@
+{
+  "name": "@clankerlabs/orchestrator",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The orchestrator: the `orchestrator` CLI that turns a factory.yml fleet and a host spec into developer environments in the owner's cloud accounts, and the framework every repository's orchestrator.config.ts imports.",
+  "license": "Apache-2.0",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "engines": {
+    "node": ">=22 <23"
+  },
+  "scripts": {
+    "check:types": "tsc --noEmit -p tsconfig.json",
+    "test": "jest",
+    "schema:generate": "tsx scripts/gen-schema.ts --write",
+    "schema:check": "tsx scripts/gen-schema.ts --check",
+    "orchestrator": "node --import tsx src/cli.ts"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./deploy/*": "./deploy/*",
+    "./replicator/*": "./replicator/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "bin",
+    "src",
+    "host",
+    "standards",
+    "templates",
+    "deploy",
+    "!deploy/test",
+    "!deploy/pnpm-lock.yaml",
+    "replicator",
+    "mail"
+  ],
+  "dependencies": {
+    "@pulumi/cloudflare": "6.19.0",
+    "@pulumi/hcloud": "1.32.1",
+    "@pulumi/pulumi": "3.253.0",
+    "@pulumi/random": "4.19.1",
+    "@upstash/pulumi": "0.3.14",
+    "esbuild": "0.25.12",
+    "sst": "4.17.2",
+    "tsx": "4.20.6",
+    "yaml": "^2.8.2",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@jest/globals": "29.7.0",
+    "@types/jest": "29.5.14",
+    "@types/node": "22.20.5",
+    "jest": "~29.7.0",
+    "typescript": "~6.0.3"
+  },
+  "bin": {
+    "orchestrator": "./bin/orchestrator.js"
+  }
+}

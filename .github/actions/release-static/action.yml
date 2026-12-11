@@ -1,0 +1,215 @@
+name: release-static
+description: >-
+  The static-site half of the standard release pipeline (docs/release-pipeline.md, docs/static-sites.md),
+  in three phases a release calls around its infrastructure and build: `prepare` builds the
+  toolkit's contract from the config's `static` block, decides the environment and branch and
+  validates the contract; `alias` names a preview's canonical URL once the stage's outputs exist;
+  `publish` seals the build, checks the publishing credential, publishes and keeps the receipt.
+  Used by a repository's own rendered `deploy.yml`, from the engine checkout at `.factory/`.
+
+# WHAT THE CALLER HAS DONE. The caller's tree is checked out, `setup-orchestrator` has run
+# (FACTORY_BIN is exported), the engine is checked out at `.factory/` (the nested `static-site`
+# action is reached as `./.factory/.github/actions/static-site`) and the inputs are validated
+# (`release-validate`). The toolkit is resolved from this action's own checkout, as `static-site` does.
+#
+# THE CREDENTIAL. `state-token` is an INPUT, passed by the caller from its secrets, and reaches
+# exactly two steps as their `env:`: the credentials check (a check; it writes nothing to the job)
+# and the publish step. No step writes it to GITHUB_ENV or GITHUB_PATH, and the receipt upload and
+# every other step hold none. The action reads no `secrets` context and sets no permission.
+#
+# WHAT IT SHARES. `prepare` writes STATIC_CONFIG (the contract's path) and the plain STATIC_SITE_*
+# settings to GITHUB_ENV, because the build and the toolkit read them from the environment; the
+# contract's path is also an output, which the later phases take as an input.
+
+inputs:
+  phase:
+    description: "prepare | alias | publish"
+    required: true
+  action:
+    description: "prepare: release | preview"
+    required: false
+    default: release
+  stage:
+    description: "The stage; names the receipt artifact, and the Pages branch of a preview stage."
+    required: true
+  kind:
+    description: "prepare: what the stage is, `release-validate`'s `kind` output (a listed stage or a preview)."
+    required: false
+    default: ""
+  config:
+    description: "prepare: the path, in the caller's checkout, of the repository's environment file."
+    required: false
+    default: orchestrator.config.ts
+  static-environment:
+    description: "prepare: the contract environment. Empty: `preview` for a preview, `production` for `production`, else the stage's name."
+    required: false
+    default: ""
+  static-branch:
+    description: "prepare: the Pages branch. Empty: the stage's name for a preview stage, `main` otherwise."
+    required: false
+    default: ""
+  static-env:
+    description: "prepare: plain settings, one `STATIC_SITE_<NAME>=value` per line. Never a credential."
+    required: false
+    default: ""
+  contract:
+    description: "alias | publish: the contract's path, `prepare`'s `contract` output."
+    required: false
+    default: ""
+  outputs:
+    description: "alias | publish: the stage's outputs file (what `release-infra` writes), for a contract that names a Pages project by an output."
+    required: false
+    default: ""
+  state-token:
+    description: "publish: the credential that opens the stage's stored publishing credentials (REPLICATOR_STATE_TOKEN)."
+    required: false
+    default: ""
+
+outputs:
+  run:
+    description: "prepare: `true` when the config has a `static` block and the static steps run."
+    value: ${{ steps.decide.outputs.run }}
+  environment:
+    description: "prepare: the contract environment the run publishes."
+    value: ${{ steps.decide.outputs.environment }}
+  contract:
+    description: "prepare: the path of the contract built from the config (empty when it has no static block)."
+    value: ${{ steps.decide.outputs.contract }}
+  site_url:
+    description: "publish: the served public site URL."
+    value: ${{ steps.publish.outputs.site_url }}
+  app_url:
+    description: "publish: the served app URL when configured."
+    value: ${{ steps.publish.outputs.app_url }}
+
+runs:
+  using: composite
+  steps:
+    - name: Decide the static step
+      id: decide
+      if: inputs.phase == 'prepare'
+      shell: bash
+      env:
+        ACTION: ${{ inputs.action }}
+        STAGE: ${{ inputs.stage }}
+        CONFIG: ${{ inputs.config }}
+        KIND: ${{ inputs.kind }}
+        STATIC_ENVIRONMENT: ${{ inputs.static-environment }}
+        STATIC_BRANCH: ${{ inputs.static-branch }}
+        STATIC_ENV: ${{ inputs.static-env }}
+      run: |
+        set -euo pipefail
+        TOOLKIT="$(cd "$GITHUB_ACTION_PATH/../../../packages/orchestrator/deploy" && pwd)"
+        run=false; environment=""
+        # The toolkit's contract is built from the config's `static` block; exit 3 = the config publishes no site.
+        STATIC_CONFIG="$RUNNER_TEMP/static-site.json"
+        rc=0; node "$FACTORY_BIN" infra static-contract --config "$CONFIG" --out "$STATIC_CONFIG" || rc=$?
+        case "$rc" in
+          0) { echo "STATIC_CONFIG=$STATIC_CONFIG" >> "$GITHUB_ENV"; echo "contract=$STATIC_CONFIG" >> "$GITHUB_OUTPUT"; } ;;
+          3) ;;
+          *) echo "::error::the static contract could not be built from $CONFIG"; exit 1 ;;
+        esac
+        if [ "$rc" = 3 ]; then
+          [ "$ACTION" != preview ] || { echo "::error::$CONFIG declares no static block: there is nothing to preview"; exit 1; }
+          echo "$CONFIG declares no static block: the static step is skipped"
+        else
+          run=true
+          environment="${STATIC_ENVIRONMENT:-}"
+          if [ -z "$environment" ]; then
+            if [ "$KIND" = preview ] || [ "$ACTION" = preview ]; then environment=preview
+            elif [ "$STAGE" = production ]; then environment=production
+            else environment="$STAGE"; fi
+          fi
+          branch="${STATIC_BRANCH:-}"
+          if [ -z "$branch" ]; then
+            if [ "$KIND" = preview ]; then branch="$STAGE"; else branch=main; fi
+          fi
+          {
+            echo "STATIC_SITE_ENV=$environment"
+            echo "STATIC_SITE_BRANCH=$branch"
+          } >> "$GITHUB_ENV"
+          have_base=false
+          while IFS= read -r line; do
+            [ -n "$line" ] || continue
+            name="${line%%=*}"
+            case "$name" in
+              STATIC_SITE_ENV|STATIC_SITE_BRANCH) echo "::error::$name is decided by the pipeline (static_environment, static_branch)"; exit 1 ;;
+              STATIC_SITE_[A-Z0-9_]*) ;;
+              *) echo "::error::static_env lines are STATIC_SITE_<NAME>=value (got '$name')"; exit 1 ;;
+            esac
+            case "$line" in *=*) ;; *) echo "::error::static_env lines are STATIC_SITE_<NAME>=value"; exit 1 ;; esac
+            [ "$name" != STATIC_SITE_BASE_URL ] || have_base=true
+            echo "$line" >> "$GITHUB_ENV"
+          done <<< "$STATIC_ENV"
+          # The declared canonical URL is known now; a preview's alias needs the
+          # project's name, which is an output of the stage (decided after infra).
+          if [ "$have_base" = false ] && [ "$environment" != preview ]; then
+            STATIC_SITE_ENV="$environment" node "$TOOLKIT/cli.mjs" defaults "$STATIC_CONFIG" >> "$GITHUB_ENV"
+          fi
+        fi
+        {
+          echo "run=$run"
+          echo "environment=$environment"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Validate the static contract
+      if: inputs.phase == 'prepare' && steps.decide.outputs.run == 'true' && steps.decide.outputs.environment != 'preview'
+      uses: ./.factory/.github/actions/static-site
+      with:
+        operation: validate
+        config: ${{ steps.decide.outputs.contract }}
+
+    - name: Name the static canonical URL (a preview's alias on the stage's project)
+      if: inputs.phase == 'alias'
+      shell: bash
+      env:
+        STATIC_CONFIG: ${{ inputs.contract }}
+        ORCHESTRATOR_OUTPUTS_FILE: ${{ inputs.outputs }}
+      run: |
+        set -euo pipefail
+        set -euo pipefail
+        TOOLKIT="$(cd "$GITHUB_ACTION_PATH/../../../packages/orchestrator/deploy" && pwd)"
+        if [ -z "${STATIC_SITE_BASE_URL:-}" ]; then
+          # A preview applies no infrastructure, so it has no outputs file: a project named in the config needs none.
+          node "$TOOLKIT/cli.mjs" defaults "$STATIC_CONFIG" ${ORCHESTRATOR_OUTPUTS_FILE:+--outputs "$ORCHESTRATOR_OUTPUTS_FILE"} >> "$GITHUB_ENV"
+        fi
+
+    - name: Seal the static artifacts
+      if: inputs.phase == 'publish'
+      uses: ./.factory/.github/actions/static-site
+      with:
+        operation: seal
+        config: ${{ inputs.contract }}
+        outputs: ${{ inputs.outputs }}
+
+    - name: Load the publishing credentials
+      # A check: present, one line, the account well formed. It writes nothing to
+      # the job; the publish step below carries the token itself.
+      if: inputs.phase == 'publish'
+      uses: ./.factory/.github/actions/static-site
+      env:
+        REPLICATOR_STATE_TOKEN: ${{ inputs.state-token }}
+      with:
+        operation: credentials
+        config: ${{ inputs.contract }}
+        outputs: ${{ inputs.outputs }}
+
+    - name: Publish the static sites
+      id: publish
+      if: inputs.phase == 'publish'
+      uses: ./.factory/.github/actions/static-site
+      env:
+        REPLICATOR_STATE_TOKEN: ${{ inputs.state-token }}
+      with:
+        operation: publish
+        config: ${{ inputs.contract }}
+        outputs: ${{ inputs.outputs }}
+
+    - name: Keep the static receipt
+      if: always() && inputs.phase == 'publish'
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: static-site-receipt-${{ inputs.stage }}
+        path: static-site-receipt.json
+        if-no-files-found: ignore
+        retention-days: 90

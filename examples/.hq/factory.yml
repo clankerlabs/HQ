@@ -1,0 +1,99 @@
+# yaml-language-server: $schema=../../schemas/factory-fleet.v1.json
+#
+# A FLEET file (`version: 1`, docs/fleet.md): one per HOST, owned by the host
+# owner. It names the host and the repositories every developer's POD on it
+# holds. Each repo with a dev-container file describes its OWN container in a
+# standard `.devcontainer/devcontainer.json` at the pinned `ref`; a repo
+# without one (`devcontainer: false`) is a workspace clone every member can
+# see. The fleet says which repos, at which ref, and WHO may hold a pod with
+# each. This is the generic `acme` fleet: copy it and change the names.
+# Every enabled repo is tracked by the host's gateway, in one workspace named
+# for `pod.default`; push access to any of them admits a person.
+#
+# `hq validate examples/.hq/factory.yml` resolves every branch ref to a
+# sha and reads each dev-container file through the GitHub contents API (a
+# token for private repos); `--offline` lists the entries without fetching.
+# The host ref is relative to THIS file.
+version: 1
+
+host: ./hosts/acme.yml
+
+# Present -> every developer holds ONE pod `dev-{user}` on this host: a
+# container per member repo behind ONE public name and ONE device on the
+# private network, a clone per workspace repo. Absent -> one container per
+# developer per repo. Every key here is optional; these are the defaults,
+# spelled out once.
+pod:
+  hostnames:
+    # The apex: the ONE public name, answered by the SELECTED member. Must
+    # contain `{user}`, never `{repo}`, and end in `.{zone}`.
+    default: "dev-{user}.{zone}"
+    # Every other public port of the selected member, by the port's NAME.
+    port: "{port}-dev-{user}.{zone}"
+  tailscale:
+    # The pod's ONE device name; every member's sshd is a port on it.
+    hostname: "dev-{user}"
+  # What a fresh pod shows before anyone selects -- a container entry.
+  default: acme/api
+  # The ceiling on each member: one runaway build cannot starve the host.
+  limits: { memory: 4g, cpus: 2 }
+
+repos:
+  - url: https://github.com/acme/api
+    # A branch: "whatever main is at sync time"; the run summary records the
+    # sha it resolved to. Pin a 40-hex sha for reproducibility.
+    ref: main
+    # The default; spelled out once so the field is discoverable.
+    devcontainer: .devcontainer/devcontainer.json
+    # Who may hold a pod with this repo on THIS host: the host owner's
+    # decision, so it lives here and not in the repo's devcontainer.json (a
+    # repo cannot grant itself a host). Org membership is read with the
+    # host's GitHub App (Members: read); `users: [...]` needs no credential.
+    access:
+      github:
+        org: acme
+    # What the repository's dev-container file may ASK for beyond a plain
+    # container. It is the repository's file, so each request that reaches past
+    # the container is granted here, by the host owner; the default is nothing
+    # (docs/fleet.md, "allow"). Here: one stored secret, and the one host the
+    # pod's outbound proxy may attach it on.
+    allow:
+      secrets: [STRIPE_KEY]
+      egressSecrets:
+        STRIPE_KEY: [api.stripe.com]
+    # The member's sshd port on the pod's device. The default is positional
+    # (2200 + this entry's place among container entries, disabled ones
+    # counted); pinning it keeps the port across a reorder.
+    pod:
+      sshPort: 2201
+
+  - url: acme/web
+    ref: main
+    access:
+      github:
+        org: acme
+    # Positional default: 2202.
+
+  # A workspace entry: no dev-container file is read, no container runs; the
+  # repo is cloned at /workspace/handbook on the pod's shared workspace volume
+  # and fast-forwarded at boot and at every sync.
+  - url: acme/handbook
+    ref: main
+    devcontainer: false
+    access:
+      github:
+        org: acme
+
+# Repositories can also JOIN BY RULE instead of by listing (docs/fleet.md
+# "discover"): every non-archived repository of the org carrying a topic,
+# shown as a plan until the rule says `join`:
+#
+#   discover:
+#     - org: acme
+#       topic: dev-pod
+#       access: { github: { org: acme } }
+
+sync:
+  # Re-read every repo at its ref and converge every pod on the host
+  # (`fleet-sync`). GitHub Actions `schedule:` syntax.
+  schedule: "0 6 * * *"

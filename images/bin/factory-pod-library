@@ -1,0 +1,529 @@
+#!/usr/bin/env bash
+# factory-pod-library --once | --watch -- keeps the shared LIBRARY SKILLS of the
+# developer's workspace at a connected service available to the pod's coding
+# agents. It runs INSIDE A MEMBER as the developer (factory-start
+# opens a `library` window with `--watch` in the pod's coordination member; the
+# entrypoint runs `--once` at the end of a boot), and it calls that service
+# through the pod's egress proxy exactly as the `clanker` MCP server does: the
+# member holds only the PLACEHOLDER token for the connect-backed secret and the
+# proxy swaps in the developer's real, connected key on the way out. No value
+# in the environment means nothing is asked and nothing is judged; what the
+# server (or the proxy, for a key with no connection) ANSWERS decides the rest,
+# below.
+#
+# Inputs
+#   $FACTORY_MANIFEST (default /etc/factory/manifest.json): the `agents.http[]`
+#     entry that carries `connect` names the server's URL (its ORIGIN is used)
+#     and the env var holding the placeholder token. Never a file of a checkout.
+#   GET <origin>/api/v1/library/pod-manifest
+#   GET <origin>/api/v1/library/pod-items/skill/<slug>/files/<path>
+#   Scope in v1: the key's HOME workspace (no `x-workspace-id` header): a
+#   delegated key cannot list the workspaces it covers over REST.
+# Output
+#   $ROOT/.claude/skills/ce-home--<slug>/   one directory per shared skill, its
+#     files 0444 in 0555 directories, plus `.clanker-managed` (JSON: workspace,
+#     slug, the manifest's sha and a digest of its file list). Only `kind: skill`
+#     items are installed; agents are listed in the status file and nothing
+#     else (their tool lists are that service's tool ids, not this harness's).
+#   $ROOT/.claude/library.status   JSON: state, counts, last error. No secret.
+#     (/run/factory is root's; the developer cannot write there.)
+#
+# Rules: a directory without the marker is never touched, removed or replaced;
+# every file is verified (size, sha256) against the manifest BEFORE anything is
+# installed and one mismatch refuses the whole item (the old one stays); an item
+# is written to a temp directory beside its final name and renamed into place;
+# slugs and paths are validated against the same patterns the server uses and
+# are the only strings ever joined into a path; no symlink is created or
+# followed (a symlink in the way refuses the item); one flock on
+# $ROOT/.claude/.library.lock so members never race.
+#
+# The bearer reaches curl as a config on stdin only: never argv, never a log.
+#
+# REVOKING FAILS CLOSED. The shared skills hang on a credential that
+# somebody else can take away, so what they remember of it is a machine,
+# `library_credential`: one word in $ROOT/.claude/.library.state (written by
+# state.sh's `state_move`, one atomic rename under a lock), the time the
+# server stopped answering in .library.since (epoch seconds) and when it last
+# DID answer in .library.checked (shown as `checked_at` in library.status, so
+# a stale "ok" is visible). What the server answers is an EVENT:
+#
+#   ok           200 and a manifest this script accepts
+#   refused      401/403 with a refusal body (JSON or text: the server's, or the
+#                proxy's for a key with no connection; an HTML page is an edge's)
+#   unreachable  anything else: 5xx, a timeout, no route, an HTML edge page, a
+#                200 that is no manifest
+#   expire       unreachable, with the outage 24 hours old (since + 24 h)
+#
+#   state       ok         refused   unreachable   expire
+#   NONE        CONNECTED  REVOKED   NONE          illegal
+#   CONNECTED   CONNECTED  REVOKED   UNKNOWN       illegal
+#   UNKNOWN     CONNECTED  REVOKED   UNKNOWN       NONE
+#   REVOKED     CONNECTED  REVOKED   REVOKED       illegal
+#
+# NONE = nothing shared is installed (never connected, or cleared); CONNECTED =
+# the last answer was a manifest; UNKNOWN = the server cannot be asked and what
+# is installed stays, but only until `since` + 24 h; REVOKED = the server said
+# no. A refusal and an expiry REMOVE every skill this script manages (a
+# directory without the marker is still never touched); skills an earlier image
+# installed (no recorded state) are adopted as UNKNOWN from now. Every state has
+# a way out: any answer of the server, or the 24 hours. A skill the manifest no
+# longer lists is removed on the next ok, as before.
+#
+# Exit (--once): 0 done / unconnected / busy | 1 an error (the old state kept
+# for at most 24 hours) | 2 usage.
+set -uo pipefail
+
+ROOT="${FACTORY_WORKSPACES_DIR:-/workspace}"
+CLAUDE_DIR="$ROOT/.claude"
+SKILLS="$CLAUDE_DIR/skills"
+LOCK="$CLAUDE_DIR/.library.lock"
+STATUS="${FACTORY_LIBRARY_STATUS:-$CLAUDE_DIR/library.status}"
+MANIFEST="${FACTORY_MANIFEST:-${FACTORY_STATE_DIR:-/etc/factory}/manifest.json}"
+MARKER=".clanker-managed"
+TAG="home"
+PREFIX="ce-$TAG--"
+
+MAX_ITEMS=100
+MAX_FILES=20
+MAX_FILE=65536
+MAX_TOTAL=2097152
+MAX_MANIFEST=1048576
+
+INTERVAL="${FACTORY_LIBRARY_INTERVAL:-60}"
+JITTER="${FACTORY_LIBRARY_JITTER:-14}"
+MAX_BACKOFF="${FACTORY_LIBRARY_MAX_BACKOFF:-600}"
+IDLE="${FACTORY_LIBRARY_UNCONNECTED:-300}"
+TTL="${FACTORY_LIBRARY_TTL:-86400}"
+STATE_LIB="${FACTORY_STATE_LIB:-/usr/local/lib/factory/state.sh}"
+CRED_STATE="$CLAUDE_DIR/.library.state"
+CRED_SINCE="$CLAUDE_DIR/.library.since"
+CRED_CHECKED="$CLAUDE_DIR/.library.checked"
+
+SLUG_RE='\A[a-z0-9][a-z0-9-]{0,62}\z'
+PATH_RE='\A[A-Za-z0-9_][A-Za-z0-9._-]{0,63}(/[A-Za-z0-9_][A-Za-z0-9._-]{0,63}){0,5}\z'
+SHA_RE='\A[0-9a-f]{64}\z'
+
+# The state library: the image's copy, else the one in a checkout beside this
+# script's bin directory (images/lib/state.sh: CI's smokes run the scripts from
+# a mounted tree, where /usr/local/lib/factory has nothing), else a stand-in
+# with the same two calls, so a missing library never turns into silence about
+# what the state is or into a different outcome for the files.
+for _lib in "$STATE_LIB" "$(dirname -- "${BASH_SOURCE[0]}")/../lib/state.sh"; do
+  # shellcheck disable=SC1090
+  if [ -r "$_lib" ]; then . "$_lib"; break; fi
+done
+if ! declare -F state_move >/dev/null 2>&1; then
+  state_read() {
+    local w=""
+    [ -f "$1" ] || return 0
+    IFS= read -r w <"$1" || :
+    [ -z "$w" ] || printf '%s\n' "$w"
+  }
+  state_move() { # FILE FROM TO (FROM `-` = FILE must be absent)
+    if [ "$2" = "-" ]; then [ ! -e "$1" ] || return 1
+    else [ "$(state_read "$1")" = "$2" ] || return 1; fi
+    printf '%s\n' "$3" > "$1.tmp.$$" && mv -f "$1.tmp.$$" "$1"
+  }
+fi
+
+say() { printf 'library: %s\n' "$*"; }
+warn() { printf 'library: WARNING: %s\n' "$*" >&2; }
+
+ORIGIN=""
+TOKEN=""
+TMP_DIRS=()
+
+# resolve_server -- ORIGIN and TOKEN from the manifest and the environment.
+# 0 = both present; 1 = nothing to do (no connect-backed server, or no value).
+resolve_server() {
+  local url bearer
+  [ -r "$MANIFEST" ] || return 1
+  url="$(jq -r '[.agents.http[]? | select(.connect != null)][0].url // empty' "$MANIFEST" 2>/dev/null)" || return 1
+  bearer="$(jq -r '[.agents.http[]? | select(.connect != null)][0].bearer // empty' "$MANIFEST" 2>/dev/null)" || return 1
+  [ -n "$url" ] && [ -n "$bearer" ] || return 1
+  case "$bearer" in ""|[0-9]*|*[!A-Za-z0-9_]*) return 1 ;; esac
+  # https only; plain http solely for a loopback address (tests).
+  ORIGIN="$(jq -rn --arg u "$url" '$u | capture("\\A(?<o>https://[A-Za-z0-9.-]+(:[0-9]{1,5})?|http://(127\\.0\\.0\\.1|localhost)(:[0-9]{1,5})?)(/|\\z)") | .o' 2>/dev/null)" || return 1
+  [ -n "$ORIGIN" ] || return 1
+  TOKEN="${!bearer:-}"
+  case "$TOKEN" in ""|*[!A-Za-z0-9._~+/=:-]*) TOKEN=""; return 1 ;; esac
+  return 0
+}
+
+# http_get URL OUT MAXBYTES -- the status code on stdout ("000" on a transport
+# failure). No redirect is followed. The bearer is a curl config on stdin.
+http_get() {
+  local code
+  code="$(printf 'header = "authorization: Bearer %s"\n' "$TOKEN" \
+    | curl -sS -m 30 --max-filesize "$3" --config - -o "$2" -w '%{http_code}' "$1" 2>/dev/null)" || code="000"
+  printf '%s' "${code:-000}"
+}
+
+rmtree() { # DIR -- remove a tree we made (its directories are 0555)
+  [ -n "$1" ] && [ -e "$1" ] || return 0
+  [ -L "$1" ] && { rm -f -- "$1"; return 0; }
+  chmod -R u+w -- "$1" 2>/dev/null || true
+  rm -rf -- "$1"
+}
+
+cleanup() {
+  local d
+  for d in "${TMP_DIRS[@]:-}"; do [ -n "$d" ] && rmtree "$d"; done
+  return 0
+}
+
+now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+# Counters and the agent list for the status file.
+N_INSTALLED=0 N_UPDATED=0 N_UNCHANGED=0 N_REMOVED=0 N_REFUSED=0 N_SKIPPED=0
+AGENTS_JSON='[]'
+
+write_status() { # STATE [ERROR]
+  [ -L "$STATUS" ] && return 0
+  local tmp="$STATUS.tmp.$$"
+  local checked cred
+  checked="$(cat "$CRED_CHECKED" 2>/dev/null || true)"
+  cred="$(state_read "$CRED_STATE" 2>/dev/null || true)"
+  jq -n --arg state "$1" --arg err "${2:-}" --arg at "$(now)" --arg origin "$ORIGIN" --arg ws "$TAG" \
+    --arg checked "$checked" --arg cred "$cred" \
+    --argjson agents "$AGENTS_JSON" \
+    --argjson installed "$N_INSTALLED" --argjson updated "$N_UPDATED" --argjson unchanged "$N_UNCHANGED" \
+    --argjson removed "$N_REMOVED" --argjson refused "$N_REFUSED" --argjson skipped "$N_SKIPPED" \
+    '{state: $state, at: $at, checked_at: (if $checked == "" then null else $checked end),
+      credential: (if $cred == "" then null else $cred end), workspace: $ws, origin: $origin,
+      skills: {installed: $installed, updated: $updated, unchanged: $unchanged, removed: $removed, refused: $refused, skipped: $skipped},
+      agents: $agents, error: (if $err == "" then null else $err end)}' > "$tmp" 2>/dev/null \
+    && chmod 0644 "$tmp" && mv -f -- "$tmp" "$STATUS" || rm -f -- "$tmp"
+}
+
+# library_transition STATE EVENT -- the next state on stdout, or status 1 (the
+# pair is illegal). The table is in the header.
+library_transition() {
+  case "$1:$2" in
+    NONE:ok | CONNECTED:ok | UNKNOWN:ok | REVOKED:ok) echo CONNECTED ;;
+    NONE:refused | CONNECTED:refused | UNKNOWN:refused | REVOKED:refused) echo REVOKED ;;
+    NONE:unreachable) echo NONE ;;
+    CONNECTED:unreachable | UNKNOWN:unreachable) echo UNKNOWN ;;
+    REVOKED:unreachable) echo REVOKED ;;
+    UNKNOWN:expire) echo NONE ;;
+    *) return 1 ;;
+  esac
+}
+
+# has_managed -- is any skill directory of ours installed?
+has_managed() {
+  local d
+  for d in "$SKILLS/$PREFIX"*; do
+    [ -e "$d" ] || [ -L "$d" ] || continue
+    is_managed "$d" && return 0
+  done
+  return 1
+}
+
+# lib_cred_state -- the recorded state, adopting what an earlier image left:
+# managed skills with no record are UNKNOWN from now, none are NONE.
+lib_cred_state() {
+  local w
+  w="$(state_read "$CRED_STATE" 2>/dev/null || true)"
+  case "$w" in
+    NONE | CONNECTED | UNKNOWN | REVOKED) printf '%s\n' "$w"; return 0 ;;
+  esac
+  rm -f "$CRED_STATE"
+  if has_managed; then
+    lib_set_since "$(date +%s)"
+    lib_cred_set "" UNKNOWN
+    echo UNKNOWN
+  else
+    echo NONE
+  fi
+}
+
+# lib_cred_set FROM NEXT -- the one atomic write of a transition.
+lib_cred_set() {
+  local from="$1"
+  [ -f "$CRED_STATE" ] || from=-
+  [ -n "$from" ] || from=-
+  state_move "$CRED_STATE" "$from" "$2" 2>/dev/null || warn "could not record the library's state as $2"
+}
+
+lib_set_since() { # EPOCH
+  { printf '%s\n' "$1" > "$CRED_SINCE.tmp.$$" && mv -f "$CRED_SINCE.tmp.$$" "$CRED_SINCE"; } 2>/dev/null || rm -f "$CRED_SINCE.tmp.$$" 2>/dev/null
+}
+
+lib_since() {
+  local v
+  v="$(cat "$CRED_SINCE" 2>/dev/null || true)"
+  case "$v" in "" | *[!0-9]*) v=0 ;; esac
+  printf '%s\n' "$v"
+}
+
+lib_mark_checked() {
+  { now > "$CRED_CHECKED.tmp.$$" && mv -f "$CRED_CHECKED.tmp.$$" "$CRED_CHECKED"; } 2>/dev/null || rm -f "$CRED_CHECKED.tmp.$$" 2>/dev/null
+}
+
+# refusal_body FILE -- a refusal says something and is not an HTML page: an
+# edge's interstitial is an outage, not the server's no.
+refusal_body() {
+  local c
+  c="$(head -c 512 "$1" 2>/dev/null | tr -d '[:space:]' | head -c 1)"
+  [ -n "$c" ] && [ "$c" != "<" ]
+}
+
+# clear_managed -- remove every skill directory this script installed (and only
+# those). A refusal and an expiry both end here.
+clear_managed() {
+  local d name
+  for d in "$SKILLS/$PREFIX"*; do
+    [ -e "$d" ] || [ -L "$d" ] || continue
+    is_managed "$d" || continue
+    name="${d##*/}"
+    rmtree "$d" && { N_REMOVED=$((N_REMOVED + 1)); say "removed $name"; }
+  done
+  return 0
+}
+
+# lib_refused REASON -- the server's own no: clear now, then record it.
+lib_refused() {
+  local cur next
+  cur="$(lib_cred_state)"
+  next="$(library_transition "$cur" refused)" || return 1
+  clear_managed
+  lib_mark_checked
+  lib_cred_set "$cur" "$next"
+  write_status unconnected "$1"
+  return 0
+}
+
+# lib_unreachable REASON -- the server cannot be asked (or answered nonsense).
+# What is installed stays, but only until the outage is $TTL old.
+lib_unreachable() {
+  local cur next event="unreachable" since now_s
+  cur="$(lib_cred_state)"
+  now_s="$(date +%s)"
+  if [ "$cur" = UNKNOWN ]; then
+    since="$(lib_since)"
+    if [ "$since" -eq 0 ]; then
+      lib_set_since "$now_s"
+    elif [ "$((now_s - since))" -gt "$TTL" ]; then
+      event=expire
+    fi
+  fi
+  next="$(library_transition "$cur" "$event")" || return 1
+  if [ "$next" = UNKNOWN ] && [ "$cur" != UNKNOWN ]; then lib_set_since "$now_s"; fi
+  if [ "$event" = expire ]; then
+    clear_managed
+    lib_cred_set "$cur" "$next"
+    write_status unconnected "$1; the server has not answered for 24 hours, so the shared skills are removed"
+    warn "$1; the server has not answered for 24 hours: the shared skills are removed"
+    return 0
+  fi
+  lib_cred_set "$cur" "$next"
+  write_status error "$1"
+  warn "$1; what is installed stays (for at most 24 hours from the first failure)"
+  return 0
+}
+
+# is_managed DIR -- a real directory carrying a real marker we wrote.
+is_managed() {
+  [ -d "$1" ] && [ ! -L "$1" ] && [ -f "$1/$MARKER" ] && [ ! -L "$1/$MARKER" ] \
+    && jq -e --arg w "$TAG" '.managed == true and .workspace == $w' "$1/$MARKER" >/dev/null 2>&1
+}
+
+# install_item ITEM_JSON -- one validated skill. Sets ITEM_RESULT to
+# installed|updated|unchanged|refused|skipped.
+ITEM_RESULT=""
+install_item() {
+  local item="$1" slug sha digest dest tmp old path size want got n=0 rel code
+  slug="$(jq -r '.slug' <<<"$item")"
+  sha="$(jq -r '.sha256' <<<"$item")"
+  digest="$(jq -r '.files | sort_by(.path)[] | "\(.path) \(.size) \(.sha256)"' <<<"$item" | sha256sum | cut -d' ' -f1)"
+  dest="$SKILLS/$PREFIX$slug"
+  if [ -L "$dest" ]; then
+    warn "$dest is a symlink; $slug is refused"
+    ITEM_RESULT=refused; return 0
+  fi
+  if [ -e "$dest" ]; then
+    if ! is_managed "$dest"; then
+      warn "$dest exists and is not managed by the library sync; $slug is skipped"
+      ITEM_RESULT=skipped; return 0
+    fi
+    if jq -e --arg s "$slug" --arg sha "$sha" --arg d "$digest" \
+      '.slug == $s and .sha256 == $sha and .filesDigest == $d' "$dest/$MARKER" >/dev/null 2>&1; then
+      ITEM_RESULT=unchanged; return 0
+    fi
+  fi
+  tmp="$(mktemp -d "$SKILLS/.ce-new.XXXXXX")" || { ITEM_RESULT=refused; return 0; }
+  TMP_DIRS+=("$tmp")
+  while IFS=$'\t' read -r path size want; do
+    [ -n "$path" ] || continue
+    rel="$tmp/$path"
+    mkdir -p -- "$(dirname -- "$rel")" || { rmtree "$tmp"; warn "$slug: cannot create $path; refused"; ITEM_RESULT=refused; return 0; }
+    if [ -e "$rel" ] || [ -L "$rel" ]; then
+      rmtree "$tmp"; warn "$slug: $path collides with another path; refused"; ITEM_RESULT=refused; return 0
+    fi
+    code="$(http_get "$ORIGIN/api/v1/library/pod-items/skill/$slug/files/$path" "$rel" "$MAX_FILE")"
+    if [ "$code" != 200 ] || [ -L "$rel" ] || [ ! -f "$rel" ]; then
+      rmtree "$tmp"; warn "$slug: $path answered HTTP $code; refused"; ITEM_RESULT=refused; return 0
+    fi
+    got="$(stat -c %s -- "$rel" 2>/dev/null || echo -1)"
+    if [ "$got" != "$size" ] || [ "$got" -gt "$MAX_FILE" ]; then
+      rmtree "$tmp"; warn "$slug: $path is $got bytes, the manifest says $size; refused"; ITEM_RESULT=refused; return 0
+    fi
+    got="$(sha256sum -- "$rel" | cut -d' ' -f1)"
+    if [ "$got" != "$want" ]; then
+      rmtree "$tmp"; warn "$slug: $path does not hash to the manifest's sha256; refused"; ITEM_RESULT=refused; return 0
+    fi
+    n=$((n + 1))
+  done < <(jq -r '.files[] | [.path, .size, .sha256] | @tsv' <<<"$item")
+  jq -n --arg w "$TAG" --arg s "$slug" --arg sha "$sha" --arg d "$digest" --arg at "$(now)" \
+    '{managed: true, workspace: $w, slug: $s, sha256: $sha, filesDigest: $d, syncedAt: $at}' > "$tmp/$MARKER" \
+    || { rmtree "$tmp"; ITEM_RESULT=refused; return 0; }
+  # Read-only: files 0444, directories 0555 (children first, then the root).
+  find "$tmp" -type f -exec chmod 0444 {} + 2>/dev/null
+  find "$tmp" -depth -type d -exec chmod 0555 {} + 2>/dev/null
+  old=""
+  if [ -e "$dest" ]; then
+    old="$(mktemp -u "$SKILLS/.ce-old.XXXXXX")"
+    if ! mv -T -- "$dest" "$old"; then rmtree "$tmp"; warn "$slug: cannot move the old copy aside; refused"; ITEM_RESULT=refused; return 0; fi
+    TMP_DIRS+=("$old")
+  fi
+  if ! mv -T -- "$tmp" "$dest"; then
+    [ -z "$old" ] || mv -T -- "$old" "$dest" 2>/dev/null
+    rmtree "$tmp"; warn "$slug: cannot move the new copy into place; refused"; ITEM_RESULT=refused; return 0
+  fi
+  [ -z "$old" ] || rmtree "$old"
+  if [ -n "$old" ]; then ITEM_RESULT=updated; else ITEM_RESULT=installed; fi
+  return 0
+}
+
+# sync_once -- the whole pass, under the lock. 0 ok | 10 unconnected | 1 error.
+sync_once() {
+  local body="" code manifest_file items_file total count raw_slugs d name slug res total_declared
+  [ -d "$ROOT" ] || return 0
+  if [ -L "$CLAUDE_DIR" ] || [ -L "$SKILLS" ] || [ -L "$LOCK" ]; then
+    warn "$CLAUDE_DIR, $SKILLS or the lock is a symlink; nothing is synced"
+    return 1
+  fi
+  mkdir -p -- "$SKILLS" 2>/dev/null || { warn "cannot create $SKILLS"; return 1; }
+  exec 9>"$LOCK" || { warn "cannot open $LOCK"; return 1; }
+  if ! flock -n 9; then
+    say "another sync holds the lock; skipped"
+    exec 9>&-
+    return 0
+  fi
+  trap cleanup EXIT
+  # Leftovers of a run that died between its renames.
+  for d in "$SKILLS"/.ce-new.* "$SKILLS"/.ce-old.*; do
+    [ -d "$d" ] && [ ! -L "$d" ] && rmtree "$d"
+  done
+  if ! resolve_server; then
+    N_SKIPPED=0
+    write_status unconnected
+    return 10
+  fi
+  manifest_file="$(mktemp "$CLAUDE_DIR/.library-manifest.XXXXXX")" || return 1
+  TMP_DIRS+=("$manifest_file")
+  code="$(http_get "$ORIGIN/api/v1/library/pod-manifest" "$manifest_file" "$MAX_MANIFEST")"
+  case "$code" in
+    401|403)
+      if refusal_body "$manifest_file"; then
+        lib_refused "the key is not connected (HTTP $code); the shared skills are removed" || return 1
+        return 10
+      fi
+      lib_unreachable "the manifest answered HTTP $code without a refusal body"
+      return 1
+      ;;
+    200) ;;
+    *) lib_unreachable "the manifest answered HTTP $code"; return 1 ;;
+  esac
+  if ! jq -e 'type == "array" and length <= '"$MAX_ITEMS"'' "$manifest_file" >/dev/null 2>&1; then
+    lib_unreachable "the manifest is not a list of at most $MAX_ITEMS items"
+    return 1
+  fi
+  total_declared="$(jq -r '[.[] | objects | .files[]? | objects | .size | numbers] | add // 0' "$manifest_file" 2>/dev/null || echo 99999999)"
+  if [ "${total_declared%.*}" -gt "$MAX_TOTAL" ] 2>/dev/null; then
+    lib_unreachable "the manifest declares more than $MAX_TOTAL bytes"
+    return 1
+  fi
+  # A manifest this script accepts: the server answered.
+  lib_cred_set "$(lib_cred_state)" CONNECTED
+  lib_mark_checked
+  AGENTS_JSON="$(jq -c --arg re "$SLUG_RE" '[.[] | objects | select(.kind == "agent") | .slug | strings | select(test($re))]' "$manifest_file" 2>/dev/null || echo '[]')"
+  # Every well-formed skill slug the manifest names keeps its directory, valid
+  # files or not: a refusal never removes what is installed.
+  raw_slugs="$(jq -r --arg re "$SLUG_RE" '.[] | objects | select(.kind == "skill") | .slug | strings | select(test($re))' "$manifest_file" 2>/dev/null)"
+  count="$(jq -r '[.[] | objects | select(.kind == "skill")] | length' "$manifest_file" 2>/dev/null || echo 0)"
+  items_file="$(mktemp "$CLAUDE_DIR/.library-items.XXXXXX")" || return 1
+  TMP_DIRS+=("$items_file")
+  jq -c --arg slugre "$SLUG_RE" --arg pathre "$PATH_RE" --arg share "$SHA_RE" --argjson maxf "$MAX_FILE" --argjson maxn "$MAX_FILES" '
+    def okpath: type == "string" and length <= 256 and test($pathre);
+    def oksha: type == "string" and test($share);
+    .[] | objects | select(.kind == "skill" and (.slug | type) == "string" and (.slug | test($slugre)))
+    | select((.sha256 | oksha) and (.files | type) == "array" and (.files | length) >= 1 and (.files | length) <= $maxn
+        and all(.files[]; type == "object" and (.path | okpath) and (.sha256 | oksha)
+          and (.size | type) == "number" and .size == (.size | floor) and .size >= 0 and .size <= $maxf)
+        and ([.files[].path] | unique | length) == (.files | length))
+    | {slug, sha256, files: [.files[] | {path, size, sha256}]}' "$manifest_file" > "$items_file" 2>/dev/null \
+    || { write_status error "the manifest could not be read"; return 1; }
+  N_REFUSED=$((count - $(grep -c . "$items_file" || true)))
+  [ "$N_REFUSED" -ge 0 ] || N_REFUSED=0
+  [ "$N_REFUSED" -eq 0 ] || warn "$N_REFUSED manifest item(s) failed validation (slug, path, size or hash shape) and are refused"
+
+  # Install / update.
+  while IFS= read -r item; do
+    [ -n "$item" ] || continue
+    slug="$(jq -r '.slug' <<<"$item")"
+    install_item "$item"
+    case "$ITEM_RESULT" in
+      installed) N_INSTALLED=$((N_INSTALLED + 1)); say "installed $PREFIX$slug" ;;
+      updated) N_UPDATED=$((N_UPDATED + 1)); say "updated $PREFIX$slug" ;;
+      unchanged) N_UNCHANGED=$((N_UNCHANGED + 1)) ;;
+      skipped) N_SKIPPED=$((N_SKIPPED + 1)) ;;
+      *) N_REFUSED=$((N_REFUSED + 1)) ;;
+    esac
+  done < "$items_file"
+
+  # Remove managed directories whose item is no longer in the manifest.
+  for d in "$SKILLS/$PREFIX"*; do
+    [ -e "$d" ] || [ -L "$d" ] || continue
+    is_managed "$d" || continue
+    name="${d##*/}"
+    slug="${name#"$PREFIX"}"
+    if ! printf '%s\n' "$raw_slugs" | grep -qxF -- "$slug"; then
+      rmtree "$d" && { N_REMOVED=$((N_REMOVED + 1)); say "removed $name (no longer shared)"; }
+    fi
+  done
+  write_status ok
+  return 0
+}
+
+once() {
+  local rc
+  sync_once
+  rc=$?
+  case "$rc" in 10) return 0 ;; *) return "$rc" ;; esac
+}
+
+watch() {
+  local rc delay="$INTERVAL" j
+  while :; do
+    # A fresh process per pass: the lock, the traps and the counters are one pass's.
+    ( sync_once ); rc=$?
+    case "$rc" in
+      0) delay="$INTERVAL" ;;
+      10) delay="$IDLE" ;;
+      *) if [ "$delay" -lt "$INTERVAL" ] || [ "$delay" = "$IDLE" ]; then delay="$INTERVAL"; fi
+         delay=$((delay * 2)); [ "$delay" -le "$MAX_BACKOFF" ] || delay="$MAX_BACKOFF" ;;
+    esac
+    j=0
+    [ "$JITTER" -gt 0 ] && j=$((RANDOM % (JITTER + 1)))
+    sleep $((delay + j))
+  done
+}
+
+[ -n "${FACTORY_ENTRYPOINT_SOURCED:-}" ] && return 0
+case "${1:-}" in
+  --once) once; exit $? ;;
+  --watch) watch ;;
+  *) echo "usage: factory-pod-library --once | --watch" >&2; exit 2 ;;
+esac

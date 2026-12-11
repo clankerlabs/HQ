@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "comment": "The starter manifest of a replica of your own: what a release of THIS repository carries into a copy that you publish to another repository. You edit it; nothing generates it. `export` lists what the copy carries (everything), `exclude` carves out what is yours alone, and every tracked file must be answered exactly once: a file you add that no entry covers stops the export, and a file that `exclude` would carry by mistake is caught by the leak gate, which refuses a copy that names this repository's own accounts, domains, hosts and people. Add your own files to `exclude` as you create them (`factory.yml`, `hosts/`, `.devcontainer/`, anything that names your accounts). `.replica/**` is the marker the export writes itself; `orchestrator.config.ts`, `deploy.yml`, `infra.yml` and `replicas.yml` are rendered for YOUR deployment, so the copy's owner writes their own (`orchestrator standard sync --write`); the other workflows are the engine's and go with the copy. `optional` names the entries a tree may have no file for (a copy that does not deploy has no `deploy.yml`): any other entry that matches no tracked file is stale and stops the export. `CHANGELOG.md` is replaced by its header: the publisher adds one section per release. Remove an entry when its file goes. `add` carries this file and the changelog header to the next copy, so a copy of your copy can declare replicas too. `gate.allow` lists the findings of the leak gate that were reviewed and kept, one file and one rule each with its reason, and `gate.binaries` the reviewed files that are not text, with the hash each was reviewed with; both name files of this engine, so an entry whose file you remove goes too. Declare the replica in your `orchestrator.config.ts` with one block: replicas: [{ name: \"example\", repository: \"owner/name\", manifest: \"replicas/example.json\", mode: \"push\" }], then `orchestrator standard sync --write` (docs/environments.md, \"Declaring replicas\").",
+  "gate": {
+    "shapes": "error",
+    "allow": [
+      {
+        "path": ".gitignore",
+        "rule": "pointer-excluded",
+        "reason": "An ignore entry for the scratch folder the standard allows; it keeps that folder's files out of a commit and points at nothing the copy carries."
+      },
+      {
+        "path": ".oxlintrc.json",
+        "rule": "pointer-excluded",
+        "reason": "An ignore glob for the scratch folder the standard allows; it points at nothing the copy carries."
+      },
+      {
+        "path": ".prettierignore",
+        "rule": "pointer-excluded",
+        "reason": "An ignore entry for the scratch folder the standard allows; it points at nothing the copy carries."
+      },
+      {
+        "path": "apps/gateway/Dockerfile",
+        "rule": "pointer-excluded",
+        "reason": "The path of pnpm's store under the root user's home in the image, not a folder of the repository."
+      },
+      {
+        "path": "images/base/Dockerfile",
+        "rule": "pointer-excluded",
+        "reason": "The path of pnpm's store under the root user's home in the image, not a folder of the repository."
+      },
+      {
+        "path": "images/entrypoint.sh",
+        "rule": "pointer-excluded",
+        "reason": "The per-user bin folder the entrypoint creates and puts on the path, not a folder of the repository."
+      },
+      {
+        "path": "packages/orchestrator/test/fixtures/entrypoint/retired/CLAUDE.md.template-7",
+        "rule": "pointer-path",
+        "reason": "A retired rules-file template kept byte for byte: the engine recognises an old copy by its exact text, so the text cannot be reworded."
+      }
+    ],
+    "binaries": [
+      {
+        "path": "apps/client/public/apple-touch-icon.png",
+        "sha256": "80acbba98e85010781b13db3cf9326aa2ec8496a00bb5c0eff3b17a3979a3167",
+        "reason": "The web app's home-screen icon: an image of the project's own mark."
+      },
+      {
+        "path": "apps/client/public/fonts/Tiny5-Regular.ttf",
+        "sha256": "cb8168f80cfee2f47f6db59f2a7afbde31cdcdcdcf262e7a993e4d468a5bf4b0",
+        "reason": "The web app's display font, carried with its licence (apps/client/public/fonts/OFL.txt)."
+      },
+      {
+        "path": "apps/client/public/icon.png",
+        "sha256": "b80176e4e91138e28d62e870b65090293a1168caf5ffce3abff074d68c14cd46",
+        "reason": "The web app's icon: an image of the project's own mark."
+      }
+    ]
+  },
+  "export": ["**"],
+  "exclude": [
+    ".github/workflows/deploy.yml",
+    ".github/workflows/infra.yml",
+    ".github/workflows/replicas.yml",
+    ".replica/**",
+    "CHANGELOG.md",
+    "orchestrator.config.ts",
+    "replicas/**"
+  ],
+  "optional": [
+    ".github/workflows/deploy.yml",
+    ".github/workflows/infra.yml",
+    ".github/workflows/replicas.yml"
+  ],
+  "replace": {},
+  "add": {
+    "CHANGELOG.md": "replicas/example/public/CHANGELOG.md",
+    "replicas/example.json": "replicas/example.json",
+    "replicas/example/public/CHANGELOG.md": "replicas/example/public/CHANGELOG.md"
+  },
+  "excludeReasons": {
+    ".github/workflows/deploy.yml": "rendered for your own deployment: it carries your accounts and your replicas; the next owner renders theirs. The other workflows are the engine's and go with the copy",
+    ".github/workflows/infra.yml": "rendered for your own deployment: it carries your accounts and your replicas; the next owner renders theirs. The other workflows are the engine's and go with the copy",
+    ".github/workflows/replicas.yml": "rendered for your own deployment: it carries your accounts and your replicas; the next owner renders theirs. The other workflows are the engine's and go with the copy",
+    ".replica/**": "the export writes this marker itself, for the release it makes",
+    "CHANGELOG.md": "replaced by its header (replicas/example/public/CHANGELOG.md): the publisher writes one section per release",
+    "orchestrator.config.ts": "your environment file names your accounts and your replicas; the next owner writes their own",
+    "replicas/**": "your manifests and their templates; the next owner gets this starter and the changelog header through `add`"
+  }
+}

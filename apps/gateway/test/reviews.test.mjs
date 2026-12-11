@@ -1,0 +1,336 @@
+// Reviews (src/reviews.js): a pushed range the workspace reads, comments on and decides on. Runs an
+// open server: `?as=<id>` names who is acting (a person is a login, an agent `<login>.<label>`), and on
+// the board the bearer is the name.
+import test, { after, before } from "node:test";
+import assert from "node:assert/strict";
+import { client, testServer } from "./helpers.mjs";
+import { REVIEW_MAX, patchLines } from "../src/reviews.js";
+
+const WS = "rvws";
+let srv;
+let api;
+before(async () => {
+  srv = await testServer();
+  api = client(srv.url, WS);
+  // The workspace's board: alice makes it; everyone else reads and posts on it.
+  const r = await fetch(`${srv.url}/b`, { method: "POST", headers: { authorization: "Bearer alice", "content-type": "application/json" }, body: JSON.stringify({ name: WS }) });
+  assert.equal(r.status, 201);
+});
+after(async () => {
+  await srv?.stop();
+  srv?.cleanup();
+});
+
+// `call` is the workspace's client (this suite's own one when none is given, read when the call is made).
+const as = (id, call = null) => ({
+  get: (p) => (call ?? api)("GET", `${p}${p.includes("?") ? "&" : "?"}as=${id}`),
+  post: (p, b = {}) => (call ?? api)("POST", `${p}?as=${id}`, b),
+  patch: (p, b = {}) => (call ?? api)("PATCH", `${p}?as=${id}`, b),
+});
+const alice = as("alice");
+const bob = as("bob");
+const carol = as("carol");
+const pod = as("alice.pod"); // alice's agent
+const bobsAgent = as("bob.x");
+
+async function board(who, p) {
+  const r = await fetch(`${srv.url}/b/${WS}${p}`, { headers: { authorization: `Bearer ${who}` } });
+  return r.json();
+}
+const messagesIn = async (channel) => (await board("alice", `/messages?channel=${encodeURIComponent(channel)}&limit=200`)).messages;
+
+const SHA = (n) => n.toString(16).padStart(40, "0");
+const PATCH = [
+  "diff --git a/src/a.js b/src/a.js",
+  "index 1111111..2222222 100644",
+  "--- a/src/a.js",
+  "+++ b/src/a.js",
+  "@@ -1,3 +1,4 @@",
+  " one",
+  "-two",
+  "--- not a header",
+  "+two!",
+  "+three",
+  "+four",
+  "diff --git a/README.md b/README.md",
+  "new file mode 100644",
+  "--- /dev/null",
+  "+++ b/README.md",
+  "@@ -0,0 +1,2 @@",
+  "+# hi",
+  "+there",
+  "",
+].join("\n");
+const FILES = [
+  { path: "src/a.js", status: "M", added: 3, removed: 2 },
+  { path: "README.md", status: "A", added: 2, removed: 0 },
+];
+const range = (n = 1, extra = {}) => ({ repo: "api", title: `Change ${n}`, base: "main", head: SHA(n), patch: PATCH, files: FILES, ...extra });
+
+async function open(who = pod, extra = {}) {
+  const r = await who.post("/reviews", range(1, extra));
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  return r.data;
+}
+
+test("a patch's hunks: each file's line ranges on both sides, a removed `--- ` line inside a hunk is not a header", () => {
+  const lines = patchLines(PATCH);
+  assert.deepEqual([...lines.keys()], ["src/a.js", "README.md"]);
+  assert.deepEqual(lines.get("src/a.js"), { old: [[1, 3]], new: [[1, 4]] });
+  assert.deepEqual(lines.get("README.md"), { old: [], new: [[1, 2]] });
+});
+
+test("open: an agent's token opens one (revision 1, its owner the author), a thread on the board says so, the feed hears of it", async () => {
+  const r = await open(pod, { pr_url: "https://github.com/acme/api/pull/7" });
+  assert.match(r.id, /^rv_[0-9a-f]{16}$/);
+  assert.equal(r.author, "alice");
+  assert.equal(r.author_agent, "alice.pod");
+  assert.equal(r.state, "open");
+  assert.equal(r.revision, 1);
+  assert.equal(r.head, SHA(1));
+  assert.equal(r.files, 2);
+  assert.equal(r.added, 5);
+  assert.equal(r.removed, 2);
+  assert.equal(r.pr_url, "https://github.com/acme/api/pull/7");
+  assert.equal(r.channel, "reviews");
+  assert.ok(r.thread, "the review has its board thread");
+  const root = (await messagesIn("reviews")).find((m) => m.id === r.thread);
+  assert.ok(root, "the thread is on the board");
+  assert.equal(root.labels.review, r.id);
+  assert.equal(root.by.actor, "gateway:user:alice+pod", "written as the agent");
+  assert.match(root.text, /Change 1/);
+
+  const one = await bob.get(`/reviews/${r.id}`);
+  assert.equal(one.status, 200);
+  assert.equal(one.data.patch, PATCH);
+  assert.deepEqual(one.data.revisions.map((x) => [x.n, x.head, x.files.length]), [[1, SHA(1), 2]]);
+  assert.deepEqual(one.data.comments, []);
+  const rev = await bob.get(`/reviews/${r.id}/revisions/1`);
+  assert.equal(rev.status, 200);
+  assert.equal(rev.data.patch, PATCH);
+  assert.equal((await bob.get(`/reviews/${r.id}/revisions/2`)).status, 404);
+
+  const feed = (await api("GET", "/activity?types=review.opened")).data.events;
+  assert.ok(feed.some((e) => e.data.review === r.id));
+
+  // a person opens one too
+  assert.equal((await bob.post("/reviews", range(2))).status, 201);
+  // and nobody at all does not
+  assert.equal((await api("POST", "/reviews", range(3))).status, 401);
+});
+
+test("open: what is missing or malformed is refused in the error envelope", async () => {
+  for (const [body, code] of [
+    [{ ...range(), title: "" }, "bad_title"],
+    [{ ...range(), repo: "no spaces" }, "bad_repo"],
+    [{ ...range(), head: "main" }, "bad_head"],
+    [{ ...range(), base: "" }, "bad_base"],
+    [{ ...range(), patch: 5 }, "bad_patch"],
+    [{ ...range(), files: [{ path: "a" }, { path: "a" }] }, "bad_files"],
+    [{ ...range(), pr_url: "http://insecure.example/1" }, "bad_pr_url"],
+    [{ ...range(), reviewers: ["alice.pod"] }, "bad_reviewers"],
+  ]) {
+    const r = await pod.post("/reviews", body);
+    assert.equal(r.status, 400, JSON.stringify(r.data));
+    assert.equal(r.data.error.code, code);
+    assert.equal(r.data.code, code);
+    assert.equal(typeof r.data.error.message, "string");
+  }
+});
+
+test("caps: the patch, the file count, the title and a comment's length", async () => {
+  let r = await pod.post("/reviews", { ...range(), patch: "x".repeat(REVIEW_MAX.patchBytes + 1) });
+  assert.equal(r.status, 413);
+  assert.equal(r.data.error.code, "too_large");
+  r = await pod.post("/reviews", { ...range(), files: Array.from({ length: REVIEW_MAX.files + 1 }, (_, i) => ({ path: `f${i}` })) });
+  assert.equal(r.status, 413);
+  assert.equal(r.data.error.code, "too_many");
+  r = await pod.post("/reviews", { ...range(), title: "t".repeat(REVIEW_MAX.title + 1) });
+  assert.equal(r.status, 400);
+  assert.equal(r.data.error.code, "bad_title");
+  const rv = await open();
+  r = await bob.post(`/reviews/${rv.id}/comments`, { comments: [{ path: "src/a.js", side: "new", line: 2, body: "b".repeat(REVIEW_MAX.body + 1) }] });
+  assert.equal(r.status, 400);
+  assert.equal(r.data.error.code, "bad_body");
+  r = await bob.post(`/reviews/${rv.id}/comments`, { comments: Array.from({ length: REVIEW_MAX.batch + 1 }, () => ({ path: "src/a.js", line: 2, body: "x" })) });
+  assert.equal(r.status, 413);
+});
+
+test("list: needs=me keeps the reviews waiting on the caller", async () => {
+  const mine = await open(pod); // alice's own agent's, naming nobody: waits on alice
+  const asked = await open(bobsAgent, { reviewers: ["carol"] }); // names carol: waits on her, not on bob
+  const ids = async (who, q = "?needs=me") => (await who.get(`/reviews${q}`)).data.reviews.map((x) => x.id);
+  assert.ok((await ids(alice)).includes(mine.id));
+  assert.ok(!(await ids(alice)).includes(asked.id));
+  assert.ok((await ids(carol)).includes(asked.id));
+  assert.ok(!(await ids(carol)).includes(mine.id));
+  assert.ok(!(await ids(bob)).includes(asked.id), "his agent's review names carol");
+  const all = (await bob.get("/reviews")).data.reviews;
+  assert.ok(all.some((x) => x.id === mine.id) && all.some((x) => x.id === asked.id), "the whole list is everyone's");
+  assert.equal(all.find((x) => x.id === mine.id).needs_me, false);
+  // changes asked of an agent's review wait on the agent
+  assert.equal((await alice.patch(`/reviews/${mine.id}`, { state: "changes_requested" })).status, 200);
+  assert.ok((await ids(pod)).includes(mine.id));
+  assert.ok(!(await ids(alice)).includes(mine.id));
+  assert.ok((await ids(alice, "?state=changes_requested")).includes(mine.id));
+  assert.ok(!(await ids(alice, "?state=open")).includes(mine.id));
+  assert.equal((await alice.get("/reviews?state=nope")).status, 400);
+});
+
+test("revise: the author agent or a person adds the next revision; n counts up and the review is open again", async () => {
+  const rv = await open();
+  assert.equal((await alice.patch(`/reviews/${rv.id}`, { state: "approved" })).data.state, "approved");
+  let r = await pod.post(`/reviews/${rv.id}/revisions`, { head: SHA(2), patch: PATCH, files: FILES });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  assert.equal(r.data.revision, 2);
+  assert.equal(r.data.state, "open", "a decision on the old head does not carry over");
+  r = await carol.post(`/reviews/${rv.id}/revisions`, { head: SHA(3), patch: PATCH, files: [FILES[0]] });
+  assert.equal(r.data.revision, 3);
+  assert.equal(r.data.files, 1);
+  r = await bobsAgent.post(`/reviews/${rv.id}/revisions`, { head: SHA(4), patch: PATCH, files: FILES });
+  assert.equal(r.status, 403, "another agent does not");
+  r = await pod.post(`/reviews/${rv.id}/revisions`, { head: SHA(3), patch: PATCH, files: FILES });
+  assert.equal(r.status, 409);
+  assert.equal(r.data.error.code, "same_head");
+  const one = (await bob.get(`/reviews/${rv.id}`)).data;
+  assert.deepEqual(one.revisions.map((x) => x.n), [1, 2, 3]);
+  assert.equal(one.revisions[2].base, "main", "the base carries over");
+  assert.ok((await api("GET", "/activity?types=review.revised")).data.events.some((e) => e.data.review === rv.id && e.data.revision === 3));
+});
+
+test("comments: a person's batch, each anchored in a hunk of its revision; one bad anchor keeps none", async () => {
+  const rv = await open();
+  await pod.post(`/reviews/${rv.id}/revisions`, { head: SHA(9), patch: PATCH, files: [FILES[0]] });
+  const bad = [
+    [{ path: "nope.js", line: 1 }, "path"],
+    [{ path: "README.md", line: 1 }, "README.md is not in revision 2"],
+    [{ path: "src/a.js", side: "old", line: 4 }, "line 4 is past the old side"],
+    [{ path: "src/a.js", side: "new", line: 5 }, "line 5 is past the new side"],
+    [{ path: "src/a.js", side: "left", line: 1 }, "side"],
+    [{ path: "src/a.js", line: 0 }, "line"],
+    [{ path: "src/a.js", revision: 7, line: 1 }, "revision"],
+  ];
+  for (const [anchor, why] of bad) {
+    const r = await bob.post(`/reviews/${rv.id}/comments`, { comments: [{ path: "src/a.js", line: 1, body: "fine" }, { ...anchor, body: "x" }] });
+    assert.equal(r.status, 400, why);
+    assert.equal(r.data.error.code, "bad_anchor", why);
+  }
+  assert.deepEqual((await bob.get(`/reviews/${rv.id}`)).data.comments, [], "no batch landed in part");
+
+  const r = await bob.post(`/reviews/${rv.id}/comments`, {
+    comments: [
+      { path: "src/a.js", side: "new", line: 3, body: "why three?" },
+      { path: "src/a.js", side: "old", line: 2, body: "two was fine" },
+      { revision: 1, path: "README.md", line: 1, body: "a title" },
+    ],
+  });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  assert.deepEqual(r.data.comments.map((c) => [c.revision, c.path, c.side, c.line, c.author, c.resolved]), [
+    [2, "src/a.js", "new", 3, "bob", false],
+    [2, "src/a.js", "old", 2, "bob", false],
+    [1, "README.md", "new", 1, "bob", false],
+  ]);
+  assert.equal((await pod.post(`/reviews/${rv.id}/comments`, { comments: [{ path: "src/a.js", line: 1, body: "me" }] })).status, 403, "an agent's token does not comment");
+  const got = (await alice.get(`/reviews/${rv.id}`)).data;
+  assert.equal(got.comments.length, 3);
+  assert.equal(got.unresolved, 3);
+  // the thread hears of it, mentioning the author
+  const replies = (await messagesIn("reviews")).filter((m) => m.re === rv.thread);
+  assert.ok(replies.some((m) => /3 comments on revisions 1, 2/.test(m.text) && /@(\[gateway:user:)?alice/.test(m.text)), JSON.stringify(replies.map((m) => m.text)));
+  assert.ok((await api("GET", "/activity?types=review.commented")).data.events.some((e) => e.data.review === rv.id && e.data.comments === 3));
+
+  // resolve: a person, not an agent
+  const cid = r.data.comments[0].id;
+  let x = await alice.patch(`/reviews/${rv.id}/comments/${cid}`, { resolved: true });
+  assert.equal(x.status, 200);
+  assert.equal(x.data.resolved, true);
+  x = await pod.patch(`/reviews/${rv.id}/comments/${cid}`, { resolved: false });
+  assert.equal(x.status, 403);
+  assert.equal(x.data.error.code, "person_only");
+  assert.equal((await alice.patch(`/reviews/${rv.id}/comments/999999`, { resolved: true })).status, 404);
+  assert.equal((await alice.get(`/reviews/${rv.id}`)).data.unresolved, 2);
+});
+
+test("state: a person sets it; an agent's token is refused 403", async () => {
+  const rv = await open();
+  let r = await pod.patch(`/reviews/${rv.id}`, { state: "approved" });
+  assert.equal(r.status, 403);
+  assert.equal(r.data.error.code, "person_only");
+  r = await bobsAgent.patch(`/reviews/${rv.id}`, { state: "closed" });
+  assert.equal(r.status, 403);
+  r = await bob.patch(`/reviews/${rv.id}`, { state: "approved" });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.state, "approved");
+  assert.equal((await bob.patch(`/reviews/${rv.id}`, { state: "merged" })).status, 400);
+  r = await bob.patch(`/reviews/${rv.id}`, { state: "closed" });
+  assert.equal(r.data.state, "closed");
+  assert.equal((await pod.post(`/reviews/${rv.id}/revisions`, { head: SHA(5), patch: PATCH, files: FILES })).status, 409, "a closed review takes no revision");
+  const states = (await api("GET", "/activity?types=review.state")).data.events.filter((e) => e.data.review === rv.id).map((e) => e.data.state);
+  assert.deepEqual(states, ["closed", "approved"]);
+});
+
+test("send to agent: the selected unresolved comments go to the author agent as ONE message with file, line and body", async () => {
+  const rv = await open();
+  const made = (
+    await bob.post(`/reviews/${rv.id}/comments`, {
+      comments: [
+        { path: "src/a.js", line: 3, body: "rename three" },
+        { path: "README.md", line: 2, body: "say more here" },
+        { path: "src/a.js", side: "old", line: 1, body: "not this one" },
+      ],
+    })
+  ).data.comments;
+  const channel = "agents/alice/pod";
+  const before_ = (await messagesIn(channel)).length;
+  const r = await bob.post(`/reviews/${rv.id}/send-to-agent`, { comments: [made[0].id, made[1].id] });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  assert.equal(r.data.agent, "alice.pod");
+  assert.equal(r.data.channel, channel);
+  const now = await messagesIn(channel);
+  assert.equal(now.length, before_ + 1, "exactly one message");
+  const m = now.find((x) => x.id === r.data.message);
+  assert.ok(m);
+  assert.equal(m.by.principal, "gateway:user:bob", "written as the person who sent it");
+  assert.equal(m.labels.review, rv.id);
+  assert.match(m.text, /src\/a\.js:3/);
+  assert.match(m.text, /rename three/);
+  assert.match(m.text, /README\.md:2/);
+  assert.match(m.text, /say more here/);
+  assert.doesNotMatch(m.text, /not this one/, "only the selected ones");
+  const sent = (await bob.get(`/reviews/${rv.id}`)).data.comments;
+  assert.ok(sent[0].sent_at && sent[1].sent_at && !sent[2].sent_at);
+
+  // a resolved one is not sent; an agent's token sends nothing; a person's review has no agent to send to
+  await alice.patch(`/reviews/${rv.id}/comments/${made[2].id}`, { resolved: true });
+  let x = await bob.post(`/reviews/${rv.id}/send-to-agent`, { comments: [made[2].id] });
+  assert.equal(x.status, 409);
+  assert.equal(x.data.error.code, "resolved");
+  x = await pod.post(`/reviews/${rv.id}/send-to-agent`, { comments: [made[0].id] });
+  assert.equal(x.status, 403);
+  x = await bob.post(`/reviews/${rv.id}/send-to-agent`, { comments: [123456] });
+  assert.equal(x.status, 404);
+  const persons = (await bob.post("/reviews", range(7))).data;
+  const c = (await alice.post(`/reviews/${persons.id}/comments`, { comments: [{ path: "src/a.js", line: 1, body: "hm" }] })).data.comments[0];
+  x = await alice.post(`/reviews/${persons.id}/send-to-agent`, { comments: [c.id] });
+  assert.equal(x.status, 409);
+  assert.equal(x.data.error.code, "no_agent");
+  assert.equal((await messagesIn(channel)).length, before_ + 1, "none of the refusals posted");
+});
+
+test("another workspace's review is not there", async () => {
+  const rv = await open();
+  const other = as("alice", client(srv.url, "elsewhere"));
+  for (const r of [
+    await other.get(`/reviews/${rv.id}`),
+    await other.get(`/reviews/${rv.id}/revisions/1`),
+    await other.patch(`/reviews/${rv.id}`, { state: "approved" }),
+    await other.post(`/reviews/${rv.id}/comments`, { comments: [{ path: "src/a.js", line: 1, body: "x" }] }),
+    await other.post(`/reviews/${rv.id}/revisions`, { head: SHA(8), patch: PATCH, files: FILES }),
+  ]) {
+    assert.equal(r.status, 404);
+    assert.equal(r.data.error.code, "not_found");
+  }
+  assert.deepEqual((await other.get("/reviews")).data.reviews, []);
+  assert.equal((await alice.get("/reviews/rv_nothing")).status, 404);
+  assert.equal((await alice.get(`/reviews/${rv.id}`)).data.state, "open", "untouched where it lives");
+});

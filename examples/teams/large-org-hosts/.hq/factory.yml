@@ -1,0 +1,66 @@
+# yaml-language-server: $schema=../../../../schemas/factory-fleet.v1.json
+#
+# An organisation of about ten teams and eighty people: four hosts, one
+# gateway. People are placed by their GitHub team, one pod each, about twenty
+# pods to a host. Several hosts in one fleet (`hosts`, `place`) and
+# `gateway.remote` are experimental: see the README before you rely on them.
+version: 1
+
+hosts:
+  # The two hosts that run the gateway, as a cluster (their specs carry
+  # `gateway.cluster`).
+  eu-1: ./hosts/acme-eu-1.yml
+  eu-2: ./hosts/acme-eu-2.yml
+  # The two hosts that only ask that gateway over its public name
+  # (`gateway.remote: true`).
+  us-1: ./hosts/acme-us-1.yml
+  us-2: ./hosts/acme-us-2.yml
+
+# Where each person's pod lives, by GitHub team. The first rule that names a
+# person wins. Every host needs a rule. There is no default rule, so a login in
+# none of these teams is refused a pod and told which rule is missing. Reading
+# a team needs the GitHub App's organisation permission "Members: read".
+place:
+  - { host: eu-1, team: acme/platform }
+  - { host: eu-1, team: acme/sre }
+  - { host: eu-1, team: acme/security }
+  - { host: eu-2, team: acme/payments }
+  - { host: eu-2, team: acme/data }
+  - { host: eu-2, team: acme/ml }
+  - { host: us-1, team: acme/web }
+  - { host: us-1, team: acme/mobile }
+  - { host: us-2, team: acme/search }
+  - { host: us-2, team: acme/design }
+
+pod:
+  default: acme/api
+  # The ceiling on each member. One container member at 2g, plus 512 MiB for
+  # the pod's own containers, is 2.5 GiB of ceilings a pod: 24 pods is 60 GiB
+  # on a 16 GiB host, which `pods.memoryOvercommit` in each host spec allows.
+  limits: { memory: 2g, cpus: 2 }
+
+repos:
+  - url: acme/api
+    ref: main
+    access:
+      github:
+        org: acme
+  # Workspace entries: cloned into every pod, no container of their own.
+  - url: acme/web
+    ref: main
+    devcontainer: false
+    access:
+      github:
+        org: acme
+  - url: acme/handbook
+    ref: main
+    devcontainer: false
+    access:
+      github:
+        org: acme
+
+sync:
+  schedule: "0 6 * * *"
+  # How many pods `fleet-sync` converges at the same time on a host. The
+  # default is 4; about twenty pods a host are served faster by 8.
+  concurrency: 8

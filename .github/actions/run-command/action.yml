@@ -1,0 +1,91 @@
+name: run-command
+description: >-
+  Run ONE of a repository's own commands (its build, its workers deploy, its runtime deploy, its
+  smoke check) the way every release does: `bash -euo pipefail -c` over a command taken from an
+  input as DATA, with the documented environment. Used by a repository's own
+  rendered `deploy.yml`, from the engine checkout at `.factory/`.
+
+# THE ENVIRONMENT a command sees: ORCHESTRATOR_STAGE; ORCHESTRATOR_OUTPUTS_FILE and FACTORY_BIN (the
+# stage's outputs and the engine, exported to GITHUB_ENV by the steps before it); the optional
+# STATIC_SITE_CONTRACT, STATIC_SITE_URL and STATIC_APP_URL; and, when `git-token` is given, a git
+# rewrite of both ssh forms to https so pnpm can fetch a git dependency of the engine repository.
+# The command is reviewed code in the caller's workflow file: never fill it from a dispatch input
+# or from pull-request text. It reaches the shell as the environment variable COMMAND and is never
+# spliced into a script.
+#
+# THE CREDENTIAL. `state-token` is an INPUT, the one the caller reads from its secrets. Without it
+# the command runs in the first step, whose environment holds no credential (a build and a smoke
+# are called this way); with it, in the second step, the only one whose `env:` carries
+# REPLICATOR_STATE_TOKEN (a workers and a runtime deploy are called this way). Nothing writes it to
+# GITHUB_ENV. The action reads no `secrets` context and sets no permission.
+
+inputs:
+  command:
+    description: "The repository's own command."
+    required: true
+  stage:
+    description: "The stage, exported as ORCHESTRATOR_STAGE."
+    required: true
+  state-token:
+    description: "The credential for a command that deploys (REPLICATOR_STATE_TOKEN). Empty: the command holds none."
+    required: false
+    default: ""
+  state-account:
+    description: "The 32-character id of the account that holds the stage's state (ORCHESTRATOR_STATE_ACCOUNT, with state-token). An identifier, not a secret."
+    required: false
+    default: ""
+  git-token:
+    description: "A read token for a private engine repository: pnpm fetches its git dependencies with it. Empty: none."
+    required: false
+    default: ""
+  static-contract:
+    description: "The static contract's path, for a build that checks against it (empty when the config publishes no site)."
+    required: false
+    default: ""
+  static-site-url:
+    description: "What the publish step reached, for a check that goes beyond the contract's own smoke (empty when nothing was published)."
+    required: false
+    default: ""
+  static-app-url:
+    description: "The served app URL, as static-site-url."
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Run the command (no credential)
+      if: inputs.state-token == ''
+      shell: bash
+      env:
+        COMMAND: ${{ inputs.command }}
+        ORCHESTRATOR_STAGE: ${{ inputs.stage }}
+        STATIC_SITE_CONTRACT: ${{ inputs.static-contract }}
+        STATIC_SITE_URL: ${{ inputs.static-site-url }}
+        STATIC_APP_URL: ${{ inputs.static-app-url }}
+        # The read token lets pnpm fetch a git dependency of the engine repository
+        # (rewrites both ssh forms to https, for this step alone); count 0 without a token.
+        GIT_CONFIG_COUNT: ${{ inputs.git-token && '2' || '0' }}
+        GIT_CONFIG_KEY_0: url.https://x-access-token:${{ inputs.git-token }}@github.com/.insteadOf
+        GIT_CONFIG_VALUE_0: "git@github.com:"
+        GIT_CONFIG_KEY_1: url.https://x-access-token:${{ inputs.git-token }}@github.com/.insteadOf
+        GIT_CONFIG_VALUE_1: "ssh://git@github.com/"
+      run: bash -euo pipefail -c "$COMMAND"
+
+    - name: Run the command (with the state credential)
+      if: inputs.state-token != ''
+      shell: bash
+      env:
+        COMMAND: ${{ inputs.command }}
+        ORCHESTRATOR_STAGE: ${{ inputs.stage }}
+        REPLICATOR_STATE_TOKEN: ${{ inputs.state-token }}
+        ORCHESTRATOR_STATE_ACCOUNT: ${{ inputs.state-account }}
+        STATIC_SITE_CONTRACT: ${{ inputs.static-contract }}
+        STATIC_SITE_URL: ${{ inputs.static-site-url }}
+        STATIC_APP_URL: ${{ inputs.static-app-url }}
+        GIT_CONFIG_COUNT: ${{ inputs.git-token && '2' || '0' }}
+        GIT_CONFIG_KEY_0: url.https://x-access-token:${{ inputs.git-token }}@github.com/.insteadOf
+        GIT_CONFIG_VALUE_0: "git@github.com:"
+        GIT_CONFIG_KEY_1: url.https://x-access-token:${{ inputs.git-token }}@github.com/.insteadOf
+        GIT_CONFIG_VALUE_1: "ssh://git@github.com/"
+      run: bash -euo pipefail -c "$COMMAND"

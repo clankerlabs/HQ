@@ -1,0 +1,22 @@
+[
+  {
+    "type": "cloudflare:index/workersScript:WorkersScript",
+    "name": "static-script",
+    "protect": false
+  },
+  {
+    "type": "cloudflare:index/workersScript:WorkersScript",
+    "name": "api-script-durable",
+    "protect": true
+  },
+  {
+    "type": "cloudflare:index/workersRoute:WorkersRoute",
+    "name": "api-route-0",
+    "protect": false
+  },
+  {
+    "type": "cloudflare:index/workersCustomDomain:WorkersCustomDomain",
+    "name": "api-domain-api-example-com",
+    "protect": false
+  }
+]

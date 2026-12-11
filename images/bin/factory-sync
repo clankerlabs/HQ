@@ -1,0 +1,250 @@
+#!/usr/bin/env bash
+# factory-sync [branch] -- fast-forward `sync.branch` (default) into the clone,
+# run hooks.sync, restart the windows in sync.restart.
+#
+# Fast-forward ONLY: no stash, no merge. A merge that "mostly works" leaves a
+# developer with a stash they do not know about. A diverged checkout gets one
+# line and no change.
+#
+# In a pod member a final pass fast-forwards the WORKSPACE repos
+# of the pod record too (the clones on the shared /workspace volume), under
+# the same flock the entrypoint's clone_workspaces takes, after the repo's
+# own sync and before the window restarts. Same rule: ff-only, a diverged
+# clone is left alone with one line -- never `reset --hard`.
+#
+# A sync OWES its hooks from the moment it moves HEAD until they have run. The
+# debt is `.git/factory-sync.pending` (one word, PENDING; absent = nothing
+# owed), written BEFORE the fast-forward and cleared only when hooks.sync has
+# passed, so a fatal hook (or a crash) cannot leave a checkout that is at
+# origin's commit but never had its hooks run: `git merge-base` then says "up
+# to date" for ever and the next sync, and factory-auto-sync, skipped it. A sync
+# that finds the debt runs the hooks (and restarts sync.restart) again, even
+# with nothing new on origin.
+#
+#   state    event            next
+#   IDLE     moves HEAD       PENDING   (the debt is written first)
+#   PENDING  hooks passed     IDLE
+#   PENDING  hooks failed     PENDING   (exit 1; auto-sync retries)
+#   IDLE     nothing to do    IDLE
+#   PENDING  moves HEAD       PENDING   (the hooks then run once, on the new HEAD)
+set -euo pipefail
+
+M="${FACTORY_MANIFEST:-${FACTORY_STATE_DIR:-/etc/factory}/manifest.json}"
+[ -r "$M" ] || { echo "factory-sync: no resolved manifest at $M" >&2; exit 1; }
+REPO_DIR="$(jq -er '.repo.path' "$M")"
+ENV_FILE="$(jq -er '.env.file' "$M")"
+case "$ENV_FILE" in /*) ENV_PATH="$ENV_FILE" ;; *) ENV_PATH="$REPO_DIR/$ENV_FILE" ;; esac
+BRANCH="${1:-$(jq -r '.sync.branch // .repo.defaultBranch' "$M")}"
+# The LIVE record first (the :ro mount the engine and the applier rewrite
+# in place); the /etc/factory copy is a boot-time fallback only.
+POD="${FACTORY_POD_FILE:-}"
+[ -n "$POD" ] && [ -r "$POD" ] || POD=/opt/factory/pod.json
+[ -r "$POD" ] || POD="${FACTORY_STATE_DIR:-/etc/factory}/pod.json"
+WORKSPACES_DIR="${FACTORY_WORKSPACES_DIR:-/workspace}"
+# The tmux session, the working directory and the pod's session override are
+# NOT recomputed here: the window restarts below go through
+# `factory-restart-window`, which sources factory-start for the one copy.
+
+STATE_LIB="${FACTORY_STATE_LIB:-/usr/local/lib/factory/state.sh}"
+# shellcheck disable=SC1090
+[ -r "$STATE_LIB" ] && . "$STATE_LIB"
+
+# sync_pending_file -- where the debt is written: the checkout's own git dir.
+sync_pending_file() {
+  local g
+  g="$(git -C "$REPO_DIR" rev-parse --absolute-git-dir 2>/dev/null)" || g="$REPO_DIR/.git"
+  printf '%s/factory-sync.pending\n' "$g"
+}
+sync_owed() {
+  local f w
+  f="$(sync_pending_file)"
+  [ -f "$f" ] || return 1
+  if command -v state_read >/dev/null 2>&1; then w="$(state_read "$f")"; else IFS= read -r w < "$f" || true; fi
+  [ "$w" = PENDING ]
+}
+sync_mark_owed() {
+  local f
+  sync_owed && return 0
+  f="$(sync_pending_file)"
+  if command -v state_move >/dev/null 2>&1; then
+    rm -f "$f" 2>/dev/null || true
+    state_move "$f" - PENDING 2>/dev/null && return 0
+  fi
+  printf 'PENDING\n' > "$f"
+}
+sync_clear_owed() {
+  sync_owed || return 0
+  rm -f "$(sync_pending_file)"
+}
+
+is_sha40() { case "$1" in *[!0-9a-f]*|"") return 1 ;; esac; [ "${#1}" -eq 40 ]; }
+
+# The broker file (write_git_credentials, 0600) and the helper every clone's
+# `credential.helper` names: a workspace added to the fleet after this member
+# booted is CLONED here, not left for a restart.
+CRED_FILE="${FACTORY_BROKER_ENV:-${HOME:-/nonexistent}/.config/factory/broker.env}"
+CRED_HELPER=/usr/local/bin/factory-git-credential
+
+# clone_workspace_dir NAME PATH URL REF -- a clone that is not there yet
+# (the entrypoint's sync_workspace shape: `--branch` for a branch ref,
+# fetch + detach for a 40-hex one). The token is minted per operation by the
+# helper, never in argv. Returns 1 on failure (the caller says so and moves on).
+clone_workspace_dir() {
+  local name="$1" dir="$2" url="$3" ref="$4"
+  local -a cred=()
+  case "$url" in -*) return 1 ;; esac
+  case "$ref" in -*) return 1 ;; esac
+  case "$dir" in -*) return 1 ;; esac
+  [ ! -r "$CRED_FILE" ] || cred=(-c "credential.helper=$CRED_HELPER" -c credential.useHttpPath=true)
+  mkdir -p "$dir" || return 1
+  if is_sha40 "$ref"; then
+    GIT_TERMINAL_PROMPT=0 git "${cred[@]}" clone -q -- "$url" "$dir" || return 1
+    { git -C "$dir" cat-file -e "$ref^{commit}" 2>/dev/null || git -C "$dir" fetch -q origin -- "$ref"; } \
+      && git -C "$dir" checkout -q --detach "$ref" || return 1
+  else
+    GIT_TERMINAL_PROMPT=0 git "${cred[@]}" clone -q ${ref:+--branch "$ref"} -- "$url" "$dir" || return 1
+  fi
+  if [ -r "$CRED_FILE" ]; then
+    git -C "$dir" config credential.helper "$CRED_HELPER"
+    git -C "$dir" config credential.useHttpPath true
+  fi
+  echo "workspace $name: cloned $url (${ref:-HEAD}) into $dir"
+}
+
+# sync_workspace_dir NAME PATH URL REF -- one clone: cloned when absent,
+# ff-only on a branch ref, fetch + detach on a 40-hex ref when the tree is
+# clean. Never fails the sync.
+sync_workspace_dir() {
+  local name="$1" dir="$2" url="$3" ref="$4"
+  case "$url" in -*) echo "workspace $name: refusing the url '$url'; skipped"; return 0 ;; esac
+  case "$ref" in -*) echo "workspace $name: refusing the ref '$ref'; skipped"; return 0 ;; esac
+  case "$dir" in -*) echo "workspace $name: refusing the path '$dir'; skipped"; return 0 ;; esac
+  if [ ! -d "$dir/.git" ]; then
+    clone_workspace_dir "$name" "$dir" "$url" "$ref" \
+      || echo "workspace $name: clone of $url (${ref:-HEAD}) failed; left for the next sync"
+    return 0
+  fi
+  if is_sha40 "$ref"; then
+    if [ -n "$(git -C "$dir" status --porcelain 2>/dev/null)" ]; then
+      echo "workspace $name: local changes; not moving it to $ref"; return 0
+    fi
+    { git -C "$dir" cat-file -e "$ref^{commit}" 2>/dev/null || git -C "$dir" fetch -q origin -- "$ref"; } \
+      && git -C "$dir" checkout -q --detach "$ref" \
+      && echo "workspace $name: at $ref" \
+      || echo "workspace $name: could not move to $ref; left as is"
+    return 0
+  fi
+  if git -C "$dir" pull -q --ff-only 2>/dev/null; then
+    echo "workspace $name: $(git -C "$dir" rev-parse --short HEAD)"
+  else
+    echo "workspace $name: cannot fast-forward $dir (local commits or changes); left as is"
+  fi
+}
+
+# sync_workspaces -- every workspace entry of the pod record, under the
+# clone lock. Nothing outside a pod (no record, no entries).
+sync_workspaces() {
+  [ -r "$POD" ] || return 0
+  local entries
+  entries="$(jq -r --arg ws "$WORKSPACES_DIR" '.repos[]? | select(.kind == "workspace") | [.name, (.path // ($ws + "/" + .name)), (.url // ("https://github.com/" + .slug)), (.fleet.ref // "")] | @tsv' "$POD" 2>/dev/null || true)"
+  [ -n "$entries" ] || return 0
+  local lock="$WORKSPACES_DIR/.factory.lock"
+  if ! ( : >> "$lock" ) 2>/dev/null; then
+    echo "workspaces: cannot open $lock; skipped"; return 0
+  fi
+  exec 9>>"$lock"
+  if ! flock -w 300 9; then
+    echo "workspaces: another sync holds $lock; skipped"; return 0
+  fi
+  while IFS=$'\t' read -r name dir url ref; do
+    [ -n "$name" ] || continue
+    sync_workspace_dir "$name" "$dir" "$url" "$ref"
+  done <<< "$entries"
+  flock -u 9
+}
+
+# sync_repo -- the repo clone: returns 0 when HEAD moved, 1 when there was
+# nothing to do (up to date, another branch checked out, or diverged).
+sync_repo() {
+  cd "$REPO_DIR" || exit 1
+  case "$BRANCH" in
+    "" | -*) echo "factory-sync: refusing the branch '$BRANCH'; skipped" >&2; return 1 ;;
+  esac
+  echo "fetching origin/$BRANCH"
+  git fetch origin -- "$BRANCH" || { echo "factory-sync: fetch of origin/$BRANCH failed" >&2; exit 1; }
+  local before current
+  before="$(git rev-parse HEAD)"
+  current="$(git rev-parse --abbrev-ref HEAD)"
+  if git merge-base --is-ancestor "origin/$BRANCH" HEAD; then
+    echo "already up to date with origin/$BRANCH"
+    return 1
+  fi
+  if [ "$current" != "$BRANCH" ]; then
+    echo "checked out '$current', not '$BRANCH'; not touching it. Run: git merge origin/$BRANCH"
+    return 1
+  fi
+  # The debt first: HEAD moving without it would let a crash or a failed hook
+  # hide the sync for good. A merge that does not happen takes it back.
+  local was_owed=0
+  sync_owed && was_owed=1
+  if ! sync_mark_owed; then
+    echo "factory-sync: could not record the pending sync; HEAD is not moved" >&2
+    exit 1
+  fi
+  if ! git merge --ff-only "origin/$BRANCH"; then
+    [ "$was_owed" = 1 ] || sync_clear_owed
+    echo "cannot fast-forward '$BRANCH' (local commits or changes). Run: git merge origin/$BRANCH"
+    return 1
+  fi
+  echo "synced: $(git rev-parse --short "$before") -> $(git rev-parse --short HEAD)"
+}
+
+[ -n "${FACTORY_ENTRYPOINT_SOURCED:-}" ] && return 0
+
+synced=1
+sync_repo || synced=0
+# What the sync owes: its own move, or the hooks an earlier one never finished.
+owed="$synced"
+if [ "$synced" = 0 ] && sync_owed; then
+  owed=1
+  echo "hooks.sync is owed by an earlier sync; running it now"
+fi
+
+if [ "$owed" = 1 ]; then
+  # hooks.sync, in order, with the env file sourced -- same as a provision hook.
+  run_hook() { # CMD
+    (set -a; [ -f "$ENV_PATH" ] && . "$ENV_PATH"; set +a; cd "$REPO_DIR" && eval "$1")
+  }
+  n="$(jq -r '.hooks.sync | length' "$M")"
+  for ((i = 0; i < n; i++)); do
+    hook="$(jq -c ".hooks.sync[$i]" "$M")"
+    run="$(jq -r 'if type == "string" then . else .run end' <<< "$hook")"
+    name="$(jq -r 'if type == "string" then . else (.name // .run) end' <<< "$hook")"
+    fatal="$(jq -r 'if type == "string" then "true" else ((if .fatal == null then true else .fatal end) | tostring) end' <<< "$hook")"
+    echo "hook: $name"
+    if ! run_hook "$run"; then
+      if [ "$fatal" = "true" ]; then echo "hook '$name' failed" >&2; exit 1; fi
+      echo "WARNING: hook '$name' failed (non-fatal)" >&2
+    fi
+  done
+  # Every hook ran (a fatal one ended the sync above, the debt kept).
+  sync_clear_owed
+fi
+
+# The workspace repos of the pod, whatever the repo's own sync did.
+sync_workspaces
+
+[ "$owed" = 1 ] || exit 0
+
+# Restart the named windows through the ONE restart primitive: it does the
+# C-c, re-reads the Procfile (so a synced Procfile change takes effect) and
+# owns the pod session override. A window it cannot restart is reported by
+# it and never fails the sync.
+restart=()
+while IFS= read -r w; do
+  if [ -n "$w" ]; then restart+=("$w"); fi
+done < <(jq -r '.sync.restart[]' "$M")
+if [ "${#restart[@]}" -gt 0 ]; then
+  factory-restart-window "${restart[@]}" || true
+fi
+echo "sync complete: $(git -C "$REPO_DIR" rev-parse --short HEAD)"

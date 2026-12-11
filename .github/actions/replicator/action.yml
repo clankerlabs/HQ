@@ -1,0 +1,446 @@
+name: replicator
+description: >-
+  Publishes one release tag of the calling repository to ONE replica, a target repository: exports the
+  tag for the target's owner (`hq replicator export`), holds the copy to the leak gate and to its own
+  checks (`check --run`), writes the release notes, mints the target's GitHub App token from the
+  stored values of the stage, and publishes the copy as one commit and the same tag (`publish`,
+  `--dry-run` honoured). Used by a repository's own rendered `replicas.yml`, one job per replica, from
+  the engine checkout at `.factory/`.
+
+# WHAT THE CALLER HAS DONE. The caller's job has `contents: read` and no other permission, the caller's
+# repository is checked out AT THE TAG with its history and tags (`fetch-depth: 0`), the engine is checked
+# out at the path `engine` and `setup-orchestrator` has run (FACTORY_BIN is exported). This action checks
+# every input and does the work; it opens no pull request and writes nothing to the caller's repository.
+#
+# THE CREDENTIALS. There is exactly one secret, the state token, passed as the input `state-token`: it
+# is the `env:` of the one step that reads the App out of the stage's store, never written to GITHUB_ENV and
+# never in argv. The App that may push to the replica is a STORED value of the stage (`replicatorAppId`
+# and `replicatorAppPrivateKey`, set with `hq setup app link --purpose replicator --repository <owner/name>`;
+# the earlier names `distributionAppId` and `distributionAppPrivateKey` are read for one release when the
+# current ones are absent). A token is minted from it for ONE repository, the replica's, for an hour: first
+# read-only, for the guard below, then again for the publish (write; read-only in a dry run), so a long gate
+# between the two never runs a token out. The token reaches `git` through a credential helper that reads it
+# from the environment: never a URL, a config file or an argument. The action reads no `secrets` context.
+# Why an App token and not the workflow's own: a push made with `GITHUB_TOKEN` does not start the
+# replica's workflows, and the chain needs it to.
+#
+# THE LOOP GUARD. A replica is never published to an ancestor. The job refuses, before any credential is
+# read, a target that is the calling repository itself and one that the copy's own source marker
+# (`.replica/source.json`, or `.distribution/source.json` in an older copy) names as its source. With the
+# credential it then reads the target: a target that holds the tag as a release this source published
+# (a commit that says `Source tag: <tag>`) is left alone and the run ends `skipped`, so a re-run, a retry
+# and a double trigger do nothing twice; a target that holds the tag as anything else (the source this copy
+# was made from holds every tag of its own) is REFUSED. `publish` is idempotent per tag on its own, too.
+
+inputs:
+  name:
+    description: "The replica's name as `orchestrator.config.ts` declares it: lowercase letters, digits and dashes."
+    required: true
+  repository:
+    description: "The target repository, `owner/name`."
+    required: true
+  manifest:
+    description: "The export manifest of this replica, a path inside the calling repository (`replicas/<name>.json`). The export, the gate, the notes and the publish all read this one."
+    required: true
+  mode:
+    description: "`push` (the commit and tag go to the target's main) or `branch` (only to `upgrade/<tag>`)."
+    required: false
+    default: push
+  owner-name:
+    description: "The display name the copy's README title carries. Empty: the target owner's login."
+    required: false
+    default: ""
+  values:
+    description: "The replica's declared deployment values, as a JSON object of the declared keys (`siteDomain`, `pagesProject`, `appDomain`, `appPagesProject`, `stateAccountId`). The gate lifts exactly these literals for this target and no other text."
+    required: false
+    default: "{}"
+  tag:
+    description: "The release tag to publish (`v1.2.3`). It must exist in the checkout, which must be at it."
+    required: true
+  dry-run:
+    description: "`true` exports and checks the copy and shows the commit a publish would make, and pushes nothing."
+    required: false
+    default: "false"
+  stage:
+    description: "The stage whose store holds the App's values."
+    required: false
+    default: production
+  config:
+    description: "The path, in the caller's checkout, of the repository's environment file."
+    required: false
+    default: orchestrator.config.ts
+  state-token:
+    description: "The credential that opens the stage's stored values (REPLICATOR_STATE_TOKEN)."
+    required: true
+  state-account:
+    description: "The 32-character id of the account that holds the stage's state, when the config does not name it. An identifier, not a secret."
+    required: false
+    default: ""
+  engine:
+    description: "The path, in the caller's workspace, of the engine checkout."
+    required: false
+    default: .factory
+  api-origin:
+    description: "The https origin the copy's gateway default names (the copy's own to set; the reserved example domain until it is)."
+    required: false
+    default: https://api.example.com
+
+outputs:
+  status:
+    description: "`published`, `dry-run` (nothing pushed) or `skipped` (the target already holds the tag)."
+    value: ${{ steps.report.outputs.status }}
+  commit:
+    description: "The release commit made on the target (published, or the one a dry run would make); empty when skipped."
+    value: ${{ steps.report.outputs.commit }}
+  tag:
+    description: "The release tag."
+    value: ${{ steps.resolve.outputs.tag }}
+  repository:
+    description: "The replica's repository, `owner/name`."
+    value: ${{ steps.resolve.outputs.repository }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check the inputs and refuse a loop
+      id: resolve
+      shell: bash
+      env:
+        NAME: ${{ inputs.name }}
+        REPOSITORY: ${{ inputs.repository }}
+        MANIFEST: ${{ inputs.manifest }}
+        MODE: ${{ inputs.mode }}
+        VALUES: ${{ inputs.values }}
+        TAG: ${{ inputs.tag }}
+        DRY_RUN: ${{ inputs.dry-run }}
+        ENGINE: ${{ inputs.engine }}
+        API_ORIGIN: ${{ inputs.api-origin }}
+        STAGE: ${{ inputs.stage }}
+      run: |
+        set -euo pipefail
+        fail() { echo "::error::$1"; exit 1; }
+        # A pull request holds no credential to a replica and runs code nobody reviewed.
+        case "${GITHUB_EVENT_NAME:-}" in
+          pull_request|pull_request_target)
+            fail "this workflow publishes to another repository and is not run for a pull request (event ${GITHUB_EVENT_NAME}): call it from a tag push or a workflow_dispatch" ;;
+        esac
+        printf '%s' "$NAME" | grep -Eq '^[a-z][a-z0-9-]{0,39}$' \
+          || fail "name must be lowercase letters, digits and dashes (at most 40), starting with a letter"
+        printf '%s' "$REPOSITORY" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}$' \
+          || fail "repository must be owner/name"
+        case "${REPOSITORY#*/}" in .|..) fail "repository must be owner/name" ;; esac
+        case "$MODE" in push|branch) ;; *) fail "mode is push or branch" ;; esac
+        case "$DRY_RUN" in true|false) ;; *) fail "dry-run is true or false" ;; esac
+        printf '%s' "$STAGE" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' \
+          || fail "stage must be a stage name"
+        printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' \
+          || fail "tag '$TAG' is not a release tag (v1.2.3)"
+        printf '%s' "$API_ORIGIN" | grep -Eq '^https://[A-Za-z0-9.-]+(:[0-9]+)?$' \
+          || fail "api-origin must be https://host with no path"
+        case "$ENGINE" in
+          ""|/*|*..*) fail "engine must be a folder inside the workspace (got '$ENGINE')" ;;
+        esac
+        for script in export check notes publish; do
+          [ -f "$ENGINE/packages/orchestrator/replicator/$script.mjs" ] \
+            || fail "$ENGINE/packages/orchestrator/replicator/$script.mjs is not there: check the engine out first, at a commit that carries the replicator"
+        done
+        case "$MANIFEST" in
+          ""|/*|*..*|*\\*) fail "manifest must be a relative path inside the repository (got '$MANIFEST')" ;;
+          *.json) ;;
+          *) fail "manifest must be a .json file (got '$MANIFEST')" ;;
+        esac
+        [ -f "$MANIFEST" ] || fail "manifest $MANIFEST is not in the checkout of $TAG"
+        # The declared values: the closed list of keys, each a plain host or id. They are the literals the
+        # gate lifts for this target, so nothing else may ride in.
+        printf '%s' "$VALUES" | jq -e '
+          type == "object"
+          and ((keys - ["appDomain", "appPagesProject", "pagesProject", "siteDomain", "stateAccountId"]) == [])
+          and all(.[]; type == "string" and test("^[A-Za-z0-9.-]{1,253}$"))' >/dev/null \
+          || fail "values must be a JSON object of declared keys (siteDomain, pagesProject, appDomain, appPagesProject, stateAccountId), each a plain host or id"
+        # The checkout is the tag: the export reads the tag's commit, and the notes read the tags before it.
+        sha="$(git rev-parse --verify -q "refs/tags/$TAG^{commit}")" \
+          || fail "the tag $TAG is not in the checkout: check out with fetch-depth 0 so every tag is there"
+        [ "$(git rev-parse HEAD)" = "$sha" ] \
+          || fail "the checkout is not at $TAG: check out refs/tags/$TAG"
+        # THE LOOP GUARD, the part that needs no credential. A replica never goes to its own source.
+        self="${GITHUB_REPOSITORY:-}"
+        if [ -n "$self" ] && [ "${REPOSITORY,,}" = "${self,,}" ]; then
+          fail "replica $NAME names $REPOSITORY, which is this repository: a replica is never published to its own source"
+        fi
+        marker=""
+        for m in .replica/source.json .distribution/source.json; do
+          if [ -f "$m" ]; then marker="$m"; break; fi
+        done
+        if [ -n "$marker" ]; then
+          upstream="$(jq -r '.source.repository // empty' "$marker" 2>/dev/null || true)"
+          if [ -n "$upstream" ] && [ "${upstream,,}" = "${REPOSITORY,,}" ]; then
+            fail "replica $NAME names $REPOSITORY, the repository this copy was made from ($marker): a replica is never published to an ancestor in its chain"
+          fi
+          echo "::notice::this repository is itself a copy ($marker): its replicas are the next link of the chain"
+        fi
+        {
+          echo "owner=${REPOSITORY%%/*}"
+          echo "target=${REPOSITORY#*/}"
+          echo "repository=$REPOSITORY"
+          echo "tag=$TAG"
+          echo "sha=$sha"
+          echo "remote=${GITHUB_SERVER_URL:-https://github.com}/$REPOSITORY.git"
+          echo "work=${RUNNER_TEMP:?}/replica-$NAME"
+        } >> "$GITHUB_OUTPUT"
+
+    # The App's two stored values, read with the state token and nothing else. The engine masks each value
+    # (its `::add-mask::` lines are the verb's own stdout, which this step lets through to the runner) before
+    # it writes it to a file of mode 0600; only the id and the key go to the next step's input, as step outputs.
+    - name: Read the App from the orchestrator store
+      id: app
+      shell: bash
+      env:
+        REPLICATOR_STATE_TOKEN: ${{ inputs.state-token }}
+        ORCHESTRATOR_STATE_ACCOUNT: ${{ inputs.state-account }}
+        STAGE: ${{ inputs.stage }}
+        CONFIG: ${{ inputs.config }}
+        REPOSITORY: ${{ steps.resolve.outputs.repository }}
+      run: |
+        set -euo pipefail
+        fail() { echo "::error::$1"; exit 1; }
+        [ -n "${REPLICATOR_STATE_TOKEN:-}" ] \
+          || fail "publishing a replica needs the state credential: pass the REPLICATOR_STATE_TOKEN secret"
+        case "$CONFIG" in ""|/*|*..*) fail "config must be a file inside the workspace (got '$CONFIG')" ;; esac
+        dir="$(mktemp -d "${RUNNER_TEMP:?}/replica-app.XXXXXX")"
+        chmod 700 "$dir"
+        trap 'rm -rf "$dir"' EXIT
+        # The current name first; the earlier name is read for one release, with a warning.
+        read_value() {
+          local current="$1" legacy="$2" file="$3"
+          if node "$FACTORY_BIN" infra secrets get "$current" --out "$dir/$file" --config "$CONFIG" --stage "$STAGE" 2>"$dir/err"; then
+            return 0
+          fi
+          if node "$FACTORY_BIN" infra secrets get "$legacy" --out "$dir/$file" --config "$CONFIG" --stage "$STAGE" 2>"$dir/err"; then
+            echo "::warning::the App is stored under the old name $legacy: store it as $current (the old name is read for one release)"
+            return 0
+          fi
+          return 1
+        }
+        missing="the App that publishes to $REPOSITORY is not configured for stage $STAGE: run \`hq setup app link --purpose replicator --repository $REPOSITORY\`"
+        read_value replicatorAppId distributionAppId id || fail "$missing (replicatorAppId is not stored)"
+        read_value replicatorAppPrivateKey distributionAppPrivateKey key || fail "$missing (replicatorAppPrivateKey is not stored)"
+        id="$(tr -d '[:space:]' < "$dir/id")"
+        printf '%s' "$id" | grep -Eq '^[0-9]+$' || fail "the stored App id is not a number"
+        [ -s "$dir/key" ] || fail "the stored App key is empty"
+        delimiter="ghadelimiter_$(openssl rand -hex 8)"
+        {
+          echo "id=$id"
+          echo "private_key<<$delimiter"
+          cat "$dir/key"
+          echo
+          echo "$delimiter"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Mint a read token, scoped to the replica's repository only
+      id: guard_token
+      uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+      with:
+        app-id: ${{ steps.app.outputs.id }}
+        private-key: ${{ steps.app.outputs.private_key }}
+        owner: ${{ steps.resolve.outputs.owner }}
+        repositories: ${{ steps.resolve.outputs.target }}
+        permission-contents: read
+
+    - name: Does the replica already hold this release
+      id: guard
+      shell: bash
+      env:
+        TARGET: ${{ steps.resolve.outputs.repository }}
+        REMOTE: ${{ steps.resolve.outputs.remote }}
+        TAG: ${{ steps.resolve.outputs.tag }}
+        MODE: ${{ inputs.mode }}
+        CN_PUBLISH_TOKEN: ${{ steps.guard_token.outputs.token }}
+      run: |
+        set -euo pipefail
+        fail() { echo "::error::$1"; exit 1; }
+        export GIT_TERMINAL_PROMPT=0
+        # The token reaches git through a helper that reads it from the environment; an https remote only.
+        helper='!f() { echo username=x-access-token; echo "password=$CN_PUBLISH_TOKEN"; }; f'
+        gitr() {
+          case "$REMOTE" in
+            https://*) git -c "credential.helper=$helper" "$@" ;;
+            *) git "$@" ;;
+          esac
+        }
+        skip=false
+        refs="$(gitr ls-remote --tags "$REMOTE" "refs/tags/$TAG")" \
+          || fail "$TARGET could not be read: is the App installed on it, with contents access?"
+        if [ -n "$refs" ]; then
+          tmp="$(mktemp -d "${RUNNER_TEMP:?}/replica-guard.XXXXXX")"
+          trap 'rm -rf "$tmp"' EXIT
+          git -C "$tmp" init -q
+          gitr -C "$tmp" fetch -q --depth 1 "$REMOTE" "refs/tags/$TAG:refs/tags/$TAG" \
+            || fail "the tag $TAG of $TARGET could not be read"
+          message="$(git -C "$tmp" log -1 --format=%B "refs/tags/$TAG^{commit}")"
+          if printf '%s\n' "$message" | grep -Eqx "Source[ -][Tt]ag: ${TAG//./\\.}"; then
+            skip=true
+            echo "::notice::$TARGET already holds $TAG as a release of this repository: nothing is published"
+          else
+            fail "$TARGET already holds the tag $TAG and it is not a release this repository published: the target may be the source of this copy, and a replica is never published to an ancestor in its chain"
+          fi
+        elif [ "$MODE" = branch ]; then
+          if [ -n "$(gitr ls-remote --heads "$REMOTE" "refs/heads/upgrade/$TAG")" ]; then
+            skip=true
+            echo "::notice::$TARGET already holds upgrade/$TAG: nothing is published"
+          fi
+        fi
+        echo "skip=$skip" >> "$GITHUB_OUTPUT"
+
+    - name: Export the tag for the replica's owner
+      if: steps.guard.outputs.skip != 'true'
+      shell: bash
+      env:
+        ENGINE: ${{ inputs.engine }}
+        TAG: ${{ steps.resolve.outputs.tag }}
+        SHA: ${{ steps.resolve.outputs.sha }}
+        OWNER: ${{ steps.resolve.outputs.owner }}
+        TARGET_NAME: ${{ steps.resolve.outputs.target }}
+        OWNER_NAME: ${{ inputs.owner-name }}
+        API_ORIGIN: ${{ inputs.api-origin }}
+        VALUES: ${{ inputs.values }}
+        MANIFEST: ${{ inputs.manifest }}
+        WORK: ${{ steps.resolve.outputs.work }}
+      run: |
+        set -euo pipefail
+        rm -rf "$WORK"
+        mkdir -p "$WORK"
+        # The declared values (D3) are what the copy's own files are rendered with: the site's domain and
+        # Pages project, the account of its state. None declared: the copy declares no deployment.
+        declared=()
+        while IFS=$'\t' read -r key literal; do
+          declared+=(--value "$key=$literal")
+        done < <(printf '%s' "$VALUES" | jq -r 'to_entries | sort_by(.key)[] | [.key, .value] | @tsv')
+        # `--name` is the target's repository name; the revision is the tag's commit, never a branch.
+        node "$ENGINE/packages/orchestrator/replicator/export.mjs" \
+          --rev "$SHA" --tag "$TAG" --owner "$OWNER" --name "$TARGET_NAME" --manifest "$MANIFEST" \
+          ${OWNER_NAME:+--owner-name "$OWNER_NAME"} \
+          --api-origin "$API_ORIGIN" "${declared[@]}" --out "$WORK/copy"
+
+    # The gate and the copy's own checks. The declared values of the target are lifted for the target
+    # alone: the same text in a copy for any other owner stays a finding.
+    - name: Check the copy (the leak gate, then every check the copy has)
+      if: steps.guard.outputs.skip != 'true'
+      shell: bash
+      env:
+        ENGINE: ${{ inputs.engine }}
+        OWNER: ${{ steps.resolve.outputs.owner }}
+        VALUES: ${{ inputs.values }}
+        MANIFEST: ${{ inputs.manifest }}
+        WORK: ${{ steps.resolve.outputs.work }}
+      run: |
+        set -euo pipefail
+        mapfile -t literals < <(printf '%s' "$VALUES" | jq -r '.[]')
+        allow=()
+        for v in "${literals[@]}"; do allow+=(--allow-value "$v"); done
+        node "$ENGINE/packages/orchestrator/replicator/check.mjs" "$WORK/copy" --source . --manifest "$MANIFEST" --run \
+          --target-owner "$OWNER" "${allow[@]}"
+
+    - name: Write the release notes
+      if: steps.guard.outputs.skip != 'true'
+      shell: bash
+      env:
+        ENGINE: ${{ inputs.engine }}
+        TAG: ${{ steps.resolve.outputs.tag }}
+        SHA: ${{ steps.resolve.outputs.sha }}
+        OWNER: ${{ steps.resolve.outputs.owner }}
+        VALUES: ${{ inputs.values }}
+        MANIFEST: ${{ inputs.manifest }}
+        WORK: ${{ steps.resolve.outputs.work }}
+      run: |
+        set -euo pipefail
+        mapfile -t literals < <(printf '%s' "$VALUES" | jq -r '.[]')
+        allow=()
+        for v in "${literals[@]}"; do allow+=(--allow-value "$v"); done
+        node "$ENGINE/packages/orchestrator/replicator/notes.mjs" --tag "$TAG" --rev "$SHA" \
+          --owner "$OWNER" "${allow[@]}" --manifest "$MANIFEST" --out "$WORK/notes.md"
+
+    - name: Mint the publish token, scoped to the replica's repository only
+      id: publish_token
+      if: steps.guard.outputs.skip != 'true'
+      uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+      with:
+        app-id: ${{ steps.app.outputs.id }}
+        private-key: ${{ steps.app.outputs.private_key }}
+        owner: ${{ steps.resolve.outputs.owner }}
+        repositories: ${{ steps.resolve.outputs.target }}
+        permission-contents: ${{ inputs.dry-run == 'true' && 'read' || 'write' }}
+        # The copy holds .github/workflows files (GitHub refuses a push that adds or changes one without
+        # `workflows`), and `actions` dispatches and re-runs the replica's own workflows. A dry run pushes
+        # nothing, so it asks for neither (an empty value asks for no permission). `metadata: read` always
+        # comes with the token. docs/github-apps.md has the table.
+        permission-workflows: ${{ inputs.dry-run != 'true' && 'write' || '' }}
+        permission-actions: ${{ inputs.dry-run != 'true' && 'write' || '' }}
+
+    - name: Publish the copy
+      id: publish
+      if: steps.guard.outputs.skip != 'true'
+      shell: bash
+      env:
+        ENGINE: ${{ inputs.engine }}
+        TAG: ${{ steps.resolve.outputs.tag }}
+        REMOTE: ${{ steps.resolve.outputs.remote }}
+        MODE: ${{ inputs.mode }}
+        DRY_RUN: ${{ inputs.dry-run }}
+        OWNER: ${{ steps.resolve.outputs.owner }}
+        VALUES: ${{ inputs.values }}
+        MANIFEST: ${{ inputs.manifest }}
+        WORK: ${{ steps.resolve.outputs.work }}
+        CN_PUBLISH_TOKEN: ${{ steps.publish_token.outputs.token }}
+      run: |
+        set -euo pipefail
+        mapfile -t literals < <(printf '%s' "$VALUES" | jq -r '.[]')
+        allow=()
+        for v in "${literals[@]}"; do allow+=(--allow-value "$v"); done
+        dry=()
+        if [ "$DRY_RUN" = true ]; then dry+=(--dry-run); fi
+        node "$ENGINE/packages/orchestrator/replicator/publish.mjs" --dir "$WORK/copy" --tag "$TAG" \
+          --remote "$REMOTE" --mode "$MODE" --notes "$WORK/notes.md" --owner "$OWNER" \
+          --manifest "$MANIFEST" "${allow[@]}" "${dry[@]}" > "$WORK/publish.json"
+        status="$(jq -r '.status // empty' "$WORK/publish.json")"
+        commit="$(jq -r '.commit // empty' "$WORK/publish.json")"
+        printf '%s' "$status" | grep -Eq '^(published|dry-run|skipped)$' \
+          || { echo "::error::the publish answered no known status"; exit 1; }
+        {
+          echo "status=$status"
+          echo "commit=$commit"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Report what was published
+      id: report
+      if: always()
+      shell: bash
+      env:
+        SKIPPED: ${{ steps.guard.outputs.skip }}
+        STATUS: ${{ steps.publish.outputs.status }}
+        COMMIT: ${{ steps.publish.outputs.commit }}
+        TARGET: ${{ steps.resolve.outputs.repository }}
+        TAG: ${{ steps.resolve.outputs.tag }}
+        MODE: ${{ inputs.mode }}
+        DRY_RUN: ${{ inputs.dry-run }}
+      run: |
+        set -uo pipefail
+        status="$STATUS"
+        if [ "$SKIPPED" = true ]; then status=skipped; fi
+        {
+          echo "status=$status"
+          echo "commit=$COMMIT"
+        } >> "$GITHUB_OUTPUT"
+        {
+          echo "## replica ${TARGET:-?}"
+          echo
+          echo "| tag | mode | dry run | status | commit |"
+          echo "|---|---|---|---|---|"
+          echo "| \`${TAG:-?}\` | ${MODE} | ${DRY_RUN} | ${status:-not reached} | \`${COMMIT:-none}\` |"
+          echo
+          case "$status" in
+            published) echo "Published to \`$TARGET\`: its own pipeline runs on the tag that arrived." ;;
+            dry-run) echo "Dry run: the commit above is what a publish would make. Nothing was pushed." ;;
+            skipped) echo "The replica already holds this release: nothing was published." ;;
+            *) echo "Nothing was published: see the steps above." ;;
+          esac
+        } >> "$GITHUB_STEP_SUMMARY"

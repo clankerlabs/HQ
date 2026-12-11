@@ -1,0 +1,72 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import * as S from './chat-store.js';
+import { attention, inboxItems } from './inbox.js';
+
+const NOW = Date.parse('2026-11-25T12:00:00.000Z');
+const ago = (ms) => new Date(NOW - ms).toISOString();
+function msg(id, by, over = {}) {
+  const handle = S.handleOf(by);
+  return Object.assign(
+    { id: String(id), channel: 'team', text: `text ${id}`, re: null, replyTo: null, labels: {}, reactions: {}, by: { actor: S.actorOf(by), principal: S.principalOf(S.ownerOf(by)), profile: S.isAgent(by) ? handle.split('/')[1] : null }, author: { handle }, createdAt: ago(60_000), editedAt: null, deleted: false, version: Number(id) },
+    over,
+  );
+}
+// The pods' agents the workspace lists: a question or a run is mine only when its writer is one of them.
+const AGENTS = { type: 'agents', list: [{ id: 'ada.pod', online: true, info: {} }, { id: 'bob.pod', online: true, info: {} }] };
+const start = () => [{ type: 'me', me: S.meOf('ada') }, { type: 'board', name: 'e2e' }, AGENTS, { type: 'seen', seen: {}, since: NOW - 10 * 60_000, threads: {} }].reduce(S.reduce, S.initial(null));
+
+test('the inbox: what my agents ask me, the threads that mention me, my failed runs', () => {
+  let s = start();
+  s = S.reduce(s, {
+    type: 'page',
+    messages: [
+      msg(2, 'ada.pod', { channel: 'agents/ada/pod', re: '1', labels: { run: 'running' } }),
+      msg(3, 'ada.pod', { channel: 'agents/ada/pod', re: '1', replyTo: '2', labels: { ask: 'permission' }, createdAt: ago(30_000) }),
+      msg(4, 'ada.pod', { channel: 'agents/ada/pod', re: '1', replyTo: '2', labels: { ask: 'login', 'login.secret': 'wanted' }, createdAt: ago(20_000) }),
+      msg(5, 'ada.pod', { channel: 'agents/ada/pod', re: '1', replyTo: '2', labels: { ask: 'permission', answer: 'allow' } }),
+      msg(6, 'ada.pod', { re: '9', labels: { run: 'failed' }, createdAt: ago(40_000) }),
+      msg(7, 'ada.pod', { re: '9', labels: { run: 'failed' }, createdAt: ago(3 * 24 * 3600_000) }),
+      msg(8, 'bob.pod', { re: '9', labels: { run: 'failed' } }),
+      msg(10, 'bob.pod', { re: '9', replyTo: '8', labels: { ask: 'permission' } }),
+    ],
+  });
+  const called = msg(20, 'bob', { channel: 'ops', text: 'hey @[gateway:user:ada] look', createdAt: ago(5 * 60_000) });
+  const old = msg(21, 'cy', { channel: 'ops', text: '@ada long ago', createdAt: ago(3 * 3600_000) });
+  const own = msg(22, 'ada', { channel: 'agents/ada/pod', text: '@ada/pod do it', createdAt: ago(50_000) });
+  const ownRun = msg(23, 'ada.pod', { channel: 'agents/ada/pod', re: '22', labels: { run: 'done' }, createdAt: ago(45_000) });
+  s = S.reduce(s, { type: 'mentions', threads: [{ message: old, replies: 0, last: null }, { message: called, replies: 0, last: null }, { message: own, replies: 1, last: ownRun }] });
+  const items = inboxItems(s, NOW);
+  assert.deepEqual(items.map((i) => [i.kind, i.id, i.hot]), [
+    ['login', 'ask:4', true],
+    ['ask', 'ask:3', true],
+    ['failed', 'failed:6', false],
+    ['mention', 'mention:20', true],
+    ['mention', 'mention:21', false],
+  ]);
+  // A row opens where the thing is, and an answer can be given from it.
+  const ask = items.find((i) => i.kind === 'ask');
+  assert.deepEqual([ask.ask, ask.channel, ask.root, ask.agent], ['3', 'agents/ada/pod', '1', 'ada/pod']);
+  const mention = items.find((i) => i.id === 'mention:20');
+  assert.deepEqual([mention.channel, mention.root, mention.by], ['ops', '20', 'bob']);
+  assert.equal(attention(s, NOW), 3);
+  // Reading that thread: the mention is no longer news; the questions still wait.
+  s = S.reduce(s, { type: 'threadSeen', root: '20' });
+  assert.equal(attention(s, NOW), 2);
+  assert.equal(inboxItems(s, NOW).find((i) => i.id === 'mention:20').hot, false);
+  // Someone writes there again: it is news again, for that thread alone.
+  s = S.reduce(s, { type: 'event', event: { type: 'message.posted', message: msg(40, 'bob', { channel: 'ops', re: '20', text: 'and another thing', createdAt: ago(1000) }) } });
+  assert.equal(inboxItems(s, NOW).find((i) => i.id === 'mention:20').hot, true);
+  assert.equal(S.reduce(s, { type: 'threadSeen', root: 'nope' }), s);
+  assert.deepEqual(inboxItems(S.initial(null), NOW), []);
+});
+
+test('a mention of me in a reply puts its thread in the inbox, named for who wrote it', () => {
+  let s = start();
+  const root = msg(30, 'ada', { text: 'my own thread' });
+  const reply = msg(31, 'bob', { re: '30', text: 'ping @[gateway:user:ada]', createdAt: ago(1000) });
+  s = S.reduce(s, { type: 'mentions', threads: [{ message: root, replies: 1, last: reply }] });
+  const [i] = inboxItems(s, NOW);
+  assert.deepEqual([i.kind, i.by, i.hot, i.root], ['mention', 'bob', true, '30']);
+});

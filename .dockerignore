@@ -1,0 +1,38 @@
+# `images/base/Dockerfile` builds with the REPO ROOT as context. Docker uploads
+# everything the rules below let through, so this is an ALLOW-LIST: exclude the
+# tree, then negate exactly the paths the Dockerfile COPYs. node_modules (~70k
+# files across the root, apps/client/ and apps/site/), .git, apps/site/, docs/ and tests/
+# never enter a context. The coordinator CLI and `hq`, the command that routes to it, are the
+# only parts of the context that are the pod's own (packages/coordinator and packages/hq: bin,
+# src, package.json; the server's source and node_modules are the gateway image's, built from
+# apps/gateway/ on its own).
+#
+# Semantics (moby/patternmatcher): a path is excluded when it or a parent
+# directory matches a pattern; the LAST matching pattern wins; a negation is
+# only consulted for a path that is currently excluded. A directory is pruned
+# from the walk unless some negation names a path beneath it, which is why
+# every negated file is reached through its own directory chain.
+# tests/repo-standards.test.ts evaluates these rules with that algorithm
+# against every COPY source of the Dockerfile.
+
+# ── everything ────────────────────────────────────────────────────────────────
+*
+
+# ── images/base/Dockerfile ────────────────────────────────────────────────────
+!images/base/antigravity.pin.json
+!images/base/tailscale.pin.json
+!images/bin
+!images/entrypoint.sh
+!images/workspace
+!images/lib
+!packages/coordinator/bin
+!packages/coordinator/src
+!packages/coordinator/package.json
+!packages/hq/bin
+!packages/hq/src
+!packages/hq/package.json
+
+# ── never, even inside a negated tree (last match wins) ───────────────────────
+**/node_modules
+**/.git
+**/*.log

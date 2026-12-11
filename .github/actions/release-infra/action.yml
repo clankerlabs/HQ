@@ -1,0 +1,113 @@
+name: release-infra
+description: >-
+  ONE `orchestrator infra <verb>` against the `orchestrator.config.ts` a repository committed, for one
+  stage: `diff`, `deploy`, `remove` or `unlock` (docs/environments.md). The verb of a release
+  and the `infra-*` actions of orchestrator-deploy.yml, and what a repository's own rendered
+  `deploy.yml` and `infra.yml` run from the engine checkout at `.factory/`.
+
+# WHAT THE CALLER HAS DONE. The caller's tree is checked out, `setup-orchestrator` has run
+# (FACTORY_BIN is exported) and every input has been checked by the caller's own validation
+# (`release-validate`, or the deploy workflow's decide step): this action runs the verb and
+# nothing around it.
+#
+# THE CREDENTIAL. `state-token` is an INPUT, the one the caller reads from its secrets. It is the
+# `env:` of the one step that runs the verb, never written to GITHUB_ENV, never in argv; the state
+# account is an identifier, not a secret. The action reads no `secrets` context and sets no permission.
+
+inputs:
+  verb:
+    description: "diff | deploy | remove | unlock"
+    required: true
+  config:
+    description: "The path, in the caller's checkout, of the repository's environment file."
+    required: false
+    default: orchestrator.config.ts
+  stage:
+    description: "The stage to act on (an identifier such as `staging` or `production`)."
+    required: true
+  state-token:
+    description: "The credential that opens the stage's state and stored secrets (REPLICATOR_STATE_TOKEN)."
+    required: true
+  state-account:
+    description: "The 32-character id of the account that holds the stage's state, when the config does not name it. An identifier, not a secret."
+    required: false
+    default: ""
+  policy:
+    description: "diff | deploy: a fleet file whose `policy:` block the diff is judged by. Empty: the built-in rules only."
+    required: false
+    default: ""
+  allow-destroy:
+    description: "deploy | remove: comma-separated resource names this run may delete or replace."
+    required: false
+    default: ""
+  imports:
+    description: "diff | deploy: `name=id,name=id`, live resources this run adopts instead of creating."
+    required: false
+    default: ""
+  write-outputs:
+    description: "`true` (deploy): write the stage's outputs to a private file and export its path as ORCHESTRATOR_OUTPUTS_FILE for the later steps."
+    required: false
+    default: "false"
+
+outputs:
+  outputs-file:
+    description: "The stage's outputs file when write-outputs is `true`, else empty."
+    value: ${{ steps.infra.outputs.outputs_file }}
+
+runs:
+  using: composite
+  steps:
+    - name: orchestrator infra ${{ inputs.verb }} (${{ inputs.stage }})
+      id: infra
+      # The one verb and nothing around it. The state credential is in this
+      # step's environment only; argv carries names, flags and the stage.
+      shell: bash
+      env:
+        VERB: ${{ inputs.verb }}
+        CONFIG: ${{ inputs.config }}
+        STAGE: ${{ inputs.stage }}
+        POLICY: ${{ inputs.policy }}
+        ALLOW_DESTROY: ${{ inputs.allow-destroy }}
+        IMPORTS: ${{ inputs.imports }}
+        WRITE_OUTPUTS: ${{ inputs.write-outputs }}
+        REPLICATOR_STATE_TOKEN: ${{ inputs.state-token }}
+        ORCHESTRATOR_STATE_ACCOUNT: ${{ inputs.state-account }}
+      run: |
+        set -euo pipefail
+        if [ -z "${REPLICATOR_STATE_TOKEN:-}" ]; then
+          echo "::error::infra $VERB needs the state credential: pass the REPLICATOR_STATE_TOKEN secret"; exit 1
+        fi
+        args=(infra "$VERB" --config "$CONFIG" --stage "$STAGE")
+        case "$VERB" in
+          diff)
+            if [ -n "$POLICY" ]; then args+=(--policy "$POLICY"); fi
+            if [ -n "$IMPORTS" ]; then args+=(--import "$IMPORTS"); fi
+            ;;
+          deploy)
+            if [ -n "$POLICY" ]; then args+=(--policy "$POLICY"); fi
+            if [ -n "$ALLOW_DESTROY" ]; then args+=(--allow-destroy "$ALLOW_DESTROY"); fi
+            if [ -n "$IMPORTS" ]; then args+=(--import "$IMPORTS"); fi
+            ;;
+          remove)
+            # remove of a protected stage is refused by the engine unless the
+            # list holds `*`; the typed confirmation was checked by the caller.
+            if [ -n "$ALLOW_DESTROY" ]; then args+=(--allow-destroy "$ALLOW_DESTROY"); fi
+            ;;
+          unlock)
+            # The typed `unlock <stage>` was checked by the caller; it IS the
+            # confirmation the verb asks for. The run holds the stage's
+            # mutex, so no run of this repository is using the lock.
+            args+=(--yes)
+            ;;
+          *)
+            echo "::error::verb must be diff, deploy, remove or unlock (got '$VERB')"; exit 1
+            ;;
+        esac
+        if [ "$WRITE_OUTPUTS" = true ]; then
+          outputs="$RUNNER_TEMP/stage-outputs.json"
+          args+=(--outputs-out "$outputs")
+          echo "ORCHESTRATOR_OUTPUTS_FILE=$outputs" >> "$GITHUB_ENV"
+          echo "outputs_file=$outputs" >> "$GITHUB_OUTPUT"
+        fi
+        echo "+ orchestrator ${args[*]}"
+        node "$FACTORY_BIN" "${args[@]}"

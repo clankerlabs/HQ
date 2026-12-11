@@ -1,0 +1,233 @@
+name: release-validate
+description: >-
+  The first stage of the standard release pipeline (docs/release-pipeline.md): check the inputs of a
+  release, read the stage's kind from the repository's own config (a listed stage or a preview,
+  protected or not) and refuse a preview that names a preview stage or a removal that is not
+  confirmed. Used by a repository's own rendered `deploy.yml` and `infra.yml`, from the engine
+  checkout at `.factory/`.
+
+# WHAT THE CALLER HAS DONE. The caller's tree is checked out and `setup-orchestrator` has run
+# (FACTORY_BIN is exported). The wrapper has already refused a pull request and checked the
+# engine's repository and commit, because those must hold BEFORE the engine is on disk; this action
+# repeats the refusal of a pull request (a rendered workflow has no wrapper) and checks the rest.
+# Nothing here reads a credential: no secret is an input, no state is opened, no permission is set.
+# Every input reaches the shell as an environment variable, never spliced into a script.
+
+inputs:
+  action:
+    description: "release | preview | diff | remove | unlock"
+    required: true
+  stage:
+    description: "The stage: a listed one (`staging`, `production`) or a preview's name (`pr-12`)."
+    required: true
+  config:
+    description: "The path, in the caller's checkout, of the repository's environment file."
+    required: false
+    default: orchestrator.config.ts
+  state-account:
+    description: "The 32-character id of the account that holds the stage's state, or empty. An identifier, not a secret."
+    required: false
+    default: ""
+  policy:
+    description: "A fleet file in the caller's checkout whose `policy:` block the diff is judged by, or empty."
+    required: false
+    default: ""
+  imports:
+    description: "`name=id,name=id`, live resources the first deploy adopts (release | diff)."
+    required: false
+    default: ""
+  allow-destroy:
+    description: "Comma-separated resource names this run may delete or replace (release | remove)."
+    required: false
+    default: ""
+  confirm:
+    description: "remove of a stage that is not a preview: the exact text `remove <stage>`. unlock: the exact text `unlock <stage>`."
+    required: false
+    default: ""
+  static-environment:
+    description: "The static contract's environment, or empty."
+    required: false
+    default: ""
+  static-branch:
+    description: "The Pages branch, or empty (required for the preview action)."
+    required: false
+    default: ""
+  static-env:
+    description: "Plain settings for the static step, one `STATIC_SITE_<NAME>=value` per line."
+    required: false
+    default: ""
+
+outputs:
+  kind:
+    description: "What the stage is: a listed stage or a preview."
+    value: ${{ steps.stage.outputs.kind }}
+  protect:
+    description: "`true` when the stage is protected."
+    value: ${{ steps.stage.outputs.protect }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check the inputs
+      shell: bash
+      env:
+        ACTION: ${{ inputs.action }}
+        STAGE: ${{ inputs.stage }}
+        CONFIG: ${{ inputs.config }}
+        STATE_ACCOUNT: ${{ inputs.state-account }}
+        POLICY: ${{ inputs.policy }}
+        IMPORTS: ${{ inputs.imports }}
+        ALLOW_DESTROY: ${{ inputs.allow-destroy }}
+        CONFIRM: ${{ inputs.confirm }}
+        STATIC_ENVIRONMENT: ${{ inputs.static-environment }}
+        STATIC_BRANCH: ${{ inputs.static-branch }}
+        STATIC_ENV: ${{ inputs.static-env }}
+      run: |
+        set -euo pipefail
+        # A pull request holds no secret (the wrapper refuses it first; a rendered workflow has no wrapper).
+        case "${GITHUB_EVENT_NAME:-}" in
+          pull_request|pull_request_target)
+            echo "::error::this workflow holds credentials and is not run for a pull request (event ${GITHUB_EVENT_NAME}): call it from a push or a workflow_dispatch, and check pull requests with the repository's own ci.yml, which holds no credential"; exit 1 ;;
+        esac
+        # These three are written to GITHUB_ENV later: a value with a line break
+        # would add variables of its own (NODE_OPTIONS, PATH ...), so each is one
+        # plain line in a narrow alphabet, checked before it goes anywhere.
+        case "$STATIC_ENVIRONMENT" in
+          "") ;;
+          [!A-Za-z0-9]*|*[!A-Za-z0-9_-]*) echo "::error::static_environment is an identifier: letters, digits, - and _ (got '$STATIC_ENVIRONMENT')"; exit 1 ;;
+        esac
+        case "$STATIC_BRANCH" in
+          "") ;;
+          [!A-Za-z0-9]*|*[!A-Za-z0-9/_-]*) echo "::error::static_branch is a branch name: letters, digits, / - and _ (got '$STATIC_BRANCH')"; exit 1 ;;
+        esac
+        [ "${#STATIC_BRANCH}" -le 128 ] || { echo "::error::static_branch is at most 128 characters"; exit 1; }
+        if [ -n "$STATIC_ENV" ]; then
+          while IFS= read -r line || [ -n "$line" ]; do
+            [ -n "$line" ] || continue
+            case "$line" in
+              STATIC_SITE_[A-Z0-9_]*=*) ;;
+              *) echo "::error::static_env lines are STATIC_SITE_<NAME>=value"; exit 1 ;;
+            esac
+            name="${line%%=*}"
+            case "$name" in
+              *[!A-Z0-9_]*) echo "::error::static_env names are STATIC_SITE_<NAME>: capitals, digits and _"; exit 1 ;;
+            esac
+            if [ -n "$(printf '%s' "$line" | LC_ALL=C tr -d '[:print:]')" ]; then
+              echo "::error::static_env values are plain text on one line"; exit 1
+            fi
+          done <<< "$STATIC_ENV"
+        fi
+        case "$ACTION" in
+          release|preview|diff|remove|unlock) ;;
+          *) echo "::error::action must be release, preview, diff, remove or unlock (got '$ACTION')"; exit 1 ;;
+        esac
+        if [ "$ACTION" = preview ]; then
+          [ "${GITHUB_EVENT_NAME:-}" = workflow_dispatch ] || { echo "::error::a preview holds the state token: run it from a workflow_dispatch on a trusted branch (event ${GITHUB_EVENT_NAME:-none})"; exit 1; }
+          [ -n "$STATIC_BRANCH" ] || { echo "::error::a preview needs static_branch (the Pages branch it is published under)"; exit 1; }
+          [ -z "$STATIC_ENVIRONMENT" ] || [ "$STATIC_ENVIRONMENT" = preview ] || { echo "::error::a preview is the preview environment (got '$STATIC_ENVIRONMENT')"; exit 1; }
+          [ -z "$ALLOW_DESTROY$IMPORTS$CONFIRM" ] || { echo "::error::a preview applies no infrastructure: allow_destroy, imports and confirm are not accepted"; exit 1; }
+        fi
+        [ -n "$STAGE" ] || { echo "::error::stage is required"; exit 1; }
+        case "$STAGE" in
+          [!A-Za-z0-9]*|*[!A-Za-z0-9_-]*) echo "::error::stage must be an identifier: letters, digits, - and _ (got '$STAGE')"; exit 1 ;;
+        esac
+        for path in "$CONFIG"; do
+          case "$path" in
+            ""|/*|*..*) echo "::error::paths must stay inside the caller's checkout (got '$path')"; exit 1 ;;
+          esac
+        done
+        case "$POLICY" in
+          /*|*..*) echo "::error::policy must be a path inside the caller's checkout (got '$POLICY')"; exit 1 ;;
+        esac
+        if [ -n "$STATE_ACCOUNT" ]; then
+          case "$STATE_ACCOUNT" in
+            *[!a-fA-F0-9]*) echo "::error::state_account is a 32-character account id"; exit 1 ;;
+          esac
+          [ "${#STATE_ACCOUNT}" -eq 32 ] || { echo "::error::state_account is a 32-character account id"; exit 1; }
+        fi
+        if [ -n "$ALLOW_DESTROY" ]; then
+          { [ "$ACTION" != diff ] && [ "$ACTION" != unlock ]; } || { echo "::error::allow_destroy is only accepted with release or remove"; exit 1; }
+          case "$ALLOW_DESTROY" in
+            *[!A-Za-z0-9_,.:*-]*) echo "::error::allow_destroy is a comma-separated list of resource names (got '$ALLOW_DESTROY')"; exit 1 ;;
+          esac
+          case ",$ALLOW_DESTROY," in
+            *,\*,*) [ "$ACTION" = remove ] || { echo "::error::allow_destroy '*' is only accepted with remove"; exit 1; } ;;
+          esac
+        fi
+        if [ -n "$IMPORTS" ]; then
+          { [ "$ACTION" != remove ] && [ "$ACTION" != unlock ]; } || { echo "::error::imports is only accepted with release or diff"; exit 1; }
+          case "$IMPORTS" in
+            *[!A-Za-z0-9_,.:/=@-]*) echo "::error::imports is name=id pairs separated by commas (got '$IMPORTS')"; exit 1 ;;
+          esac
+        fi
+        if [ -n "$CONFIRM" ] && [ "$ACTION" != remove ] && [ "$ACTION" != unlock ]; then
+          echo "::error::confirm is only accepted with remove or unlock"; exit 1
+        fi
+
+    - name: Validate the stage
+      id: stage
+      shell: bash
+      # Reads the declaration only: no state, no credential. It refuses a name
+      # that is neither a listed stage nor one the preview pattern makes.
+      env:
+        STAGE: ${{ inputs.stage }}
+        CONFIG: ${{ inputs.config }}
+        POLICY: ${{ inputs.policy }}
+      run: |
+        set -euo pipefail
+        [ -f "$CONFIG" ] || { echo "::error::$CONFIG is not in the caller's checkout"; exit 1; }
+        [ -z "$POLICY" ] || [ -f "$POLICY" ] || { echo "::error::$POLICY is not in the caller's checkout"; exit 1; }
+        node "$FACTORY_BIN" infra stage --config "$CONFIG" --stage "$STAGE" > "$RUNNER_TEMP/stage.json"
+        node -e '
+          const fs = require("node:fs");
+          const r = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `kind=${r.kind}\nprotect=${r.protect}\n`);
+          console.log(`${r.app}/${r.stage}: ${r.kind}${r.protect ? ", protected" : ""}`);
+        ' "$RUNNER_TEMP/stage.json"
+
+    - name: Check the preview's stage
+      # A preview applies no infrastructure, so its stage is the listed one that
+      # owns the project; a per-pull-request stage name has no project of its own yet.
+      if: inputs.action == 'preview' && steps.stage.outputs.kind == 'preview'
+      shell: bash
+      env:
+        STAGE: ${{ inputs.stage }}
+      run: echo "::error::a preview is published on a listed stage's project, not on a preview stage ($STAGE)"; exit 1
+
+    - name: Check the unlock
+      # An unlock clears the state lock that keeps two runs of a stage apart, so the stage's name
+      # is typed in full whatever the stage is; the caller's queue holds the stage, so no run of
+      # its own is using the lock.
+      if: inputs.action == 'unlock'
+      shell: bash
+      env:
+        STAGE: ${{ inputs.stage }}
+        CONFIRM: ${{ inputs.confirm }}
+      run: |
+        set -euo pipefail
+        if [ "$CONFIRM" != "unlock $STAGE" ]; then
+          echo "::error::unlocking $STAGE needs the confirm input to be exactly: unlock $STAGE"; exit 1
+        fi
+
+    - name: Check the removal
+      # A preview holds nothing that outlives it, so it is removed without
+      # ceremony. Any other stage needs the typed confirmation, and a protected
+      # one also names `*` -- the engine refuses it otherwise.
+      if: inputs.action == 'remove' && steps.stage.outputs.kind != 'preview'
+      shell: bash
+      env:
+        STAGE: ${{ inputs.stage }}
+        CONFIRM: ${{ inputs.confirm }}
+        ALLOW_DESTROY: ${{ inputs.allow-destroy }}
+        PROTECT: ${{ steps.stage.outputs.protect }}
+      run: |
+        set -euo pipefail
+        if [ "$CONFIRM" != "remove $STAGE" ]; then
+          echo "::error::removing $STAGE (not a preview stage) needs the confirm input to be exactly: remove $STAGE"; exit 1
+        fi
+        if [ "$PROTECT" = true ]; then
+          case ",$ALLOW_DESTROY," in
+            *,\*,*) ;;
+            *) echo "::error::$STAGE is a protected stage: removing it also needs allow_destroy '*'"; exit 1 ;;
+          esac
+        fi

@@ -1,0 +1,318 @@
+import { friendly } from './errors.js';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { createApi, ApiError } from './api.js';
+
+function fakeFetch(answers) {
+  const calls = [];
+  const f = async (url, init) => {
+    calls.push({ url, init });
+    const a = typeof answers === 'function' ? answers(url, init) : answers.shift();
+    return new Response(a.body === undefined ? null : JSON.stringify(a.body), { status: a.status || 200 });
+  };
+  return { f, calls };
+}
+
+test('same origin, no bearer, cookies ride along', async () => {
+  const { f, calls } = fakeFetch([{ body: { login: 'ada', agent: 'ada' } }]);
+  const api = createApi({ fetch: f });
+  assert.deepEqual(await api.whoami(), { login: 'ada', agent: 'ada' });
+  assert.equal(calls[0].url, '/auth/whoami');
+  assert.equal(calls[0].init.headers.authorization, undefined);
+  assert.equal(calls[0].init.credentials, 'same-origin');
+});
+
+test('a refusal is an ApiError carrying gateway\'s status, code and detail', async () => {
+  const { f } = fakeFetch([{ status: 403, body: { error: 'x', code: 'no_repo_access', detail: 'ada has no push access' } }]);
+  const api = createApi({ fetch: f });
+  await assert.rejects(api.whoami(), (e) => e instanceof ApiError && e.status === 403 && e.code === 'no_repo_access' && e.detail === 'ada has no push access' && e.message === friendly({ code: 'no_repo_access' }));
+  const { f: g } = fakeFetch([{ status: 502 }]);
+  await assert.rejects(createApi({ fetch: g }).config(), (e) => e instanceof ApiError && e.status === 502 && /HTTP 502/.test(e.detail) && !/\d{3}|HTTP/.test(e.message));
+});
+
+test('the envelope shape, {error: {code, message}}, reads the same: it is the boards\' own', async () => {
+  const { f } = fakeFetch([{ status: 404, body: { error: { code: 'message_not_found', message: 'message not found: #9' } } }]);
+  await assert.rejects(createApi({ fetch: f }).thread('team', '9'), (e) => e instanceof ApiError && e.status === 404 && e.code === 'message_not_found' && e.detail === 'message not found: #9' && e.message === friendly({ status: 404 }));
+});
+
+test('board calls: every path is under /b, a write is a POST, and nothing names an author', async () => {
+  const { f, calls } = fakeFetch(() => ({ body: {} }));
+  const api = createApi({ fetch: f });
+  const seen = async (p, check) => {
+    await p;
+    const c = calls[calls.length - 1];
+    check(c, c.init.body ? JSON.parse(c.init.body) : undefined);
+  };
+  await seen(api.boards(), (c) => assert.equal(c.url, '/b'));
+  await seen(api.createBoard('ops'), (c, body) => {
+    assert.equal(c.init.method, 'POST');
+    assert.equal(c.url, '/b');
+    assert.deepEqual(body, { name: 'ops' });
+  });
+  await seen(api.boardMe('e2e'), (c) => assert.equal(c.url, '/b/e2e/me'));
+  await seen(api.channels('e2e'), (c) => assert.equal(c.url, '/b/e2e/channels'));
+  await seen(api.createChannel('e2e', 'ops/deploys'), (c, body) => {
+    assert.equal(c.url, '/b/e2e/channels');
+    assert.deepEqual(body, { path: 'ops/deploys' });
+  });
+  await seen(api.threads('e2e', { channel: 'agents/ada/pod', limit: 50 }), (c) => assert.equal(c.url, '/b/e2e/threads?channel=agents%2Fada%2Fpod&limit=50'));
+  await seen(api.threads('e2e', { channel: 'team', before: '790.771' }), (c) => assert.equal(c.url, '/b/e2e/threads?channel=team&before=790.771'));
+  await seen(api.threads('e2e', { mentions: 'me' }), (c) => assert.equal(c.url, '/b/e2e/threads?mentions=me'));
+  await seen(api.threads('e2e', { text: 'run the tests' }), (c) => assert.equal(c.url, '/b/e2e/threads?text=run%20the%20tests'));
+  await seen(api.threads('e2e', { label: ['run=running', 'ask'] }), (c) => assert.equal(c.url, '/b/e2e/threads?label=run%3Drunning&label=ask'));
+  await seen(api.messages('e2e', { channel: 'team', limit: 200 }), (c) => assert.equal(c.url, '/b/e2e/messages?channel=team&limit=200'));
+  await seen(api.thread('e2e', 'm 1', { limit: 500 }), (c) => assert.equal(c.url, '/b/e2e/messages/m%201?limit=500'));
+  await seen(api.post('e2e', { channel: 'team', text: 'hi @bob', attachments: ['f1'], id: 'k1' }), (c, body) => {
+    assert.equal(c.url, '/b/e2e/messages');
+    assert.deepEqual(body, { channel: 'team', text: 'hi @bob', attachments: ['f1'], id: 'k1' });
+  });
+  // A reply names the message it answers and never a channel; labels ride with it.
+  await seen(api.post('e2e', { channel: 'team', re: '12', text: 'allow', labels: { answer: 'allow' } }), (c, body) => assert.deepEqual(body, { re: '12', text: 'allow', labels: { answer: 'allow' } }));
+  await seen(api.edit('e2e', '12', 'fixed'), (c, body) => {
+    assert.equal(c.init.method, 'POST');
+    assert.equal(c.url, '/b/e2e/messages/12/edit');
+    assert.deepEqual(body, { text: 'fixed' });
+  });
+  await seen(api.remove('e2e', '12'), (c) => {
+    assert.equal(c.init.method, 'POST');
+    assert.equal(c.url, '/b/e2e/messages/12/delete');
+  });
+  await seen(api.react('e2e', '12', 'thumbs_up'), (c, body) => {
+    assert.equal(c.url, '/b/e2e/messages/12/reactions');
+    assert.deepEqual(body, { emoji: 'thumbs_up' });
+  });
+  await seen(api.react('e2e', '12', 'thumbs_up', { remove: true }), (c, body) => assert.deepEqual(body, { emoji: 'thumbs_up', remove: true }));
+  await seen(api.label('e2e', '12', { set: { status: 'open' }, unset: ['old'] }), (c, body) => {
+    assert.equal(c.url, '/b/e2e/messages/12/labels');
+    assert.deepEqual(body, { set: { status: 'open' }, unset: ['old'] });
+  });
+  await seen(api.boardEvents('e2e', { after: '813', wait: 25 }), (c) => assert.equal(c.url, '/b/e2e/events?after=813&wait=25'));
+  await seen(api.boardEvents('e2e', { last: 100, label: 'ask' }), (c) => assert.equal(c.url, '/b/e2e/events?last=100&label=ask'));
+  await seen(api.tasks('e2e', { channel: 'work/', state: 'all' }), (c) => assert.equal(c.url, '/b/e2e/tasks?channel=work%2F&state=all'));
+  await seen(api.grants('e2e'), (c) => assert.equal(c.url, '/b/e2e/grants'));
+  await seen(api.createTask('e2e', { channel: 'work', text: 'fix it' }), (c, body) => {
+    assert.equal(c.url, '/b/e2e/tasks');
+    assert.deepEqual(body, { channel: 'work', text: 'fix it' });
+  });
+  await seen(api.createTask('e2e', { re: '12' }), (c, body) => assert.deepEqual(body, { re: '12' }));
+  await seen(api.claimTask('e2e', '12', { lease: 3600 }), (c, body) => {
+    assert.equal(c.url, '/b/e2e/tasks/12/claim');
+    assert.deepEqual(body, { lease: 3600 });
+  });
+  const claim = { epoch: 2, token: 't0k' };
+  await seen(api.renewTask('e2e', '12', claim, { lease: 600 }), (c, body) => {
+    assert.equal(c.url, '/b/e2e/tasks/12/renew');
+    assert.deepEqual(body, { epoch: 2, token: 't0k', lease: 600 });
+  });
+  await seen(api.releaseTask('e2e', '12', claim), (c, body) => {
+    assert.equal(c.url, '/b/e2e/tasks/12/release');
+    assert.deepEqual(body, { epoch: 2, token: 't0k' });
+  });
+  await seen(api.completeTask('e2e', '12', claim, 'done it'), (c, body) => {
+    assert.equal(c.url, '/b/e2e/tasks/12/complete');
+    assert.deepEqual(body, { epoch: 2, token: 't0k', result: 'done it' });
+  });
+  await seen(api.failTask('e2e', '12', claim, 'no access'), (c, body) => {
+    assert.equal(c.url, '/b/e2e/tasks/12/fail');
+    assert.deepEqual(body, { epoch: 2, token: 't0k', reason: 'no access' });
+  });
+  await seen(api.explain('e2e', 'secret'), (c) => assert.equal(c.url, '/b/e2e/grants/explain?channel=secret'));
+  await seen(api.createGrants('e2e', [{ principals: [{ kind: 'everyone' }], can: { 'secret/': [] } }]), (c, body) => {
+    assert.equal(c.url, '/b/e2e/grants/batch');
+    assert.deepEqual(body, { grants: [{ principals: [{ kind: 'everyone' }], can: { 'secret/': [] } }] });
+  });
+  await seen(api.createGrant('e2e', { principals: [{ kind: 'user', userId: 'bob' }], can: { 'secret/': ['read'] } }), (c) => assert.equal(c.url, '/b/e2e/grants'));
+  await seen(api.updateGrant('e2e', 'g7', { remove: [{ kind: 'user', userId: 'bob' }] }), (c, body) => {
+    assert.equal(c.url, '/b/e2e/grants/g7/update');
+    assert.deepEqual(body, { remove: [{ kind: 'user', userId: 'bob' }] });
+  });
+  await seen(api.removeGrant('e2e', 'g7'), (c, body) => {
+    assert.equal(c.url, '/b/e2e/grants/g7/revoke');
+    assert.deepEqual(body, {});
+  });
+  assert.equal(api.fileUrl('e2e', 'CUb4/x'), '/b/e2e/attachments/CUb4%2Fx');
+  for (const c of calls) {
+    assert.ok(c.url === '/b' || c.url.startsWith('/b/'), c.url);
+    assert.ok(['GET', 'POST'].includes(c.init.method), 'the boards take GET and POST only');
+    assert.ok(!/[?&](as|agent)=|"(as|author|by|from)"/.test(c.url + (c.init.body || '')), c.url);
+  }
+});
+
+test('an upload is the file\'s own bytes: its type and its name ride in headers', async () => {
+  const { f, calls } = fakeFetch([{ status: 201, body: { attachment: { id: 'a1', name: 'notes one.txt', type: 'text/plain', size: 5 } } }, { status: 413, body: { error: { code: 'too_large', message: 'attachments are at most 4 MB' } } }]);
+  const api = createApi({ fetch: f });
+  const blob = new Blob(['hello'], { type: 'text/plain' });
+  assert.deepEqual(await api.uploadFile('e2e', blob, { name: 'notes one.txt' }), { attachment: { id: 'a1', name: 'notes one.txt', type: 'text/plain', size: 5 } });
+  const c = calls[0];
+  assert.equal(c.url, '/b/e2e/attachments');
+  assert.equal(c.init.method, 'POST');
+  assert.equal(c.init.body, blob, 'the body is the file, not JSON');
+  assert.equal(c.init.headers['content-type'], 'text/plain');
+  assert.equal(c.init.headers['x-board-filename'], 'notes%20one.txt');
+  assert.equal(c.init.credentials, 'same-origin');
+  await assert.rejects(api.uploadFile('e2e', blob, { name: 'big.bin' }), (e) => e instanceof ApiError && e.status === 413 && e.code === 'too_large');
+});
+
+test('what stays on the workspace: its state and feed, agents, the numbers, and the one-time sign-in code', async () => {
+  const { f, calls } = fakeFetch(() => ({ body: {} }));
+  const api = createApi({ fetch: f });
+  await api.state('ws');
+  await api.events('ws', 7, 25000);
+  await api.agentLog('ws', 'ada.pod', 4);
+  await api.overview('ws', { days: 30, tz: 120 });
+  await api.activity('ws', 9, 50, 'head');
+  await api.agentLogin('ws', 'ada', '17', 'code#1');
+  assert.deepEqual(calls.map((c) => [c.init.method, c.url]), [
+    ['GET', '/w/ws'],
+    ['GET', '/w/ws/events?since=7&wait=25000'],
+    ['GET', '/w/ws/agents/ada.pod/log?after=4'],
+    ['GET', '/w/ws/overview?days=30&tz=120'],
+    ['GET', '/w/ws/activity?limit=50&before=9&types=head'],
+    ['POST', '/w/ws/agents/ada/login'],
+  ]);
+  assert.deepEqual(JSON.parse(calls.at(-1).init.body), { ask: '17', secret: 'code#1' });
+});
+
+test('incoming hooks stay on the workspace: list, make one (a name and a channel), revoke one', async () => {
+  const { f, calls } = fakeFetch(() => ({ body: {} }));
+  const api = createApi({ fetch: f });
+  await api.hooks('ws');
+  await api.createHook('ws', { channel: 'alerts', name: 'Build bot' });
+  await api.revokeHook('ws', 'h/1');
+  assert.deepEqual(calls.map((c) => [c.init.method, c.url]), [
+    ['GET', '/w/ws/hooks'],
+    ['POST', '/w/ws/hooks'],
+    ['DELETE', '/w/ws/hooks/h%2F1'],
+  ]);
+  assert.deepEqual(JSON.parse(calls[1].init.body), { channel: 'alerts', name: 'Build bot' });
+});
+
+test('reviews stay on the workspace: list, one, a revision, open, revise, a batch of comments, resolve, the state, send to the agent', async () => {
+  const { f, calls } = fakeFetch(() => ({ body: {} }));
+  const api = createApi({ fetch: f });
+  await api.reviews('ws');
+  await api.reviews('ws', { needs: 'me' });
+  await api.reviews('ws', { state: 'closed', limit: 200 });
+  await api.review('ws', 'rv_0123456789abcdef');
+  await api.reviewRevision('ws', 'rv_1', 2);
+  await api.openReview('ws', { repo: 'api', title: 'T', base: 'main', head: 'abc1234', patch: 'P', files: [{ path: 'a' }] });
+  await api.reviseReview('ws', 'rv_1', { head: 'def5678', patch: 'Q', files: [] });
+  await api.commentReview('ws', 'rv_1', [{ revision: 2, path: 'a', side: 'new', line: 3, body: 'why?' }]);
+  await api.resolveComment('ws', 'rv_1', 7, true);
+  await api.setReviewState('ws', 'rv_1', 'approved');
+  await api.sendReviewToAgent('ws', 'rv_1', [7, 8]);
+  assert.deepEqual(calls.map((c) => [c.init.method, c.url]), [
+    ['GET', '/w/ws/reviews'],
+    ['GET', '/w/ws/reviews?needs=me'],
+    ['GET', '/w/ws/reviews?state=closed&limit=200'],
+    ['GET', '/w/ws/reviews/rv_0123456789abcdef'],
+    ['GET', '/w/ws/reviews/rv_1/revisions/2'],
+    ['POST', '/w/ws/reviews'],
+    ['POST', '/w/ws/reviews/rv_1/revisions'],
+    ['POST', '/w/ws/reviews/rv_1/comments'],
+    ['PATCH', '/w/ws/reviews/rv_1/comments/7'],
+    ['PATCH', '/w/ws/reviews/rv_1'],
+    ['POST', '/w/ws/reviews/rv_1/send-to-agent'],
+  ]);
+  const body = (i) => JSON.parse(calls[i].init.body);
+  assert.deepEqual(body(5), { repo: 'api', title: 'T', base: 'main', head: 'abc1234', patch: 'P', files: [{ path: 'a' }] }, 'no link and no reviewers: none sent');
+  assert.deepEqual(body(6), { head: 'def5678', patch: 'Q', files: [] }, 'the base carries over when none is named');
+  assert.deepEqual(body(7), { comments: [{ revision: 2, path: 'a', side: 'new', line: 3, body: 'why?' }] });
+  assert.deepEqual(body(8), { resolved: true });
+  assert.deepEqual(body(9), { state: 'approved' });
+  assert.deepEqual(body(10), { comments: [7, 8] });
+  // Nothing names who is acting: the session does.
+  for (const c of calls) assert.ok(!/[?&](as|agent)=|"(as|author|by)"/.test(c.url + (c.init.body || '')), c.url);
+});
+
+test('the retired chat API is gone: no call goes under /w/:ws/chat, and none of its verbs is left', async () => {
+  const { f, calls } = fakeFetch(() => ({ body: {} }));
+  const api = createApi({ fetch: f });
+  for (const name of ['conversations', 'conversation', 'createConversation', 'updateConversation', 'join', 'leave', 'changeMembers', 'history', 'read', 'typing', 'search', 'presence', 'setPresence', 'requests', 'decide', 'answer', 'stop', 'submitLogin', 'cancelLogin', 'revokeGrant', 'setPolicy']) {
+    assert.equal(api[name], undefined, name);
+  }
+  const args = { uploadFile: ['b', new Blob(['x']), { name: 'x' }], runChatWorkflow: ['w', 's', { channel: 'team' }], fileUrl: ['b', 'f'] };
+  for (const [name, fn] of Object.entries(api)) {
+    // eslint-disable-next-line no-await-in-loop
+    await Promise.resolve(fn(...(args[name] || ['x', 'y', 'z']))).catch(() => {});
+  }
+  for (const c of calls) assert.ok(!/\/chat(\/|\?|$)/.test(c.url) && !/\/(send|inbox|messages|claims)(\?|$)/.test(c.url.replace(/^\/b\/.*/, '')), c.url);
+});
+
+test('connected services: the rows are read, a disconnect is one DELETE (204, no body), and nothing here starts one', async () => {
+  const { f, calls } = fakeFetch([{ body: { servers: [{ name: 'clanker', label: 'Workspace', connected: false }] } }, { status: 204 }]);
+  const api = createApi({ fetch: f });
+  assert.deepEqual(await api.connections(), { servers: [{ name: 'clanker', label: 'Workspace', connected: false }] });
+  assert.equal(calls[0].url, '/connect');
+  assert.equal(calls[0].init.method, 'GET');
+  assert.equal(await api.disconnect('a b/c'), null, 'a 204 resolves with nothing');
+  assert.equal(calls[1].url, '/connect/a%20b%2Fc');
+  assert.equal(calls[1].init.method, 'DELETE');
+  assert.equal(calls[1].init.body, undefined);
+  for (const c of calls) {
+    assert.equal(c.init.credentials, 'same-origin');
+    assert.equal(c.init.headers.authorization, undefined);
+  }
+  assert.ok(!Object.keys(api).some((k) => /start|callback|connectUrl/i.test(k)), 'the consent flow is a navigation the worker owns, not a call');
+  const { f: g } = fakeFetch([{ status: 404, body: { error: 'x', code: 'unknown_server' } }]);
+  await assert.rejects(createApi({ fetch: g }).disconnect('nope'), (e) => e instanceof ApiError && e.status === 404 && e.code === 'unknown_server');
+});
+
+test('a workflow run names the board channel and, in a thread, the board message it answers', async () => {
+  const { f, calls } = fakeFetch(() => ({ body: {} }));
+  const api = createApi({ fetch: f });
+  await api.runChatWorkflow('e2e', 'pr-review', { channel: 'ops/deploys', threadId: '41', input: { url: 'x' }, name: 'PR review' });
+  assert.equal(calls[0].url, '/w/e2e/connect/clanker-chat/workflows/pr-review/run');
+  assert.deepEqual(JSON.parse(calls[0].init.body), { channel: 'ops/deploys', threadId: '41', input: { url: 'x' }, name: 'PR review' });
+  await api.runChatWorkflow('e2e', 'nightly', { channel: 'team' });
+  assert.deepEqual(JSON.parse(calls[1].init.body), { channel: 'team' });
+});
+
+test('a fetch that never answered is an ApiError the person reads as being offline; the technical text is the detail', async () => {
+  const api = createApi({ fetch: async () => { throw new TypeError('Failed to fetch'); } });
+  await assert.rejects(api.config(), (e) => e instanceof ApiError && e.status === 0 && e.code === 'offline' && e.detail === 'Failed to fetch' && e.message === friendly({ status: 0 }));
+});
+
+// A request that gets no answer must end: a hung connection left a send "pending" for good.
+const aborted = () => Object.assign(new Error('aborted'), { name: 'AbortError' });
+const hang = async (url, init) => new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(aborted())));
+
+test('a call that is not answered in time ends as a timeout, and its request is aborted', async () => {
+  let signal = null;
+  const f = async (url, init) => {
+    signal = init.signal;
+    return hang(url, init);
+  };
+  const api = createApi({ fetch: f });
+  await assert.rejects(
+    api.post('e2e', { channel: 'team', text: 'x', id: 'k1' }, { timeoutMs: 20 }),
+    (e) => e instanceof ApiError && e.status === 0 && e.code === 'timeout' && e.message === friendly({ status: 0 }),
+  );
+  assert.ok(signal && signal.aborted, 'the request was aborted, not left running');
+});
+
+test('a body that stalls after the headers is cut off by the same timeout', async () => {
+  const f = async (url, init) => ({ ok: true, status: 200, text: () => new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(aborted()))) });
+  await assert.rejects(createApi({ fetch: f }).boards({ timeoutMs: 20 }), (e) => e instanceof ApiError && e.code === 'timeout');
+});
+
+test("the caller's own abort stays an abort, not a timeout", async () => {
+  const ctl = new AbortController();
+  const p = createApi({ fetch: hang }).boardEvents('e2e', { after: '1', wait: 1 }, ctl.signal);
+  ctl.abort();
+  await assert.rejects(p, (e) => e.name === 'AbortError');
+});
+
+test('every call carries an abort signal, so none can wait for ever', async () => {
+  const seen = [];
+  const f = async (url, init) => {
+    seen.push(init.signal ? 'signal' : 'none');
+    return new Response('{}', { status: 200 });
+  };
+  const api = createApi({ fetch: f });
+  await api.whoami();
+  await api.boardEvents('e2e', { after: '1', wait: 25 });
+  await api.uploadFile('e2e', new Blob(['x']), { name: 'a.txt' });
+  assert.deepEqual(seen, ['signal', 'signal', 'signal']);
+});

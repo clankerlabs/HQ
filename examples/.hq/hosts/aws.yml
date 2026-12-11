@@ -1,0 +1,54 @@
+# Written by `orchestrator init host --profile aws`.
+#
+# One AWS account holds everything: the instance, its firewall, a static
+# address, one wildcard DNS record, and the state. The engine uses the
+# credentials your shell or runner already has (a role or a profile); no key
+# is stored unless you add `compute.aws.credentialsFrom`.
+id: acme-aws
+namePrefix: acme-aws
+
+compute:
+  provider: aws
+  aws:
+    region: eu-west-1
+    instanceType: t3.large
+  firewall:
+    # The first setup logs in over ssh on the public address.
+    ssh: true
+    # 80 and 443, for the web names and their certificates.
+    web: true
+  # Created by the first `host up` and stored under these two names.
+  sshKeyFrom:
+    privateKey: secret:hostSshPrivateKey
+    publicKey: secret:hostSshPublicKey
+
+ingress:
+  provider: direct
+  tls:
+    email: ops@example.com
+
+dns:
+  # One wildcard record per zone, kept by the host itself. The hosted zone
+  # must already exist in this account.
+  provider: route53
+  zones: [dev.example.com]
+  route53:
+    hostedZoneId: Z0123456789ABCDEFGHIJ
+
+access:
+  provider: ssh-direct
+
+secrets:
+  provider: orchestrator
+
+state:
+  provider: orchestrator
+  orchestrator:
+    backend: aws
+    region: eu-west-1
+    app: acme-aws-host
+
+image:
+  # The registry namespace of the images this host pulls: the one your own image pipeline pushes to.
+  # `gateway.image` and `image.netImage` default from it.
+  namespace: ghcr.io/acme

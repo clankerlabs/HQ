@@ -1,0 +1,182 @@
+import type { HostSpec } from "../schema/host.js";
+import { secretName } from "../schema/refs.js";
+import { computeProvider } from "../providers/compute/index.js";
+
+/**
+ * HOW each credential a host reads is obtained, and by whom. The SET of names
+ * a host needs is never listed here: it comes from `requiredSecrets(spec)`
+ * (`schema/preflight.ts`). This file only adds the "how", and it finds each
+ * name by the spec FIELD that references it (the ssh key refs, the gateway
+ * block, `dns.tokenFrom`, …), never by a hard-coded name, so a spec that
+ * points a field at another stored name is classified the same way.
+ *
+ * A name no field accounts for is `console` with a generic line: the plan
+ * still lists it, and the setup-plan test fails for every profile the
+ * engine writes, so a new credential cannot ship without a row.
+ */
+export type Method =
+  /** The engine creates it on its own (`host up` mints the root key; `secrets rotate` mints a gateway key). */
+  | "engine"
+  /** One approval in the user's browser (`setup github-app`). */
+  | "github-app"
+  /** A key pair made here and installed on the user's server. */
+  | "ssh-keypair"
+  /** A token the user creates in the vendor's own console. */
+  | "console";
+
+export interface Credential {
+  name: string;
+  method: Method;
+  /** What it is, in plain words. */
+  what: string;
+  /** What to do, with the exact command where there is one. A value never appears here. */
+  how: string;
+  /** For `console`: the permissions the token needs, and no more. */
+  scope?: string;
+}
+
+const GENERIC =
+  "a credential the host spec names: create it where its vendor issues them, then `orchestrator secrets set <name> --host <id>`";
+
+/** Every classification, keyed by stored name. Later rows never override earlier ones. */
+function credentialRows(spec: HostSpec): Map<string, Credential> {
+  const rows = new Map<string, Credential>();
+  const id = spec.id;
+  const put = (ref: string | undefined, c: Omit<Credential, "name">) => {
+    if (!ref) return;
+    const name = secretName(ref);
+    if (!rows.has(name)) rows.set(name, { name, ...c });
+  };
+
+  // The root login of the host.
+  const keys = [
+    spec.compute.sshKeyFrom.privateKey,
+    spec.compute.sshKeyFrom.publicKey,
+  ];
+  if (computeProvider(spec).createsServer) {
+    for (const ref of keys)
+      put(ref, {
+        method: "engine",
+        what: "the key the engine logs in to the host with",
+        how: "nothing to do: `host up` creates the key pair and stores it",
+      });
+  } else {
+    const [priv, pub] = keys.map((r) => secretName(r));
+    put(keys[0], {
+      method: "ssh-keypair",
+      what: "the private key the engine logs in to your server with",
+      how: `\`ssh-keygen -t ed25519 -N "" -f orchestrator-key\`, then \`orchestrator secrets set ${priv} --host ${id} < orchestrator-key\``,
+    });
+    put(keys[1], {
+      method: "ssh-keypair",
+      what: "the public half of that key",
+      how: `add \`orchestrator-key.pub\` to \`authorized_keys\` of \`${computeProvider(spec).sshUser(spec)}\` on the server, then \`orchestrator secrets set ${pub} --host ${id} < orchestrator-key.pub\`; delete both key files afterwards`,
+    });
+  }
+
+  // The sign-in service: one approval creates four values, a command mints the rest.
+  if (spec.gateway) {
+    const viaApp = (what: string): Omit<Credential, "name"> => ({
+      method: "github-app",
+      what,
+      how: `\`orchestrator setup github-app --host ${id} [--org <organisation>]\`: one approval in your browser stores it`,
+    });
+    put(spec.gateway.appFrom.appId, viaApp("the id of the host's GitHub App"));
+    put(
+      spec.gateway.appFrom.privateKey,
+      viaApp("the GitHub App's private key"),
+    );
+    if (!spec.gateway.remote) {
+      put(
+        spec.gateway.githubClientIdFrom,
+        viaApp("the GitHub App's sign-in client id"),
+      );
+      put(
+        spec.gateway.githubClientSecretFrom,
+        viaApp("the GitHub App's sign-in client secret"),
+      );
+    }
+    put(spec.gateway.brokerSecretFrom, {
+      method: "engine",
+      what: "the key every pod's capability is signed with",
+      how: `\`orchestrator secrets rotate GATEWAY_BROKER_SECRET --host ${id} --yes\` mints it; nothing is printed`,
+    });
+    if (!spec.gateway.remote)
+      put(spec.gateway.connectKeyFrom, {
+        method: "engine",
+        what: "the key connected credentials are encrypted under (optional)",
+        how: `\`orchestrator secrets rotate GATEWAY_CONNECT_KEY --host ${id} --yes\` mints it; leave it out and Connect stays off`,
+      });
+  }
+
+  put(spec.image?.pull?.tokenFrom, {
+    method: "console",
+    what: "a registry read token: the host pulls the engine's private images with it",
+    how: "create a GitHub token in the account that was given access, then store it from a private file (`orchestrator secrets import`)",
+    scope: "`read:packages`",
+  });
+
+  put(spec.compute.hetzner?.tokenFrom, {
+    method: "console",
+    what: "the server cloud's API token: it creates the server, firewall and ssh key",
+    how: "in the cloud's console, open the project, then Security, API tokens, and create one",
+    scope: "read and write on that one project",
+  });
+  const aws = spec.compute.aws?.credentialsFrom;
+  put(aws?.accessKeyId, {
+    method: "console",
+    what: "an access key id for the AWS account (only when the environment's own credentials are not used)",
+    how: "create a user for the engine in IAM and an access key for it",
+    scope:
+      "the instance, security group, address and hosted-zone actions the plan lists",
+  });
+  put(aws?.secretAccessKey, {
+    method: "console",
+    what: "that access key's secret",
+    how: "shown once when the access key is created",
+  });
+
+  const edge: Omit<Credential, "name"> = {
+    method: "console",
+    what: "the edge account's API token: it writes DNS records and creates the tunnel",
+    how: "in the edge account, open My Profile, API Tokens, Create Token; the same token opens the state when the state lives in that account (`REPLICATOR_STATE_TOKEN`)",
+    scope:
+      "Account: Cloudflare Tunnel Edit; Zone: DNS Edit on the host's zone; Account: Workers R2 Storage Edit when the state or a bucket lives there",
+  };
+  // These fields hold a default name even for a provider that never reads
+  // them: a row for a name the host does not need is simply never shown.
+  put(spec.dns.tokenFrom, edge);
+  put(spec.ingress.tokenFrom, edge);
+
+  const ts = spec.access.tailscale;
+  put(ts?.oauthFrom.clientId, {
+    method: "console",
+    what: "the private network's OAuth client id",
+    how: "define the host's tag under `tagOwners` in the network policy, then create an OAuth client in the network's admin console",
+    scope: "auth keys: write, restricted to that tag",
+  });
+  put(ts?.oauthFrom.clientSecret, {
+    method: "console",
+    what: "that OAuth client's secret",
+    how: "shown once when the client is created",
+  });
+
+  return rows;
+}
+
+/** The row for one name; a name no field accounts for gets the generic one. */
+export function credentialFor(spec: HostSpec, name: string): Credential {
+  return (
+    credentialRows(spec).get(name) ?? {
+      name,
+      method: "console",
+      what: "a credential the host spec reads",
+      how: GENERIC.replace("<name>", name).replace("<id>", spec.id),
+    }
+  );
+}
+
+/** True when a row exists for `name` (the generic fallback does not count). */
+export function hasCredentialRow(spec: HostSpec, name: string): boolean {
+  return credentialRows(spec).has(name);
+}

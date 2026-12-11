@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=../../../../schemas/factory-fleet.v1.json
+#
+# One team of about five people: one host, one gateway. The fleet file names
+# the host, the repositories every person's pod holds and who may hold one.
+# Copy this folder, then change `acme` to your organisation.
+version: 1
+
+host: ./hosts/acme-dev.yml
+
+pod:
+  # What a fresh pod shows before anyone selects a member.
+  default: acme/app
+  # A ceiling on each pod, so one runaway build cannot starve the others.
+  limits: { memory: 4g, cpus: 2 }
+
+repos:
+  - url: acme/app
+    ref: main
+    # Push access to this repository admits a person to the gateway and to a pod.
+    access:
+      github:
+        org: acme
+
+  # A workspace entry: cloned into every pod, no container of its own.
+  - url: acme/handbook
+    ref: main
+    devcontainer: false
+    access:
+      github:
+        org: acme
+
+sync:
+  # Re-read every repository and converge every pod each morning.
+  schedule: "0 6 * * *"

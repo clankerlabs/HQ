@@ -1,0 +1,23 @@
+# ssh-direct, no ingress: the Tailscale-free, DNS-free shape.
+id: acme-direct
+namePrefix: acme-direct
+compute:
+  provider: existing-host
+  existingHost:
+    address: 198.51.100.7
+    sshUser: ubuntu
+  firewall:
+    ssh: true
+ingress:
+  provider: none
+dns:
+  zones: [acme.example]
+access:
+  provider: ssh-direct
+secrets:
+  provider: factory-secrets
+state:
+  provider: orchestrator
+  orchestrator:
+    accountId: 1234567890abcdef1234567890abcdef
+    app: acme-hosts

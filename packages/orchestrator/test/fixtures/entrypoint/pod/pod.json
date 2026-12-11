@@ -1,0 +1,53 @@
+{
+  "v": 2,
+  "kind": "pod",
+  "project": "dev-alice",
+  "user": "alice",
+  "source": "fleet",
+  "repo": { "url": "https://github.com/acme/hello", "slug": "acme/hello", "name": "hello" },
+  "pod": {
+    "net": "dev-alice-net-1",
+    "hostname": "dev-alice.example.com",
+    "tailscaleHostname": "dev-alice",
+    "frontDoor": { "port": 22, "target": 2201 }
+  },
+  "selected": "acme/hello",
+  "selectedAt": "2026-09-19T00:00:00Z",
+  "repos": [
+    {
+      "kind": "container",
+      "slug": "acme/hello",
+      "name": "hello",
+      "service": "hello",
+      "container": "dev-alice-hello-1",
+      "netns": "shared",
+      "sshPort": 2201,
+      "ports": [3000],
+      "hostnames": ["dev-alice.example.com"],
+      "health": "/healthz",
+      "preserveVolumes": true,
+      "fleet": { "ref": "main", "sha": "0000000000000000000000000000000000000000", "devcontainerPath": ".devcontainer/devcontainer.json" }
+    },
+    {
+      "kind": "container",
+      "slug": "acme/other",
+      "name": "other",
+      "service": "other",
+      "container": "dev-alice-other-1",
+      "netns": "shared",
+      "sshPort": 2202,
+      "ports": [4321],
+      "hostnames": ["dev-alice.example.com"],
+      "health": "/",
+      "preserveVolumes": true,
+      "fleet": { "ref": "main", "sha": "0000000000000000000000000000000000000000", "devcontainerPath": ".devcontainer/devcontainer.json" }
+    },
+    {
+      "kind": "workspace",
+      "slug": "acme/notes",
+      "name": "notes",
+      "path": "/workspace/notes",
+      "fleet": { "ref": "main", "sha": "0000000000000000000000000000000000000000" }
+    }
+  ]
+}

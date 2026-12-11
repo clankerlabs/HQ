@@ -1,0 +1,5 @@
+{
+  "_comment": "Coordination tools an earlier image configured and this one no longer uses. Every boot removes the names listed here from the MCP configs and skill links the factory once wrote (images/entrypoint.sh: drop_retired_tools) and nothing else: a user's own servers and links are kept. Nothing is retired today, so both lists are empty.",
+  "mcpServers": [],
+  "skills": []
+}

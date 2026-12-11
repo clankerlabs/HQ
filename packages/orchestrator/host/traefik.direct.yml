@@ -1,0 +1,54 @@
+# Traefik static configuration for `ingress.provider: direct` — the host
+# terminates TLS itself. Delivered by `orchestrator host converge` to
+# `$FACTORY_HOST_DIR/traefik.yml` in place of host/traefik.yml, with the two
+# values below substituted from the host spec (`ingress.tls`).
+#
+# :80 only redirects to :443 and answers the ACME HTTP challenge; :443 serves
+# every router, each named for the `le` resolver, which obtains one certificate
+# per hostname on first use and keeps them in `acme/acme.json` (0600, a host
+# directory, so a restart or a recreate keeps them).
+#
+# The ports are public, so a host opens them only by the owner's explicit line
+# (`compute.firewall.web: true`, or their own firewall for an existing VM) and
+# the `pod-auth` middleware does NOT trust forwarded headers here
+# (host/traefik.gateway.yml, rendered by the engine).
+#
+# FILE PROVIDER ONLY, as in host/traefik.yml: no Docker socket.
+api:
+  dashboard: false
+
+log:
+  level: INFO
+
+accessLog: {}
+
+providers:
+  file:
+    directory: /etc/traefik/dynamic
+    watch: true
+
+entryPoints:
+  web:
+    address: ":80"
+    http:
+      redirections:
+        entryPoint:
+          to: websecure
+          scheme: https
+  websecure:
+    address: ":443"
+    transport:
+      respondingTimeouts:
+        # Long-lived SSE streams and bundles: never cut a response on a read
+        # timeout; idle at 6 minutes, as host/traefik.yml.
+        readTimeout: "0s"
+        idleTimeout: "360s"
+
+certificatesResolvers:
+  le:
+    acme:
+      email: "ACME_EMAIL"
+      storage: /etc/traefik/acme/acme.json
+      # @@CA_SERVER@@
+      httpChallenge:
+        entryPoint: web

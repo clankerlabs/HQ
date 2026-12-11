@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# factory-select [NAME] -- switch the pod's public name and :22 to one of
+# its repos, from INSIDE any member, as the developer (the in-host trigger of the
+# public switch). No credential leaves the host and a member can
+# only pick from the pod record: this writes ONE request file of its own,
+# pod-requests/select.<id>.request (the 1777 volume members write; one file
+# per request, so two members asking at once are both heard and applied in
+# the order they asked), and waits for the answer the pod's `net` container
+# drops in pod-state (select.results/<id>.json, THIS request's own answer;
+# that volume is net's to write, read-only here) after running
+# factory-pod-select under the pod flock. A `net` of an older image has no
+# queue (no pod-state/select.protocol file): then the single slot
+# select.request / select.result is used, as before. Without NAME: the
+# members and the current selection, read from the LIVE record (the :ro
+# mount, which the engine and the applier rewrite in place) -- the
+# /etc/factory copy is a boot-time fallback only.
+#
+# Exit: the applier's code (0 ok, 1 applied-with-a-failure, 2 refused,
+# 3 no pod) or 4 when nothing answered within 30s.
+set -uo pipefail
+
+STATE="${FACTORY_POD_STATE_DIR:-/opt/factory/pod/state}"
+REQUESTS="${FACTORY_POD_REQUESTS_DIR:-/opt/factory/pod/requests}"
+POD="${FACTORY_POD_FILE:-}"
+[ -n "$POD" ] && [ -r "$POD" ] || POD=/opt/factory/pod.json
+[ -r "$POD" ] || POD="${FACTORY_STATE_DIR:-/etc/factory}/pod.json"
+WAIT_SECONDS="${FACTORY_SELECT_WAIT:-30}"
+WORKSPACES_DIR="${FACTORY_WORKSPACES_DIR:-/workspace}"
+
+factory_select_list() {
+  [ -r "$POD" ] || { echo "factory-select: not in a pod (no $POD)" >&2; return 3; }
+  jq -r '
+    "pod \(.project): public name \(.pod.hostname), device \(.pod.tailscaleHostname)",
+    (.repos[]? | select(.kind == "container")
+      | "  \(if .slug == $sel then "*" else " " end) \(.slug)  ssh -p \(.sshPort)\(if (.netns // "shared") == "isolated" then " (isolated: reached through the pod with a jump host, not selectable)" else "" end)  \(.path // ($ws + "/" + .name))"),
+    (.repos[]? | select(.kind == "workspace") | "    \(.slug)  workspace \(.path // ($ws + "/" + .name))"),
+    "selected: \(.selected) (\(.selectedAt // "?"))"' --arg sel "$(jq -r '.selected // ""' "$POD")" --arg ws "$WORKSPACES_DIR" "$POD"
+}
+
+factory_select() { # NAME
+  local name="$1" id req res proto
+  [ -d "$STATE" ] || { echo "factory-select: not in a pod (no $STATE)" >&2; return 3; }
+  [ -d "$REQUESTS" ] || { echo "factory-select: not in a pod (no $REQUESTS)" >&2; return 3; }
+  id="$(date +%s%N)-$$"
+  proto="$(cat "$STATE/select.protocol" 2>/dev/null || true)"
+  if [ "$proto" = 2 ]; then
+    req="$REQUESTS/select.$id.request"; res="$STATE/select.results/$id.json"
+  else
+    req="$REQUESTS/select.request"; res="$STATE/select.result"
+  fi
+  if ! jq -n --arg name "$name" --arg id "$id" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+        '{name: $name, id: $id, requestedAt: $at}' > "$REQUESTS/.select.request.$id" 2>/dev/null; then
+    echo "factory-select: cannot write into $REQUESTS" >&2
+    return 3
+  fi
+  mv -f "$REQUESTS/.select.request.$id" "$req" || { rm -f "$REQUESTS/.select.request.$id"; echo "factory-select: cannot write $req" >&2; return 3; }
+  echo "requested: $name (waiting for the pod's net container, up to ${WAIT_SECONDS}s)"
+  local deadline=$(( $(date +%s) + WAIT_SECONDS ))
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    if [ -f "$res" ] && [ "$(jq -r '.id // ""' "$res" 2>/dev/null)" = "$id" ]; then
+      jq -r '.message' "$res"
+      return "$(jq -r '.code' "$res")"
+    fi
+    sleep 0.5
+  done
+  # Nobody answered: take our own request back, so a late applier never switches for a requester that left.
+  [ "$proto" != 2 ] || rm -f "$req" 2>/dev/null || true
+  echo "factory-select: no answer within ${WAIT_SECONDS}s -- is the pod's net container running (docker ps on the host), or is a provision/fleet-sync holding the pod lock? (it answers when it finishes)" >&2
+  return 4
+}
+
+[ -n "${FACTORY_ENTRYPOINT_SOURCED:-}" ] && return 0
+
+case "${1:-}" in
+  ""|--list|-l) factory_select_list ;;
+  -h|--help) echo "usage: factory-select [NAME]   (no NAME: list the pod's repos)"; exit 0 ;;
+  *) factory_select "$1" ;;
+esac

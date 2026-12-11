@@ -1,0 +1,271 @@
+import {
+  isContainerDeviceName,
+  mintContainerAuthKey,
+  removeContainerDevices,
+  selectContainerDevices,
+  tailscaleClient,
+} from "../../src/container/tailscale.js";
+import { fakeFetch } from "../helpers/fake-fetch.js";
+import { CONTAINER_SECRETS, loadInput } from "./helpers.js";
+
+/**
+ * The device matcher is EXACT: `name.split('.')[0] === hostname
+ * || /^hostname-\d+$/`. A substring or prefix match would delete
+ * `dev-alice` when removing `dev-al`. The behavioural case: devices `dev-al`,
+ * `dev-alice`, `alice-repoA`, `alice-repoB`.
+ */
+const TAILNET = [
+  { id: "1", name: "dev-al.tail.ts.net" },
+  { id: "2", name: "dev-alice.tail.ts.net" },
+  { id: "3", name: "alice-repoA.tail.ts.net" },
+  { id: "4", name: "alice-repoB.tail.ts.net" },
+  { id: "5", name: "dev-al-1.tail.ts.net" },
+  { id: "6", name: "dev-al-x.tail.ts.net" },
+  { id: "7", name: "dev-alice-12.tail.ts.net" },
+];
+
+describe("isContainerDeviceName", () => {
+  it.each([
+    ["dev-al", "dev-al.tail.ts.net", true],
+    ["dev-al", "dev-al-1.tail.ts.net", true],
+    ["dev-al", "dev-alice.tail.ts.net", false],
+    ["dev-al", "dev-al-x.tail.ts.net", false],
+    ["dev-alice", "dev-al.tail.ts.net", false],
+    ["dev-alice", "dev-alice.tail.ts.net", true],
+    ["dev-alice", "dev-alice-12.tail.ts.net", true],
+    ["alice-repoA", "alice-repoA.tail.ts.net", true],
+    ["alice-repoA", "alice-repoB.tail.ts.net", false],
+    ["alice-repoA", "alice-repoAB.tail.ts.net", false],
+    ["alice-repo", "alice-repoA.tail.ts.net", false],
+    ["dev-alice", "dev-alice", true],
+  ])("hostname %s vs device %s → %s", (hostname, device, expected) => {
+    expect(isContainerDeviceName(hostname, device)).toBe(expected);
+  });
+});
+
+describe("selectContainerDevices over the plan's tailnet", () => {
+  it("removing dev-al selects dev-al and dev-al-1 ONLY — never dev-alice", () => {
+    expect(selectContainerDevices("dev-al", TAILNET).map((d) => d.id)).toEqual([
+      "1",
+      "5",
+    ]);
+  });
+  it("removing dev-alice selects dev-alice and dev-alice-12, not dev-al", () => {
+    expect(
+      selectContainerDevices("dev-alice", TAILNET).map((d) => d.id),
+    ).toEqual(["2", "7"]);
+  });
+  it("alice-repoA and alice-repoB are distinct containers", () => {
+    expect(
+      selectContainerDevices("alice-repoA", TAILNET).map((d) => d.id),
+    ).toEqual(["3"]);
+    expect(
+      selectContainerDevices("alice-repoB", TAILNET).map((d) => d.id),
+    ).toEqual(["4"]);
+  });
+  it("ONE device per pod: the pod's name selects itself and its -N duplicates only — never a per-repo name", () => {
+    const withResidue = [
+      ...TAILNET,
+      { id: "8", name: "dev-alice-web.tail.ts.net" },
+      { id: "9", name: "dev-alice-storefront.tail.ts.net" },
+    ];
+    expect(
+      selectContainerDevices("dev-alice", withResidue).map((d) => d.name),
+    ).toEqual(["dev-alice.tail.ts.net", "dev-alice-12.tail.ts.net"]);
+    expect(isContainerDeviceName("dev-alice", "dev-alice-web")).toBe(false);
+  });
+});
+
+describe("removeContainerDevices", () => {
+  it("DELETEs exactly the selected devices with the exchanged bearer, reports failures, honours keep()", async () => {
+    const { fetch, calls } = fakeFetch([
+      (c) =>
+        c.url.endsWith("/oauth/token")
+          ? { body: { access_token: "bearer-1" } }
+          : undefined,
+      (c) =>
+        c.url.endsWith("/tailnet/-/devices")
+          ? { body: { devices: TAILNET } }
+          : undefined,
+      (c) =>
+        c.url.endsWith("/device/7") && c.method === "DELETE"
+          ? { status: 500, body: {} }
+          : undefined,
+      (c) =>
+        c.url.includes("/device/") && c.method === "DELETE"
+          ? { body: {} }
+          : undefined,
+    ]);
+    const r = await removeContainerDevices("dev-alice", {
+      fetch,
+      clientId: "id",
+      clientSecret: "s",
+    });
+    expect(r.removed.map((d) => d.id)).toEqual(["2"]);
+    expect(r.failed.map((d) => d.id)).toEqual(["7"]);
+    const deletes = calls.filter((c) => c.method === "DELETE");
+    expect(deletes.map((c) => c.url)).toEqual([
+      "https://api.tailscale.com/api/v2/device/2",
+      "https://api.tailscale.com/api/v2/device/7",
+    ]);
+    expect(deletes[0]!.headers.Authorization).toBe("Bearer bearer-1");
+    // The OAuth client is exchanged, never sent as a bearer.
+    expect(deletes.some((c) => c.headers.Authorization?.includes("id"))).toBe(
+      false,
+    );
+
+    const kept = fakeFetch([
+      (c) =>
+        c.url.endsWith("/oauth/token")
+          ? { body: { access_token: "b" } }
+          : undefined,
+      (c) =>
+        c.url.endsWith("/tailnet/-/devices")
+          ? { body: { devices: TAILNET } }
+          : undefined,
+      (c) => (c.method === "DELETE" ? { body: {} } : undefined),
+    ]);
+    const k = await removeContainerDevices(
+      "dev-alice",
+      { fetch: kept.fetch, clientId: "id", clientSecret: "s" },
+      {
+        keep: (d) => d.id === "2",
+      },
+    );
+    expect(k.removed.map((d) => d.id)).toEqual(["7"]);
+  });
+});
+
+describe("removeContainerDevices with a recorded device id", () => {
+  const delivered = async (
+    devices: object[],
+    opts: Parameters<typeof removeContainerDevices>[2],
+  ) => {
+    const { fetch, calls } = fakeFetch([
+      (c) =>
+        c.url.endsWith("/oauth/token")
+          ? { body: { access_token: "b" } }
+          : undefined,
+      (c) =>
+        c.url.endsWith("/tailnet/-/devices")
+          ? { body: { devices } }
+          : undefined,
+      (c) => (c.method === "DELETE" ? { body: {} } : undefined),
+    ]);
+    const r = await removeContainerDevices(
+      "dev-alice",
+      { fetch, clientId: "id", clientSecret: "s" },
+      opts,
+    );
+    return {
+      removed: r.removed.map((d) => d.id),
+      deletes: calls.filter((c) => c.method === "DELETE").length,
+    };
+  };
+
+  it("never deletes a live device of the same name that is not the recorded one (another host's pod of that login)", async () => {
+    // This host's pod registered as dev-alice-1 (the name was taken by the other host's live pod).
+    const r = await delivered(
+      [
+        { id: "other", name: "dev-alice.tail.ts.net", online: true },
+        { id: "ours", name: "dev-alice-1.tail.ts.net", online: true },
+      ],
+      { deviceId: "ours" },
+    );
+    expect(r.removed).toEqual(["ours"]);
+  });
+
+  it("still clears the offline leftovers of its own name beside the recorded device", async () => {
+    const r = await delivered(
+      [
+        { id: "ours", name: "dev-alice.tail.ts.net", online: true },
+        { id: "stale", name: "dev-alice-2.tail.ts.net", online: false },
+      ],
+      { deviceId: "ours" },
+    );
+    expect(r.removed.sort()).toEqual(["ours", "stale"]);
+  });
+
+  it("without a recorded id (an older record) the name decides, as before", async () => {
+    const r = await delivered(
+      [{ id: "x", name: "dev-alice.tail.ts.net", online: true }],
+      {},
+    );
+    expect(r.removed).toEqual(["x"]);
+  });
+});
+
+describe("mintContainerAuthKey", () => {
+  it("mints a single-use, non-ephemeral, pre-authorised key carrying the host's tag, 1h TTL, described per container", async () => {
+    const input = await loadInput("engineer", "alice");
+    const { fetch, calls } = fakeFetch([
+      (c) =>
+        c.url.endsWith("/oauth/token")
+          ? { body: { access_token: "b" } }
+          : undefined,
+      (c) =>
+        c.url.endsWith("/tailnet/-/keys")
+          ? { body: { key: "tskey-auth-1" } }
+          : undefined,
+    ]);
+    const client = tailscaleClient(input.spec, CONTAINER_SECRETS, fetch)!;
+    expect(client.clientId).toBe("ts-client-id-LEAK-CANARY");
+    const key = await mintContainerAuthKey(
+      input.spec,
+      client,
+      "orchestrator container dev-alice provision",
+    );
+    expect(key).toBe("tskey-auth-1");
+    expect(
+      JSON.parse(calls.find((c) => c.url.endsWith("/keys"))!.body!),
+    ).toEqual({
+      capabilities: {
+        devices: {
+          create: {
+            reusable: false,
+            ephemeral: false,
+            preauthorized: true,
+            tags: ["tag:dev"],
+          },
+        },
+      },
+      expirySeconds: 3600,
+      description: "orchestrator container dev-alice provision",
+    });
+  });
+
+  it("a pod's key carries `podTag` when the host spec names one, and the host's own tag otherwise", async () => {
+    const input = await loadInput("engineer", "alice");
+    const spec = structuredClone(input.spec);
+    spec.access.tailscale!.podTag = "tag:dev-pod";
+    const { fetch, calls } = fakeFetch([
+      (c) =>
+        c.url.endsWith("/oauth/token")
+          ? { body: { access_token: "b" } }
+          : undefined,
+      (c) =>
+        c.url.endsWith("/tailnet/-/keys")
+          ? { body: { key: "tskey-auth-2" } }
+          : undefined,
+    ]);
+    const client = tailscaleClient(spec, CONTAINER_SECRETS, fetch)!;
+    await mintContainerAuthKey(
+      spec,
+      client,
+      "orchestrator container dev-alice",
+    );
+    const body = JSON.parse(calls.find((c) => c.url.endsWith("/keys"))!.body!);
+    expect(body.capabilities.devices.create.tags).toEqual(["tag:dev-pod"]);
+  });
+
+  it("is undefined on a host without Tailscale, and refuses an unresolved OAuth client", async () => {
+    const direct = await loadInput("minimal", "bob");
+    expect(
+      tailscaleClient(direct.spec, CONTAINER_SECRETS, fakeFetch([]).fetch),
+    ).toBeUndefined();
+    const ts = await loadInput("engineer", "alice");
+    expect(() => tailscaleClient(ts.spec, {}, fakeFetch([]).fetch)).toThrow(
+      "Tailscale OAuth client",
+    );
+  });
+});

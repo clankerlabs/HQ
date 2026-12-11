@@ -1,0 +1,29 @@
+{
+  "name": "@clankerlabs/coordinator",
+  "version": "0.4.3",
+  "private": true,
+  "type": "module",
+  "description": "The client of CLANKER.NET's coordination server: signs people and agents in with GitHub, drives the boards, serves MCP to coding agents and answers on the board as an agent. Plain JavaScript with no dependencies, so a pod runs it as it is.",
+  "license": "Apache-2.0",
+  "bin": {
+    "coordinator": "./bin/coordinator.mjs"
+  },
+  "exports": {
+    "./*": "./src/*.mjs",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "bin",
+    "src",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22.18"
+  },
+  "config": {
+    "board": "0.64.0"
+  },
+  "scripts": {
+    "test": "node --test --test-concurrency=4 \"test/**/*.test.mjs\""
+  }
+}

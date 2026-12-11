@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6D1NfMZ/NToTuwoYaqjpn7LbFK6uBL3l4nPvHJgwLp8=' 'sha256-3wazF1aPyd1AB0lXInMOf5y/ETHdGZDX3NasOWd/pYk='; style-src 'sha256-rOTVEBPlGesX2ENnxGyfQTc9eSqRKFqbW+QwJ59TqGQ='; connect-src 'none'; img-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="dark light">
+<title>Seal a secret</title>
+<meta name="description" content="Seal a secret to a one-time public key in this browser. Nothing is sent anywhere.">
+<meta property="og:title" content="Seal a secret">
+<meta name="twitter:title" content="Seal a secret">
+<meta property="og:description" content="Seal a secret to a one-time public key in this browser. Nothing is sent anywhere.">
+<meta name="twitter:description" content="Seal a secret to a one-time public key in this browser. Nothing is sent anywhere.">
+<script>
+      (function () {
+        try {
+          var t = localStorage.getItem("clanker-theme");
+          if (t !== "light" && t !== "dark") {
+            t =
+              window.matchMedia &&
+              window.matchMedia("(prefers-color-scheme: light)").matches
+                ? "light"
+                : "dark";
+          }
+          document.documentElement.setAttribute("data-theme", t);
+        } catch (e) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      })();
+    </script>
+<style>
+:root{color-scheme:dark light;--bg:#0f1115;--fg:#e8eaee;--muted:#9aa3b2;--line:#2a2f3a;--field:#171a21;--accent:#7cc4ff;--accent-fg:#06121d;--bad:#ff8a8a;--ok:#8ae6a5}
+:root[data-theme="light"]{--bg:#f7f8fa;--fg:#14171c;--muted:#566070;--line:#d3d8e0;--field:#fff;--accent:#0b5cad;--accent-fg:#fff;--bad:#b00020;--ok:#13692f}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:34rem;margin:0 auto;padding:1.25rem 1rem 3rem}
+h1{font-size:1.6rem;line-height:1.2;margin:.5rem 0 1rem}
+h2{font-size:1.15rem;margin:2rem 0 .5rem}
+p,ol{margin:.5rem 0}
+ol{padding-left:1.4rem}
+li{margin:.4rem 0}
+label{display:block;margin:1.1rem 0 .35rem;font-weight:600}
+.hint{display:block;font-weight:400;color:var(--muted);font-size:.9rem}
+input[type=text],textarea{display:block;width:100%;font:16px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--fg);background:var(--field);border:1px solid var(--line);border-radius:10px;padding:.8rem .75rem}
+textarea{min-height:9rem;resize:vertical}
+input:focus,textarea:focus,button:focus{outline:3px solid var(--accent);outline-offset:1px}
+input[type=file]{display:block;width:100%;margin-top:.5rem;font-size:16px;color:var(--fg)}
+button{display:block;width:100%;min-height:3.25rem;margin-top:1.1rem;font:600 17px/1 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--accent-fg);background:var(--accent);border:0;border-radius:10px;padding:.9rem 1rem}
+button.second{color:var(--fg);background:transparent;border:1px solid var(--line)}
+button[disabled]{opacity:.5}
+.msg{margin:1rem 0 0;padding:.75rem;border:1px solid var(--line);border-radius:10px}
+.bad{color:var(--bad);border-color:var(--bad)}
+.ok{color:var(--ok);border-color:var(--ok)}
+.out{margin-top:1.5rem}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>Seal a secret</h1>
+<p>Paste a secret, seal it to the one-time public key, then copy the sealed text. The secret never leaves this browser. Only the sealed text does, and it opens only with the private key kept by the host.</p>
+
+<p id="nosupport" class="msg bad" role="alert" hidden>This browser cannot seal. Update it, or use the CLI verb <code>secrets inbox seal</code>.</p>
+
+<form id="form" autocomplete="off">
+<p id="for" hidden></p>
+
+<label for="key">Public key <span class="hint">43 characters. Filled in from the link when it carries one.</span></label>
+<input id="key" type="text" inputmode="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="43">
+
+<label for="name">Name <span class="hint">Optional. A label shown back to you. It is not sealed.</span></label>
+<input id="name" type="text" inputmode="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="64">
+
+<label for="secret">Secret <span class="hint">Up to 64 KiB. A multi-line value such as a .pem file is fine.</span></label>
+<textarea id="secret" inputmode="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+
+<label for="file">Choose a file <span class="hint">Reads the file in this browser into the Secret field.</span></label>
+<input id="file" type="file" autocomplete="off">
+
+<button id="seal" type="submit">Seal</button>
+<p id="err" class="msg bad" role="alert" hidden></p>
+</form>
+
+<section id="result" class="out" hidden>
+<h2>Sealed text</h2>
+<p id="shown" hidden></p>
+<label for="sealed">Copy this text <span class="hint">It is safe to paste into a workflow input.</span></label>
+<textarea id="sealed" readonly autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+<button id="copy" type="button" class="second">Copy</button>
+<p id="copied" class="msg ok" role="status" hidden></p>
+</section>
+
+<h2>What happens</h2>
+<p>This page seals your secret with a public key, using the encryption built into your browser. The secret never leaves this browser, and only the sealed text does. The page makes no network request, keeps nothing, and the secret field and the file choice are cleared as soon as the text is sealed. The key works once: after the host accepts one sealed text, the key is replaced.</p>
+
+<h2>Next steps</h2>
+<ol>
+<li>Run the host workflow with the action <code>secrets-inbox-open</code>. The run summary shows the public key.</li>
+<li>Open this page with that key, paste the secret or choose a file, and tap Seal.</li>
+<li>Tap Copy, then run the host workflow with the action <code>secrets-inbox-accept</code>, with <code>secret_name</code> set to the name to store and <code>sealed</code> set to the copied text.</li>
+</ol>
+</main>
+<script type="module">
+const SEAL_INFO = "orchestrator-mail-seal-v1";
+const MAX_BYTES = 64 * 1024;
+const KEY_SHAPE = /^[A-Za-z0-9_-]{43}$/;
+const utf8 = (s) => new TextEncoder().encode(s);
+
+function b64url(bytes) {
+  let s = "";
+  for (const x of bytes) s += String.fromCharCode(x);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function fromB64url(s) {
+  const pad = s.replace(/-/g, "+").replace(/_/g, "/");
+  const bin = atob(pad + "=".repeat((4 - (pad.length % 4)) % 4));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function concat(...parts) {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) {
+    out.set(p, o);
+    o += p.length;
+  }
+  return out;
+}
+
+async function sealKey(subtle, shared, ephemeral, recipient) {
+  const ikm = await subtle.importKey("raw", shared, "HKDF", false, ["deriveKey"]);
+  return subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256", salt: concat(ephemeral, recipient), info: utf8(SEAL_INFO) },
+    ikm,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"],
+  );
+}
+
+// Seals `plaintext` to the X25519 public key `publicKey` (base64url, 43 characters):
+// v1.<ephemeral key>.<iv>.<ciphertext>, each part base64url.
+async function seal(publicKey, plaintext) {
+  const subtle = globalThis.crypto && globalThis.crypto.subtle;
+  if (!subtle) throw new Error("unsupported");
+  const recipient = fromB64url(publicKey);
+  const pub = await subtle.importKey("raw", recipient, { name: "X25519" }, false, []);
+  const eph = await subtle.generateKey({ name: "X25519" }, true, ["deriveBits"]);
+  const ephRaw = new Uint8Array(await subtle.exportKey("raw", eph.publicKey));
+  const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+  const shared = await subtle.deriveBits({ name: "X25519", public: pub }, eph.privateKey, 256);
+  const key = await sealKey(subtle, shared, ephRaw, recipient);
+  const ct = new Uint8Array(await subtle.encrypt({ name: "AES-GCM", iv }, key, utf8(plaintext)));
+  return "v1." + b64url(ephRaw) + "." + b64url(iv) + "." + b64url(ct);
+}
+
+async function supported() {
+  try {
+    const subtle = globalThis.crypto && globalThis.crypto.subtle;
+    if (!subtle) return false;
+    await subtle.generateKey({ name: "X25519" }, true, ["deriveBits"]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+globalThis.__seal = { seal, supported, KEY_SHAPE, MAX_BYTES };
+
+if (typeof document !== "undefined") {
+  const $ = (id) => document.getElementById(id);
+  const key = $("key"), name = $("name"), secret = $("secret"), file = $("file");
+  const err = $("err"), result = $("result"), sealed = $("sealed");
+  const show = (el, text) => { el.textContent = text; el.hidden = !text; };
+
+  const params = new URLSearchParams(location.hash.slice(1));
+  key.value = (params.get("k") || "").trim();
+  name.value = (params.get("n") || "").trim().slice(0, 64);
+  const label = () => show($("for"), name.value ? "Sealing for: " + name.value : "");
+  label();
+  name.addEventListener("input", label);
+
+  supported().then((ok) => {
+    if (!ok) {
+      $("nosupport").hidden = false;
+      $("seal").disabled = true;
+    }
+  });
+
+  file.addEventListener("change", async () => {
+    show(err, "");
+    const f = file.files && file.files[0];
+    if (!f) return;
+    if (f.size > MAX_BYTES) {
+      file.value = "";
+      show(err, "That file is over 64 KiB.");
+      return;
+    }
+    try {
+      secret.value = await f.text();
+    } catch {
+      file.value = "";
+      show(err, "That file could not be read.");
+    }
+  });
+
+  $("form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    show(err, "");
+    result.hidden = true;
+    const k = key.value.trim();
+    const value = secret.value;
+    if (!KEY_SHAPE.test(k)) return show(err, "The public key must be 43 characters of letters, digits, - and _.");
+    if (!value) return show(err, "The secret is empty.");
+    if (utf8(value).length > MAX_BYTES) return show(err, "The secret is over 64 KiB.");
+    try {
+      sealed.value = await seal(k, value);
+    } catch {
+      return show(err, "This browser cannot seal. Update it, or use the CLI verb secrets inbox seal.");
+    }
+    secret.value = "";
+    file.value = "";
+    show($("shown"), name.value ? "Use this name when you accept it: " + name.value : "");
+    show($("copied"), "");
+    result.hidden = false;
+    sealed.focus();
+    sealed.select();
+  });
+
+  $("copy").addEventListener("click", async () => {
+    let done = false;
+    try {
+      await navigator.clipboard.writeText(sealed.value);
+      done = true;
+    } catch {
+      sealed.focus();
+      sealed.select();
+      sealed.setSelectionRange(0, sealed.value.length);
+      try { done = document.execCommand("copy"); } catch { done = false; }
+    }
+    show($("copied"), done ? "Copied." : "Select the text and copy it by hand.");
+    $("copied").className = done ? "msg ok" : "msg bad";
+  });
+}
+</script>
+</body>
+</html>

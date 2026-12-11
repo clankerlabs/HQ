@@ -1,0 +1,342 @@
+// apps/client/e2e/mobile.e2e.mjs -- the board on a phone, in a real browser
+// against a real gateway: touch, 390 px wide, 2x.
+//
+//   - a form (New channel, New board, Run a workflow) is a full-screen page,
+//     and with the keyboard up its field, its hint and its submit are all in
+//     the visible part of the screen;
+//   - a long press on a message opens its actions; the + in the composer opens
+//     what else a message can carry; a draft survives leaving the channel;
+//     the thread is its own screen with the message it hangs from pinned.
+//
+// "Keyboard up" is made two ways, because Chromium and iOS differ:
+//   resize   the window is 390x420 (what Android's browser does)
+//   ios      the layout stays 844 high and only the VISUAL viewport shrinks to
+//            420 (what iOS Safari does: the keyboard covers the page, the
+//            layout does not move). The page asks `visualViewport`, which this
+//            test stands in for with an object it moves.
+//
+//   pnpm run build && pnpm run test:e2e
+//   E2E_SHOTS=<dir> E2E_SHOT_PREFIX=after   also writes the screens, e.g. after-new-channel-ios.png
+
+import test, { after, before } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync } from 'node:fs';
+import path from 'node:path';
+import { chromium } from 'playwright';
+
+import { launchBrowser, startHarness, CLIENT } from './harness.mjs';
+import { SERVICE, startService } from './fake-service.mjs';
+
+const PHONE = { width: 390, height: 844 };
+const KEYBOARD = 424; // 844 - 424 = 420 visible
+const WAIT = 30000;
+const shots = process.env.E2E_SHOTS || null;
+const prefix = process.env.E2E_SHOT_PREFIX || 'after';
+let h;
+let browser;
+let svc;
+
+before(async () => {
+  assert.ok(existsSync(path.join(CLIENT, 'dist', 'index.html')), 'build the app first: pnpm run build');
+  if (shots) mkdirSync(shots, { recursive: true });
+  svc = await startService();
+  const servers = [{ name: SERVICE.name, label: SERVICE.label, url: `${svc.url}/mcp/`, scopes: SERVICE.scopes, appOnly: true, appUrl: `${svc.url}/` }];
+  h = await startHarness({
+    gateway: {
+      users: { ghp_ada: { login: 'ada', id: 1001 } },
+      settings: { GATEWAY_CONNECT_SERVERS: JSON.stringify(servers) },
+      secrets: { GATEWAY_CONNECT_KEY: '00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff' },
+    },
+  });
+  browser = await launchBrowser(chromium, ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream']);
+});
+
+after(async () => {
+  await browser?.close();
+  await h?.stop();
+  await svc?.close();
+});
+
+const id = (t) => `[data-testid="${t}"]`;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// iOS's visual viewport, as an object the app reads: `__keyboard(px)` covers
+// the bottom `px` of the layout viewport without resizing the layout.
+const VISUAL_VIEWPORT = () => {
+  const target = new EventTarget();
+  let covered = 0;
+  const vv = {
+    get width() { return window.innerWidth; },
+    get height() { return window.innerHeight - covered; },
+    offsetTop: 0,
+    offsetLeft: 0,
+    pageTop: 0,
+    pageLeft: 0,
+    scale: 1,
+    addEventListener: (...a) => target.addEventListener(...a),
+    removeEventListener: (...a) => target.removeEventListener(...a),
+  };
+  Object.defineProperty(window, 'visualViewport', { value: vv, configurable: true });
+  window.addEventListener('resize', () => target.dispatchEvent(new Event('resize')));
+  window.__keyboard = (px) => {
+    covered = px;
+    target.dispatchEvent(new Event('resize'));
+  };
+};
+
+async function phone() {
+  const context = await browser.newContext({ viewport: PHONE, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  await context.addInitScript(VISUAL_VIEWPORT);
+  await context.addCookies([{ name: 'e2e_user', value: 'ada', url: h.appUrl }]);
+  const page = await context.newPage();
+  page.on('pageerror', (e) => console.error('[ada] page error:', e.message));
+  return { context, page };
+}
+
+const MODES = {
+  resize: {
+    up: (page) => page.setViewportSize({ width: PHONE.width, height: PHONE.height - KEYBOARD }),
+    down: (page) => page.setViewportSize(PHONE),
+  },
+  ios: {
+    up: (page) => page.evaluate((px) => window.__keyboard(px), KEYBOARD),
+    down: (page) => page.evaluate(() => window.__keyboard(0)),
+  },
+};
+
+const visibleHeight = (page) => page.evaluate(() => window.visualViewport.height);
+
+// A screenshot of what the person sees: in `ios` mode only the visible top of the layout.
+async function shot(page, name, mode = null) {
+  if (!shots) return;
+  await sleep(600); // sheets and pages finish sliding in
+  const file = path.join(shots, `${prefix}-${name}${mode ? `-${mode}` : ''}.png`);
+  if (mode === 'ios') await page.screenshot({ path: file, clip: { x: 0, y: 0, width: PHONE.width, height: await visibleHeight(page) } });
+  else await page.screenshot({ path: file });
+}
+
+// Is the element wholly inside the visible part of the screen?
+async function inside(page, locator, what, problems) {
+  const vh = await visibleHeight(page);
+  if (!(await locator.count()) || !(await locator.first().isVisible())) {
+    problems.push(`${what}: not on the screen at all`);
+    return;
+  }
+  const b = await locator.first().boundingBox();
+  if (!b) return problems.push(`${what}: no box`);
+  if (b.y < -1 || b.y + b.height > vh + 1 || b.x < -1 || b.x + b.width > PHONE.width + 1) {
+    problems.push(`${what}: at y ${Math.round(b.y)}..${Math.round(b.y + b.height)} of ${Math.round(vh)} visible, x ${Math.round(b.x)}..${Math.round(b.x + b.width)}`);
+  }
+}
+
+// One form, opened, the keyboard raised in `mode`: everything that must be seen is seen.
+async function checkForm(page, mode, { name, open, seen, close = true }) {
+  const problems = [];
+  await MODES[mode].down(page);
+  await open();
+  await page.locator(seen[0]).waitFor({ timeout: WAIT });
+  await MODES[mode].up(page);
+  await sleep(300); // the page follows the visual viewport
+  for (const sel of seen) await inside(page, page.locator(sel), sel, problems);
+  await shot(page, name, mode);
+  if (close) {
+    await MODES[mode].down(page);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('[role="dialog"]'), null, { timeout: WAIT });
+  }
+  assert.deepEqual(problems, [], `${name} (${mode}): ${problems.join('; ')}`);
+}
+
+// A long press the way a finger does it: down, hold, up.
+async function longPress(context, page, locator) {
+  const cdp = await context.newCDPSession(page);
+  const b = await locator.boundingBox();
+  const point = { x: Math.round(b.x + Math.min(b.width - 8, 150)), y: Math.round(b.y + b.height / 2) };
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+  await sleep(750);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await cdp.detach();
+}
+
+async function tall(locator, what, min = 44) {
+  const b = await locator.boundingBox();
+  assert.ok(b && b.height >= min - 0.5 && b.width >= min - 0.5, `${what} is ${b && Math.round(b.width)}x${b && Math.round(b.height)}, a finger needs ${min}`);
+}
+
+test('New channel is a full-screen page: the field, its hint and Create stay in sight with the keyboard up; then it makes the channel', async () => {
+  const { context, page } = await phone();
+  await page.goto(h.appUrl);
+  await page.locator(id('sidebar')).waitFor({ timeout: WAIT });
+  const open = async () => {
+    await page.locator(id('sec-channels-add')).tap();
+  };
+  const seen = [id('new-name'), id('new-hint'), id('new-submit')];
+  await shot(page, 'home');
+  for (const mode of ['resize', 'ios']) await checkForm(page, mode, { name: 'new-channel', open, seen });
+
+  // For real, with the keyboard up: type, see the name it will get, tap Create in the header.
+  await MODES.ios.down(page);
+  await open();
+  await page.locator(id('new-name')).waitFor();
+  await MODES.ios.up(page);
+  await page.locator(id('new-name')).fill('Runs');
+  assert.equal(await page.locator(id('new-hint')).innerText(), 'It will be named #runs.');
+  await tall(page.locator(id('new-submit')), 'Create');
+  await tall(page.locator(id('sheet-cancel')), 'Cancel');
+  await page.locator(id('new-submit')).tap();
+  await page.locator(id('channel-title')).filter({ hasText: '#runs' }).waitFor({ timeout: WAIT });
+  await context.close();
+});
+
+test('New board is a full-screen page too, and makes the board', async () => {
+  const { context, page } = await phone();
+  await page.goto(h.appUrl);
+  await page.locator(id('sidebar')).waitFor({ timeout: WAIT });
+  // The board's name at the top of Home is the menu where a board is made.
+  const open = async () => {
+    await page.locator(id('board-switcher')).tap();
+    await page.locator(id('menu-new-board')).tap();
+  };
+  const seen = [id('new-name'), id('new-hint'), id('new-submit')];
+  for (const mode of ['resize', 'ios']) await checkForm(page, mode, { name: 'new-board', open, seen });
+  await MODES.ios.down(page);
+  await open();
+  await MODES.ios.up(page);
+  await page.locator(id('new-name')).fill('Design Lab');
+  assert.equal(await page.locator(id('new-hint')).innerText(), 'It will be named design-lab.');
+  await page.locator(id('new-submit')).tap();
+  await page.waitForURL((u) => u.pathname === '/boards/design-lab', { timeout: WAIT });
+  await page.locator(id('board-name')).filter({ hasText: /design-lab/i }).waitFor({ timeout: WAIT });
+  await context.close();
+});
+
+test('Run a workflow is a full-screen page too: its fields and Run stay in sight with the keyboard up', async () => {
+  const { context, page } = await phone();
+  // Connect the service once (the person's own consent), then back to the channel.
+  await page.goto(`${h.appUrl}/connect/${SERVICE.name}/start`);
+  await page.waitForURL((u) => u.pathname === '/settings', { timeout: WAIT });
+  await page.goto(`${h.appUrl}/boards/e2e/c/runs`);
+  await page.locator(id('channel-title')).filter({ hasText: '#runs' }).waitFor({ timeout: WAIT });
+  const open = async () => {
+    await page.locator(id('composer-plus')).tap();
+    await page.locator(id('composer-plus-run')).tap();
+  };
+  const seen = [id('run-workflow'), id('run-description'), id('run-field-url'), id('run-submit')];
+  for (const mode of ['resize', 'ios']) await checkForm(page, mode, { name: 'run-workflow', open, seen });
+
+  // For real: the field is typed into, Run is in the header.
+  await MODES.ios.down(page);
+  await open();
+  await page.locator(id('run-form')).waitFor({ timeout: WAIT });
+  await MODES.ios.up(page);
+  await page.locator(id('run-field-url')).fill('https://github.com/o/r/pull/7');
+  await page.locator(id('run-submit')).tap();
+  await page.locator(id('run-form')).waitFor({ state: 'detached', timeout: WAIT });
+  await page.locator(id('msg-body')).filter({ hasText: 'Started PR review on Shared workspace' }).waitFor({ timeout: WAIT });
+  assert.deepEqual(svc.launches.map((l) => l.slug), ['pr-review']);
+  await context.close();
+});
+
+test('on a phone: a long press opens the message actions, the + opens what a message can carry, the thread pins its first message, and a draft survives leaving the channel', async () => {
+  const board = h.board('ada');
+  const root = await board.post('runs', 'a message to press');
+  await board.reply(root.id, 'the one reply, under it');
+  const { context, page } = await phone();
+  await page.goto(`${h.appUrl}/boards/e2e/c/runs`);
+  const mine = page.locator(id('thread-row')).filter({ hasText: 'a message to press' }).locator(id('message')).first();
+  await mine.waitFor({ timeout: WAIT });
+
+  // A finger has no hover: no toolbar there; the long press is the way.
+  assert.equal(await page.locator(id('act-react')).count(), 0);
+  await longPress(context, page, mine);
+  const sheet = page.locator(id('msg-actions'));
+  await sheet.waitFor({ timeout: WAIT });
+  await shot(page, 'actions');
+  for (const a of ['thread', 'copy', 'edit', 'delete']) await tall(page.locator(id(`touch-${a}`)), `the ${a} action`, 44);
+  await tall(sheet.locator('button[aria-label]').first(), 'a reaction', 44);
+  assert.deepEqual(await page.locator('[data-testid^="touch-"]').evaluateAll((els) => els.map((e) => e.textContent.trim())), ['Reply in thread', 'Copy text', 'Edit', 'Edit and resend', 'Delete']);
+  // React from the sheet: the message carries it.
+  await sheet.locator('button[aria-label]').first().tap();
+  await page.locator('[data-testid^="reaction-"]').first().waitFor({ timeout: WAIT });
+  await tall(page.locator('[data-testid^="reaction-"]').first(), 'a reaction chip', 44);
+  await tall(page.locator('[data-testid^="replies-"]').first(), 'the replies link', 44);
+  await sheet.waitFor({ state: 'detached', timeout: WAIT });
+
+  // The composer: the + and the send, nothing else.
+  assert.equal(await page.locator(id('composer-plus')).count(), 1);
+  for (const gone of ['composer-attach', 'composer-voice', 'composer-run-workflow', 'composer-dictate']) assert.equal(await page.locator(id(gone)).count(), 0, `${gone} is in the + sheet on a phone`);
+  await tall(page.locator(id('composer-plus')), 'the + button');
+  await tall(page.locator(id('composer-send')), 'the send button');
+  await page.locator(id('composer-plus')).tap();
+  await page.locator(id('composer-plus-sheet')).waitFor({ timeout: WAIT });
+  await shot(page, 'plus-sheet');
+  assert.deepEqual(await page.locator('[data-testid^="composer-plus-"]:not([data-testid$="-sheet"])').evaluateAll((els) => els.map((e) => e.textContent.trim())), ['Photo or file', 'Voice note', 'Run a workflow']);
+  const chooser = page.waitForEvent('filechooser');
+  await page.locator(id('composer-plus-file')).tap();
+  await (await chooser).setFiles([{ name: 'plan.txt', mimeType: 'text/plain', buffer: Buffer.from('the plan') }]);
+  await page.locator(id('pending-plan.txt')).waitFor({ timeout: WAIT });
+  await page.locator(id('composer-plus-sheet')).waitFor({ state: 'detached', timeout: WAIT });
+  await page.locator('[data-testid="pending-plan.txt"] button').tap();
+
+  // The composer stays on the visible bottom with the keyboard up.
+  const types = async (text) => {
+    await page.locator(id('composer')).tap();
+    await page.locator(id('composer')).fill(text);
+  };
+  await MODES.ios.up(page);
+  await types('half a thought, not sent');
+  await sleep(300);
+  const problems = [];
+  await inside(page, page.locator(id('composer')), 'the composer', problems);
+  await inside(page, page.locator(id('composer-send')), 'the send button', problems);
+  await shot(page, 'channel-typing', 'ios');
+  assert.deepEqual(problems, []);
+  await MODES.ios.down(page);
+
+  // Leave the channel and come back: it is still there; and after a reload.
+  await page.locator(id('channel-back')).tap();
+  await page.locator(id('sidebar')).waitFor({ timeout: WAIT });
+  await page.locator(id('channel-runs')).tap();
+  await page.locator(id('channel-title')).filter({ hasText: '#runs' }).waitFor({ timeout: WAIT });
+  assert.equal(await page.locator(id('composer')).inputValue(), 'half a thought, not sent');
+  await page.reload();
+  await page.locator(id('composer')).waitFor({ timeout: WAIT });
+  assert.equal(await page.locator(id('composer')).inputValue(), 'half a thought, not sent');
+
+  // The thread is its own screen; the message it hangs from stays pinned at the top.
+  await page.locator('[data-testid^="replies-"]').first().tap();
+  const pane = page.locator(id('pane'));
+  await pane.locator(id('thread-parent')).waitFor({ timeout: WAIT });
+  assert.equal(await page.locator(id('channel-title')).count(), 0);
+  await pane.locator(id('msg-body')).filter({ hasText: 'the one reply, under it' }).waitFor({ timeout: WAIT });
+  const parent = await pane.locator(id('thread-parent')).boundingBox();
+  const header = await pane.locator('header').boundingBox();
+  assert.ok(Math.abs(parent.y - (header.y + header.height)) < 2, 'the parent sits right under the header');
+  assert.match(await pane.locator(id('thread-parent')).innerText(), /a message to press/);
+  await shot(page, 'thread');
+  // A reply drafted there is its own draft, kept apart from the channel's.
+  await page.locator(id('thread-composer')).tap();
+  await page.locator(id('thread-composer')).fill('replying later');
+  await MODES.ios.up(page);
+  await sleep(300);
+  const threadProblems = [];
+  await inside(page, page.locator(id('thread-composer')), 'the thread composer', threadProblems);
+  await inside(page, pane.locator(id('thread-parent')), 'the pinned parent', threadProblems);
+  await shot(page, 'thread-typing', 'ios');
+  assert.deepEqual(threadProblems, []);
+  await MODES.ios.down(page);
+  await page.locator(id('pane-back')).tap();
+  await page.locator(id('channel-title')).filter({ hasText: '#runs' }).waitFor({ timeout: WAIT });
+  assert.equal(await page.locator(id('composer')).inputValue(), 'half a thought, not sent');
+  await page.locator('[data-testid^="replies-"]').first().tap();
+  assert.equal(await page.locator(id('thread-composer')).inputValue(), 'replying later');
+
+  // Send clears the draft.
+  await page.locator(id('pane-back')).tap();
+  await page.locator(id('composer')).tap();
+  await page.locator(id('composer')).fill('now sent');
+  await page.locator(id('composer-send')).tap();
+  await page.locator(id('msg-body')).filter({ hasText: 'now sent' }).waitFor({ timeout: WAIT });
+  assert.equal(await page.locator(id('composer')).inputValue(), '');
+  await context.close();
+});

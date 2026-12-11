@@ -1,0 +1,56 @@
+/* The ground the page is drawn on: one light palette (the shader is drawn for it), the fonts and a
+   small reset. hq.css holds everything the page itself looks like. */
+:root {
+  color-scheme: light;
+  font-family: var(--sans);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  /* hq's own palette: a pale pink ground, magenta and lime, a dark screen for the terminal. */
+  --ink: #f7f1f3;
+  --panel: #fffbfc;
+  --panel-hi: #f6e3ea;
+  --line: #e8d3db;
+  --border-strong: #c9a5b4;
+  --border-signal: #eaa0bf;
+  --chalk: #22111a;
+  --text-soft: #3d2630;
+  --muted: #5c4450;
+  --quiet: #6f5664;
+  --signal: #c2185b;
+  --signal-text: #a8124f;
+  --signal-deep: #7a0f3b;
+  --accent: #a6e22e;
+  --on-accent: #14210a;
+  --on-signal: #ffffff;
+  --surface-inset: #f2e6eb;
+  --term: #1a0d14;
+  --term-line: #3a1f2d;
+  --term-text: #f6dde8;
+  --term-quiet: #a7869a;
+  --term-lime: #b6ef3c;
+  --grid: rgb(34 17 26 / .045);
+  --screen-grid: rgb(224 40 122 / .14);
+  --mark-front: #e0287a;
+  --mark-top: #ff7fb4;
+  --mark-side: #7a0f3b;
+  --accent-top: #d3f58f;
+  --accent-side: #5f8a12;
+  --sans: "Inter", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+  --display: "Barlow Condensed", "Inter", sans-serif;
+  color: var(--chalk);
+  background: var(--ink);
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; min-width: 320px; }
+h1, h2, h3, p, ul, ol, pre, figure { margin: 0; }
+ul, ol { padding: 0; list-style: none; }
+img, svg, canvas { display: block; }
+button, a { font: inherit; }
+a { color: inherit; text-decoration: none; }
+::selection { color: var(--on-accent); background: var(--accent); }
+:focus-visible { outline: 2px solid var(--signal); outline-offset: 4px; }
+.skip-link { position: fixed; z-index: 100; top: 8px; left: 8px; padding: 12px; transform: translateY(-180%); border: 1px solid var(--signal); background: var(--panel); }
+.skip-link:focus { transform: translateY(0); }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }

@@ -1,0 +1,52 @@
+# gateway on a factory HOST -- the coordination server the pods talk to.
+#
+# Deployed by `orchestrator host converge` ONLY when the host spec carries a
+# `gateway:` block; a host without one runs no gateway and this file is
+# never copied. It is a TEMPLATE: converge fills the `@@...@@` markers from the
+# declaration table (packages/orchestrator/src/schema/gateway-config.ts) and compose
+# interpolates the plain `${VAR}` values from the env file converge writes
+# beside it (`--env-file gateway.env`). No credential value is in this file,
+# in the env file, in cloud-init or in a stack output: credentials are 0400
+# files mounted with compose `secrets:`, and the container's environment names
+# each file (`NAME_FILE=/run/secrets/<name>`), which gateway reads itself.
+services:
+  gateway:
+    image: @@GATEWAY_IMAGE@@:${FACTORY_GATEWAY_TAG}
+    container_name: gateway
+    restart: unless-stopped
+    # Traefik reaches this across the shared network; nothing is published on
+    # the host, so the only way in is through the router (host/traefik.gateway.yml).
+    networks: [traefik-public]
+    # It runs as its own user and reads 0400 files: no capability, nothing
+    # gained through a setuid program, and ceilings of its own.
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 1024
+    mem_limit: 2g
+    memswap_limit: 2g
+    # @@GATEWAY_CLUSTER_PORTS@@
+    # @@GATEWAY_ENVIRONMENT@@
+    # @@GATEWAY_SERVICE_SECRETS@@
+    volumes:
+      # ALL of gateway's state: one SQLite file per workspace plus the token
+      # store. On this host's disk, so back it up; a converge never removes it.
+      - gateway-data:/data
+    labels:
+      # sha256 of the env file, the credential files and this file together,
+      # computed by `orchestrator host converge`; it compares it before recreating, so
+      # a run with nothing changed does not restart gateway
+      # (packages/orchestrator/src/host/converge.ts).
+      net.clanker.factory/env-sha256: ${FACTORY_GATEWAY_ENV_SHA:-}
+    # The image's own health check asks /healthz, the one route that needs no
+    # credential. No ports: Traefik reaches it on the shared network and the
+    # tunnel is the only ingress.
+
+# @@GATEWAY_SECRETS@@
+
+volumes:
+  gateway-data:
+
+networks:
+  traefik-public:
+    external: true
+    name: traefik-public

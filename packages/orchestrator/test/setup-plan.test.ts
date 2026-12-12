@@ -180,6 +180,10 @@ describe("the verb", () => {
     expect(text).toContain("permissions:");
     expect(text).toContain("already stored: hetznerToken");
     expect(text).toContain("secrets import --host h1 --env-file");
+    expect(text).toContain(
+      "No terminal? Run the host workflow with the action `secrets-inbox-open` for host h1",
+    );
+    expect(text.match(/No terminal\?/g)).toHaveLength(1);
     expect(text).not.toContain(LEAK);
     expect(h.err.join("")).not.toContain(LEAK);
   });

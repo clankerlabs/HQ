@@ -55,7 +55,7 @@ person never holds it.
    stores `replicatorAppId` and `replicatorAppPrivateKey`, then checks the App (see below).
 
 [Setting up a GitHub App from a phone](hosts.md#set-up-a-github-app-from-a-phone) has the same walk-through and
-says why the code is taken sealed. If you need to seal some other value yourself, for a key you rotate, the
+says why the code is taken sealed. If you need to store some other value, for a key you rotate, the
 [seal page](hosts.md#store-a-secret-from-a-phone) does it in your browser.
 
 ## What the check proves
@@ -130,9 +130,9 @@ An App can hold more than one key, so you can rotate with no gap.
 
 1. On GitHub, open the App's settings, then Private keys, and choose Generate a private key. The new `.pem` is
    downloaded. Delete the file once the next step is done.
-2. Seal it and store it under the same name. Open the inbox (`hq secrets inbox open --host <id>`), seal the file
-   with `hq secrets inbox seal --public-key <key> < key.pem` (or on the seal page), and store the text with
-   `hq secrets inbox accept <purpose>AppPrivateKey --host <id> < sealed.txt`. Do the same in a stage's store if a
+2. Store it under the same name. Open the inbox for it
+   (`hq secrets inbox open --host <id> --name <purpose>AppPrivateKey --return <owner/hq repository>`), open the
+   link, paste the key into the field and tap Seal, Send and Commit. Do the same in a stage's store if a
    workflow reads it there.
 3. Run `hq setup app link --host <id> --purpose <purpose> --repository <owner/name>`. It signs with the new key and
    prints `app verified:`.

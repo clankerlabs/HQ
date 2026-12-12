@@ -38,10 +38,15 @@ import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.js";
 import { appJwt } from "../container/org-token.js";
 import type { HostSpec } from "../schema/host.js";
 import {
+  appSecretNames,
+  buildManifest,
   exchangeManifestCode,
   githubApiBase,
   GITHUB_WEB,
   newAppUrl,
+  storeApp,
+  type AppManifest,
+  type StoredApp,
 } from "../setup/github-app.js";
 import { openState, secretsProvider, type HostEngineDeps } from "./engine.js";
 import {
@@ -53,7 +58,7 @@ import {
   type AppPurpose,
   type PermissionAccess,
 } from "./github-app-purposes.js";
-import { burnInbox, inboxOpen, readSealed } from "./inbox.js";
+import { assertHttpsPage, burnInbox, openInbox, readSealed } from "./inbox.js";
 
 export {
   APP_PURPOSE_NAMES,
@@ -140,16 +145,13 @@ export function buildPurposeManifest(o: {
  * the key in `state`. `state` is the inbox's public key.
  */
 export function buildSetupLink(o: {
-  manifest: PurposeManifest;
+  manifest: PurposeManifest | AppManifest;
   page: string;
   state: string;
   org?: string | undefined;
   webBase?: string | undefined;
 }): string {
-  if (!/^https:\/\/[^\s#?]+$/.test(o.page))
-    throw new ActionNeededError(
-      "the setup page must be an https address without a query or fragment",
-    );
+  assertHttpsPage(o.page, "the setup page");
   const action = newAppUrl(o.webBase ?? GITHUB_WEB, { org: o.org }, o.state);
   const fragment = new URLSearchParams({
     manifest: JSON.stringify(o.manifest),
@@ -520,8 +522,6 @@ export async function setupAppLink(
   };
 }
 
-const openInbox = (spec: HostSpec, deps: Deps) => inboxOpen(spec, deps);
-
 export interface AcceptOutcome {
   /** The stored names (never a value). */
   stored: string[];
@@ -589,4 +589,80 @@ export async function setupAppAccept(
     ...(o.webBase ? { webBase: o.webBase } : {}),
   });
   return { stored: written, slug: app.slug, verify };
+}
+
+// ── the host's own sign-in App, from a phone ──────────────────────────────────
+
+export type SignInLinkOutcome =
+  | { kind: "stored"; names: string[] }
+  | { kind: "link"; link: string; publicKey: string };
+
+/**
+ * `setup github-app --link`: the App a host's gateway signs people in with (`setup/github-app.ts`), made
+ * with no browser on the machine that runs the engine. An App already in the store is left alone (a second
+ * one would orphan the first). Otherwise the inbox is opened and the link carries the host's manifest to
+ * the same static page the release Apps use, which returns the one-time code sealed.
+ */
+export async function signInAppLink(
+  spec: HostSpec,
+  o: {
+    page: string;
+    org?: string | undefined;
+    name?: string | undefined;
+    webBase?: string | undefined;
+  },
+  deps: Deps,
+): Promise<SignInLinkOutcome> {
+  const names = Object.values(appSecretNames(spec));
+  const manifest = buildManifest(spec, { name: o.name, redirectUrl: o.page });
+  const provider = secretsProvider(spec, deps, await openState(spec, deps));
+  const held = new Set(await provider.list());
+  if (names.every((n) => held.has(n))) return { kind: "stored", names };
+  const { publicKey } = await openInbox(spec, deps);
+  return {
+    kind: "link",
+    link: buildSetupLink({
+      manifest,
+      page: o.page,
+      state: publicKey,
+      org: o.org,
+      webBase: o.webBase,
+    }),
+    publicKey,
+  };
+}
+
+/**
+ * `setup github-app --sealed`: open the sealed one-time code, exchange it, store the App under the names
+ * the host spec reads, burn the inbox key. A failed exchange keeps the key, so the same sealed text can be
+ * tried again.
+ */
+export async function signInAppAccept(
+  spec: HostSpec,
+  sealedCode: string,
+  deps: Deps,
+  webBase: string = GITHUB_WEB,
+): Promise<StoredApp> {
+  const { provider, value: code } = await readSealed(
+    spec,
+    "accept",
+    sealedCode,
+    deps,
+  );
+  let app;
+  try {
+    app = await exchangeManifestCode(
+      code.trim(),
+      deps.fetch,
+      githubApiBase(webBase),
+    );
+  } catch (e) {
+    // Never the code: the message is the exchange's own and names none.
+    throw new ActionNeededError((e as Error).message);
+  }
+  sharedMasker.add([app.pem, app.client_secret]);
+  const stored = await storeApp(spec, provider, app, webBase);
+  await burnInbox(provider);
+  deps.log(`secrets ${stored.stored.join(", ")} set in ${provider.describe()}`);
+  return stored;
 }

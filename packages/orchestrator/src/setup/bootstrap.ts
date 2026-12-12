@@ -9,6 +9,7 @@ import {
 } from "./bootstrap.machine.js";
 import type { SetupPlanReport } from "./plan.js";
 import { FLEET_FILE, fleetFileIn } from "../fleet/fleet-file.js";
+import { phoneRoute } from "./credential-catalog.js";
 
 /**
  * `orchestrator bootstrap --host <id>`: one resumable driver over the verbs that take a team from
@@ -309,6 +310,8 @@ export function renderBootstrap(r: BootstrapReport): string {
         `  ${g.required ? "needs   " : "optional"} ${g.name} [${g.method}]: ${g.what}`,
         `           ${g.how}`,
       );
+    if (r.grants.some((g) => g.method === "console"))
+      lines.push("", phoneRoute(r.host));
   }
   if (r.effects.includes("refuse-approval"))
     lines.push(

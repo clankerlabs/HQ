@@ -1,6 +1,6 @@
 {
   "name": "@clankerlabs/hq",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "type": "module",
   "description": "hq, the one command of HQ: sign in to your team's gateway, read and post on its boards, serve them to your coding agent over MCP, and run the engine from your HQ. Plain JavaScript; a pod runs it as it is.",
   "license": "Apache-2.0",

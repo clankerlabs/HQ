@@ -1,12 +1,12 @@
 /**
- * The seal page: one self-contained file a person opens on a phone to seal a secret to an inbox's
- * public key (`secrets inbox open`), before `secrets inbox accept`. Its source is
+ * The seal page: one self-contained file a person opens on a phone from the link `secrets inbox open`
+ * prints. They type each secret, it seals in the browser to the inbox's public key, and Send opens GitHub's
+ * new-file page for `inbox/<host>/<key id>.sealed` in the HQ, which `secrets inbox accept` reads. Its source is
  * apps/hqrepo/public/seal/index.html (the one page of the landing app, which a copy of this repository
  * carries too; tests/seal-page-site.test.ts pins the source's second site, which a copy does not
- * carry). This pins what makes it safe to paste a secret into:
- * the browser port of `seal` opens with the engine's `open`, the page reaches nothing outside itself,
- * its content security policy names exactly the inline script and style it carries, and its words
- * are plain.
+ * carry). This pins what makes it safe to type a secret into:
+ * the browser port of `seal` opens with the engine's `open`, the page makes no request of its own, its
+ * content security policy names exactly the inline script and style it carries, and its words are plain.
  */
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
@@ -16,6 +16,7 @@ import {
   sealingKeyFromSeed,
   seedFrom,
 } from "../packages/orchestrator/src/mail/crypto";
+import { INBOX_BATCH_MARK } from "../packages/orchestrator/src/host/inbox";
 
 const ROOT = path.resolve(__dirname, "..");
 const SOURCE = "apps/hqrepo/public/seal/index.html";
@@ -88,6 +89,87 @@ describe("the seal page", () => {
     ).rejects.toThrow();
   });
 
+  it("a link asks for each name it carries and seals them as the named batch the engine's accept reads", () => {
+    new Function(inline("script"))();
+    const { linkNames, batchText } = (
+      globalThis as unknown as {
+        __seal: {
+          linkNames: (n: string) => string[] | null;
+          batchText: (values: Record<string, string>) => string;
+        };
+      }
+    ).__seal;
+    expect(linkNames("a,b_c, d")).toEqual(["a", "b_c", "d"]);
+    expect(linkNames("npmToken")).toEqual(["npmToken"]);
+    // None, a repeat, or a name that is not an identifier: no form at all.
+    for (const bad of ["", "a,a", "a,b c", "a,1b", "a,<script>"])
+      expect({ bad, names: linkNames(bad) }).toEqual({ bad, names: null });
+    // A one-line value loses what a paste adds around it; a multi-line one is kept; an empty field is skipped.
+    const text = batchText({ a: " tok \n", pem: "l1\nl2\n", skipped: "  " });
+    expect(text.startsWith(INBOX_BATCH_MARK)).toBe(true);
+    expect(JSON.parse(text.slice(INBOX_BATCH_MARK.length))).toEqual({
+      a: "tok",
+      pem: "l1\nl2\n",
+    });
+    expect(batchText({ a: "", b: " " })).toBe("");
+  });
+
+  it("a link with a return address gets Send: GitHub's new-file page for the sealed file, and nothing else", () => {
+    new Function(inline("script"))();
+    const { returnAddress, sendLink } = (
+      globalThis as unknown as {
+        __seal: {
+          returnAddress: (
+            r: string | null,
+            b: string | null,
+            h: string | null,
+          ) => { repo: string; branch: string; host: string } | null;
+          sendLink: (
+            ret: { repo: string; branch: string; host: string },
+            publicKey: string,
+            sealed: string,
+          ) => string;
+        };
+      }
+    ).__seal;
+    const ret = returnAddress("acme/hq", "main", "dev-host")!;
+    expect(ret).toEqual({ repo: "acme/hq", branch: "main", host: "dev-host" });
+    expect(
+      returnAddress("acme/hq", "feature/inbox-1", "dev-host"),
+    ).not.toBeNull();
+    const key = "vrqt_OtTDC_xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    const sealed = "v1.AAAA.BBBB.CCCC-_";
+    // The address the browser opens: github.com, the repository, the branch, the file for this key, the text.
+    expect(sendLink(ret, key, sealed)).toBe(
+      "https://github.com/acme/hq/new/main?filename=.hq/inbox/dev-host/vrqt_OtTDC_x.sealed&value=v1.AAAA.BBBB.CCCC-_",
+    );
+    // Too long for a link: no button, the text is still there to copy or share.
+    expect(sendLink(ret, key, "v1." + "A".repeat(7000))).toBe("");
+    // Anything that is not a plain name is no address at all (another site, a path, a query, a traversal).
+    for (const [r, b, h] of [
+      ["evil.example/x", "main", "dev-host"],
+      ["acme/hq/extra", "main", "dev-host"],
+      ["acme/..", "main", "dev-host"],
+      ["acme/hq?x=1", "main", "dev-host"],
+      ["//evil.example/hq", "main", "dev-host"],
+      ["acme/hq", "main?x=1", "dev-host"],
+      ["acme/hq", "a/../b", "dev-host"],
+      ["acme/hq", "a//b", "dev-host"],
+      ["acme/hq", "main#x", "dev-host"],
+      ["acme/hq", "", "dev-host"],
+      ["acme/hq", "main", "../x"],
+      ["acme/hq", "main", "Dev-Host"],
+      ["acme/hq", "main", "dev/host"],
+      [null, null, null],
+    ] as const)
+      expect({ r, b, h, got: returnAddress(r, b, h) }).toEqual({
+        r,
+        b,
+        h,
+        got: null,
+      });
+  });
+
   it("names no other host and keeps nothing", () => {
     const script = inline("script");
     expect(script).not.toMatch(
@@ -104,18 +186,24 @@ describe("the seal page", () => {
     expect(inline("bootstrap")).not.toMatch(
       /setItem|removeItem|sessionStorage|indexedDB|document\.cookie|fetch\s*\(/,
     );
-    // The only URL-shaped text a person may read is none at all.
-    expect(page.match(/https?:\/\/[^\s"'<>)]+/gi) ?? []).toEqual([]);
+    // The one URL-shaped text is the start of GitHub's new-file page, which the Send button opens when a
+    // person taps it, and it sits in the script, never in an attribute (no request is made by the page).
+    expect(page.match(/https?:\/\/[^\s"'<>)]+/gi) ?? []).toEqual([
+      "https://github.com/",
+    ]);
+    expect(inline("script")).toContain('"https://github.com/"');
     expect(page).not.toMatch(
       /<(?:link|iframe|img|object|embed|audio|video|source|base)\b/i,
     );
-    // Every field switches off the keyboard's helpers and stays at 16px or more.
-    for (const tag of page.match(/<(?:input|textarea)\b[^>]*>/g) ?? []) {
-      if (/type="file"/.test(tag)) continue;
-      expect(tag).toMatch(/autocomplete="off"/);
-      expect(tag).toMatch(/autocapitalize="off"/);
-      expect(tag).toMatch(/spellcheck="false"/);
-    }
+    // Every field (made by the script, one per name) switches off the keyboard's helpers.
+    for (const helper of [
+      "autocomplete",
+      "autocapitalize",
+      "autocorrect",
+      "spellcheck",
+    ])
+      expect(inline("script")).toContain(`"${helper}"`);
+    expect(page).not.toMatch(/<(?:input|textarea)\b/);
     expect(inline("style")).not.toMatch(
       /font-size:\s*(?:[0-9]|1[0-5])(?:\.\d+)?px/,
     );
@@ -175,12 +263,10 @@ describe("the seal page", () => {
     for (const needed of [
       "secrets-inbox-open",
       "secrets-inbox-accept",
-      "secret_name",
-      "sealed",
-      "never leaves this browser",
+      "Send to your HQ",
+      "never leave this browser",
       "no network request",
       "works once",
-      "secrets inbox seal",
     ]) {
       expect(page).toContain(needed);
     }

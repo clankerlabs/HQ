@@ -3,16 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6D1NfMZ/NToTuwoYaqjpn7LbFK6uBL3l4nPvHJgwLp8=' 'sha256-3wazF1aPyd1AB0lXInMOf5y/ETHdGZDX3NasOWd/pYk='; style-src 'sha256-rOTVEBPlGesX2ENnxGyfQTc9eSqRKFqbW+QwJ59TqGQ='; connect-src 'none'; img-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6D1NfMZ/NToTuwoYaqjpn7LbFK6uBL3l4nPvHJgwLp8=' 'sha256-tnoQ2cekSQvvi4w9fwtdqi8ct4ym9Bx8unK44KTWl5c='; style-src 'sha256-yejLDyPUbIG3dE2qSOyfpsOJ11lrq5yl1IHkS9BPo6o='; connect-src 'none'; img-src 'none'; form-action 'none'; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <meta name="color-scheme" content="dark light">
-<title>Seal a secret</title>
-<meta name="description" content="Seal a secret to a one-time public key in this browser. Nothing is sent anywhere.">
-<meta property="og:title" content="Seal a secret">
-<meta name="twitter:title" content="Seal a secret">
-<meta property="og:description" content="Seal a secret to a one-time public key in this browser. Nothing is sent anywhere.">
-<meta name="twitter:description" content="Seal a secret to a one-time public key in this browser. Nothing is sent anywhere.">
+<title>Seal secrets</title>
+<meta name="description" content="Seal secrets to a one-time public key in this browser, then send them to your HQ.">
+<meta property="og:title" content="Seal secrets">
+<meta name="twitter:title" content="Seal secrets">
+<meta property="og:description" content="Seal secrets to a one-time public key in this browser, then send them to your HQ.">
+<meta name="twitter:description" content="Seal secrets to a one-time public key in this browser, then send them to your HQ.">
 <script>
       (function () {
         try {
@@ -43,17 +43,14 @@ p,ol{margin:.5rem 0}
 ol{padding-left:1.4rem}
 li{margin:.4rem 0}
 label{display:block;margin:1.1rem 0 .35rem;font-weight:600}
-.hint{display:block;font-weight:400;color:var(--muted);font-size:.9rem}
-input[type=text],textarea{display:block;width:100%;font:16px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--fg);background:var(--field);border:1px solid var(--line);border-radius:10px;padding:.8rem .75rem}
-textarea{min-height:9rem;resize:vertical}
-input:focus,textarea:focus,button:focus{outline:3px solid var(--accent);outline-offset:1px}
-input[type=file]{display:block;width:100%;margin-top:.5rem;font-size:16px;color:var(--fg)}
-button{display:block;width:100%;min-height:3.25rem;margin-top:1.1rem;font:600 17px/1 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--accent-fg);background:var(--accent);border:0;border-radius:10px;padding:.9rem 1rem}
-button.second{color:var(--fg);background:transparent;border:1px solid var(--line)}
+textarea{display:block;width:100%;font:16px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--fg);background:var(--field);border:1px solid var(--line);border-radius:10px;padding:.8rem .75rem}
+textarea{min-height:4.5rem;resize:vertical}
+textarea:focus,button:focus,a.button:focus{outline:3px solid var(--accent);outline-offset:1px}
+button,a.button{display:block;width:100%;min-height:3.25rem;margin-top:1.1rem;font:600 17px/1 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--accent-fg);background:var(--accent);border:0;border-radius:10px;padding:.9rem 1rem}
+a.button{text-align:center;text-decoration:none;line-height:1.5}
 button[disabled]{opacity:.5}
 .msg{margin:1rem 0 0;padding:.75rem;border:1px solid var(--line);border-radius:10px}
 .bad{color:var(--bad);border-color:var(--bad)}
-.ok{color:var(--ok);border-color:var(--ok)}
 .out{margin-top:1.5rem}
 code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em}
 [hidden]{display:none!important}
@@ -61,53 +58,50 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:
 </head>
 <body>
 <main>
-<h1>Seal a secret</h1>
-<p>Paste a secret, seal it to the one-time public key, then copy the sealed text. The secret never leaves this browser. Only the sealed text does, and it opens only with the private key kept by the host.</p>
+<h1>Seal secrets</h1>
+<p>Type each secret, tap Seal, then tap Send. The secrets never leave this browser. Only the sealed text does, and it opens only with the private key kept by the host.</p>
 
-<p id="nosupport" class="msg bad" role="alert" hidden>This browser cannot seal. Update it, or use the CLI verb <code>secrets inbox seal</code>.</p>
+<p id="nosupport" class="msg bad" role="alert" hidden>This browser cannot seal. Update it.</p>
+<p id="broken" class="msg bad" role="alert" hidden>This link is incomplete. Ask for a new one.</p>
 
 <form id="form" autocomplete="off">
 <p id="for" hidden></p>
-
-<label for="key">Public key <span class="hint">43 characters. Filled in from the link when it carries one.</span></label>
-<input id="key" type="text" inputmode="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="43">
-
-<label for="name">Name <span class="hint">Optional. A label shown back to you. It is not sealed.</span></label>
-<input id="name" type="text" inputmode="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="64">
-
-<label for="secret">Secret <span class="hint">Up to 64 KiB. A multi-line value such as a .pem file is fine.</span></label>
-<textarea id="secret" inputmode="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
-
-<label for="file">Choose a file <span class="hint">Reads the file in this browser into the Secret field.</span></label>
-<input id="file" type="file" autocomplete="off">
-
+<div id="fields"></div>
 <button id="seal" type="submit">Seal</button>
 <p id="err" class="msg bad" role="alert" hidden></p>
 </form>
 
 <section id="result" class="out" hidden>
-<h2>Sealed text</h2>
-<p id="shown" hidden></p>
-<label for="sealed">Copy this text <span class="hint">It is safe to paste into a workflow input.</span></label>
-<textarea id="sealed" readonly autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
-<button id="copy" type="button" class="second">Copy</button>
-<p id="copied" class="msg ok" role="status" hidden></p>
+<h2>Sealed</h2>
+<p>Your secrets are sealed and the fields are cleared. Tap Send, then tap Commit on the GitHub page that opens. If GitHub shows a 404 page, sign in to GitHub in that browser once and tap Send again.</p>
+<a id="send" class="button" target="_blank" rel="noopener noreferrer">Send to your HQ</a>
 </section>
 
 <h2>What happens</h2>
-<p>This page seals your secret with a public key, using the encryption built into your browser. The secret never leaves this browser, and only the sealed text does. The page makes no network request, keeps nothing, and the secret field and the file choice are cleared as soon as the text is sealed. The key works once: after the host accepts one sealed text, the key is replaced.</p>
+<p>This page seals your secrets with a public key, using the encryption built into your browser. The secrets never leave this browser, and only the sealed text does. The page makes no network request and keeps nothing, and the fields are cleared as soon as the text is sealed. Send opens GitHub, with the sealed text, only when you tap it. The key works once: after the host stores what you sent, the key is replaced.</p>
 
 <h2>Next steps</h2>
 <ol>
-<li>Run the host workflow with the action <code>secrets-inbox-open</code>. The run summary shows the public key.</li>
-<li>Open this page with that key, paste the secret or choose a file, and tap Seal.</li>
-<li>Tap Copy, then run the host workflow with the action <code>secrets-inbox-accept</code>, with <code>secret_name</code> set to the name to store and <code>sealed</code> set to the copied text.</li>
+<li>Your agent, or the host workflow with the action <code>secrets-inbox-open</code>, gives you the link to this page, with the public key, the names and your HQ already in it.</li>
+<li>Type each secret, leave a field empty to skip it, and tap Seal. Then tap Send and tap Commit on the GitHub page.</li>
+<li>That push runs the host workflow with the action <code>secrets-inbox-accept</code>, which stores the secrets. Nothing else is left to do.</li>
 </ol>
 </main>
 <script type="module">
 const SEAL_INFO = "orchestrator-mail-seal-v1";
 const MAX_BYTES = 64 * 1024;
 const KEY_SHAPE = /^[A-Za-z0-9_-]{43}$/;
+const NAME_SHAPE = /^[A-Za-z][A-Za-z0-9_]{0,127}$/;
+const MAX_NAMES = 24;
+// What is sealed starts with this line, then one JSON object, name to value.
+const BATCH_MARK = "hq-inbox-batch-v1\n";
+// Where Send goes: GitHub's own new-file form for the HQ repository, prefilled with the sealed text (ciphertext
+// that opens only with the host's key). The link names the repository, the branch and the host; the page takes
+// the address from nothing else, and refuses any value that is not the plain shape below.
+const REPO_SHAPE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/;
+const BRANCH_SHAPE = /^[A-Za-z0-9][A-Za-z0-9._\/-]{0,99}$/;
+const HOST_SHAPE = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const MAX_SEND_URL = 6000;
 const utf8 = (s) => new TextEncoder().encode(s);
 
 function b64url(bytes) {
@@ -172,81 +166,100 @@ async function supported() {
   }
 }
 
-globalThis.__seal = { seal, supported, KEY_SHAPE, MAX_BYTES };
+// The names a link asks for: at least one, each an identifier, none twice. Otherwise null.
+function linkNames(n) {
+  const names = n.split(",").map((x) => x.trim()).filter(Boolean);
+  const ok = names.length >= 1 && names.length <= MAX_NAMES && names.every((x) => NAME_SHAPE.test(x)) && new Set(names).size === names.length;
+  return ok ? names : null;
+}
+
+// What is sealed: the mark, then the fields that were filled in. A one-line value loses the spaces and line
+// ends a phone's paste adds around it; a multi-line one is kept as it is.
+function batchText(values) {
+  const out = {};
+  for (const [n, v] of Object.entries(values)) {
+    const clean = v.trim().includes("\n") ? v : v.trim();
+    if (clean) out[n] = clean;
+  }
+  return Object.keys(out).length ? BATCH_MARK + JSON.stringify(out) : "";
+}
+
+// The return address a link carries (`r` owner/repo, `b` branch, `h` host id), or null when any part is not
+// a plain name. Nothing here can name another site, a path above the inbox folder or a query.
+function returnAddress(r, b, h) {
+  const repo = (r || "").trim(), branch = (b || "").trim(), host = (h || "").trim();
+  if (!REPO_SHAPE.test(repo) || /^\.+$/.test(repo.split("/")[1])) return null;
+  if (!BRANCH_SHAPE.test(branch) || /\.\.|\/\/|\/$|\.$|\.lock$/.test(branch)) return null;
+  if (!HOST_SHAPE.test(host)) return null;
+  return { repo, branch, host };
+}
+
+// GitHub's new-file page for `.hq/inbox/<host>/<key id>.sealed`, holding the sealed text; "" when it would
+// be too long for a link. The key id is the first 12 characters of the public key: the engine reads the file
+// for the key it has open, and a file sealed to an older key is stale.
+function sendLink(ret, publicKey, sealedText) {
+  const file = ".hq/inbox/" + ret.host + "/" + publicKey.slice(0, 12) + ".sealed";
+  const url = "https://github.com/" + ret.repo + "/new/" + ret.branch + "?filename=" + file + "&value=" + encodeURIComponent(sealedText);
+  return url.length <= MAX_SEND_URL ? url : "";
+}
+
+globalThis.__seal = { seal, supported, linkNames, batchText, returnAddress, sendLink, KEY_SHAPE, MAX_BYTES };
 
 if (typeof document !== "undefined") {
   const $ = (id) => document.getElementById(id);
-  const key = $("key"), name = $("name"), secret = $("secret"), file = $("file");
-  const err = $("err"), result = $("result"), sealed = $("sealed");
+  const err = $("err"), result = $("result");
   const show = (el, text) => { el.textContent = text; el.hidden = !text; };
 
   const params = new URLSearchParams(location.hash.slice(1));
-  key.value = (params.get("k") || "").trim();
-  name.value = (params.get("n") || "").trim().slice(0, 64);
-  const label = () => show($("for"), name.value ? "Sealing for: " + name.value : "");
-  label();
-  name.addEventListener("input", label);
-
-  supported().then((ok) => {
-    if (!ok) {
-      $("nosupport").hidden = false;
-      $("seal").disabled = true;
+  const key = (params.get("k") || "").trim();
+  const names = linkNames(params.get("n") || "");
+  const ret = returnAddress(params.get("r"), params.get("b"), params.get("h"));
+  const fields = new Map();
+  if (!KEY_SHAPE.test(key) || !names || !ret) {
+    $("broken").hidden = false;
+    $("form").hidden = true;
+  } else {
+    for (const n of names) {
+      const label = document.createElement("label");
+      label.htmlFor = "v-" + n;
+      label.textContent = n;
+      const area = document.createElement("textarea");
+      area.id = "v-" + n;
+      for (const a of ["autocomplete", "autocapitalize", "autocorrect"]) area.setAttribute(a, "off");
+      area.setAttribute("spellcheck", "false");
+      $("fields").append(label, area);
+      fields.set(n, area);
     }
-  });
-
-  file.addEventListener("change", async () => {
-    show(err, "");
-    const f = file.files && file.files[0];
-    if (!f) return;
-    if (f.size > MAX_BYTES) {
-      file.value = "";
-      show(err, "That file is over 64 KiB.");
-      return;
-    }
-    try {
-      secret.value = await f.text();
-    } catch {
-      file.value = "";
-      show(err, "That file could not be read.");
-    }
-  });
+    show($("for"), "Sealing for: " + names.join(", ") + ". Leave a field empty to skip it.");
+    supported().then((ok) => {
+      if (!ok) {
+        $("nosupport").hidden = false;
+        $("seal").disabled = true;
+      }
+    });
+  }
 
   $("form").addEventListener("submit", async (event) => {
     event.preventDefault();
     show(err, "");
     result.hidden = true;
-    const k = key.value.trim();
-    const value = secret.value;
-    if (!KEY_SHAPE.test(k)) return show(err, "The public key must be 43 characters of letters, digits, - and _.");
-    if (!value) return show(err, "The secret is empty.");
-    if (utf8(value).length > MAX_BYTES) return show(err, "The secret is over 64 KiB.");
+    const filled = {};
+    for (const [n, area] of fields) filled[n] = area.value;
+    const value = batchText(filled);
+    if (!value) return show(err, "Every field is empty.");
+    if (utf8(value).length > MAX_BYTES) return show(err, "That is over 64 KiB.");
+    let to = "";
     try {
-      sealed.value = await seal(k, value);
+      to = sendLink(ret, key, await seal(key, value));
     } catch {
-      return show(err, "This browser cannot seal. Update it, or use the CLI verb secrets inbox seal.");
+      return show(err, "This browser cannot seal. Update it.");
     }
-    secret.value = "";
-    file.value = "";
-    show($("shown"), name.value ? "Use this name when you accept it: " + name.value : "");
-    show($("copied"), "");
+    // Too much for one link: the fields are kept, so some can be emptied and sent from a new link.
+    if (!to) return show(err, "That is too much to send in one go. Empty some fields and ask for a new link for them.");
+    for (const area of fields.values()) area.value = "";
+    $("send").href = to;
     result.hidden = false;
-    sealed.focus();
-    sealed.select();
-  });
-
-  $("copy").addEventListener("click", async () => {
-    let done = false;
-    try {
-      await navigator.clipboard.writeText(sealed.value);
-      done = true;
-    } catch {
-      sealed.focus();
-      sealed.select();
-      sealed.setSelectionRange(0, sealed.value.length);
-      try { done = document.execCommand("copy"); } catch { done = false; }
-    }
-    show($("copied"), done ? "Copied." : "Select the text and copy it by hand.");
-    $("copied").className = done ? "msg ok" : "msg bad";
+    $("send").focus();
   });
 }
 </script>

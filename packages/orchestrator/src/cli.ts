@@ -7,8 +7,16 @@ import {
   resolveAppPurpose,
   setupAppAccept,
   setupAppLink,
+  signInAppAccept,
+  signInAppLink,
 } from "./host/github-app-setup.js";
-import { inboxAccept, inboxOpen, inboxSeal } from "./host/inbox.js";
+import {
+  SEAL_PAGE_DEFAULT,
+  inboxAccept,
+  inboxOpen,
+  parseSealReturn,
+  sealLink,
+} from "./host/inbox.js";
 import {
   FLEET_DIR,
   FLEET_FILE,
@@ -222,9 +230,8 @@ import {
  *   secrets rotate NAME --host H [--yes]      mints a gateway secret, writes it via the provider's set; prints the converge to run
  *   secrets set NAME --host H [--developer L] real: writes to the host's secrets provider; value on stdin;
  *                                             --developer writes the per-developer name NAME__<LOGIN> (egress.ts)
- *   secrets inbox open --host H               real: a one-time key in the host's store; prints its PUBLIC key
- *   secrets inbox accept NAME --host H        real: sealed text on stdin, opened with that key, stored as NAME, key burned
- *   secrets inbox seal --public-key K         seals the value on stdin to an inbox's public key (no host)
+ *   secrets inbox open --host H (--name N,..|--missing) --return R  real: a one-time key in the host's store; prints the seal link
+ *   secrets inbox accept --host H             real: the sealed file the page's Send committed to the HQ, opened with that key, stored, key burned
  *   setup app link|accept                     a release App (replicator, release) with one approval: host/github-app-setup.ts
  *   secrets list --host H                     the NAMES the provider holds (never a value); NAME__LOGIN rows
  *                                             shown as "NAME (developer LOGIN)"
@@ -431,9 +438,13 @@ const USAGE = `usage: orchestrator <verb> [args]
                                                    --drift-dir adds each repository's last drift result per stage from
                                                    a directory of <owner>__<repo>__<stage>.md summaries
   resources destroy --host <id> --name <resource>
-  secrets inbox open --host <id>                   store a one-time key; print its public key (the value is sealed to it, never sent bare)
-  secrets inbox accept <NAME> --host <id>          sealed text on stdin: store NAME, burn the key (one use)
-  secrets inbox seal --public-key <key>            value on stdin: print the sealed text (needs no host)
+  secrets inbox open --host <id> (--name <NAME>[,<NAME>…] | --missing) --return <owner/repo[@branch]> [--page <https url>]
+                                                   store a one-time key and print the seal link: one tap on a phone opens the seal page with a
+                                                   field for each name. The page seals in the browser and its Send button opens GitHub's new-file
+                                                   form for .hq/inbox/<host>/<key id>.sealed in the HQ repository --return names (branch main
+                                                   unless named). --missing names every console credential the host still needs
+  secrets inbox accept --host <id>                 no input: read the file Send committed, for the open key; store its values (all or none) and
+                                                   burn the key (one use). A file for an older key is reported as stale and never opened
   secrets set <NAME> --host <id> [--developer <login>]
                                                    value read from stdin; --developer stores it as the developer's
                                                    own (NAME__<LOGIN>: a perDeveloper egress secret reads only that)
@@ -446,6 +457,8 @@ const USAGE = `usage: orchestrator <verb> [args]
                                                    that team's pods and the gateway nodes reach each other's cluster port; --check
                                                    reports each team's missing rule and any rule that crosses teams
   setup github-app --host <id> [--org <organisation>] [--name <app name>] [--print | --code <code>] [--port <n>] [--github-url <url>]
+  setup github-app --host <id> --link [--org <organisation>] [--name <app name>] [--page <https url>]   the same App with no browser on this machine: prints one link
+  setup github-app --host <id> --sealed            the sealed code the link's page shows, on stdin: exchange it and store the App
   setup app link --host <id> --purpose <purpose> --repository <owner/name> [--org <organisation>] [--name <app name>] [--page <https url>]
                                                    a release App with one approval: verifies a stored one, else opens the inbox and prints the link.
                                                    replicator holds contents write, metadata read, workflows write, actions write;
@@ -1035,6 +1048,44 @@ export async function run(argv: string[], io: Io): Promise<number> {
     }
     // The key is the App's only copy: a state a GitHub-hosted runner throws away would lose it with the run.
     assertStateOutlivesRun(spec, io.env);
+    if (flags.link === true) {
+      // From a phone, or any machine with no browser: one link to the project's App page, which returns
+      // the one-time code sealed to the host's inbox. `--sealed` is the second half.
+      const out = await signInAppLink(
+        spec,
+        {
+          page: flagString(flags, "page") ?? APP_PAGE_DEFAULT,
+          org: owner.org,
+          name,
+          webBase,
+        },
+        deps,
+      );
+      if (out.kind === "stored") {
+        io.out(
+          `app stored: host ${id} already holds its App (${out.names.join(", ")}). \`setup github-app --host ${id} --check\` says where it is installed.`,
+        );
+        return 0;
+      }
+      io.out(`inbox public key: ${out.publicKey}`);
+      io.out(`app setup link: ${out.link}`);
+      io.out(
+        "Next: open the link, approve the App on GitHub, copy the sealed code the page shows, then run this verb again with `--sealed` and that text on stdin. The link works once.",
+      );
+      return 0;
+    }
+    if (flags.sealed === true) {
+      const stored = await signInAppAccept(
+        spec,
+        await (io.readStdin ?? defaultReadStdin)(),
+        deps,
+        webBase,
+      );
+      io.out(`stored ${stored.stored.join(", ")}`);
+      io.out(`app install link: ${stored.installUrl}`);
+      io.out(renderStored(spec, stored));
+      return 0;
+    }
     // The store is opened BEFORE the code is spent: GitHub's code is single-use and its answer holds the
     // only copy of the key, so a store that cannot be reached must stop the run while nothing is lost.
     const provider = secretsProvider(spec, deps, await openState(spec, deps));
@@ -2029,59 +2080,86 @@ export async function run(argv: string[], io: Io): Promise<number> {
 
   if (key === "secrets inbox") {
     const sub = positional[2];
-    if (sub === "seal") {
-      const publicKey = flagString(flags, "public-key");
-      if (!publicKey) {
-        io.err(
-          "error: secrets inbox seal needs --public-key <key> (value on stdin)",
-        );
-        return 2;
-      }
-      const value = (await (io.readStdin ?? defaultReadStdin)()).replace(
-        /\r?\n$/,
-        "",
-      );
-      io.out(await inboxSeal(publicKey, value));
-      return 0;
-    }
     if (sub === "open" || sub === "accept") {
       const id = flagString(flags, "host");
-      const name = positional[3];
-      if (!id || (sub === "accept" && !name)) {
+      if (!id) {
         io.err(
           sub === "open"
             ? "error: secrets inbox open needs --host <id>"
-            : "error: secrets inbox accept needs <NAME> --host <id> (sealed text on stdin)",
+            : "error: secrets inbox accept needs --host <id>",
         );
         return 2;
       }
       const deps = engineDeps(io);
+      const spec = loadHostSpec(id, deps.root);
       if (sub === "open") {
-        const { publicKey } = await inboxOpen(
-          loadHostSpec(id, deps.root),
-          deps,
-        );
+        // The names the seal link is made for: the ones given, or with --missing every credential a
+        // person creates in a vendor's console that the store does not hold yet (the plan's last group).
+        let names = (flagString(flags, "name") ?? "")
+          .split(",")
+          .map((n) => n.trim())
+          .filter(Boolean);
+        if (flags.missing) {
+          if (names.length) {
+            io.err(
+              "error: secrets inbox open takes --name or --missing, not both",
+            );
+            return 2;
+          }
+          const todo = (await setupPlan(spec, deps)).rows.filter(
+            (r) => r.method === "console" && r.state !== "stored",
+          );
+          if (!todo.length) {
+            io.out(
+              `nothing to seal: every credential host ${id} reads from a vendor's console is stored`,
+            );
+            return 0;
+          }
+          for (const r of todo)
+            io.out(
+              `seal for: ${r.name}: ${r.what}${r.scope ? ` (permissions: ${r.scope})` : ""}`,
+            );
+          names = todo.map((r) => r.name);
+        }
+        const page = flagString(flags, "page") ?? SEAL_PAGE_DEFAULT;
+        if (!names.length) {
+          io.err(
+            "error: secrets inbox open needs --name <NAME>[,<NAME>…] or --missing",
+          );
+          return 2;
+        }
+        const returnTo = flagString(flags, "return");
+        if (!returnTo) {
+          io.err(
+            "error: secrets inbox open needs --return <owner/repo[@branch]>: the HQ repository the page sends the sealed file to",
+          );
+          return 2;
+        }
+        // Validated before a key is stored, like the names.
+        const to = parseSealReturn(returnTo, id);
+        const { publicKey } = await inboxOpen(spec, deps, names);
         io.out(`inbox public key: ${publicKey}`);
+        io.out(`seal link: ${sealLink(page, publicKey, names, to)}`);
         io.out(
-          "Next: seal the value to this key, then run `secrets inbox accept <NAME> --host " +
-            id +
-            "` with the sealed text on stdin. The key works once.",
+          `Next: open the link, fill in the fields, tap Seal, then Send and Commit. That push runs \`secrets inbox accept --host ${id}\`. The key works once.`,
         );
         return 0;
       }
-      const sealed = await (io.readStdin ?? defaultReadStdin)();
-      const { bytes } = await inboxAccept(
-        loadHostSpec(id, deps.root),
-        name!,
-        sealed,
-        deps,
-      );
-      io.out(`stored ${name} (${bytes} bytes)`);
+      // The HQ folder is the one that holds hosts/<id>.yml.
+      const hq = path.dirname(path.dirname(hostSpecPath(id, deps.root)));
+      const { stored, stale } = await inboxAccept(spec, hq, deps);
+      for (const x of stored) io.out(`stored ${x.name} (${x.bytes} bytes)`);
+      for (const f of stale)
+        io.out(
+          `stale: inbox/${spec.id}/${f} is not sealed to the open key: it is never opened, delete it`,
+        );
+      if (!stored.length)
+        io.out(
+          `nothing pending for host ${spec.id}: no sealed file for the open key`,
+        );
       return 0;
     }
-    io.err(
-      "error: secrets inbox needs open --host <id>, accept <NAME> --host <id> or seal --public-key <key>",
-    );
+    io.err("error: secrets inbox needs open --host <id> or accept --host <id>");
     return 2;
   }
 

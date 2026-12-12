@@ -114,7 +114,7 @@ on:
   workflow_call:
     inputs:
       action:
-        description: "host-up | host-converge | host-diagnostics | tailnet-policy-check | host-down | resources-destroy | fleet-sync | tailnet-cleanup | secrets-rotate | secrets-set-public | secrets-inbox-open | secrets-inbox-accept | setup-github-app | provision | access-check | sync | teardown | purge | select | infra-diff | infra-deploy | infra-remove | infra-unlock"
+        description: "host-plan | host-up | host-converge | host-diagnostics | tailnet-policy-check | host-down | resources-destroy | fleet-sync | tailnet-cleanup | secrets-rotate | secrets-set-public | secrets-inbox-open | secrets-inbox-accept | setup-github-app | provision | access-check | sync | teardown | purge | select | infra-diff | infra-deploy | infra-remove | infra-unlock"
         required: true
         type: string
       host:
@@ -153,7 +153,7 @@ on:
         type: string
         default: ""
       secret_name:
-        description: "secrets-rotate | secrets-set-public | secrets-inbox-accept: the stored NAME (secrets-rotate mints GATEWAY_BROKER_SECRET or GATEWAY_CONNECT_KEY on the runner; nothing is typed)"
+        description: "secrets-rotate | secrets-set-public: the stored NAME (secrets-rotate mints GATEWAY_BROKER_SECRET or GATEWAY_CONNECT_KEY on the runner; nothing is typed). secrets-inbox-open: the names to seal, comma separated (empty: every missing console credential). secrets-inbox-accept takes none: it reads the file the seal page's Send button committed to the HQ"
         required: false
         type: string
         default: ""
@@ -163,12 +163,12 @@ on:
         type: string
         default: ""
       sealed:
-        description: "secrets-inbox-accept | setup-github-app: the SEALED text made for the key the run summary showed (for setup-github-app, the one-time code the App page hands back, sealed). It is ciphertext: it opens only with the key kept in the host's own store, so unlike secret_value it is safe in a dispatch input. It works once."
+        description: "setup-github-app: the one-time code the App page hands back, sealed to the key the run summary showed. It is ciphertext: it opens only with the key kept in the host's own store, so unlike secret_value it is safe in a dispatch input. It works once."
         required: false
         type: string
         default: ""
       app_purpose:
-        description: "setup-github-app ONLY: which App (replicator | release; `distribution` is the replicator's earlier name, accepted for one release). Each has one permission, Contents: read and write, on the one repository app_repository names."
+        description: "setup-github-app ONLY: which App (signin: the host's own, for sign-in and pods, from the host spec, no app_repository | replicator | release; `distribution` is the replicator's earlier name, accepted for one release). Each has one permission, Contents: read and write, on the one repository app_repository names."
         required: false
         type: string
         default: ""
@@ -370,6 +370,7 @@ env:
   SECRET_NAME: ${{ inputs.secret_name }}
   SECRET_VALUE: ${{ inputs.secret_value }}
   SEALED: ${{ inputs.sealed }}
+  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
   APP_PURPOSE: ${{ inputs.app_purpose }}
   APP_REPOSITORY: ${{ inputs.app_repository }}
   CONFIG: ${{ inputs.config }}
@@ -448,6 +449,7 @@ jobs:
             esac
           done
           case "$ACTION" in
+            host-plan)         kind=host;      verb="plan host" ;;
             host-up)           kind=host;      verb="host up" ;;
             host-converge)     kind=host;      verb="host converge" ;;
             host-diagnostics)  kind=host;      verb="host diagnostics" ;;
@@ -472,7 +474,7 @@ jobs:
             infra-remove)      kind=infra;     verb="infra remove" ;;
             infra-unlock)      kind=infra;     verb="infra unlock" ;;
             *)
-              echo "::error::action must be one of host-up, host-converge, host-diagnostics, tailnet-policy-check, host-down, resources-destroy, fleet-sync, tailnet-cleanup, secrets-rotate, secrets-set-public, secrets-inbox-open, secrets-inbox-accept, setup-github-app, provision, access-check, sync, teardown, purge, select, infra-diff, infra-deploy, infra-remove, infra-unlock (got '$ACTION')"; exit 1 ;;
+              echo "::error::action must be one of host-plan, host-up, host-converge, host-diagnostics, tailnet-policy-check, host-down, resources-destroy, fleet-sync, tailnet-cleanup, secrets-rotate, secrets-set-public, secrets-inbox-open, secrets-inbox-accept, setup-github-app, provision, access-check, sync, teardown, purge, select, infra-diff, infra-deploy, infra-remove, infra-unlock (got '$ACTION')"; exit 1 ;;
           esac
           if [ "$kind" = host ] && [ -z "$HOST" ]; then
             echo "::error::$ACTION needs the \`host\` input (a host id or a path to its .yml)"; exit 1
@@ -486,7 +488,16 @@ jobs:
           # takes SEALED text instead: ciphertext that opens only with the key
           # in the host's own store, so it may be typed into an input.
           case "$ACTION" in
-            secrets-rotate|secrets-set-public|secrets-inbox-accept)
+            secrets-inbox-open)
+              # Optional: the names the seal link is made for, comma separated. Empty: every credential
+              # the host still needs from a vendor's console.
+              case "$SECRET_NAME" in *[!A-Za-z0-9_,]*) echo "::error::secret_name must be identifiers separated by commas (got '$SECRET_NAME')"; exit 1 ;; esac
+              ;;
+            secrets-inbox-accept)
+              # It reads the file the seal page's Send button committed to the HQ: nothing is typed or pasted.
+              [ -z "$SECRET_NAME" ] || { echo "::error::secrets-inbox-accept takes no \`secret_name\`: the file holds the names"; exit 1; }
+              ;;
+            secrets-rotate|secrets-set-public)
               [ -n "$SECRET_NAME" ] || { echo "::error::$ACTION needs the \`secret_name\` input"; exit 1; }
               case "$SECRET_NAME" in *[!A-Za-z0-9_]*) echo "::error::secret_name must be an identifier (got '$SECRET_NAME')"; exit 1 ;; esac
               ;;
@@ -494,16 +505,21 @@ jobs:
           if [ "$ACTION" = secrets-set-public ] && [ -z "$SECRET_VALUE" ]; then
             echo "::error::secrets-set-public needs the \`secret_value\` input (a PUBLIC value only)"; exit 1
           fi
-          if [ -n "$SEALED" ] && [ "$ACTION" != secrets-inbox-accept ] && [ "$ACTION" != setup-github-app ]; then
-            echo "::error::the \`sealed\` input is only used by secrets-inbox-accept and setup-github-app"; exit 1
+          if [ -n "$SEALED" ] && [ "$ACTION" != setup-github-app ]; then
+            echo "::error::the \`sealed\` input is only used by setup-github-app"; exit 1
           fi
           # setup-github-app: no sealed text yet is the first run (verify what is stored, else open the
           # inbox and print the one link); a sealed text is the second (exchange the code, store, verify).
-          if [ "$ACTION" = setup-github-app ]; then
+          if [ "$ACTION" = setup-github-app ] && [ "$APP_PURPOSE" = signin ]; then
+            # The host's own App (the gateway signs people in with it): made from the host spec, tied to
+            # no one repository. First run: the link. Second run, with the sealed code: store it.
+            [ -z "$APP_REPOSITORY" ] || { echo "::error::app_purpose signin takes no \`app_repository\`: the App is the host's"; exit 1; }
+            verb="setup github-app"
+          elif [ "$ACTION" = setup-github-app ]; then
             case "$APP_PURPOSE" in
               # `distribution` is the replicator's earlier name, accepted for one release (the engine resolves it).
               replicator|distribution|release) ;;
-              *) echo "::error::setup-github-app needs the \`app_purpose\` input: replicator or release (got '$APP_PURPOSE')"; exit 1 ;;
+              *) echo "::error::setup-github-app needs the \`app_purpose\` input: signin, replicator or release (got '$APP_PURPOSE')"; exit 1 ;;
             esac
             app_repo_shape='^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$'
             if ! [[ "$APP_REPOSITORY" =~ $app_repo_shape ]]; then
@@ -513,8 +529,7 @@ jobs:
           elif [ -n "$APP_PURPOSE$APP_REPOSITORY" ]; then
             echo "::error::the \`app_purpose\` and \`app_repository\` inputs are only used by setup-github-app"; exit 1
           fi
-          if [ "$ACTION" = secrets-inbox-accept ] || { [ "$ACTION" = setup-github-app ] && [ -n "$SEALED" ]; }; then
-            [ -n "$SEALED" ] || { echo "::error::secrets-inbox-accept needs the \`sealed\` input (the text sealed to the key secrets-inbox-open printed)"; exit 1; }
+          if [ "$ACTION" = setup-github-app ] && [ -n "$SEALED" ]; then
             sealed_shape='^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$'
             if ! [[ "$SEALED" =~ $sealed_shape ]]; then
               echo "::error::sealed is not a sealed text (v1.<key>.<nonce>.<data>)"; exit 1
@@ -843,10 +858,17 @@ jobs:
           # The secrets verbs take the NAME as the positional right after the
           # verb; a rotate mints its value on the runner and needs --yes.
           case "$ACTION" in
+            host-plan)          args+=(--json) ;;
             secrets-rotate)     args+=("$SECRET_NAME" --yes) ;;
             secrets-set-public) args+=("$SECRET_NAME") ;;
-            secrets-inbox-accept) args+=("$SECRET_NAME") ;;
-            setup-github-app) args+=(--purpose "$APP_PURPOSE" --repository "$APP_REPOSITORY") ;;
+            # The link sends the sealed file to THIS repository's default branch, where its push runs the accept.
+            secrets-inbox-open)
+              if [ -n "$SECRET_NAME" ]; then args+=(--name "$SECRET_NAME"); else args+=(--missing); fi
+              args+=(--return "${GITHUB_REPOSITORY}@${DEFAULT_BRANCH:-main}") ;;
+            setup-github-app)
+              if [ "$APP_PURPOSE" != signin ]; then args+=(--purpose "$APP_PURPOSE" --repository "$APP_REPOSITORY")
+              elif [ -n "$SEALED" ]; then args+=(--sealed)
+              else args+=(--link); fi ;;
           esac
           if [ "$INSTALL_SYSBOX" = "true" ] && { [ "$ACTION" = "host-up" ] || [ "$ACTION" = "host-converge" ]; }; then
             args+=(--sysbox)
@@ -898,14 +920,43 @@ jobs:
             node "$FACTORY_BIN" "${args[@]}"
             echo "+ factory ${args[*]} --check"
             node "$FACTORY_BIN" "${args[@]}" --check
+          elif [ "$ACTION" = host-plan ]; then
+            # The preview a person reads before `host-up`: it changes nothing. It goes in the run
+            # summary too, where it is read from a phone; it is the same text the log holds.
+            out="$(mktemp)"
+            rc=0
+            node "$FACTORY_BIN" "${args[@]}" | tee "$out" || rc=$?
+            {
+              echo "## Plan for \`$HOST\` (nothing was changed)"
+              echo
+              echo '```json'
+              cat "$out"
+              echo '```'
+              echo
+              echo "Read it, then run \`host-up\` to create it."
+            } >> "$GITHUB_STEP_SUMMARY"
+            rm -f "$out"
+            exit "$rc"
           elif [ "$ACTION" = secrets-set-public ]; then
             # The value travels on stdin (the CLI never takes it as an argument);
             # it is a PUBLIC value, so no masking is claimed.
             printf '%s' "$SECRET_VALUE" | node "$FACTORY_BIN" "${args[@]}"
           elif [ "$ACTION" = secrets-inbox-accept ]; then
-            # The sealed text travels on stdin, like a value; it is ciphertext
-            # and opens only with the host's own one-time key.
-            printf '%s' "$SEALED" | node "$FACTORY_BIN" "${args[@]}"
+            # Reads the sealed file the seal page's Send button committed to the HQ (ciphertext that opens
+            # only with the host's own one-time key): the push of that file is what runs this.
+            out="$(mktemp)"
+            rc=0
+            node "$FACTORY_BIN" "${args[@]}" | tee "$out" || rc=$?
+            {
+              echo "## Secrets stored on \`$HOST\`"
+              echo
+              # Names and sizes only: the engine never prints a value.
+              grep -E '^stored [A-Za-z][A-Za-z0-9_]* \([0-9]+ bytes\)$' "$out" | sed 's/^/- /' || true
+              # The file route: a sealed file for an older key is named (it is never opened), and no file is no error.
+              grep -E '^(stale: |nothing pending)' "$out" | sed 's/^/- /' || true
+            } >> "$GITHUB_STEP_SUMMARY"
+            rm -f "$out"
+            exit "$rc"
           elif [ "$ACTION" = setup-github-app ] && [ -n "$SEALED" ]; then
             # The sealed one-time code, on stdin like any sealed text. The
             # engine exchanges it, stores the App's id and key (never printed),
@@ -914,13 +965,17 @@ jobs:
             rc=0
             printf '%s' "$SEALED" | node "$FACTORY_BIN" "${args[@]}" | tee "$out" || rc=$?
             {
-              echo "## GitHub App \`$APP_PURPOSE\` on \`$APP_REPOSITORY\`"
+              echo "## GitHub App \`$APP_PURPOSE\` on \`${APP_REPOSITORY:-host $HOST}\`"
               echo
               # Only the engine's own status lines: names and links, never a value.
               grep -E '^(stored |app (verified|not verified|install link): )' "$out" | sed 's/^/- /' || true
               if grep -q '^app install link: ' "$out"; then
                 echo
-                echo "Install the App on the one repository with the link, then run \`setup-github-app\` again with no \`sealed\` to verify."
+                if [ "$APP_PURPOSE" = signin ]; then
+                  echo "Install the App with the link on every repository a pod may push to. Then run \`host-converge\` so the host reads it."
+                else
+                  echo "Install the App on the one repository with the link, then run \`setup-github-app\` again with no \`sealed\` to verify."
+                fi
               fi
             } >> "$GITHUB_STEP_SUMMARY"
             rm -f "$out"
@@ -931,17 +986,17 @@ jobs:
             node "$FACTORY_BIN" "${args[@]}" | tee "$out" || rc=$?
             link_line="$(grep -E '^app setup link: https://[^ ]+$' "$out" | head -n 1 || true)"
             {
-              echo "## GitHub App \`$APP_PURPOSE\` on \`$APP_REPOSITORY\`"
+              echo "## GitHub App \`$APP_PURPOSE\` on \`${APP_REPOSITORY:-host $HOST}\`"
               echo
               if [ -n "$link_line" ]; then
-                echo "Open this link on a phone or a computer. It is one tap to approve the App, one more to install it on the one repository:"
+                echo "Open this link on a phone or a computer. It is one tap to approve the App, one more to install it:"
                 echo
                 echo "${link_line#app setup link: }"
                 echo
                 echo "The page then shows a sealed code. Run \`setup-github-app\` again with the same inputs and that text as \`sealed\`."
                 echo "The key it is sealed to works once; a new run of this action replaces it."
               else
-                grep -E '^(note: |app (verified|not verified|install needed|install link): )' "$out" | sed 's/^/- /' || true
+                grep -E '^(note: |app (stored|verified|not verified|install needed|install link): )' "$out" | sed 's/^/- /' || true
               fi
             } >> "$GITHUB_STEP_SUMMARY"
             rm -f "$out"
@@ -952,19 +1007,33 @@ jobs:
             out="$(mktemp)"
             node "$FACTORY_BIN" "${args[@]}" | tee "$out"
             key_line="$(grep -E '^inbox public key: [A-Za-z0-9_-]+$' "$out" | head -n 1 || true)"
-            rm -f "$out"
-            [ -n "$key_line" ] || { echo "::error::the inbox did not report a public key"; exit 1; }
+            link_line="$(grep -E '^seal link: https://[^ ]+$' "$out" | head -n 1 || true)"
+            # An annotation is readable through the check-runs API, so an agent that started this run can post the link.
+            if [ -n "$link_line" ]; then echo "::notice title=seal link::${link_line#seal link: }"; fi
             {
-              echo "## Secret inbox open on \`$HOST\`"
+              echo "## Secret inbox on \`$HOST\`"
               echo
-              echo "\`$key_line\`"
-              echo
-              echo "Next:"
-              echo "1. Seal the value to this public key, on the seal page or with \`secrets inbox seal --public-key <key>\`."
-              echo "2. Run \`secrets-inbox-accept\` with \`secret_name\` (the name to store) and \`sealed\` (the sealed text)."
+              if grep -q '^nothing to seal: ' "$out"; then
+                # No name was given and the store already holds every console credential: no key was made.
+                grep -E '^nothing to seal: ' "$out"
+              else
+                echo "Open this link on a phone or a computer. The page seals in your browser and sends nothing until you tap Send:"
+                echo
+                echo "${link_line#seal link: }"
+                echo
+                # What each field is and the permissions to give it: names and words, never a value.
+                grep -E '^seal for: ' "$out" | sed 's/^seal for: /- /' || true
+                echo
+                echo "Type each value, tap Seal, tap Send, then tap Commit on the GitHub page. That push runs \`secrets-inbox-accept\`, which stores them."
+              fi
               echo
               echo "The key works once: a new \`secrets-inbox-open\` replaces it."
             } >> "$GITHUB_STEP_SUMMARY"
+            if ! grep -q '^nothing to seal: ' "$out" && { [ -z "$key_line" ] || [ -z "$link_line" ]; }; then
+              rm -f "$out"
+              echo "::error::the inbox did not report a public key"; exit 1
+            fi
+            rm -f "$out"
           else
             node "$FACTORY_BIN" "${args[@]}"
           fi

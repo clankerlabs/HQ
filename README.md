@@ -41,6 +41,9 @@ file you fill in and never from the chat, shows a preview before anything is cre
   ordinary Linux machine on your private network, so any agentic development environment or editor that opens a
   project over `ssh` works in it. You keep the tool you already use and can change it without moving anything,
   and an agent in your tool can run in the pod over ACP ([docs/ade.md](docs/ade.md)).
+- **Set up from a phone.** Every credential a host needs has a route with no terminal: a link that seals the value in your
+  browser, one link for the GitHub App, and workflows that run on GitHub
+  ([docs/hosts.md](docs/hosts.md#set-everything-up-from-a-phone)).
 - **Your own agent subscriptions.** Claude Code, Codex and the Antigravity CLI are installed, unmodified, in the image
   your HQ builds, and they run on the agent subscriptions you already pay for, under each agent's own terms. No API key,
   no shared credential and no extra account: the image and the project hold none, and one developer's agents run

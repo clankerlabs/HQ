@@ -12,8 +12,8 @@ file is [docs/hosts.md](../../../docs/hosts.md).
 ## Rules
 
 1. Never ask the person to paste a secret into the conversation, and never print one.
-   Credentials go in a private file the person fills in. Say which names are missing, never
-   what they hold.
+   Credentials go through one link: the person types them into a page that seals them in their
+   browser and sends them to the HQ's repository. Say which names are missing, never what they hold.
 2. Nothing is created in a cloud until the person has approved the preview (step 8). Every
    approval comes before `host up`.
 3. Ask once, all at once (step 1).
@@ -30,6 +30,25 @@ the credentials only a person can give (it lists names and who acts, never a val
 digest: the person's yes is `--approve <digest>` for exactly that preview. The host itself is made by the
 owner's own run (step 9), never from here. When a board is set up (`docs/board.md`), post the missing names
 as ONE task for the owner and stop; the next run starts where this one ended.
+
+## With only a phone, or in a sandbox that is thrown away
+
+The engine then runs in this HQ's workflow, never where the agent is, and the person types
+each value into a page that seals it in their browser. The whole order is in
+[docs/agent-setup.md](../../../docs/agent-setup.md#with-only-a-phone); in short:
+
+1. Push this HQ to GitHub with the host file and the workflow of the quickstart's step 3, and
+   have the person add the one Actions secret, `REPLICATOR_STATE_TOKEN`, in GitHub's own form.
+2. Run the workflow with `secrets-inbox-open`. Its summary has one link with a field for each
+   missing credential. The person fills them in, taps Seal, Send and Commit; that push runs
+   `secrets-inbox-accept` by itself.
+3. Run `setup-github-app` with `app_purpose` `signin`; the person approves the App from the
+   link, and the sealed code the page shows goes into the same action as `sealed`.
+4. `secrets-rotate` with `GATEWAY_BROKER_SECRET`, `host-plan` for the preview and the
+   person's yes, then `host-up`.
+
+Start a run through GitHub's API when you can. When you cannot, give the person the link to
+the workflow's page and the values to choose under **Run workflow**.
 
 ## Steps
 

@@ -161,8 +161,7 @@ hq setup app accept --host <id> --purpose replicator --repository acme/partner-s
 
 The engine stores `replicatorAppId` and `replicatorAppPrivateKey`, then checks the App by minting a token the way
 the workflow will. [Setting up a GitHub App from a phone](hosts.md#set-up-a-github-app-from-a-phone) walks
-through it, and the [seal page](hosts.md#store-a-secret-from-a-phone) seals a value in your browser if you ever
-need to store one yourself.
+through it, and the [seal link](hosts.md#store-a-secret-from-a-phone) stores any other value you need to.
 
 The workflow reads the App from your repository's own stage, opened with `REPLICATOR_STATE_TOKEN`, so store the two
 values there as well, each on standard input:

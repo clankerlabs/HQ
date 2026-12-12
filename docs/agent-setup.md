@@ -24,8 +24,8 @@ yourself, and each step is a command, so you can run any of them by hand.
 ## Rules for the agent
 
 1. **Never ask the user to paste a secret into the conversation, and never print one.** Credentials go
-   in a private file the user fills in (`chmod 600`), and `hq secrets import` stores them. Say
-   which names are missing, never what they hold.
+   through one link: the user types them into a page that seals them in their browser and sends them to
+   the HQ's repository (step 5). Say which names are missing, never what they hold.
 2. **Nothing is created in a cloud until the user has approved the preview** (step 8). Everything before
    it only writes files or reads.
 3. **Ask once, all at once.** Collect every decision in step 3 in a single message.
@@ -33,6 +33,43 @@ yourself, and each step is a command, so you can run any of them by hand.
    the user. Do not work around it, and do not edit a generated file to make it pass.
 5. **Commit nothing to the default branch of the user's own repositories.** Put their new files on a branch
    and say which. The HQ is new: its files are committed on its own `main`.
+
+## With only a phone
+
+The steps below assume a terminal the user can reach. When the user has only a phone, or the agent runs in a
+sandbox that is thrown away, the same steps hold with three changes. Ask which case this is before step 2 if
+it is not obvious.
+
+**The HQ goes to GitHub first.** Do step 12 straight after step 2: the user creates an empty private
+repository in GitHub's site or app, and the agent pushes the HQ to it. A sandbox that cannot push to that
+repository cannot go further: say so, and ask the user to give the agent access to it.
+
+**The engine runs in the HQ's workflow, not in the sandbox.** The sandbox holds no credential and keeps no
+state. So the host's state is a bucket, never a folder (offer `hetzner` or `aws` in step 3, or name a bucket
+under `state:` for a server the user already runs: [host specs](hosts.md)), and after step 4 the agent adds
+the workflow of [the quickstart, step 3](quickstart.md#3-the-workflow--one-job-that-calls-the-reusable-workflow)
+as a workflow file in `.github/workflows` named `orchestrator.yml`: `host:` is `./hosts/<host id>.yml`, and both SHAs are
+`git rev-parse upstream/main`. Push it with the host file. Then the user adds ONE secret to the repository,
+at `https://github.com/<owner>/<hq>/settings/secrets/actions/new`: `REPLICATOR_STATE_TOKEN`, the API token of
+the account that holds the state. It is typed into GitHub's own form and nowhere else.
+
+**Every step that reads the store or creates something is a run of that workflow.** Start it through
+GitHub's API if the agent can; if not, give the user the link
+`https://github.com/<owner>/<hq>/actions/workflows/orchestrator.yml` and the exact values to choose under
+**Run workflow**. The result is in the run's summary: read it, or ask the user to copy it.
+
+| Step               | In place of                 | Run the workflow with                                                                                                                                                                                                                         |
+| ------------------ | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 5, the credentials | `setup plan`, then the link | `secrets-inbox-open`. Its summary lists what is missing, with the permissions to give, and one seal link. The user taps it, types each value, taps Seal, Send and Commit: that push runs `secrets-inbox-accept` by itself                     |
+| 6, the sign-in     | `setup github-app`          | `setup-github-app` with `app_purpose` `signin`. The user taps the link in the summary and approves the App. The page shows a sealed code: run the same action again with it as `sealed`, then give the user the install link from the summary |
+| 6, the broker key  | `secrets rotate`            | `secrets-rotate` with `secret_name` `GATEWAY_BROKER_SECRET`                                                                                                                                                                                   |
+| 8, the preview     | `plan host`                 | `host-plan`. Summarise its summary for the user and wait for a clear yes                                                                                                                                                                      |
+| 9, the host        | `host up`                   | `host-up`                                                                                                                                                                                                                                     |
+| 10, the first pod  | `container provision`       | `provision` (it makes the pod of the person who starts the run)                                                                                                                                                                               |
+
+Steps 1 to 4 and 7 only write files, so they run in the sandbox as written; `hq validate --offline` checks
+them there. The key pair of step 5 is for a server the user already runs and needs a terminal on that server:
+with only a phone, choose a shape where the engine creates the server.
 
 ## 1. Check the machine
 
@@ -137,18 +174,24 @@ hq secrets set hostSshPublicKey --host <host id> < orchestrator-key.pub
 agent cannot, unless the user says it already has access). Then delete both key files from the working
 folder.
 
-For every other credential in the plan's last group, create a private file and tell the user to fill it in
-with their editor. Do not read it back.
+For every other credential in the plan's last group there is one way in, the same on a phone and on a
+computer: a link.
 
 ```sh
-umask 077 && : > ./<host id>.env     # then NAME=value lines, filled in by the user
-hq secrets import --host <host id> --env-file ./<host id>.env --dry-run
-hq secrets import --host <host id> --env-file ./<host id>.env
+hq secrets inbox open --host <host id> --missing --return <owner>/<hq repository>
 ```
 
-`--dry-run` prints which names it would store and which are still missing. The command exits with `1`
-while a required one is missing. When it exits `0`, ask the user to delete the file. Add the file name to
-`.gitignore` if the repository does not already ignore it.
+(From a workflow, the action `secrets-inbox-open` makes the same link, and the engine fills in the repository.)
+It prints one link with a field for every missing credential and the permissions to give each. **Action for
+the user:** open the link, type each value, tap Seal, tap **Send to your HQ**, and tap Commit on the GitHub page
+(if GitHub shows a 404, sign in to GitHub in that browser once and tap Send again). The page seals in the browser
+and sends nothing of its own; the file it commits is ciphertext that opens only with the host's one-time key.
+
+Committing the file stores the values: with the state in a bucket, that push runs the workflow's
+`secrets-inbox-accept` (the quickstart's step 3 has the trigger). With the state in a folder on this machine,
+run `hq secrets inbox accept --host <host id>` after `git pull`. Either way it prints `stored <NAME> (<n> bytes)`
+for each name and never a value; a file for an older key is reported as stale. Run `hq setup plan` again to
+confirm nothing is missing. Never ask for the values in the chat.
 
 ## 6. Create the sign-in
 
@@ -161,8 +204,9 @@ hq setup github-app --host <host id> --org <organisation>   # omit --org for a p
 hq secrets rotate GATEWAY_BROKER_SECRET --host <host id> --yes
 ```
 
-**Approval for the user:** open the link it prints in a browser on this machine and confirm. On a machine
-with no browser, `--code <code>` takes the code from the address GitHub sends the browser back to.
+**Approval for the user:** open the link it prints in a browser on this machine and confirm. With no browser
+on this machine, `hq setup github-app --host <host id> --link` prints a link the user opens anywhere, a phone
+included; the page it leads to shows a sealed code, and `--sealed` takes that text on standard input.
 Then ask the user to install the App on every repository in the fleet; the verb prints the link.
 
 ## 7. Write the repository files

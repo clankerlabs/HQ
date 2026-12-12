@@ -7,6 +7,7 @@ import {
 import type { HostSpec } from "../schema/host.js";
 import {
   credentialFor,
+  phoneRoute,
   type Credential,
   type Method,
 } from "./credential-catalog.js";
@@ -102,6 +103,7 @@ export function renderSetupPlan(r: SetupPlanReport): string {
     lines.push(
       "",
       `Put the values you create in a private file (\`umask 077\`, NAME=value lines), then \`orchestrator secrets import --host ${r.host} --env-file <file> --dry-run\` and again without \`--dry-run\`. Never paste a value into a chat.`,
+      phoneRoute(r.host),
     );
   return lines.join("\n");
 }

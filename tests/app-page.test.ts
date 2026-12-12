@@ -11,6 +11,7 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import * as yaml from "yaml";
 import {
   buildPurposeManifest,
   buildSetupLink,
@@ -20,6 +21,8 @@ import {
   sealingKeyFromSeed,
   seedFrom,
 } from "../packages/orchestrator/src/mail/crypto";
+import { buildManifest } from "../packages/orchestrator/src/setup/github-app";
+import { HostSpecSchema } from "../packages/orchestrator/src/schema/host";
 
 const ROOT = path.resolve(__dirname, "..");
 const SOURCE = "apps/hqrepo/public/app/index.html";
@@ -60,6 +63,7 @@ const HOW =
 interface Checked {
   name?: string;
   repository?: string;
+  site?: string;
   permission?: string;
   manifest?: string;
   error?: string;
@@ -164,6 +168,55 @@ describe("the GitHub App setup page", () => {
     expect(checkAction(orgAction)?.href).toBe(
       `https://github.com/organizations/acme-inc/settings/apps/new?state=${KEY}`,
     );
+  });
+
+  it("describes a host's sign-in App from the engine's link, and refuses one that sends sign-ins anywhere else", () => {
+    const { checkManifest } = loaded();
+    // A fixture host read here, not this repository's own host file and not the engine's test helper:
+    // the public copy ships this test with neither.
+    const spec = HostSpecSchema.parse({
+      ...yaml.parse(
+        fs.readFileSync(
+          path.join(
+            ROOT,
+            "packages/orchestrator/test/fixtures/manifests/hosts/acme-hel1.yml",
+          ),
+          "utf8",
+        ),
+      ),
+      gateway: { host: "gw.acme.example", imageTag: "0.3.0" },
+    });
+    const manifest = buildManifest(spec, { redirectUrl: PAGE_URL });
+    const link = buildSetupLink({ manifest, page: PAGE_URL, state: KEY });
+    const text = new URLSearchParams(link.slice(link.indexOf("#") + 1)).get(
+      "manifest",
+    )!;
+    const info = checkManifest(text, PAGE_URL);
+    expect(info.error).toBeUndefined();
+    expect(info.repository).toBe("");
+    // The site is the app's own origin, and the one sign-in return address is under it.
+    expect(info.site).toBe(manifest.url);
+    expect(manifest.callback_urls).toEqual([
+      `${manifest.url}/auth/callback/github`,
+    ]);
+    expect(info.permission).toContain("Contents, read and write");
+    const change = (o: Record<string, unknown>) =>
+      JSON.stringify({ ...manifest, ...o });
+    for (const bad of [
+      change({ callback_urls: ["https://evil.example/auth/callback/github"] }),
+      change({
+        callback_urls: [...manifest.callback_urls, "https://evil.example/x"],
+      }),
+      change({ callback_urls: [] }),
+      change({ callback_urls: undefined }),
+      change({ url: `${manifest.url}/path` }),
+      change({ url: manifest.url.replace("https:", "http:") }),
+      // A repository App never names a sign-in return address.
+      change({ url: "https://github.com/acme/widgets" }),
+    ])
+      expect({ bad, error: typeof checkManifest(bad, PAGE_URL).error }).toEqual(
+        { bad, error: "string" },
+      );
   });
 
   it("refuses a form target that is not GitHub's new-App form", () => {

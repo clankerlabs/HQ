@@ -35,6 +35,15 @@ export interface Credential {
   scope?: string;
 }
 
+/**
+ * How to store every value created in a vendor's console with nothing but a phone, in one line: the host
+ * workflow's `secrets-inbox-open` makes one link with a field for each missing name, the page seals them in
+ * the browser, and `secrets-inbox-accept` stores them. Names only; no value is ever in the line.
+ */
+export function phoneRoute(host: string): string {
+  return `No terminal? Run the host workflow with the action \`secrets-inbox-open\` for host ${host} (leave \`secret_name\` empty): its summary has one link with a field for each of these. Fill them in, tap Seal, then Send and Commit: that push runs \`secrets-inbox-accept\` and stores them.`;
+}
+
 const GENERIC =
   "a credential the host spec names: create it where its vendor issues them, then `orchestrator secrets set <name> --host <id>`";
 
@@ -79,7 +88,7 @@ function credentialRows(spec: HostSpec): Map<string, Credential> {
     const viaApp = (what: string): Omit<Credential, "name"> => ({
       method: "github-app",
       what,
-      how: `\`orchestrator setup github-app --host ${id} [--org <organisation>]\`: one approval in your browser stores it`,
+      how: `\`orchestrator setup github-app --host ${id} [--org <organisation>]\`: one approval in your browser stores it (no browser on this machine, or only a phone: the host workflow's \`setup-github-app\` with \`app_purpose\` signin)`,
     });
     put(spec.gateway.appFrom.appId, viaApp("the id of the host's GitHub App"));
     put(

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6D1NfMZ/NToTuwoYaqjpn7LbFK6uBL3l4nPvHJgwLp8=' 'sha256-BHepEU2VzUMsWMaNRUXsWlYKtScc8gnC9O1DoP/9Trc='; style-src 'sha256-xSxZHv8dsedqbEhnrWg7rFuRA8HuSLRadDFVNf7g1G0='; connect-src 'none'; img-src 'none'; form-action https://github.com; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6D1NfMZ/NToTuwoYaqjpn7LbFK6uBL3l4nPvHJgwLp8=' 'sha256-IULTuRFDmT96tyiHpeuG1BLACyxDZ4R8Eul49szhKnQ='; style-src 'sha256-xSxZHv8dsedqbEhnrWg7rFuRA8HuSLRadDFVNf7g1G0='; connect-src 'none'; img-src 'none'; form-action https://github.com; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <meta name="color-scheme" content="dark light">
@@ -62,7 +62,7 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:
 <body>
 <main>
 <h1>Set up a GitHub App</h1>
-<p>This page creates a GitHub App for one purpose on one repository. It shows what the App will be allowed to do, then sends the App's description to GitHub, where you approve it. When GitHub returns you here, the page seals the one-time code in this browser.</p>
+<p>This page creates a GitHub App: one for a release workflow on one repository, or the one a host signs people in with. It shows what the App will be allowed to do, then sends the App's description to GitHub, where you approve it. When GitHub returns you here, the page seals the one-time code in this browser.</p>
 
 <p id="nosupport" class="msg bad" role="alert" hidden>This browser cannot seal. Update it before you go on, because the one-time code is only ever handled sealed.</p>
 <p id="err" class="msg bad" role="alert" hidden></p>
@@ -72,7 +72,7 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:
 <h2>What the App will be allowed</h2>
 <ul>
 <li>Name: <span id="appname"></span></li>
-<li>Repository: <span id="repo"></span> (only this one)</li>
+<li><span id="scope">Repository</span>: <span id="repo"></span> <span id="only">(only this one)</span></li>
 <li>Permissions: <span id="perm"></span></li>
 <li>Events and webhook: none</li>
 </ul>
@@ -80,7 +80,7 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:
 <input id="manifest" type="hidden" name="manifest" autocomplete="off" autocapitalize="off" spellcheck="false">
 <button id="continue" type="submit">Continue to GitHub</button>
 </form>
-<p>GitHub asks you to approve the App. Approve it, then install it on the one repository. GitHub then returns you to this page.</p>
+<p>GitHub asks you to approve the App. Approve it, then install it <span id="install">on the one repository</span>. GitHub then returns you to this page.</p>
 </section>
 
 <section id="result" class="out" hidden>
@@ -90,7 +90,7 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:
 <button id="copy" type="button" class="second">Copy</button>
 <p id="copied" class="msg ok" role="status" hidden></p>
 <h2>Next step</h2>
-<p>Run the host workflow again with the action <code>setup-github-app</code>, the same inputs as before, and <code>sealed</code> set to the copied text. The run stores the App and checks it. If the App is not installed on the repository yet, the summary gives the install link.</p>
+<p>Run the host workflow again with the action <code>setup-github-app</code>, the same inputs as before, and <code>sealed</code> set to the copied text. The run stores the App and checks it. If the App is not installed yet, the summary gives the install link.</p>
 </section>
 
 <h2>What happens</h2>
@@ -189,7 +189,8 @@ function checkAction(text) {
 
 // Reads the App's description and refuses what this page does not describe: more than a short
 // list of read or write permissions, any event, a webhook, a public App, a return page other than this one, or a
-// repository that is not one owner/name on GitHub. `self` is this page's own address.
+// target that is neither one owner/name on GitHub nor one site whose only sign-in return address is its
+// own (`/auth/callback/github`, a host's sign-in App). `self` is this page's own address.
 function checkManifest(text, self) {
   const bad = (error) => ({ error });
   let m;
@@ -204,13 +205,20 @@ function checkManifest(text, self) {
     return bad("The App would return to another page than this one, so it is refused.");
   }
   let repo = null;
+  let site = "";
   try {
     const u = new URL(m.url);
-    if (u.protocol === "https:" && u.hostname === "github.com" && !u.search && !u.hash) repo = REPO_PATH.exec(u.pathname);
+    if (u.protocol === "https:" && !u.search && !u.hash && !u.username && !u.password) {
+      if (u.hostname === "github.com") repo = REPO_PATH.exec(u.pathname);
+      else if (u.pathname === "/" && !u.port) site = u.origin;
+    }
   } catch {
     repo = null;
   }
-  if (!repo) return bad("The App is not tied to one repository on GitHub, so it is refused.");
+  const returns = m.callback_urls;
+  if (site && !(Array.isArray(returns) && returns.length === 1 && returns[0] === site + "/auth/callback/github")) site = "";
+  if (!repo && !site) return bad("The App is not tied to one repository on GitHub, or to one site that signs people in at its own address, so it is refused.");
+  if (repo && returns !== undefined) return bad("The App asks for more than this page describes, so it is refused.");
   const perms = m.default_permissions;
   const names = perms && typeof perms === "object" && !Array.isArray(perms) ? Object.keys(perms) : [];
   const level = (n) => (perms[n] === "write" ? "read and write" : "read only");
@@ -227,7 +235,8 @@ function checkManifest(text, self) {
   const label = (n) => n.charAt(0).toUpperCase() + n.slice(1).replace(/_/g, " ");
   return {
     name: m.name,
-    repository: repo[1] + "/" + repo[2],
+    repository: repo ? repo[1] + "/" + repo[2] : "",
+    site,
     permission: names.map((n) => label(n) + ", " + level(n)).join("; "),
     manifest: JSON.stringify(m),
   };
@@ -284,7 +293,12 @@ if (typeof document !== "undefined") {
         $("go").action = target.href;
         $("manifest").value = info.manifest;
         $("appname").textContent = info.name;
-        $("repo").textContent = info.repository;
+        $("repo").textContent = info.repository || info.site;
+        if (info.site) {
+          $("scope").textContent = "Signs people in at";
+          $("only").textContent = "(GitHub sends sign-ins back to this site only)";
+          $("install").textContent = "on the repositories its pods may push to";
+        }
         $("perm").textContent = info.permission;
         $("start").hidden = false;
       }

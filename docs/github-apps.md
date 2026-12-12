@@ -131,8 +131,8 @@ An App can hold more than one key, so you can rotate with no gap.
 1. On GitHub, open the App's settings, then Private keys, and choose Generate a private key. The new `.pem` is
    downloaded. Delete the file once the next step is done.
 2. Store it under the same name. Open the inbox for it
-   (`hq secrets inbox open --host <id> --name <purpose>AppPrivateKey --return <owner/hq repository>`), open the
-   link, paste the key into the field and tap Seal, Send and Commit. Do the same in a stage's store if a
+   (`hq secrets inbox open --host <id> --name <purpose>AppPrivateKey`), open the link, paste the key into the
+   field, tap Seal and Copy, and give the sealed text to `hq secrets inbox accept --host <id>` on standard input. Do the same in a stage's store if a
    workflow reads it there.
 3. Run `hq setup app link --host <id> --purpose <purpose> --repository <owner/name>`. It signs with the new key and
    prints `app verified:`.

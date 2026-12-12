@@ -1071,35 +1071,29 @@ the names it still needs ([Starting a host](cli.md#starting-a-host)).
 A secret can reach the host's store without a command line on your device and
 without a secret in a workflow input. The host keeps a one-time key, the page seals
 the values to its public half in your browser, and only the host can open the result.
-There is one way in, three taps for you:
+There is one way in:
 
 1. **Open.** Run the host workflow with action `secrets-inbox-open` and nothing else (an agent
    starts it for you). The run summary lists each credential the host still needs from a vendor's
    console, with the permissions to give it, and shows one **seal link**. To ask for chosen names
    instead, put them in `secret_name`, separated by commas. From a terminal:
-   `pnpm hq secrets inbox open --host <id> --missing --return <owner>/<hq repository>`, or
-   `--name <NAME>[,<NAME>…]`. A name the host does not read is refused here, before a key is stored.
-2. **Seal and Send.** Tap the link. It opens the project's seal page, `/seal`, with the key, the names and
-   your HQ repository in the fragment (`/seal#k=<key>&n=<name>,<name>&r=<owner/repo>&b=<branch>&h=<host id>`,
-   which a browser never sends anywhere): one field for each name. Leave a field empty to skip it. Type the
-   values and tap Seal. The page seals in the browser, makes no network request and stores nothing. Then tap
-   **Send to your HQ**: GitHub's own new-file page opens for `.hq/inbox/<host id>/<first 12 characters of the key>.sealed`
-   in your HQ repository (`--return <owner/repo[@branch]>`, `main` unless named), holding the sealed text.
-   Tap **Commit**. If GitHub shows a 404 page, sign in to GitHub in that browser once and tap Send again.
-   (`--page <https url>` points the link at your own copy of the page.)
-3. **Stored.** The push of that file runs `secrets-inbox-accept`, which takes no inputs: it opens the file for
-   the open key, checks every name, stores the values all together or not at all, and prints
-   `stored <NAME> (<n> bytes)` for each, never a value. The workflow that owns the host has the trigger
-   (an adopter adds it: [the quickstart, step 3](quickstart.md#3-the-workflow--one-job-that-calls-the-reusable-workflow)).
-   From a terminal in the HQ, `pnpm hq secrets inbox accept --host <id>` reads the same file.
+   `pnpm hq secrets inbox open --host <id> --missing`, or `--name <NAME>[,<NAME>…]`. A name the host
+   does not read is refused here, before a key is stored.
+2. **Seal and copy.** Tap the link. It opens the project's seal page, `/seal`, with the key and the names
+   in the fragment (`/seal#k=<key>&n=<name>,<name>`, which a browser never sends anywhere): one field for
+   each name. Leave a field empty to skip it. Type the values and tap Seal. The page seals in the browser,
+   makes no network request and stores nothing. It shows the sealed text: tap **Copy** and paste it to your
+   agent. (`--page <https url>` points the link at your own copy of the page.)
+3. **Stored.** The agent runs the workflow with action `secrets-inbox-accept` and the sealed text as
+   `sealed`. It opens the text, checks every name, stores the values all together or not at all, and prints
+   `stored <NAME> (<n> bytes)` for each, never a value. With no agent, paste the text into the `sealed`
+   field of the workflow yourself. From a terminal, `pnpm hq secrets inbox accept --host <id>` reads the
+   text from standard input.
 
-The sealed file is ciphertext: it opens only with the key kept in the host's own store, so it is safe in a
-repository. The key works once. The accept replaces it, so the file cannot be accepted twice, and a new
-`secrets-inbox-open` replaces it too; a file for an older key is reported as stale, never opened, and can
-be deleted. The sealed text is at most 64 KiB (and short enough for a link, about 4 KiB of values: send fewer
-fields at a time), and a name starts with a letter and holds letters, digits and underscores. Anyone who can
-push to the default branch could already change the workflow, so the file route opens nothing a writer did
-not have.
+The sealed text is ciphertext: it opens only with the key kept in the host's own store, so it is safe in a
+chat and in a workflow input. The key works once. The accept replaces it, so the same text cannot be
+accepted twice, and a new `secrets-inbox-open` replaces it too. The sealed text is at most 64 KiB, and a
+name starts with a letter and holds letters, digits and underscores.
 
 The inbox stores only names the host reads: every secret the host spec
 references (the compute, access, gateway and image names, so a spec that points a
@@ -1119,14 +1113,14 @@ credential has a route a phone can take:
 | What                                           | From a phone                                                                                                                                                                                        |
 | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | The state token (`REPLICATOR_STATE_TOKEN`)     | The one value that cannot go through the inbox, because it is what opens the store: add it as an Actions secret of the HQ's repository, in GitHub's site (Settings, Secrets and variables, Actions) |
-| Every token you create in a vendor's console   | `secrets-inbox-open`, tap the seal link, fill in the fields, tap Seal, Send and Commit ([above](#store-a-secret-from-a-phone))                                                                      |
+| Every token you create in a vendor's console   | `secrets-inbox-open`, tap the seal link, fill in the fields, tap Seal and Copy, paste the sealed text to your agent ([above](#store-a-secret-from-a-phone))                                         |
 | The host's own App (sign-in and pods)          | `setup-github-app` with `app_purpose` set to `signin`: one link, approve on GitHub, then the same action again with the sealed code the page shows                                                  |
 | A release App                                  | `setup-github-app` with `app_purpose` `replicator` or `release` ([below](#set-up-a-github-app-from-a-phone))                                                                                        |
 | A key the engine mints (broker, connect)       | `secrets-rotate` with the name: nothing is typed or shown                                                                                                                                           |
 | The host itself                                | `host-up`, after you have read the plan                                                                                                                                                             |
-| The first publish of a package to the registry | `secrets-inbox-open` with `secret_name` `npmToken`, the link, then the publish workflow                                                                                                             |
+| The first publish of a package to the registry | `secrets-inbox-open` with `secret_name` `npmToken`, the link, `secrets-inbox-accept`, then the publish workflow                                                                                     |
 
-That is four runs for a new host: open (its accept runs by itself when you commit), the App twice, and
+That is five runs for a new host: open and accept, the App twice, and
 `secrets-rotate` for `GATEWAY_BROKER_SECRET`; then `host-up`. GitHub's site starts a run from the workflow's page
 (`https://github.com/<owner>/<repository>/actions/workflows/<file>`, the **Run workflow** button), and an agent
 that can reach GitHub's API can start them for you. You tap the links and type the values into the pages. Never paste a

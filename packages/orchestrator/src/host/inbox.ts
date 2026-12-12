@@ -1,20 +1,18 @@
 /**
  * The secret inbox: store secrets in a host's store from a phone, with no CLI on the device and no secret
- * in a workflow input. ONE flow:
+ * in a chat or a workflow input. ONE flow:
  *
  * 1. `open` makes a one-time key in the host's own store (`secretInboxSeed`, a random seed) and prints a
- *    link to the seal page: the key's PUBLIC half, the names to fill in and where the HQ repository is.
- * 2. The person opens the link, types each value and taps Seal, then Send: the page seals the values in the
- *    browser (X25519, HKDF, AES-256-GCM, WebCrypto only) and opens GitHub's new-file page holding the
- *    ciphertext as `.hq/inbox/<host>/<key id>.sealed`. They tap Commit.
- * 3. That push runs `accept`, which opens the file for the open key, stores every value (all or none) and
- *    REPLACES the seed, so the same ciphertext can never be accepted twice.
+ *    link to the seal page: the key's PUBLIC half and the names to fill in.
+ * 2. The person opens the link, types each value and taps Seal: the page seals the values in the browser
+ *    (X25519, HKDF, AES-256-GCM, WebCrypto only) and shows the sealed text. They copy it and paste it to
+ *    their agent. The sealed text is not a secret: only the stored key opens it.
+ * 3. `accept` reads that text, opens it with the key, stores every value (all or none) and REPLACES the
+ *    seed, so the same text can never be accepted twice.
  *
  * The seed and the values are never printed, logged or put in an error.
  */
 import { randomBytes } from "node:crypto";
-import * as fs from "node:fs";
-import * as path from "node:path";
 import { ActionNeededError } from "../action-needed.js";
 import { open, seedFrom, sealingKeyFromSeed } from "../mail/crypto.js";
 import { sharedMasker } from "../providers/secrets/mask.js";
@@ -43,7 +41,7 @@ const INBOX_NAME = /^[A-Za-z][A-Za-z0-9_]{0,127}$/;
  * stored token is not read again).
  */
 const PUBLISH_SECRET_NAMES = ["npmToken"];
-/** The static page that seals a value in the browser: the project's own site, never a host, and it makes no request. */
+/** The static page that seals values in the browser: the project's own site, never a host, and it makes no request. */
 export const SEAL_PAGE_DEFAULT = "https://hqrepo.com/seal/";
 
 /**
@@ -60,59 +58,18 @@ export function assertHttpsPage(page: string, what: string): void {
     );
 }
 
-/** Where the seal page's Send button leads: this HQ repository, its branch, and the host whose inbox it is. */
-export interface SealReturn {
-  repository: string;
-  branch: string;
-  host: string;
-}
-
-// The seal page accepts exactly these shapes (apps/hqrepo/public/seal/index.html), so a link the engine
-// makes is never one the page ignores.
-const RETURN_REPO = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/;
-const RETURN_BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/;
-const RETURN_HOST = /^[a-z0-9][a-z0-9-]{0,62}$/;
-
-/** `owner/repo` or `owner/repo@branch` (the branch is `main` when left out) as a return address for host `host`. */
-export function parseSealReturn(text: string, host: string): SealReturn {
-  const [repository = "", branch = "main", ...rest] = text.trim().split("@");
-  if (
-    rest.length ||
-    !RETURN_REPO.test(repository) ||
-    /^\.+$/.test(repository.split("/")[1]!) ||
-    !RETURN_BRANCH.test(branch) ||
-    /\.\.|\/\/|\/$|\.$|\.lock$/.test(branch)
-  )
-    throw new ActionNeededError(
-      "--return must be <owner>/<repository> or <owner>/<repository>@<branch>: the HQ repository the page's Send button writes to",
-    );
-  if (!RETURN_HOST.test(host))
-    throw new ActionNeededError(
-      `--return needs a host id of lower-case letters, digits and dashes (got \`${host}\`)`,
-    );
-  return { repository, branch, host };
-}
-
 /**
- * The link that opens the seal page ready to use: the inbox's PUBLIC key, the names to fill in and the
- * return address (the HQ repository, its branch, the host), all in the fragment, which a browser never
- * sends anywhere. A phone needs only to tap it.
+ * The link that opens the seal page ready to use: the inbox's PUBLIC key and the names to fill in, in the
+ * fragment, which a browser never sends anywhere. A phone needs only to tap it.
  */
 export function sealLink(
   page: string,
   publicKey: string,
   names: readonly string[],
-  to: SealReturn,
 ): string {
   assertHttpsPage(page, "the seal page");
-  const frag = new URLSearchParams({
-    k: publicKey,
-    n: names.join(","),
-    r: to.repository,
-    b: to.branch,
-    h: to.host,
-  });
-  return `${page}#${frag.toString().replace(/%2C/g, ",").replace(/%2F/g, "/")}`;
+  const frag = new URLSearchParams({ k: publicKey, n: names.join(",") });
+  return `${page}#${frag.toString().replace(/%2C/g, ",")}`;
 }
 
 /** The longest value an inbox takes, in bytes. */
@@ -222,39 +179,16 @@ async function readSeed(
 }
 
 /**
- * `secrets inbox accept --host <id>`: the file the seal page's Send button committed to the HQ,
- * `inbox/<host id>/<first 12 characters of the open key's public half>.sealed`. Open it with that key, check
- * EVERY name before storing anything (one bad name stores nothing and keeps the key), store the values, burn
- * the key once. A file sealed to an older key, or any file when no inbox is open, is STALE: named, never
- * opened, safe to delete. No file is not an error (a push that touched another path must not fail a run).
- * `dir` is the HQ folder.
+ * `secrets inbox accept --host <id>`: the sealed text the seal page showed, on standard input. Open it with
+ * the stored key, check EVERY name before storing anything (one bad name stores nothing and keeps the key),
+ * store the values, burn the key once.
  */
 export async function inboxAccept(
   spec: HostSpec,
-  dir: string,
+  sealed: string,
   deps: Deps,
-): Promise<{ stored: { name: string; bytes: number }[]; stale: string[] }> {
-  const folder = path.join(dir, "inbox", spec.id);
-  const files = fs.existsSync(folder)
-    ? fs
-        .readdirSync(folder)
-        .filter((f) => f.endsWith(".sealed"))
-        .sort()
-    : [];
-  if (!files.length) return { stored: [], stale: [] };
-  const { seed } = await readSeed(spec, deps);
-  const current = seed
-    ? `${(await keypairOf(seed)).publicKey.slice(0, 12)}.sealed`
-    : undefined;
-  const stale = files.filter((f) => f !== current);
-  if (!current || !files.includes(current)) return { stored: [], stale };
-
-  const { provider, value } = await readSealed(
-    spec,
-    "accept",
-    fs.readFileSync(path.join(folder, current), "utf8"),
-    deps,
-  );
+): Promise<{ name: string; bytes: number }[]> {
+  const { provider, value } = await readSealed(spec, "accept", sealed, deps);
   let parsed: unknown;
   try {
     parsed = value.startsWith(INBOX_BATCH_MARK)
@@ -273,7 +207,7 @@ export async function inboxAccept(
   )
     // Never the content: it is the secrets themselves.
     throw new ActionNeededError(
-      "secrets inbox accept: the sealed file does not hold named values: open the inbox again and send from the new link",
+      "secrets inbox accept: the sealed text does not hold named values: open the inbox again and seal from the new link",
     );
   for (const [name] of entries) assertInboxName(spec, name, "accept");
   sharedMasker.add(entries.map(([, v]) => v as string));
@@ -284,7 +218,7 @@ export async function inboxAccept(
     stored.push({ name, bytes: Buffer.byteLength(v as string, "utf8") });
   }
   await burnInbox(provider);
-  return { stored, stale };
+  return stored;
 }
 
 /**

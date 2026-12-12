@@ -54,7 +54,7 @@ a person to confirm it, so `hq setup github-app` prints a link and you click onc
 recommended path: it opens a port to the internet, which `compute.firewall.sshFrom` narrows.
 
 **Only a phone?** That is enough. The workflow of step 3 runs on GitHub, and every credential has a route a phone
-can take: one link that seals all the tokens in your browser and sends them to your HQ, one link for the App
+can take: one link that seals all the tokens in your browser, with the sealed text pasted to your agent, and one link for the App
 ([Set everything up from a phone](hosts.md#set-everything-up-from-a-phone)).
 
 The quickest way through is to [paste one prompt into your coding agent](agent-setup.md);
@@ -271,10 +271,6 @@ commit of the release you run.
 ```yaml
 name: Orchestrator
 on:
-  # The seal page's Send button commits a sealed file here; its push stores the secrets (the last paragraph below).
-  push:
-    branches: [main]
-    paths: [".hq/inbox/acme/**"]
   workflow_dispatch:
     inputs:
       action:
@@ -307,7 +303,7 @@ on:
         description: "secrets-inbox-open: the names to seal, empty for every missing credential. secrets-rotate: the key to mint"
         default: ""
       sealed:
-        description: "setup-github-app: the sealed one-time code the App page shows. It is ciphertext, never a secret itself"
+        description: "secrets-inbox-accept or setup-github-app: the sealed text the page shows. It is ciphertext, never a secret itself"
         default: ""
       app_purpose:
         description: "setup-github-app: signin for the host's own App"
@@ -321,7 +317,7 @@ jobs:
       contents: read
       packages: read
     with:
-      action: ${{ inputs.action || 'secrets-inbox-accept' }}
+      action: ${{ inputs.action }}
       entry: ${{ inputs.entry }}
       user: ${{ inputs.user }}
       secret_name: ${{ inputs.secret_name }}
@@ -333,16 +329,14 @@ jobs:
       REPLICATOR_STATE_TOKEN: ${{ secrets.REPLICATOR_STATE_TOKEN }}
 ```
 
-The last four actions and their inputs are the setup a phone can do: they store the host's credentials and
+The last four actions and their three inputs are the setup a phone can do: they store the host's credentials and
 create its App with no terminal ([Set everything up from a phone](hosts.md#set-everything-up-from-a-phone)).
 `host-plan` is the preview and changes nothing. No input ever holds a secret.
 
-Credentials go in one way. `secrets-inbox-open` prints a link; the seal page's **Send to your HQ** button commits the
-sealed text as `.hq/inbox/<host id>/<key id>.sealed`; and that push is the trigger at the top of the file, which runs
-`secrets-inbox-accept` (a push has no inputs, so `action` falls back to it). It reads the file for the key that is
-open and stores what it holds, all or none; a file for an older key is named and never opened (delete it). Anyone
-who can push to the default branch can already change the workflow, so this opens nothing a writer did not have.
-Set the `paths` to your host's id, one trigger per host.
+Credentials go in one way. `secrets-inbox-open` prints a link. The person opens it, types the values, taps Seal and
+Copy, and pastes the sealed text to their agent. The agent runs `secrets-inbox-accept` with that text as `sealed`,
+which stores the values, all or none. The sealed text opens only with the key in the host's own store, so it is safe
+in a chat and in an input.
 
 Your own repository's pipelines (its `ci.yml` and `deploy.yml`) are a different file: the standard renders them
 from your `standard.values`, see [The pipeline](standard.md#the-pipeline).

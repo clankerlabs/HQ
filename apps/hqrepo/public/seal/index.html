@@ -3,16 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6D1NfMZ/NToTuwoYaqjpn7LbFK6uBL3l4nPvHJgwLp8=' 'sha256-tnoQ2cekSQvvi4w9fwtdqi8ct4ym9Bx8unK44KTWl5c='; style-src 'sha256-yejLDyPUbIG3dE2qSOyfpsOJ11lrq5yl1IHkS9BPo6o='; connect-src 'none'; img-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6D1NfMZ/NToTuwoYaqjpn7LbFK6uBL3l4nPvHJgwLp8=' 'sha256-sVgh9UdYt83cU5JHwCBXjGreu8z9eiEV5nk1Fj317Mc='; style-src 'sha256-qhmZdqR+TF4HwqP976WOUtKNRjuwLHUz//6IKnhq01M='; connect-src 'none'; img-src 'none'; form-action 'none'; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
-<meta name="color-scheme" content="dark light">
+<meta name="color-scheme" content="light">
 <title>Seal secrets</title>
-<meta name="description" content="Seal secrets to a one-time public key in this browser, then send them to your HQ.">
+<meta name="description" content="Seal secrets to a one-time public key in this browser, then paste the sealed text to your agent.">
 <meta property="og:title" content="Seal secrets">
 <meta name="twitter:title" content="Seal secrets">
-<meta property="og:description" content="Seal secrets to a one-time public key in this browser, then send them to your HQ.">
-<meta name="twitter:description" content="Seal secrets to a one-time public key in this browser, then send them to your HQ.">
+<meta property="og:description" content="Seal secrets to a one-time public key in this browser, then paste the sealed text to your agent.">
+<meta name="twitter:description" content="Seal secrets to a one-time public key in this browser, then paste the sealed text to your agent.">
 <script>
       (function () {
         try {
@@ -31,35 +31,53 @@
       })();
     </script>
 <style>
-:root{color-scheme:dark light;--bg:#0f1115;--fg:#e8eaee;--muted:#9aa3b2;--line:#2a2f3a;--field:#171a21;--accent:#7cc4ff;--accent-fg:#06121d;--bad:#ff8a8a;--ok:#8ae6a5}
-:root[data-theme="light"]{--bg:#f7f8fa;--fg:#14171c;--muted:#566070;--line:#d3d8e0;--field:#fff;--accent:#0b5cad;--accent-fg:#fff;--bad:#b00020;--ok:#13692f}
+:root{color-scheme:light;--ink:#f7f1f3;--panel:#fffbfc;--chalk:#22111a;--soft:#3d2630;--muted:#5c4450;--signal:#c2185b;--deep:#7a0f3b;--accent:#a6e22e;--term-text:#f6dde8;--grid:rgb(34 17 26/.045);--sans:"Inter",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--display:"Barlow Condensed","Arial Narrow","Helvetica Neue",system-ui,sans-serif}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-main{max-width:34rem;margin:0 auto;padding:1.25rem 1rem 3rem}
-h1{font-size:1.6rem;line-height:1.2;margin:.5rem 0 1rem}
-h2{font-size:1.15rem;margin:2rem 0 .5rem}
-p,ol{margin:.5rem 0}
-ol{padding-left:1.4rem}
-li{margin:.4rem 0}
-label{display:block;margin:1.1rem 0 .35rem;font-weight:600}
-textarea{display:block;width:100%;font:16px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--fg);background:var(--field);border:1px solid var(--line);border-radius:10px;padding:.8rem .75rem}
+body{margin:0;color:var(--chalk);font:17px/1.55 var(--sans);background:var(--ink);background-image:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px);background-size:48px 48px}
+.top{display:flex;align-items:center;gap:14px;padding:10px 16px;border-bottom:2px solid var(--chalk);background:var(--ink)}
+.top b{padding:3px 8px;background:var(--accent);color:var(--chalk);font:700 12px var(--mono);letter-spacing:.14em;text-transform:uppercase}
+.mark{display:block}
+.mark .f{fill:#e0287a}
+.mark .t{fill:#ff7fb4}
+.mark .s{fill:#7a0f3b}
+.mark .tail .f{fill:#a6e22e}
+.mark .tail .t{fill:#d3f58f}
+.mark .tail .s{fill:#5f8a12}
+main{max-width:36rem;margin:0 auto;padding:1.75rem 1rem 3rem}
+h1{margin:0;font:800 clamp(2.7rem,12vw,3.75rem)/.9 var(--display);letter-spacing:-.01em;text-transform:uppercase}
+h1::after{content:"";display:block;width:104px;height:10px;margin:16px 0 20px;background:repeating-linear-gradient(-45deg,var(--signal) 0 8px,transparent 8px 14px)}
+h2{position:relative;margin:2.5rem 0 .75rem;padding-left:16px;font:800 1.75rem/1 var(--display);text-transform:uppercase}
+h2::before{content:"";position:absolute;left:0;top:.06em;bottom:.06em;width:6px;background:linear-gradient(var(--signal) 0 70%,var(--accent) 70%)}
+p,ol,ul{margin:.6rem 0;color:var(--soft)}
+ol,ul{padding-left:1.4rem}
+li{margin:.45rem 0}
+label{display:block;margin:1.25rem 0 .4rem;color:var(--chalk);font:700 15px var(--mono)}
+.hint{display:block;margin-top:.2rem;color:var(--muted);font:400 15px var(--sans)}
+input[type=text],textarea{display:block;width:100%;font:16px/1.4 var(--mono);color:var(--chalk);background:var(--panel);border:2px solid var(--chalk);border-radius:0;padding:.8rem .75rem}
 textarea{min-height:4.5rem;resize:vertical}
-textarea:focus,button:focus,a.button:focus{outline:3px solid var(--accent);outline-offset:1px}
-button,a.button{display:block;width:100%;min-height:3.25rem;margin-top:1.1rem;font:600 17px/1 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--accent-fg);background:var(--accent);border:0;border-radius:10px;padding:.9rem 1rem}
-a.button{text-align:center;text-decoration:none;line-height:1.5}
+textarea[readonly]{min-height:8rem;background:var(--chalk);color:var(--term-text);border-left:6px solid var(--signal)}
+input:focus,textarea:focus{outline:3px solid var(--signal);outline-offset:2px}
+input[type=file]{display:block;width:100%;margin-top:.5rem;font-size:16px;color:var(--chalk)}
+button{display:block;width:100%;min-height:3.4rem;margin-top:1.25rem;padding:.9rem 1rem;border:0;border-radius:0;background:var(--signal);color:#fff;font:700 15px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;clip-path:polygon(12px 0,100% 0,100% calc(100% - 12px),calc(100% - 12px) 100%,0 100%,0 12px)}
+button:active{background:var(--deep)}
+button:focus-visible{outline:0;box-shadow:inset 0 0 0 3px var(--accent)}
+button.second{background:var(--chalk);color:var(--accent)}
+button.second:focus-visible{box-shadow:inset 0 0 0 3px var(--signal)}
 button[disabled]{opacity:.5}
-.msg{margin:1rem 0 0;padding:.75rem;border:1px solid var(--line);border-radius:10px}
-.bad{color:var(--bad);border-color:var(--bad)}
-.out{margin-top:1.5rem}
-code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em}
+.msg{margin:1rem 0 0;padding:.75rem .9rem;border:2px solid var(--chalk);background:var(--panel);color:var(--chalk)}
+.bad{border-color:var(--signal);color:var(--deep)}
+.ok{border-left:8px solid var(--accent)}
+.out{margin-top:1.75rem}
+code{padding:1px 6px;background:var(--chalk);color:var(--accent);font:.88em var(--mono)}
 [hidden]{display:none!important}
 </style>
 </head>
 <body>
+<header class="top"><svg class="mark" width="51.94" height="37.94" viewBox="0 0 51.94 37.94" role="img" aria-label="HQ"><g><path class="s" d="M7 30.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M0 30.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M0 30.94h7v7h-7z"/></g><g><path class="s" d="M21 30.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M14 30.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M14 30.94h7v7h-7z"/></g><g class="tail"><path class="s" d="M49 30.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M42 30.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M42 30.94h7v7h-7z"/></g><g><path class="s" d="M7 23.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M0 23.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M0 23.94h7v7h-7z"/></g><g><path class="s" d="M21 23.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M14 23.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M14 23.94h7v7h-7z"/></g><g><path class="s" d="M35 23.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M28 23.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M28 23.94h7v7h-7z"/></g><g><path class="s" d="M42 23.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M35 23.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M35 23.94h7v7h-7z"/></g><g><path class="s" d="M7 16.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M0 16.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M0 16.94h7v7h-7z"/></g><g><path class="s" d="M14 16.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M7 16.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M7 16.94h7v7h-7z"/></g><g><path class="s" d="M21 16.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M14 16.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M14 16.94h7v7h-7z"/></g><g><path class="s" d="M35 16.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M28 16.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M28 16.94h7v7h-7z"/></g><g><path class="s" d="M49 16.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M42 16.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M42 16.94h7v7h-7z"/></g><g><path class="s" d="M7 9.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M0 9.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M0 9.94h7v7h-7z"/></g><g><path class="s" d="M21 9.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M14 9.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M14 9.94h7v7h-7z"/></g><g><path class="s" d="M35 9.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M28 9.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M28 9.94h7v7h-7z"/></g><g><path class="s" d="M49 9.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M42 9.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M42 9.94h7v7h-7z"/></g><g><path class="s" d="M7 2.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M0 2.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M0 2.94h7v7h-7z"/></g><g><path class="s" d="M21 2.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M14 2.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M14 2.94h7v7h-7z"/></g><g><path class="s" d="M35 2.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M28 2.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M28 2.94h7v7h-7z"/></g><g><path class="s" d="M42 2.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M35 2.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M35 2.94h7v7h-7z"/></g><g><path class="s" d="M49 2.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M42 2.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M42 2.94h7v7h-7z"/></g></svg><b>Seal</b></header>
 <main>
 <h1>Seal secrets</h1>
-<p>Type each secret, tap Seal, then tap Send. The secrets never leave this browser. Only the sealed text does, and it opens only with the private key kept by the host.</p>
+<p>Type each secret, tap Seal, then tap Copy and paste the sealed text to your agent. The secrets never leave this browser. The sealed text is not a secret: it opens only with the private key kept by the host.</p>
 
 <p id="nosupport" class="msg bad" role="alert" hidden>This browser cannot seal. Update it.</p>
 <p id="broken" class="msg bad" role="alert" hidden>This link is incomplete. Ask for a new one.</p>
@@ -73,18 +91,21 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:
 
 <section id="result" class="out" hidden>
 <h2>Sealed</h2>
-<p>Your secrets are sealed and the fields are cleared. Tap Send, then tap Commit on the GitHub page that opens. If GitHub shows a 404 page, sign in to GitHub in that browser once and tap Send again.</p>
-<a id="send" class="button" target="_blank" rel="noopener noreferrer">Send to your HQ</a>
+<p>Your secrets are sealed and the fields are cleared. Tap Copy, go back to your agent and paste. The sealed text is safe to paste in a chat.</p>
+<label for="out">Sealed text</label>
+<textarea id="out" readonly rows="5"></textarea>
+<button id="copy" type="button" class="second">Copy</button>
+<p id="copied" class="msg ok" role="status" hidden></p>
 </section>
 
 <h2>What happens</h2>
-<p>This page seals your secrets with a public key, using the encryption built into your browser. The secrets never leave this browser, and only the sealed text does. The page makes no network request and keeps nothing, and the fields are cleared as soon as the text is sealed. Send opens GitHub, with the sealed text, only when you tap it. The key works once: after the host stores what you sent, the key is replaced.</p>
+<p>This page seals your secrets with a public key, using the encryption built into your browser. The secrets never leave this browser. The page makes no network request and keeps nothing, and the fields are cleared as soon as the text is sealed. The key works once: after the host stores what you sealed, the key is replaced.</p>
 
 <h2>Next steps</h2>
 <ol>
-<li>Your agent, or the host workflow with the action <code>secrets-inbox-open</code>, gives you the link to this page, with the public key, the names and your HQ already in it.</li>
-<li>Type each secret, leave a field empty to skip it, and tap Seal. Then tap Send and tap Commit on the GitHub page.</li>
-<li>That push runs the host workflow with the action <code>secrets-inbox-accept</code>, which stores the secrets. Nothing else is left to do.</li>
+<li>Your agent, or the host workflow with the action <code>secrets-inbox-open</code>, gives you the link to this page, with the public key and the names already in it.</li>
+<li>Type each secret, leave a field empty to skip it, and tap Seal. Then tap Copy and paste the sealed text to your agent.</li>
+<li>Your agent runs the host workflow with the action <code>secrets-inbox-accept</code> and that text, which stores the secrets. Nothing else is left to do.</li>
 </ol>
 </main>
 <script type="module">
@@ -95,13 +116,6 @@ const NAME_SHAPE = /^[A-Za-z][A-Za-z0-9_]{0,127}$/;
 const MAX_NAMES = 24;
 // What is sealed starts with this line, then one JSON object, name to value.
 const BATCH_MARK = "hq-inbox-batch-v1\n";
-// Where Send goes: GitHub's own new-file form for the HQ repository, prefilled with the sealed text (ciphertext
-// that opens only with the host's key). The link names the repository, the branch and the host; the page takes
-// the address from nothing else, and refuses any value that is not the plain shape below.
-const REPO_SHAPE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/;
-const BRANCH_SHAPE = /^[A-Za-z0-9][A-Za-z0-9._\/-]{0,99}$/;
-const HOST_SHAPE = /^[a-z0-9][a-z0-9-]{0,62}$/;
-const MAX_SEND_URL = 6000;
 const utf8 = (s) => new TextEncoder().encode(s);
 
 function b64url(bytes) {
@@ -184,26 +198,7 @@ function batchText(values) {
   return Object.keys(out).length ? BATCH_MARK + JSON.stringify(out) : "";
 }
 
-// The return address a link carries (`r` owner/repo, `b` branch, `h` host id), or null when any part is not
-// a plain name. Nothing here can name another site, a path above the inbox folder or a query.
-function returnAddress(r, b, h) {
-  const repo = (r || "").trim(), branch = (b || "").trim(), host = (h || "").trim();
-  if (!REPO_SHAPE.test(repo) || /^\.+$/.test(repo.split("/")[1])) return null;
-  if (!BRANCH_SHAPE.test(branch) || /\.\.|\/\/|\/$|\.$|\.lock$/.test(branch)) return null;
-  if (!HOST_SHAPE.test(host)) return null;
-  return { repo, branch, host };
-}
-
-// GitHub's new-file page for `.hq/inbox/<host>/<key id>.sealed`, holding the sealed text; "" when it would
-// be too long for a link. The key id is the first 12 characters of the public key: the engine reads the file
-// for the key it has open, and a file sealed to an older key is stale.
-function sendLink(ret, publicKey, sealedText) {
-  const file = ".hq/inbox/" + ret.host + "/" + publicKey.slice(0, 12) + ".sealed";
-  const url = "https://github.com/" + ret.repo + "/new/" + ret.branch + "?filename=" + file + "&value=" + encodeURIComponent(sealedText);
-  return url.length <= MAX_SEND_URL ? url : "";
-}
-
-globalThis.__seal = { seal, supported, linkNames, batchText, returnAddress, sendLink, KEY_SHAPE, MAX_BYTES };
+globalThis.__seal = { seal, supported, linkNames, batchText, KEY_SHAPE, MAX_BYTES };
 
 if (typeof document !== "undefined") {
   const $ = (id) => document.getElementById(id);
@@ -213,9 +208,8 @@ if (typeof document !== "undefined") {
   const params = new URLSearchParams(location.hash.slice(1));
   const key = (params.get("k") || "").trim();
   const names = linkNames(params.get("n") || "");
-  const ret = returnAddress(params.get("r"), params.get("b"), params.get("h"));
   const fields = new Map();
-  if (!KEY_SHAPE.test(key) || !names || !ret) {
+  if (!KEY_SHAPE.test(key) || !names) {
     $("broken").hidden = false;
     $("form").hidden = true;
   } else {
@@ -248,18 +242,30 @@ if (typeof document !== "undefined") {
     const value = batchText(filled);
     if (!value) return show(err, "Every field is empty.");
     if (utf8(value).length > MAX_BYTES) return show(err, "That is over 64 KiB.");
-    let to = "";
+    let sealed = "";
     try {
-      to = sendLink(ret, key, await seal(key, value));
+      sealed = await seal(key, value);
     } catch {
       return show(err, "This browser cannot seal. Update it.");
     }
-    // Too much for one link: the fields are kept, so some can be emptied and sent from a new link.
-    if (!to) return show(err, "That is too much to send in one go. Empty some fields and ask for a new link for them.");
     for (const area of fields.values()) area.value = "";
-    $("send").href = to;
+    $("out").value = sealed;
+    show($("copied"), "");
     result.hidden = false;
-    $("send").focus();
+    $("copy").focus();
+  });
+
+  $("copy").addEventListener("click", async () => {
+    const out = $("out");
+    try {
+      await navigator.clipboard.writeText(out.value);
+      show($("copied"), "Copied. Go back to your agent and paste.");
+    } catch {
+      // No clipboard access: the text is selected, so the browser's own Copy takes it.
+      out.focus();
+      out.select();
+      show($("copied"), "Select all of the text and copy it, then paste it to your agent.");
+    }
   });
 }
 </script>

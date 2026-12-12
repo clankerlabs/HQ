@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6D1NfMZ/NToTuwoYaqjpn7LbFK6uBL3l4nPvHJgwLp8=' 'sha256-IULTuRFDmT96tyiHpeuG1BLACyxDZ4R8Eul49szhKnQ='; style-src 'sha256-xSxZHv8dsedqbEhnrWg7rFuRA8HuSLRadDFVNf7g1G0='; connect-src 'none'; img-src 'none'; form-action https://github.com; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6D1NfMZ/NToTuwoYaqjpn7LbFK6uBL3l4nPvHJgwLp8=' 'sha256-IULTuRFDmT96tyiHpeuG1BLACyxDZ4R8Eul49szhKnQ='; style-src 'sha256-qhmZdqR+TF4HwqP976WOUtKNRjuwLHUz//6IKnhq01M='; connect-src 'none'; img-src 'none'; form-action https://github.com; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
-<meta name="color-scheme" content="dark light">
+<meta name="color-scheme" content="light">
 <title>Set up a GitHub App</title>
 <meta name="description" content="Create a GitHub App for one repository and seal its one-time code in this browser. Nothing is sent anywhere except to GitHub.">
 <meta property="og:title" content="Set up a GitHub App">
@@ -31,35 +31,50 @@
       })();
     </script>
 <style>
-:root{color-scheme:dark light;--bg:#0f1115;--fg:#e8eaee;--muted:#9aa3b2;--line:#2a2f3a;--field:#171a21;--accent:#7cc4ff;--accent-fg:#06121d;--bad:#ff8a8a;--ok:#8ae6a5}
-:root[data-theme="light"]{--bg:#f7f8fa;--fg:#14171c;--muted:#566070;--line:#d3d8e0;--field:#fff;--accent:#0b5cad;--accent-fg:#fff;--bad:#b00020;--ok:#13692f}
+:root{color-scheme:light;--ink:#f7f1f3;--panel:#fffbfc;--chalk:#22111a;--soft:#3d2630;--muted:#5c4450;--signal:#c2185b;--deep:#7a0f3b;--accent:#a6e22e;--term-text:#f6dde8;--grid:rgb(34 17 26/.045);--sans:"Inter",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--display:"Barlow Condensed","Arial Narrow","Helvetica Neue",system-ui,sans-serif}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-main{max-width:34rem;margin:0 auto;padding:1.25rem 1rem 3rem}
-h1{font-size:1.6rem;line-height:1.2;margin:.5rem 0 1rem}
-h2{font-size:1.15rem;margin:2rem 0 .5rem}
-p,ol,ul{margin:.5rem 0}
+body{margin:0;color:var(--chalk);font:17px/1.55 var(--sans);background:var(--ink);background-image:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px);background-size:48px 48px}
+.top{display:flex;align-items:center;gap:14px;padding:10px 16px;border-bottom:2px solid var(--chalk);background:var(--ink)}
+.top b{padding:3px 8px;background:var(--accent);color:var(--chalk);font:700 12px var(--mono);letter-spacing:.14em;text-transform:uppercase}
+.mark{display:block}
+.mark .f{fill:#e0287a}
+.mark .t{fill:#ff7fb4}
+.mark .s{fill:#7a0f3b}
+.mark .tail .f{fill:#a6e22e}
+.mark .tail .t{fill:#d3f58f}
+.mark .tail .s{fill:#5f8a12}
+main{max-width:36rem;margin:0 auto;padding:1.75rem 1rem 3rem}
+h1{margin:0;font:800 clamp(2.7rem,12vw,3.75rem)/.9 var(--display);letter-spacing:-.01em;text-transform:uppercase}
+h1::after{content:"";display:block;width:104px;height:10px;margin:16px 0 20px;background:repeating-linear-gradient(-45deg,var(--signal) 0 8px,transparent 8px 14px)}
+h2{position:relative;margin:2.5rem 0 .75rem;padding-left:16px;font:800 1.75rem/1 var(--display);text-transform:uppercase}
+h2::before{content:"";position:absolute;left:0;top:.06em;bottom:.06em;width:6px;background:linear-gradient(var(--signal) 0 70%,var(--accent) 70%)}
+p,ol,ul{margin:.6rem 0;color:var(--soft)}
 ol,ul{padding-left:1.4rem}
-li{margin:.4rem 0}
-label{display:block;margin:1.1rem 0 .35rem;font-weight:600}
-.hint{display:block;font-weight:400;color:var(--muted);font-size:.9rem}
-input[type=text],textarea{display:block;width:100%;font:16px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--fg);background:var(--field);border:1px solid var(--line);border-radius:10px;padding:.8rem .75rem}
-textarea{min-height:9rem;resize:vertical}
-input:focus,textarea:focus,button:focus{outline:3px solid var(--accent);outline-offset:1px}
-input[type=file]{display:block;width:100%;margin-top:.5rem;font-size:16px;color:var(--fg)}
-button{display:block;width:100%;min-height:3.25rem;margin-top:1.1rem;font:600 17px/1 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--accent-fg);background:var(--accent);border:0;border-radius:10px;padding:.9rem 1rem}
-button.second{color:var(--fg);background:transparent;border:1px solid var(--line)}
+li{margin:.45rem 0}
+label{display:block;margin:1.25rem 0 .4rem;color:var(--chalk);font:700 15px var(--mono)}
+.hint{display:block;margin-top:.2rem;color:var(--muted);font:400 15px var(--sans)}
+input[type=text],textarea{display:block;width:100%;font:16px/1.4 var(--mono);color:var(--chalk);background:var(--panel);border:2px solid var(--chalk);border-radius:0;padding:.8rem .75rem}
+textarea{min-height:4.5rem;resize:vertical}
+textarea[readonly]{min-height:8rem;background:var(--chalk);color:var(--term-text);border-left:6px solid var(--signal)}
+input:focus,textarea:focus{outline:3px solid var(--signal);outline-offset:2px}
+input[type=file]{display:block;width:100%;margin-top:.5rem;font-size:16px;color:var(--chalk)}
+button{display:block;width:100%;min-height:3.4rem;margin-top:1.25rem;padding:.9rem 1rem;border:0;border-radius:0;background:var(--signal);color:#fff;font:700 15px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;clip-path:polygon(12px 0,100% 0,100% calc(100% - 12px),calc(100% - 12px) 100%,0 100%,0 12px)}
+button:active{background:var(--deep)}
+button:focus-visible{outline:0;box-shadow:inset 0 0 0 3px var(--accent)}
+button.second{background:var(--chalk);color:var(--accent)}
+button.second:focus-visible{box-shadow:inset 0 0 0 3px var(--signal)}
 button[disabled]{opacity:.5}
-.msg{margin:1rem 0 0;padding:.75rem;border:1px solid var(--line);border-radius:10px}
-.bad{color:var(--bad);border-color:var(--bad)}
-.ok{color:var(--ok);border-color:var(--ok)}
-.out{margin-top:1.5rem}
-code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em}
+.msg{margin:1rem 0 0;padding:.75rem .9rem;border:2px solid var(--chalk);background:var(--panel);color:var(--chalk)}
+.bad{border-color:var(--signal);color:var(--deep)}
+.ok{border-left:8px solid var(--accent)}
+.out{margin-top:1.75rem}
+code{padding:1px 6px;background:var(--chalk);color:var(--accent);font:.88em var(--mono)}
 [hidden]{display:none!important}
 </style>
 </head>
 <body>
+<header class="top"><svg class="mark" width="51.94" height="37.94" viewBox="0 0 51.94 37.94" role="img" aria-label="HQ"><g><path class="s" d="M7 30.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M0 30.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M0 30.94h7v7h-7z"/></g><g><path class="s" d="M21 30.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M14 30.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M14 30.94h7v7h-7z"/></g><g class="tail"><path class="s" d="M49 30.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M42 30.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M42 30.94h7v7h-7z"/></g><g><path class="s" d="M7 23.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M0 23.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M0 23.94h7v7h-7z"/></g><g><path class="s" d="M21 23.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M14 23.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M14 23.94h7v7h-7z"/></g><g><path class="s" d="M35 23.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M28 23.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M28 23.94h7v7h-7z"/></g><g><path class="s" d="M42 23.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M35 23.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M35 23.94h7v7h-7z"/></g><g><path class="s" d="M7 16.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M0 16.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M0 16.94h7v7h-7z"/></g><g><path class="s" d="M14 16.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M7 16.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M7 16.94h7v7h-7z"/></g><g><path class="s" d="M21 16.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M14 16.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M14 16.94h7v7h-7z"/></g><g><path class="s" d="M35 16.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M28 16.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M28 16.94h7v7h-7z"/></g><g><path class="s" d="M49 16.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M42 16.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M42 16.94h7v7h-7z"/></g><g><path class="s" d="M7 9.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M0 9.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M0 9.94h7v7h-7z"/></g><g><path class="s" d="M21 9.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M14 9.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M14 9.94h7v7h-7z"/></g><g><path class="s" d="M35 9.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M28 9.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M28 9.94h7v7h-7z"/></g><g><path class="s" d="M49 9.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M42 9.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M42 9.94h7v7h-7z"/></g><g><path class="s" d="M7 2.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M0 2.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M0 2.94h7v7h-7z"/></g><g><path class="s" d="M21 2.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M14 2.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M14 2.94h7v7h-7z"/></g><g><path class="s" d="M35 2.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M28 2.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M28 2.94h7v7h-7z"/></g><g><path class="s" d="M42 2.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M35 2.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M35 2.94h7v7h-7z"/></g><g><path class="s" d="M49 2.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M42 2.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M42 2.94h7v7h-7z"/></g></svg><b>GitHub App</b></header>
 <main>
 <h1>Set up a GitHub App</h1>
 <p>This page creates a GitHub App: one for a release workflow on one repository, or the one a host signs people in with. It shows what the App will be allowed to do, then sends the App's description to GitHub, where you approve it. When GitHub returns you here, the page seals the one-time code in this browser.</p>

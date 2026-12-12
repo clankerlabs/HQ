@@ -153,7 +153,7 @@ on:
         type: string
         default: ""
       secret_name:
-        description: "secrets-rotate | secrets-set-public: the stored NAME (secrets-rotate mints GATEWAY_BROKER_SECRET or GATEWAY_CONNECT_KEY on the runner; nothing is typed). secrets-inbox-open: the names to seal, comma separated (empty: every missing console credential). secrets-inbox-accept takes none: it reads the file the seal page's Send button committed to the HQ"
+        description: "secrets-rotate | secrets-set-public: the stored NAME (secrets-rotate mints GATEWAY_BROKER_SECRET or GATEWAY_CONNECT_KEY on the runner; nothing is typed). secrets-inbox-open: the names to seal, comma separated (empty: every missing console credential). secrets-inbox-accept takes none: the sealed text holds the names"
         required: false
         type: string
         default: ""
@@ -163,7 +163,7 @@ on:
         type: string
         default: ""
       sealed:
-        description: "setup-github-app: the one-time code the App page hands back, sealed to the key the run summary showed. It is ciphertext: it opens only with the key kept in the host's own store, so unlike secret_value it is safe in a dispatch input. It works once."
+        description: "secrets-inbox-accept: the sealed text the seal page showed (the person pastes it to their agent). setup-github-app: the one-time code the App page hands back, sealed to the key the run summary showed. It is ciphertext: it opens only with the key kept in the host's own store, so unlike secret_value it is safe in a dispatch input. It works once."
         required: false
         type: string
         default: ""
@@ -370,7 +370,6 @@ env:
   SECRET_NAME: ${{ inputs.secret_name }}
   SECRET_VALUE: ${{ inputs.secret_value }}
   SEALED: ${{ inputs.sealed }}
-  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
   APP_PURPOSE: ${{ inputs.app_purpose }}
   APP_REPOSITORY: ${{ inputs.app_repository }}
   CONFIG: ${{ inputs.config }}
@@ -494,8 +493,9 @@ jobs:
               case "$SECRET_NAME" in *[!A-Za-z0-9_,]*) echo "::error::secret_name must be identifiers separated by commas (got '$SECRET_NAME')"; exit 1 ;; esac
               ;;
             secrets-inbox-accept)
-              # It reads the file the seal page's Send button committed to the HQ: nothing is typed or pasted.
-              [ -z "$SECRET_NAME" ] || { echo "::error::secrets-inbox-accept takes no \`secret_name\`: the file holds the names"; exit 1; }
+              # The sealed text holds the names: nothing else is typed.
+              [ -z "$SECRET_NAME" ] || { echo "::error::secrets-inbox-accept takes no \`secret_name\`: the sealed text holds the names"; exit 1; }
+              [ -n "$SEALED" ] || { echo "::error::secrets-inbox-accept needs the \`sealed\` input: the text the seal page showed"; exit 1; }
               ;;
             secrets-rotate|secrets-set-public)
               [ -n "$SECRET_NAME" ] || { echo "::error::$ACTION needs the \`secret_name\` input"; exit 1; }
@@ -505,8 +505,8 @@ jobs:
           if [ "$ACTION" = secrets-set-public ] && [ -z "$SECRET_VALUE" ]; then
             echo "::error::secrets-set-public needs the \`secret_value\` input (a PUBLIC value only)"; exit 1
           fi
-          if [ -n "$SEALED" ] && [ "$ACTION" != setup-github-app ]; then
-            echo "::error::the \`sealed\` input is only used by setup-github-app"; exit 1
+          if [ -n "$SEALED" ] && [ "$ACTION" != setup-github-app ] && [ "$ACTION" != secrets-inbox-accept ]; then
+            echo "::error::the \`sealed\` input is only used by secrets-inbox-accept and setup-github-app"; exit 1
           fi
           # setup-github-app: no sealed text yet is the first run (verify what is stored, else open the
           # inbox and print the one link); a sealed text is the second (exchange the code, store, verify).
@@ -529,7 +529,7 @@ jobs:
           elif [ -n "$APP_PURPOSE$APP_REPOSITORY" ]; then
             echo "::error::the \`app_purpose\` and \`app_repository\` inputs are only used by setup-github-app"; exit 1
           fi
-          if [ "$ACTION" = setup-github-app ] && [ -n "$SEALED" ]; then
+          if [ -n "$SEALED" ]; then
             sealed_shape='^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$'
             if ! [[ "$SEALED" =~ $sealed_shape ]]; then
               echo "::error::sealed is not a sealed text (v1.<key>.<nonce>.<data>)"; exit 1
@@ -861,10 +861,8 @@ jobs:
             host-plan)          args+=(--json) ;;
             secrets-rotate)     args+=("$SECRET_NAME" --yes) ;;
             secrets-set-public) args+=("$SECRET_NAME") ;;
-            # The link sends the sealed file to THIS repository's default branch, where its push runs the accept.
             secrets-inbox-open)
-              if [ -n "$SECRET_NAME" ]; then args+=(--name "$SECRET_NAME"); else args+=(--missing); fi
-              args+=(--return "${GITHUB_REPOSITORY}@${DEFAULT_BRANCH:-main}") ;;
+              if [ -n "$SECRET_NAME" ]; then args+=(--name "$SECRET_NAME"); else args+=(--missing); fi ;;
             setup-github-app)
               if [ "$APP_PURPOSE" != signin ]; then args+=(--purpose "$APP_PURPOSE" --repository "$APP_REPOSITORY")
               elif [ -n "$SEALED" ]; then args+=(--sealed)
@@ -942,18 +940,16 @@ jobs:
             # it is a PUBLIC value, so no masking is claimed.
             printf '%s' "$SECRET_VALUE" | node "$FACTORY_BIN" "${args[@]}"
           elif [ "$ACTION" = secrets-inbox-accept ]; then
-            # Reads the sealed file the seal page's Send button committed to the HQ (ciphertext that opens
-            # only with the host's own one-time key): the push of that file is what runs this.
+            # The sealed text travels on stdin. It is ciphertext that opens only with the host's own
+            # one-time key, so it is safe in a dispatch input.
             out="$(mktemp)"
             rc=0
-            node "$FACTORY_BIN" "${args[@]}" | tee "$out" || rc=$?
+            printf '%s' "$SEALED" | node "$FACTORY_BIN" "${args[@]}" | tee "$out" || rc=$?
             {
               echo "## Secrets stored on \`$HOST\`"
               echo
               # Names and sizes only: the engine never prints a value.
               grep -E '^stored [A-Za-z][A-Za-z0-9_]* \([0-9]+ bytes\)$' "$out" | sed 's/^/- /' || true
-              # The file route: a sealed file for an older key is named (it is never opened), and no file is no error.
-              grep -E '^(stale: |nothing pending)' "$out" | sed 's/^/- /' || true
             } >> "$GITHUB_STEP_SUMMARY"
             rm -f "$out"
             exit "$rc"
@@ -1017,14 +1013,14 @@ jobs:
                 # No name was given and the store already holds every console credential: no key was made.
                 grep -E '^nothing to seal: ' "$out"
               else
-                echo "Open this link on a phone or a computer. The page seals in your browser and sends nothing until you tap Send:"
+                echo "Open this link on a phone or a computer. The page seals in your browser and sends nothing:"
                 echo
                 echo "${link_line#seal link: }"
                 echo
                 # What each field is and the permissions to give it: names and words, never a value.
                 grep -E '^seal for: ' "$out" | sed 's/^seal for: /- /' || true
                 echo
-                echo "Type each value, tap Seal, tap Send, then tap Commit on the GitHub page. That push runs \`secrets-inbox-accept\`, which stores them."
+                echo "Type each value, tap Seal, tap Copy, and paste the sealed text to your agent. It runs \`secrets-inbox-accept\` with that text as \`sealed\`, which stores them."
               fi
               echo
               echo "The key works once: a new \`secrets-inbox-open\` replaces it."

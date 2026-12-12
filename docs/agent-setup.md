@@ -24,8 +24,9 @@ yourself, and each step is a command, so you can run any of them by hand.
 ## Rules for the agent
 
 1. **Never ask the user to paste a secret into the conversation, and never print one.** Credentials go
-   through one link: the user types them into a page that seals them in their browser and sends them to
-   the HQ's repository (step 5). Say which names are missing, never what they hold.
+   through one link: the user types them into a page that seals them in their browser, and pastes the
+   sealed text back (step 5). Sealed text, which starts with `v1.`, is not a secret and may be pasted. Say
+   which names are missing, never what they hold.
 2. **Nothing is created in a cloud until the user has approved the preview** (step 8). Everything before
    it only writes files or reads.
 3. **Ask once, all at once.** Collect every decision in step 3 in a single message.
@@ -58,14 +59,14 @@ GitHub's API if the agent can; if not, give the user the link
 `https://github.com/<owner>/<hq>/actions/workflows/orchestrator.yml` and the exact values to choose under
 **Run workflow**. The result is in the run's summary: read it, or ask the user to copy it.
 
-| Step               | In place of                 | Run the workflow with                                                                                                                                                                                                                         |
-| ------------------ | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 5, the credentials | `setup plan`, then the link | `secrets-inbox-open`. Its summary lists what is missing, with the permissions to give, and one seal link. The user taps it, types each value, taps Seal, Send and Commit: that push runs `secrets-inbox-accept` by itself                     |
-| 6, the sign-in     | `setup github-app`          | `setup-github-app` with `app_purpose` `signin`. The user taps the link in the summary and approves the App. The page shows a sealed code: run the same action again with it as `sealed`, then give the user the install link from the summary |
-| 6, the broker key  | `secrets rotate`            | `secrets-rotate` with `secret_name` `GATEWAY_BROKER_SECRET`                                                                                                                                                                                   |
-| 8, the preview     | `plan host`                 | `host-plan`. Summarise its summary for the user and wait for a clear yes                                                                                                                                                                      |
-| 9, the host        | `host up`                   | `host-up`                                                                                                                                                                                                                                     |
-| 10, the first pod  | `container provision`       | `provision` (it makes the pod of the person who starts the run)                                                                                                                                                                               |
+| Step               | In place of                 | Run the workflow with                                                                                                                                                                                                                                     |
+| ------------------ | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 5, the credentials | `setup plan`, then the link | `secrets-inbox-open`. Its summary lists what is missing, with the permissions to give, and one seal link. The user taps it, types each value, taps Seal and Copy, and pastes the sealed text here. Then `secrets-inbox-accept` with that text as `sealed` |
+| 6, the sign-in     | `setup github-app`          | `setup-github-app` with `app_purpose` `signin`. The user taps the link in the summary and approves the App. The page shows a sealed code: run the same action again with it as `sealed`, then give the user the install link from the summary             |
+| 6, the broker key  | `secrets rotate`            | `secrets-rotate` with `secret_name` `GATEWAY_BROKER_SECRET`                                                                                                                                                                                               |
+| 8, the preview     | `plan host`                 | `host-plan`. Summarise its summary for the user and wait for a clear yes                                                                                                                                                                                  |
+| 9, the host        | `host up`                   | `host-up`                                                                                                                                                                                                                                                 |
+| 10, the first pod  | `container provision`       | `provision` (it makes the pod of the person who starts the run)                                                                                                                                                                                           |
 
 Steps 1 to 4 and 7 only write files, so they run in the sandbox as written; `hq validate --offline` checks
 them there. The key pair of step 5 is for a server the user already runs and needs a terminal on that server:
@@ -178,20 +179,19 @@ For every other credential in the plan's last group there is one way in, the sam
 computer: a link.
 
 ```sh
-hq secrets inbox open --host <host id> --missing --return <owner>/<hq repository>
+hq secrets inbox open --host <host id> --missing
 ```
 
-(From a workflow, the action `secrets-inbox-open` makes the same link, and the engine fills in the repository.)
-It prints one link with a field for every missing credential and the permissions to give each. **Action for
-the user:** open the link, type each value, tap Seal, tap **Send to your HQ**, and tap Commit on the GitHub page
-(if GitHub shows a 404, sign in to GitHub in that browser once and tap Send again). The page seals in the browser
-and sends nothing of its own; the file it commits is ciphertext that opens only with the host's one-time key.
+(From a workflow, the action `secrets-inbox-open` makes the same link.) It prints one link with a field for
+every missing credential and the permissions to give each. **Action for the user:** open the link, type each
+value, tap Seal, tap Copy, and paste the sealed text into this conversation. The page seals in the browser
+and sends nothing. The sealed text is ciphertext that opens only with the host's one-time key, so it is safe
+to paste.
 
-Committing the file stores the values: with the state in a bucket, that push runs the workflow's
-`secrets-inbox-accept` (the quickstart's step 3 has the trigger). With the state in a folder on this machine,
-run `hq secrets inbox accept --host <host id>` after `git pull`. Either way it prints `stored <NAME> (<n> bytes)`
-for each name and never a value; a file for an older key is reported as stale. Run `hq setup plan` again to
-confirm nothing is missing. Never ask for the values in the chat.
+Store what the user pasted: `hq secrets inbox accept --host <host id>` with the sealed text on standard input,
+or the workflow action `secrets-inbox-accept` with it as `sealed`. It prints `stored <NAME> (<n> bytes)` for
+each name and never a value. Run `hq setup plan` again to confirm nothing is missing. Never ask for the values
+themselves in the chat.
 
 ## 6. Create the sign-in
 

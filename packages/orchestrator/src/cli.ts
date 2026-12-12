@@ -14,7 +14,6 @@ import {
   SEAL_PAGE_DEFAULT,
   inboxAccept,
   inboxOpen,
-  parseSealReturn,
   sealLink,
 } from "./host/inbox.js";
 import {
@@ -230,8 +229,8 @@ import {
  *   secrets rotate NAME --host H [--yes]      mints a gateway secret, writes it via the provider's set; prints the converge to run
  *   secrets set NAME --host H [--developer L] real: writes to the host's secrets provider; value on stdin;
  *                                             --developer writes the per-developer name NAME__<LOGIN> (egress.ts)
- *   secrets inbox open --host H (--name N,..|--missing) --return R  real: a one-time key in the host's store; prints the seal link
- *   secrets inbox accept --host H             real: the sealed file the page's Send committed to the HQ, opened with that key, stored, key burned
+ *   secrets inbox open --host H (--name N,..|--missing)  real: a one-time key in the host's store; prints the seal link
+ *   secrets inbox accept --host H             real: the sealed text the page showed, on stdin: opened with that key, stored, key burned
  *   setup app link|accept                     a release App (replicator, release) with one approval: host/github-app-setup.ts
  *   secrets list --host H                     the NAMES the provider holds (never a value); NAME__LOGIN rows
  *                                             shown as "NAME (developer LOGIN)"
@@ -438,13 +437,12 @@ const USAGE = `usage: orchestrator <verb> [args]
                                                    --drift-dir adds each repository's last drift result per stage from
                                                    a directory of <owner>__<repo>__<stage>.md summaries
   resources destroy --host <id> --name <resource>
-  secrets inbox open --host <id> (--name <NAME>[,<NAME>…] | --missing) --return <owner/repo[@branch]> [--page <https url>]
+  secrets inbox open --host <id> (--name <NAME>[,<NAME>…] | --missing) [--page <https url>]
                                                    store a one-time key and print the seal link: one tap on a phone opens the seal page with a
-                                                   field for each name. The page seals in the browser and its Send button opens GitHub's new-file
-                                                   form for .hq/inbox/<host>/<key id>.sealed in the HQ repository --return names (branch main
-                                                   unless named). --missing names every console credential the host still needs
-  secrets inbox accept --host <id>                 no input: read the file Send committed, for the open key; store its values (all or none) and
-                                                   burn the key (one use). A file for an older key is reported as stale and never opened
+                                                   field for each name. The page seals in the browser and shows the sealed text to copy.
+                                                   --missing names every console credential the host still needs
+  secrets inbox accept --host <id>                 the sealed text on stdin (it is not a secret): store its values (all or none) and burn the
+                                                   key (one use)
   secrets set <NAME> --host <id> [--developer <login>]
                                                    value read from stdin; --developer stores it as the developer's
                                                    own (NAME__<LOGIN>: a perDeveloper egress secret reads only that)
@@ -2128,35 +2126,20 @@ export async function run(argv: string[], io: Io): Promise<number> {
           );
           return 2;
         }
-        const returnTo = flagString(flags, "return");
-        if (!returnTo) {
-          io.err(
-            "error: secrets inbox open needs --return <owner/repo[@branch]>: the HQ repository the page sends the sealed file to",
-          );
-          return 2;
-        }
-        // Validated before a key is stored, like the names.
-        const to = parseSealReturn(returnTo, id);
         const { publicKey } = await inboxOpen(spec, deps, names);
         io.out(`inbox public key: ${publicKey}`);
-        io.out(`seal link: ${sealLink(page, publicKey, names, to)}`);
+        io.out(`seal link: ${sealLink(page, publicKey, names)}`);
         io.out(
-          `Next: open the link, fill in the fields, tap Seal, then Send and Commit. That push runs \`secrets inbox accept --host ${id}\`. The key works once.`,
+          `Next: open the link, fill in the fields, tap Seal, then Copy. Paste the sealed text to your agent, or run \`secrets inbox accept --host ${id}\` with it on standard input. The key works once.`,
         );
         return 0;
       }
-      // The HQ folder is the one that holds hosts/<id>.yml.
-      const hq = path.dirname(path.dirname(hostSpecPath(id, deps.root)));
-      const { stored, stale } = await inboxAccept(spec, hq, deps);
+      const stored = await inboxAccept(
+        spec,
+        await (io.readStdin ?? defaultReadStdin)(),
+        deps,
+      );
       for (const x of stored) io.out(`stored ${x.name} (${x.bytes} bytes)`);
-      for (const f of stale)
-        io.out(
-          `stale: inbox/${spec.id}/${f} is not sealed to the open key: it is never opened, delete it`,
-        );
-      if (!stored.length)
-        io.out(
-          `nothing pending for host ${spec.id}: no sealed file for the open key`,
-        );
       return 0;
     }
     io.err("error: secrets inbox needs open --host <id> or accept --host <id>");

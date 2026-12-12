@@ -13,7 +13,8 @@ file is [docs/hosts.md](../../../docs/hosts.md).
 
 1. Never ask the person to paste a secret into the conversation, and never print one.
    Credentials go through one link: the person types them into a page that seals them in their
-   browser and sends them to the HQ's repository. Say which names are missing, never what they hold.
+   browser, and pastes the sealed text back. Sealed text (it starts with `v1.`) is not a secret and
+   may be pasted. Say which names are missing, never what they hold.
 2. Nothing is created in a cloud until the person has approved the preview (step 8). Every
    approval comes before `host up`.
 3. Ask once, all at once (step 1).
@@ -40,8 +41,8 @@ each value into a page that seals it in their browser. The whole order is in
 1. Push this HQ to GitHub with the host file and the workflow of the quickstart's step 3, and
    have the person add the one Actions secret, `REPLICATOR_STATE_TOKEN`, in GitHub's own form.
 2. Run the workflow with `secrets-inbox-open`. Its summary has one link with a field for each
-   missing credential. The person fills them in, taps Seal, Send and Commit; that push runs
-   `secrets-inbox-accept` by itself.
+   missing credential. The person fills them in, taps Seal and Copy, and pastes the sealed text
+   to you; run `secrets-inbox-accept` with it as `sealed`.
 3. Run `setup-github-app` with `app_purpose` `signin`; the person approves the App from the
    link, and the sealed code the page shows goes into the same action as `sealed`.
 4. `secrets-rotate` with `GATEWAY_BROKER_SECRET`, `host-plan` for the preview and the

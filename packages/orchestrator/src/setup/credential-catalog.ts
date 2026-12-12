@@ -41,7 +41,7 @@ export interface Credential {
  * the browser, and `secrets-inbox-accept` stores them. Names only; no value is ever in the line.
  */
 export function phoneRoute(host: string): string {
-  return `No terminal? Run the host workflow with the action \`secrets-inbox-open\` for host ${host} (leave \`secret_name\` empty): its summary has one link with a field for each of these. Fill them in, tap Seal, then Send and Commit: that push runs \`secrets-inbox-accept\` and stores them.`;
+  return `No terminal? Run the host workflow with the action \`secrets-inbox-open\` for host ${host} (leave \`secret_name\` empty): its summary has one link with a field for each of these. Fill them in, tap Seal and Copy, then run \`secrets-inbox-accept\` with the sealed text as \`sealed\`.`;
 }
 
 const GENERIC =

@@ -32,7 +32,7 @@
   Cache-Control: no-store
   Referrer-Policy: no-referrer
   X-Content-Type-Options: nosniff
-  Content-Security-Policy: default-src 'none'; script-src 'sha256-6D1NfMZ/NToTuwoYaqjpn7LbFK6uBL3l4nPvHJgwLp8=' 'sha256-IULTuRFDmT96tyiHpeuG1BLACyxDZ4R8Eul49szhKnQ='; style-src 'sha256-xSxZHv8dsedqbEhnrWg7rFuRA8HuSLRadDFVNf7g1G0='; connect-src 'none'; img-src 'none'; form-action https://github.com; base-uri 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'sha256-6D1NfMZ/NToTuwoYaqjpn7LbFK6uBL3l4nPvHJgwLp8=' 'sha256-IULTuRFDmT96tyiHpeuG1BLACyxDZ4R8Eul49szhKnQ='; style-src 'sha256-qhmZdqR+TF4HwqP976WOUtKNRjuwLHUz//6IKnhq01M='; connect-src 'none'; img-src 'none'; form-action https://github.com; base-uri 'none'; frame-ancestors 'none'
 
 # The seal page (/seal/) handles a secret before it is sealed: no network, one hashed script, one hashed
 # style, nothing cached, no referrer. Pages appends every matching rule, so the page's own values
@@ -44,4 +44,4 @@
   Cache-Control: no-store
   Referrer-Policy: no-referrer
   X-Content-Type-Options: nosniff
-  Content-Security-Policy: default-src 'none'; script-src 'sha256-6D1NfMZ/NToTuwoYaqjpn7LbFK6uBL3l4nPvHJgwLp8=' 'sha256-tnoQ2cekSQvvi4w9fwtdqi8ct4ym9Bx8unK44KTWl5c='; style-src 'sha256-yejLDyPUbIG3dE2qSOyfpsOJ11lrq5yl1IHkS9BPo6o='; connect-src 'none'; img-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'sha256-6D1NfMZ/NToTuwoYaqjpn7LbFK6uBL3l4nPvHJgwLp8=' 'sha256-sVgh9UdYt83cU5JHwCBXjGreu8z9eiEV5nk1Fj317Mc='; style-src 'sha256-qhmZdqR+TF4HwqP976WOUtKNRjuwLHUz//6IKnhq01M='; connect-src 'none'; img-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'

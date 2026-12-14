@@ -1,8 +1,4 @@
-import {
-  assertStateAccount,
-  tokenAccounts,
-  verifyTokenAccount,
-} from "../../src/infra/state.js";
+import { assertStateAccount, tokenAccounts } from "../../src/infra/state.js";
 
 const A = "1234567890abcdef1234567890abcdef";
 const B = "11111111111111111111111111111111";
@@ -46,14 +42,8 @@ describe("the token's own accounts", () => {
         status,
       })) as unknown as typeof fetch;
 
-  it("lists them, and refuses an account the token cannot open", async () => {
+  it("lists them, and refuses a token Cloudflare refuses", async () => {
     expect(await tokenAccounts("t", answer(200, [A]))).toEqual([A]);
-    await expect(verifyTokenAccount("t", A, answer(200, [A]))).resolves.toBe(
-      undefined,
-    );
-    await expect(verifyTokenAccount("t", B, answer(200, [A]))).rejects.toThrow(
-      new RegExp(`${B}.*${A}`),
-    );
     await expect(tokenAccounts("t", answer(403, []))).rejects.toThrow(/403/);
   });
 

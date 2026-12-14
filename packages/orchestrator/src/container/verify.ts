@@ -52,7 +52,7 @@ import { URL_PATH_MESSAGE, URL_PATH_PATTERN } from "../schema/safe.js";
  *      never answers is the "provisioned but dead" case this probe exists to catch,
  *      and `public: false` is the only opt-out.
  *   0. Before any of them, the entrypoint's BOOTSTRAP markers (`healthy`, `booted`)
- *      (`bootstrapProbeScript`, `/run/factory/bootstrap.ready`): compose
+ *      (`bootstrapProbeScript`, `/run/factory/healthy`): compose
  *      returns as soon as the process starts, while the clone, the lifecycle
  *      hooks (a cold `pnpm install --frozen-lockfile` on an empty volume) and factory-start run
  *      synchronously inside it. Probing the app before that ends turns a
@@ -96,13 +96,10 @@ const PUBLIC_PROBE_DELAY_MS = 5_000;
  * The entrypoint's bootstrap markers (images/entrypoint.sh `mark_bootstrap`):
  * `healthy` = the boot finished AND factory-start brought every window up;
  * `booted` = the boot finished (factory-start may have failed);
- * `bootstrap.ready` = what an image from before the split wrote at the end of
- * the boot, and what this image still writes (= `booted`). A member whose
- * image writes only `bootstrap.ready` is judged as it always was.
+ * (`bootstrap.ready`, which the image also writes, is not read here.)
  */
 export const BOOTSTRAP_HEALTHY_PATH = "/run/factory/healthy";
 export const BOOTSTRAP_BOOTED_PATH = "/run/factory/booted";
-export const BOOTSTRAP_READY_PATH = "/run/factory/bootstrap.ready";
 // Bootstrap must be quick once a persistent runtime dependency tree exists.
 // Keep a bounded recovery window for a genuinely empty volume, but do not
 // let a stuck dependency install consume the workflow's entire hour.
@@ -251,8 +248,7 @@ docker exec ${c} sh -lc 'ps -ef; echo "--- listeners ---"; ss -ltnp 2>/dev/null 
  * boot unhealthy. One line per container:
  * `factory-bootstrap <name> ready=<bool> running=<bool> [booted=true]`.
  *
- * `ready` = the member is healthy: `healthy` exists, or (an image from before
- * the split) only `bootstrap.ready` does. `booted=true` without `ready` = the
+ * `ready` = the member is healthy: `healthy` exists. `booted=true` without `ready` = the
  * boot finished and factory-start did not succeed: that is final for the boot,
  * so waiting longer would only hide it.
  */
@@ -270,9 +266,9 @@ for i in $(seq 1 ${BOOTSTRAP_PROBE_ATTEMPTS}); do
     if [ "$STATE" != "true" ]; then
       echo "factory-bootstrap $C ready=false running=false"
     else
-      MARK=$(docker exec "$C" sh -c "if test -r ${shellQuote(BOOTSTRAP_HEALTHY_PATH)}; then echo healthy; elif test -r ${shellQuote(BOOTSTRAP_BOOTED_PATH)}; then echo booted; elif test -r ${shellQuote(BOOTSTRAP_READY_PATH)}; then echo legacy; fi" 2>/dev/null || true)
+      MARK=$(docker exec "$C" sh -c "if test -r ${shellQuote(BOOTSTRAP_HEALTHY_PATH)}; then echo healthy; elif test -r ${shellQuote(BOOTSTRAP_BOOTED_PATH)}; then echo booted; fi" 2>/dev/null || true)
       case "$MARK" in
-        healthy|legacy) echo "factory-bootstrap $C ready=true running=true" ;;
+        healthy) echo "factory-bootstrap $C ready=true running=true" ;;
         booted) echo "factory-bootstrap $C ready=false running=true booted=true" ;;
         *) STILL="$STILL $C" ;;
       esac
@@ -659,10 +655,8 @@ export function hostKeyFingerprint(key: string): string {
 /**
  * The pod's security posture, proved from outside the containers.
  *
- * Whether the pod's own image knows the posture at all is asked first
- * (`posture=supported`: `net`'s entrypoint names `factory_tailnet_mode`), so an
- * engine newer than the image it pulled warns instead of failing every
- * provision until the next release. Then, AS EACH MEMBER'S DEVELOPER USER
+ * `net` must answer `docker exec` first (`posture=ready`; anything else is a
+ * failure, never a skip). Then, AS EACH MEMBER'S DEVELOPER USER
  * (never root: root is exempt and is the pod's own daemons):
  *
  * - tailnet: a NEW TCP connection to the tailnet's own resolver
@@ -705,9 +699,8 @@ export function postureProbeScript(
 ): string {
   const lines = [
     "set -u",
-    // grep's own "not there" (1) is an older image; a docker exec that could not run is a failure, never a skip.
-    `docker exec ${shellQuote(netContainer)} grep -q factory_tailnet_mode /opt/factory/entrypoint.sh 2>/dev/null; RC=$?`,
-    `if [ "$RC" = 0 ]; then echo "posture=supported"; elif [ "$RC" = 1 ]; then echo "posture=unsupported"; exit 0; else echo "posture=unreadable"; exit 0; fi`,
+    // A net that does not answer `docker exec` is a failure, never a skip.
+    `if docker exec ${shellQuote(netContainer)} true 2>/dev/null; then echo "posture=ready"; else echo "posture=unreadable"; exit 0; fi`,
   ];
   const reach = want.reach;
   if (reach) {
@@ -770,8 +763,7 @@ export function postureProbeScript(
 }
 
 export interface PostureProbe {
-  supported: boolean;
-  /** The probe could not look (the container did not answer `docker exec`): a failure, not an older image. */
+  /** The probe could not look (the container did not answer `docker exec`, or it said nothing): a failure. */
   unreadable: boolean;
   tailnet: { service: string; result: "reachable" | "refused" | "unprobed" }[];
   sudo: { service: string; result: "allowed" | "denied" | "unprobed" }[];
@@ -787,8 +779,7 @@ export interface PostureProbe {
 
 export function parsePostureProbe(output: string): PostureProbe {
   return {
-    supported: /^posture=supported$/m.test(output),
-    unreadable: /^posture=unreadable$/m.test(output),
+    unreadable: !/^posture=ready$/m.test(output),
     tailnet: [
       ...output.matchAll(
         /^tailnet-probe=([^:\n]+):(reachable|refused|unprobed)$/gm,
@@ -1799,52 +1790,46 @@ export async function verifyPod(c: {
       throw new Error(
         `pod ${pod.project}: ${pod.net} did not answer \`docker exec\`, so the tailnet and sudo posture could not be proved`,
       );
-    if (!posture.supported) {
-      const w = `pod ${pod.project}: the pod image predates pod.tailnet and pod.sudo, so neither was proved; provision again after the image carrying them is released`;
+    const open = posture.tailnet
+      .filter((p) => p.result === "reachable")
+      .map((p) => p.service);
+    if (open.length)
+      throw new VerifyError(
+        `pod ${pod.project}: pod.tailnet is deny, but ${open.join(", ")} opened a new connection to the tailnet (${TAILNET_PROBE_ADDRESS}:${TAILNET_PROBE_PORT}) as its developer user — the lockdown chain in ${pod.net} is not in force (is NET_ADMIN or the owner match missing?)`,
+      );
+    const root = posture.sudo
+      .filter((p) => p.result === "allowed")
+      .map((p) => p.service);
+    if (root.length)
+      throw new VerifyError(
+        `pod ${pod.project}: pod.sudo is none, but ${root.join(", ")} ran \`sudo -n true\` as its developer user`,
+      );
+    const reachable = posture.reach
+      .filter((p) => p.result === "reachable")
+      .map((p) => `${p.service} (${p.target})`);
+    if (reachable.length)
+      throw new VerifyError(
+        `pod ${pod.project}: a developer user opened a new connection to the host from ${reachable.join(", ")} — the host's table or the pod's network is not keeping containers off the server's own addresses`,
+      );
+    const closed = posture.proxy
+      .filter((p) => p.result === "closed")
+      .map((p) => p.service);
+    if (closed.length)
+      throw new VerifyError(
+        `pod ${pod.project}: ${closed.join(", ")} could not open ${proxyHost ?? "an allowed name"} through the proxy, so the refusals above prove nothing: the pod has no outbound path at all`,
+      );
+    for (const p of [
+      ...posture.tailnet,
+      ...posture.sudo,
+      ...posture.reach,
+    ].filter((x) => x.result === "unprobed")) {
+      const w = `pod ${pod.project}: ${p.service} has no bash to probe the pod's posture with; it was not proved there`;
       warnings.push(w);
       deps.log(`::warning::${w}`);
-    } else {
-      const open = posture.tailnet
-        .filter((p) => p.result === "reachable")
-        .map((p) => p.service);
-      if (open.length)
-        throw new VerifyError(
-          `pod ${pod.project}: pod.tailnet is deny, but ${open.join(", ")} opened a new connection to the tailnet (${TAILNET_PROBE_ADDRESS}:${TAILNET_PROBE_PORT}) as its developer user — the lockdown chain in ${pod.net} is not in force (is NET_ADMIN or the owner match missing?)`,
-        );
-      const root = posture.sudo
-        .filter((p) => p.result === "allowed")
-        .map((p) => p.service);
-      if (root.length)
-        throw new VerifyError(
-          `pod ${pod.project}: pod.sudo is none, but ${root.join(", ")} ran \`sudo -n true\` as its developer user`,
-        );
-      const reachable = posture.reach
-        .filter((p) => p.result === "reachable")
-        .map((p) => `${p.service} (${p.target})`);
-      if (reachable.length)
-        throw new VerifyError(
-          `pod ${pod.project}: a developer user opened a new connection to the host from ${reachable.join(", ")} — the host's table or the pod's network is not keeping containers off the server's own addresses`,
-        );
-      const closed = posture.proxy
-        .filter((p) => p.result === "closed")
-        .map((p) => p.service);
-      if (closed.length)
-        throw new VerifyError(
-          `pod ${pod.project}: ${closed.join(", ")} could not open ${proxyHost ?? "an allowed name"} through the proxy, so the refusals above prove nothing: the pod has no outbound path at all`,
-        );
-      for (const p of [
-        ...posture.tailnet,
-        ...posture.sudo,
-        ...posture.reach,
-      ].filter((x) => x.result === "unprobed")) {
-        const w = `pod ${pod.project}: ${p.service} has no bash to probe the pod's posture with; it was not proved there`;
-        warnings.push(w);
-        deps.log(`::warning::${w}`);
-      }
-      deps.log(
-        `verify: posture proved (${[wantTailnet ? "no new connection to the tailnet" : "", wantSudo ? "no sudo" : "", "no new connection to the host's own addresses", proxyHost ? `${proxyHost} still opens through the proxy` : ""].filter(Boolean).join(", ")}) for ${members.map((m) => m.plan.service).join(", ")}`,
-      );
     }
+    deps.log(
+      `verify: posture proved (${[wantTailnet ? "no new connection to the tailnet" : "", wantSudo ? "no sudo" : "", "no new connection to the host's own addresses", proxyHost ? `${proxyHost} still opens through the proxy` : ""].filter(Boolean).join(", ")}) for ${members.map((m) => m.plan.service).join(", ")}`,
+    );
   }
 
   // 5. The front door.

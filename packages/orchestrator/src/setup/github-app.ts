@@ -7,6 +7,12 @@ import { secretName } from "../schema/refs.js";
 import type { SecretsProvider } from "../providers/secrets/types.js";
 import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.js";
 import { appJwt } from "../container/org-token.js";
+import {
+  appIntentName,
+  appSetupEffects,
+  keyFingerprint,
+  type AppIntent,
+} from "../host/app-setup.machine.js";
 
 /**
  * `orchestrator setup github-app`: create the ONE GitHub App a host's gateway
@@ -69,7 +75,8 @@ function appOrigin(spec: HostSpec): string {
   return podGateDefaults(spec).appOrigin;
 }
 
-function defaultAppName(spec: HostSpec): string {
+/** The App's name when `--name` gives none. */
+export function defaultAppName(spec: HostSpec): string {
   return `${spec.id}-orchestrator`.slice(0, APP_NAME_MAX);
 }
 
@@ -177,14 +184,27 @@ export interface AppConversion {
   owner?: { login?: string };
 }
 
+/** GitHub said it does not know the code: the call created nothing (the code was spent, expired or never one). */
+export class CodeRefusedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CodeRefusedError";
+  }
+}
+
+/** Refuse text that is not shaped like GitHub's one-time code, before anything is written or spent. */
+export function assertManifestCode(code: string): void {
+  if (!/^[A-Za-z0-9_-]{8,128}$/.test(code))
+    throw new Error("the code GitHub returned is not shaped like one");
+}
+
 /** Exchange the one-time code. The answer holds credentials: it is returned, never logged. */
 export async function exchangeManifestCode(
   code: string,
   fetchImpl: FetchLike,
   apiBase = "https://api.github.com",
 ): Promise<AppConversion> {
-  if (!/^[A-Za-z0-9_-]{8,128}$/.test(code))
-    throw new Error("the code GitHub returned is not shaped like one");
+  assertManifestCode(code);
   const res = await fetchImpl(
     `${apiBase}/app-manifests/${encodeURIComponent(code)}/conversions`,
     {
@@ -196,7 +216,7 @@ export async function exchangeManifestCode(
     },
   );
   if (res.status === 404 || res.status === 422)
-    throw new Error(
+    throw new CodeRefusedError(
       "GitHub does not know that code: it is single-use and expires after an hour — run the setup again",
     );
   if (!res.ok)
@@ -245,7 +265,30 @@ export function appSecretNames(spec: HostSpec): {
   };
 }
 
-/** Write the App into the host's store under the names its spec reads. */
+/** The message for a store write that failed after the exchange: names and the App's public facts only, never a value. */
+export function storeFailure(
+  name: string,
+  cause: unknown,
+  written: readonly string[],
+  app: { slug: string; id: number; html_url: string },
+  keyStored: boolean,
+  again: string,
+): Error {
+  const so = `storing ${name} failed (${(cause as Error).message}); stored so far: ${written.length ? written.join(", ") : "nothing"}.`;
+  return new Error(
+    keyStored
+      ? `${so} The App ${app.slug} (id ${app.id}) and its key are stored, so the next run finishes without a new App: run ${again} again`
+      : `${so} The App ${app.slug} (id ${app.id}) exists at ${app.html_url} and its key is not kept anywhere else: delete the App there and run the setup again`,
+  );
+}
+
+/**
+ * Write the App into the host's store under the names its spec reads, in the order the app-setup
+ * machine names (`host/app-setup.machine.ts`): the record of the App (`signinAppIntent`, no secret),
+ * the client secret, the key, the client id, then the id. The id goes LAST: the gateway signs as the
+ * id with the key, so an id is never stored before its key, and a run that stops partway leaves a
+ * state the next `setup github-app --link` finishes or names.
+ */
 export async function storeApp(
   spec: HostSpec,
   provider: SecretsProvider,
@@ -257,33 +300,47 @@ export async function storeApp(
       `${provider.describe()} has no write path the engine owns — store the four values yourself`,
     );
   const names = appSecretNames(spec);
-  // The App's id goes LAST: the gateway signs as the id with the key, so an id is never stored before its key,
-  // and a run that stops partway leaves no id that points at another App's key.
-  const values: [string, string][] = [
-    [names.privateKey, app.pem],
-    [names.clientId, app.client_id],
-    [names.clientSecret, app.client_secret],
-    [names.appId, String(app.id)],
-  ];
+  const record: AppIntent = {
+    phase: "exchanged",
+    id: app.id,
+    slug: app.slug,
+    html_url: app.html_url,
+    key: keyFingerprint(app.pem) ?? "",
+    client_id: app.client_id,
+    ...(app.owner?.login ? { owner: app.owner.login } : {}),
+  };
   const written: string[] = [];
-  for (const [name, value] of values) {
+  const write = async (name: string, value: string, mine = true) => {
     try {
-      await provider.set(name, value);
-      written.push(name);
+      await provider.set!(name, value);
     } catch (e) {
-      // Names and the App's public facts only, never a value: what the person needs to finish or to delete the App.
-      throw new Error(
-        `storing ${name} failed (${(e as Error).message}); stored so far: ${written.length ? written.join(", ") : "nothing"}. The App ${app.slug} (id ${app.id}) exists at ${app.html_url} and its key is not kept anywhere else: delete the App there and run the setup again`,
+      throw storeFailure(
+        name,
+        e,
+        written,
+        app,
+        written.includes(names.privateKey),
+        "`setup github-app --link`",
       );
     }
-  }
+    if (mine) written.push(name);
+  };
+  // Each step is the write the machine names for it.
+  appSetupEffects("exchanging", "exchange_ok");
+  await write(appIntentName("signin"), JSON.stringify(record), false);
+  appSetupEffects("exchanged", "store_key");
+  await write(names.clientSecret, app.client_secret);
+  await write(names.privateKey, app.pem);
+  appSetupEffects("key_stored", "store_id");
+  await write(names.clientId, app.client_id);
+  await write(names.appId, String(app.id));
   return {
     id: app.id,
     slug: app.slug,
     owner: app.owner?.login,
     settingsUrl: app.html_url,
     installUrl: `${webBase}/apps/${encodeURIComponent(app.slug)}/installations/new`,
-    stored: values.map(([n]) => n),
+    stored: [names.privateKey, names.clientId, names.clientSecret, names.appId],
   };
 }
 

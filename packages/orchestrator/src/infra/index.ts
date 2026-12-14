@@ -17,7 +17,6 @@ export {
 export { OrchestratorSecrets } from "./secrets.js";
 export { orchestratorAutomation, rootOutputs } from "./automation.js";
 export { InfraDriver } from "./driver.js";
-export { encodeSecretName } from "./names.js";
 export interface InfraHandleOptions {
   run?: SstRunner;
   log?: (line: string) => void;

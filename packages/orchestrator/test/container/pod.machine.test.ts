@@ -117,9 +117,6 @@ describe("the pod machine: every (state, event) pair is decided", () => {
 describe("what the host observes", () => {
   it("maps the record to a state", () => {
     expect(podStateOf({ record: undefined })).toBe("absent");
-    expect(podStateOf({ record: undefined, legacyLayout: true })).toBe(
-      "needs-migration",
-    );
     expect(podStateOf({ record: { v: 1 } })).toBe("needs-migration");
     expect(podStateOf({ record: { v: 2 } })).toBe("running");
     expect(podStateOf({ record: { v: 2, phase: "tearing-down" } })).toBe(

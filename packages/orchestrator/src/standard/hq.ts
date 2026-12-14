@@ -44,7 +44,7 @@ export function pointerText(text: string): string {
  * What an HQ holds is DATA (`standards/hq/hq.json`): the files it starts with, the link,
  * what the rules file must point at, and the names of the default skills. The default skills
  * and the worker rules are the ENGINE's bytes, read from the engine checkout's own root
- * (`.agents/` beside `distribution.json`): there is no second copy under this package.
+ * (`.agents/` beside `replica.json`): there is no second copy under this package.
  *
  * `checkHq` is the one rule (`hq-skills`) `standard check` gains, `syncHq` is what
  * `standard sync` and `init fleet` write. Nothing here knows an agent program by name.
@@ -422,11 +422,6 @@ function hqFacts(dir: string): {
     return { mode, workspace: undefined };
   const parsed = WorkspaceSchema.safeParse(raw.workspace);
   return { mode, workspace: parsed.success ? parsed.data : null };
-}
-
-/** Which agent files the engine writes and checks in the HQ folder (see `hqFacts`). */
-export function agentFilesMode(dir: string): AgentFilesMode {
-  return hqFacts(dir).mode;
 }
 
 /**

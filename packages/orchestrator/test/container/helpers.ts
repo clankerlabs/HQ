@@ -434,7 +434,7 @@ export async function containerFake(opts: FakeOptions = {}): Promise<Fake> {
         if (script === RUNTIME_PROBE) return `${JSON.stringify(runtimes)}\n`;
         if (
           script.includes("container.json") &&
-          (script.includes("jq -cn") || script.includes("_syncedAt"))
+          script.includes("{project: (.project //")
         )
           return (
             (opts.hostContainers ?? [])
@@ -579,6 +579,25 @@ export async function containerFake(opts: FakeOptions = {}): Promise<Fake> {
         }
         const iso = isolationAnswer(script);
         if (iso !== undefined) return iso;
+        // The pod's posture, proved: net answers, every member is refused the
+        // tailnet and the host, sudo is denied, the proxy's allowed name opens.
+        if (script.includes('echo "posture=ready"')) {
+          const out = ["posture=ready"];
+          for (const m of script.matchAll(
+            /^if docker exec -u '[^']+' '([^']+)' bash -c true/gm,
+          )) {
+            const svc = m[1]!.replace(/^dev-[^-]+-/, "").replace(/-1$/, "");
+            if (script.includes("tailnet-probe="))
+              out.push(`tailnet-probe=${svc}:refused`);
+            if (script.includes("sudo-probe="))
+              out.push(`sudo-probe=${svc}:denied`);
+            if (script.includes("reach-probe="))
+              out.push(`reach-probe=${svc}:bridge:refused`);
+            if (script.includes("proxy-probe="))
+              out.push(`proxy-probe=${svc}:open`);
+          }
+          return `${out.join("\n")}\n`;
+        }
         if (script.includes("apex-target="))
           return "apex-target=present\napex-urls=\n";
         if (script.includes("member-port=")) {

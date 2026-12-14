@@ -188,12 +188,7 @@ export function podMemberVolumes(
  * gateway record carries the same ownership tag as container records, its
  * `teardown` would delete the gateway's own record. Checked by `planContainer` — the one path every
  * container verb goes through — and again by the DNS publisher.
- */
-export function reservedHostnames(host: HostSpec): string[] {
-  return reservedNames(host).map((r) => r.hostname);
-}
-
-/**
+ *
  * The reserved names with what holds each: the gateway's, and on a host that
  * serves the web app itself (`gateway.app.serve: host`) the app's too — the
  * host has a router for it, and a container that claimed the name would be

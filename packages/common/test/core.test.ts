@@ -25,8 +25,6 @@ import {
   readableForeground,
   refusalFromBridgeResponse,
   resolveTheme,
-  themeCss,
-  defineThemeTokens,
   type ThemeDocument,
   type ThemeStorage,
 } from "../src/core/index.js";
@@ -199,22 +197,6 @@ describe("the theme contract", () => {
     ).toBe("system");
     expect(h.attrs["data-theme"]).toBe("dark");
     expect(h.classes.has("dark")).toBe(true);
-  });
-
-  it("tokens are data, rendered as custom properties per theme", () => {
-    const t = defineThemeTokens({
-      dark: { background: "#000", foreground: "#fff" },
-      light: { background: "#fff", foreground: "#000" },
-    });
-    expect(themeCss(t)).toBe(
-      ':root {\n  --background: #000;\n  --foreground: #fff;\n}\n\n:root[data-theme="light"] {\n  --background: #fff;\n  --foreground: #000;\n}\n',
-    );
-    expect(() =>
-      defineThemeTokens({ dark: { a: "1" }, light: { b: "2" } }),
-    ).toThrow(/missing a value: a \(light\), b \(dark\)/);
-    expect(() =>
-      defineThemeTokens({ dark: { Bad_Name: "1" }, light: { Bad_Name: "1" } }),
-    ).toThrow(/lowercase/);
   });
 });
 

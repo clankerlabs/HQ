@@ -125,8 +125,11 @@ the workflow's page and the values to choose under **Run workflow**.
    ```sh
    pnpm hq host up --host <host id> --fleet .hq/factory.yml
    pnpm hq host diagnostics --host <host id>
+   pnpm hq host outputs --host <host id>
    ```
 
+   `host outputs` prints the host's recorded outputs as JSON (never decrypted), which is what to read
+   when a later step needs the host's address.
 10. Give the first person their pod. The first command prints the pod's card: its public
     name, its address and how to connect.
 

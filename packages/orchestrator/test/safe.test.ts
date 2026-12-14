@@ -2,7 +2,6 @@ import {
   EnvValue,
   GitRef,
   GitRemoteUrl,
-  HostnameLabel,
   HttpsUrl,
   ImageRef,
   PathRegexp,
@@ -106,12 +105,7 @@ describe("schema/safe.ts", () => {
     expect(() => traefikToken("a\nb")).toThrow(/control/);
   });
 
-  it("HostnameLabel, ImageRef", () => {
-    table(
-      HostnameLabel,
-      ["dev-alice", "a", "a1"],
-      ["-a", "a-", "A", "a.b", ...HOSTILE],
-    );
+  it("ImageRef", () => {
     table(
       ImageRef,
       [

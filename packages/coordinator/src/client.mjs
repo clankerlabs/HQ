@@ -9,8 +9,8 @@ import { hostname, userInfo, homedir } from "node:os";
 import path from "node:path";
 import { step } from "./machine-kit.mjs";
 import { REPO_HEAD } from "./repo-head.machine.mjs";
-import { branchProblem, repoUrlProblem } from "./repo-spec.mjs";
-import { originOf, parseBoardAddress, sameServer } from "./gateways.mjs";
+import { branchProblem, repoNameProblem, repoUrlProblem } from "./repo-spec.mjs";
+import { cleartextProblem, isLoopback, parseBoardAddress, sameServer } from "./gateways.mjs";
 
 const execFileP = promisify(execFile);
 
@@ -32,6 +32,35 @@ export function seg(value) {
   if (s === "" || s === "." || s === "..") throw new Error(`\`${s}\` is not a valid name or id`);
   return encodeURIComponent(s);
 }
+/** How long a request waits for its answer; a long poll (a `wait` in its query) waits longer. */
+const REQUEST_TIMEOUT_MS = 30_000;
+const LONG_POLL_TIMEOUT_MS = 10 * 60_000;
+const timeoutFor = (url) => {
+  try {
+    return Number(new URL(url).searchParams.get("wait")) > 0 ? LONG_POLL_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
+  } catch {
+    return REQUEST_TIMEOUT_MS;
+  }
+};
+
+/**
+ * `fetch` with an end: every request of this client goes through it. `init.signal` (a caller's
+ * cancellation) still ends it; `timeoutMs` (default: by the URL, see timeoutFor) ends it too, with an
+ * error that says which server did not answer. `secret: true` says the request carries a token, which
+ * goes over https only, or over http to this machine (gateways.mjs cleartextProblem).
+ */
+export async function timedFetch(url, { secret = false, timeoutMs = timeoutFor(url), ...init } = {}) {
+  const insecure = secret ? cleartextProblem(url) : null;
+  if (insecure) throw new Error(insecure);
+  const timeout = AbortSignal.timeout(timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout });
+  } catch (e) {
+    if (timeout.aborted && !init.signal?.aborted) throw new Error(`${new URL(url).origin} did not answer in ${timeoutMs / 1000} s`);
+    throw e;
+  }
+}
+
 function stopIfCancelled() {
   if (cancellation.getStore()?.aborted) throw new Error("cancelled");
 }
@@ -78,7 +107,7 @@ export function isAgentIdentity(id) {
 /** What a person's token is refused with where an agent's is required. */
 export class PersonRefused extends Error {
   constructor(id) {
-    super(`${id} is a person, not an agent: an agent tool runs with an agent's token (<login>.<label>). Make one with \`coordinator token --name NAME\` and give it as GATEWAY_TOKEN`);
+    super(`${id} is a person, not an agent: an agent tool runs with an agent's token (<login>.<label>). Make one with \`hq token create --name NAME\` and give it as GATEWAY_TOKEN`);
     this.name = "PersonRefused";
     this.identity = id;
   }
@@ -95,7 +124,7 @@ function defaultAgent() {
 }
 
 // ---- credentials ------------------------------------------------------------------
-// `coordinator login` saves the token per server in $GATEWAY_CONFIG_DIR/credentials.json
+// `hq login` saves the token per server in $GATEWAY_CONFIG_DIR/credentials.json
 // (default ~/.config/gateway), mode 0600. The folder keeps the server's name, so a person signed in
 // earlier is still signed in (test/rename.test.mjs).
 
@@ -146,9 +175,9 @@ export function readSavedServers(env = process.env) {
 }
 
 /**
- * The token to send to `server`. The home gateway's token (`home.token`: --token, GATEWAY_TOKEN, or the
+ * The token to send to `server`. The home gateway's token (`home.token`: --token-stdin, GATEWAY_TOKEN, or the
  * saved login of the default server) goes to the home gateway only. Any other origin gets the login
- * `coordinator --server <it> login` saved for it, or none: a token is never sent to a gateway that did
+ * `hq login --server <it>` saved for it, or none: a token is never sent to a gateway that did
  * not mint it.
  */
 export function tokenFor(server, { home, env = process.env } = {}) {
@@ -182,8 +211,8 @@ export async function listSignIns({ env = process.env, fetch: f = globalThis.fet
   for (const s of signedInServers(env)) {
     const token = savedCredential(s.server, env)?.token || "";
     let signed_in = null;
-    let error;
-    try {
+    let error = cleartextProblem(s.server) ?? undefined;
+    if (!error) try {
       const res = await f(`${serverKey(s.server)}/auth/whoami`, {
         headers: { accept: "application/json", authorization: `Bearer ${token}` },
         // A redirect is the gateway's answer, not a place to take the token to.
@@ -202,10 +231,10 @@ export async function listSignIns({ env = process.env, fetch: f = globalThis.fet
 }
 
 // Client settings from the environment: GATEWAY_SERVER, GATEWAY_WORKSPACE,
-// GATEWAY_AGENT, GATEWAY_ROOT, GATEWAY_TOKEN, GATEWAY_TASK,
-// GATEWAY_SESSION. Without GATEWAY_TOKEN the token saved by `gateway
-// login` for the server is used. Without GATEWAY_AGENT the agent comes from
-// the token (or, on a server in open mode, is <user>@<host>).
+// GATEWAY_AGENT, GATEWAY_ROOT, GATEWAY_TOKEN, GATEWAY_SESSION. Without
+// GATEWAY_TOKEN the token saved by `hq login` for the server is used. Without
+// GATEWAY_AGENT the agent comes from the token (or, on a server in open mode,
+// is <user>@<host>).
 export function clientOptions(env = process.env, cwd = process.cwd()) {
   const server = env.GATEWAY_SERVER || "http://127.0.0.1:9876";
   return {
@@ -214,12 +243,48 @@ export function clientOptions(env = process.env, cwd = process.cwd()) {
     agent: env.GATEWAY_AGENT || "",
     root: env.GATEWAY_ROOT || cwd,
     token: env.GATEWAY_TOKEN || savedCredential(server, env)?.token || "",
-    task: env.GATEWAY_TASK || "",
+    task: "",
     session: env.GATEWAY_SESSION || "",
     // "agent" when what runs this client is an agent's tool (the pod's wrapper and the agent runner
     // set GATEWAY_ROLE=agent): the client then acts only under an agent's identity, never a person's.
     role: env.GATEWAY_ROLE === "agent" ? "agent" : "",
   };
+}
+
+/**
+ * The GitHub a sign-in talks to: github.com, or the host a person names (`--github-host ghe.acme.example`,
+ * or a whole address; plain http only to this machine). Never the gateway's choice: the gateway only
+ * says which one it expects, and a sign-in told another stops and says so.
+ */
+export function githubBase(host) {
+  if (!host) return "https://github.com";
+  const text = /^[a-z]+:\/\//i.test(host) ? host : `https://${host}`;
+  let u;
+  try {
+    u = new URL(text);
+  } catch {
+    throw new Error(`--github-host ${host} is not a host name`);
+  }
+  if ((u.protocol !== "https:" && u.protocol !== "http:") || u.username || u.password || u.search || u.hash || !/^\/?$/.test(u.pathname)) {
+    throw new Error(`--github-host ${host} is a host (ghe.example.com) or https://host, nothing more`);
+  }
+  if (cleartextProblem(u.origin)) throw new Error(`--github-host ${host} is plain http: GitHub is spoken to over https (http only on this machine)`);
+  return u.origin;
+}
+
+/**
+ * The scopes a gateway may ask GitHub for when a person signs in: none (the public identity), or
+ * `read:org` (the gateway's organisation gate reads the person's membership; apps/gateway/src/auth.js
+ * signInScope asks for nothing else). A wider scope would hand the gateway more of the person's
+ * GitHub than signing in needs.
+ */
+const SIGN_IN_SCOPES = ["read:org"];
+/** Why `scope` (as the gateway's /auth/config gives it) is refused, or null. */
+export function scopeProblem(scope) {
+  const wide = String(scope ?? "")
+    .split(/[\s,]+/)
+    .filter((s) => s && !SIGN_IN_SCOPES.includes(s));
+  return wide.length ? `the gateway asks GitHub for ${wide.join(", ")}, more than a sign-in needs (at most: ${SIGN_IN_SCOPES.join(", ")}); not signing in` : null;
 }
 
 // GitHub's device flow (https://docs.github.com/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#device-flow):
@@ -228,7 +293,7 @@ export function clientOptions(env = process.env, cwd = process.cwd()) {
 const POLLS_UNANSWERED = 6;
 export async function githubDeviceFlow({ clientId, githubUrl = "https://github.com", scope = "", onCode, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const post = async (p, form) => {
-    const res = await fetch(`${githubUrl.replace(/\/+$/, "")}${p}`, {
+    const res = await timedFetch(`${githubUrl.replace(/\/+$/, "")}${p}`, {
       method: "POST",
       headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams(form).toString(),
@@ -395,12 +460,13 @@ export function createClient(options, { log = () => {} } = {}) {
   // remote server holds is data someone else wrote, and git must never read it as an option.
   const loopback = (() => {
     try {
-      return ["localhost", "127.0.0.1", "[::1]"].includes(new URL(origin).hostname);
+      return isLoopback(new URL(origin).hostname);
     } catch {
       return false;
     }
   })();
-  const specProblem = (repo) => repoUrlProblem(repo.url, { local: loopback }) || branchProblem(repo.branch);
+  // The name first: it becomes a folder under the root, so nothing is built from a name that fails.
+  const specProblem = (repo) => repoNameProblem(repo.name) || repoUrlProblem(repo.url, { local: loopback }) || branchProblem(repo.branch);
 
   // The agent this client acts as: GATEWAY_AGENT, else the token's agent,
   // else (no token, open server) <user>@<host>.
@@ -453,14 +519,17 @@ export function createClient(options, { log = () => {} } = {}) {
     await guard();
     return request(base + p, method, body, o.token);
   }
-  async function request(url, method, body, token) {
+  // `secret`: the bearer is a token (this client's, or one saved for another gateway), not the name an
+  // open server takes as its bearer; a token is sent over https only, or over http to this machine.
+  async function request(url, method, body, token, { secret = !!token && token === o.token } = {}) {
     const headers = { accept: "application/json" };
     if (token) headers.authorization = `Bearer ${token}`;
     if (body !== undefined) headers["content-type"] = "application/json";
-    const res = await fetch(url, {
+    const res = await timedFetch(url, {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
+      secret,
       // A call its caller cancelled ends here, a long poll included (see `cancellation`).
       signal: cancellation.getStore(),
     });
@@ -485,7 +554,7 @@ export function createClient(options, { log = () => {} } = {}) {
   }
   // A board named by its address (a name of this gateway, `name@https://host`, or `https://host/b/name`): the
   // same calls as `board`, aimed at the gateway the address names. Another gateway is spoken to with the login
-  // saved for IT (`coordinator --server <it> login`) and nothing else: this client's own token never leaves its
+  // saved for IT (`hq login --server <it>`) and nothing else: this client's own token never leaves its
   // own gateway. An agent's tool (`agentOnly`, or GATEWAY_ROLE=agent) acts there only as an agent.
   function boardAt(address, { agentOnly = false } = {}) {
     const t = parseBoardAddress(address, { server: origin });
@@ -512,17 +581,17 @@ export function createClient(options, { log = () => {} } = {}) {
         const token = tokenFor(there, { home: { server: origin, token: "" }, env: process.env });
         if (agentOnly || o.role === "agent") {
           if (!token) throw new Error(`this tool acts on ${there} as an agent, and holds no agent token for it`);
-          who ??= await request(`${there}/auth/whoami`, "GET", undefined, token).then((r) => {
+          who ??= await request(`${there}/auth/whoami`, "GET", undefined, token, { secret: true }).then((r) => {
             if (!r.ok) throw new GatewayError(r.status, r.data);
             return r.data.agent;
           });
           if (!isAgentIdentity(who)) throw new PersonRefused(who);
         }
         const bearer = token || openName(o.agent);
-        const r = await request(`${there}/b/${encodeURIComponent(t.board)}${p}`, method, body, bearer);
+        const r = await request(`${there}/b/${encodeURIComponent(t.board)}${p}`, method, body, bearer, { secret: !!token });
         if (r.ok) return r.data;
         if (!token && (r.status === 401 || r.status === 403)) {
-          throw new Error(`${there} did not accept this machine: sign in to it first with \`coordinator --server ${there} login\``);
+          throw new Error(`${there} did not accept this machine: sign in to it first with \`hq login --server ${there}\``);
         }
         throw boardRefusal(r);
       },
@@ -537,7 +606,7 @@ export function createClient(options, { log = () => {} } = {}) {
   async function boardBytes(p) {
     await guard();
     const token = o.token || openName(await agentId());
-    const res = await fetch(`${origin}/b/${encodeURIComponent(boardName())}${p}`, { headers: { authorization: `Bearer ${token}` } });
+    const res = await timedFetch(`${origin}/b/${encodeURIComponent(boardName())}${p}`, { headers: { authorization: `Bearer ${token}` }, secret: !!o.token, timeoutMs: 5 * 60_000 });
     return { ok: res.ok, status: res.status, type: res.headers.get("content-type") || "", bytes: Buffer.from(await res.arrayBuffer()) };
   }
   // A workspace path's raw bytes (a chat file): {ok, status, type, bytes}.
@@ -545,7 +614,7 @@ export function createClient(options, { log = () => {} } = {}) {
     await guard();
     const headers = {};
     if (o.token) headers.authorization = `Bearer ${o.token}`;
-    const res = await fetch(base + p, { headers });
+    const res = await timedFetch(base + p, { headers, secret: !!o.token, timeoutMs: 5 * 60_000 });
     return { ok: res.ok, status: res.status, type: res.headers.get("content-type") || "", bytes: Buffer.from(await res.arrayBuffer()) };
   }
   async function call(method, p, body) {
@@ -583,15 +652,15 @@ export function createClient(options, { log = () => {} } = {}) {
   }
 
   async function syncRepo(repo) {
-    const dir = path.join(o.root, repo.name);
     const out = { head: null, branch: null, dirty: false, status: "unknown", detail: null, publish: null };
     try {
       const bad = specProblem(repo);
       if (bad) {
         out.status = "error";
-        out.detail = `not syncing ${repo.name}: ${bad}`;
+        out.detail = `not syncing ${JSON.stringify(String(repo.name))}: ${bad}`;
         return out;
       }
+      const dir = path.join(o.root, repo.name);
       if (!existsSync(path.join(dir, ".git"))) {
         if (existsSync(dir) && readdirSync(dir).length) {
           out.status = "error";
@@ -676,6 +745,8 @@ export function createClient(options, { log = () => {} } = {}) {
   // `expect` is the head this client READ: the workspace refuses when it moved since, so a view that
   // is out of date never overwrites a newer one. `force` is a person saying the move back is meant.
   async function publishHead(repo, sha, { force = false } = {}) {
+    const bad = repoNameProblem(repo.name);
+    if (bad) throw new Error(bad);
     const dir = path.join(o.root, repo.name);
     const message = await tryGit(dir, "log", "-1", "--format=%s", sha);
     const agent = await agentId();
@@ -712,7 +783,8 @@ export function createClient(options, { log = () => {} } = {}) {
         }
       }
       const { publish, ...rest } = r;
-      report[repo.name] = rest;
+      // A name the server sent is a key here: defined, never assigned (`__proto__` is a name too).
+      Object.defineProperty(report, String(repo.name), { value: rest, enumerable: true, configurable: true, writable: true });
       log(`${repo.name}: ${rest.status}${rest.dirty ? " (dirty)" : ""}${rest.detail ? " - " + rest.detail : ""}`);
     }
     const hb = await heartbeat(report);
@@ -729,9 +801,9 @@ export function createClient(options, { log = () => {} } = {}) {
       stopIfCancelled();
       const repo = state.repos.find((r) => r.name === name);
       if (!repo) throw new Error(`no such repo in workspace: ${name}`);
-      const dir = path.join(o.root, name);
       const bad = specProblem(repo);
       if (bad) throw new Error(`${name}: ${bad}`);
+      const dir = path.join(o.root, name);
       try {
         await git(dir, "fetch", "--quiet", "--end-of-options", "origin", repo.branch);
       } catch (e) {
@@ -744,7 +816,7 @@ export function createClient(options, { log = () => {} } = {}) {
         moveHead(name, seen);
         if (seen === "behind" || seen === "diverged") {
           throw new Error(
-            `${name}: origin/${repo.branch} (${short(sha)}) does not descend from the head the workspace knows (${short(repo.head)}): ${seen === "behind" ? "it is behind it" : "they have diverged"}. Fetch again, or \`coordinator publish ${name} --force\` if going back is what you mean`,
+            `${name}: origin/${repo.branch} (${short(sha)}) does not descend from the head the workspace knows (${short(repo.head)}): ${seen === "behind" ? "it is behind it" : "they have diverged"}. Fetch again, or \`hq pod publish ${name} --force\` if going back is what you mean`,
           );
         }
       }
@@ -759,8 +831,8 @@ export function createClient(options, { log = () => {} } = {}) {
 
   // `signIn` calls are the way in (the sign-in config, the exchange, whoami): they act as nobody yet,
   // so they are not held to an agent's identity. The token calls are.
-  async function authCall(method, p, body, token, { signIn = false } = {}) {
-    const r = signIn ? await request(origin + p, method, body, token ?? o.token) : await rootApi(method, p, body, token);
+  async function authCall(method, p, body, token, { signIn = false, secret } = {}) {
+    const r = signIn ? await request(origin + p, method, body, token ?? o.token, secret === undefined ? undefined : { secret }) : await rootApi(method, p, body, token);
     if (!r.ok) throw new GatewayError(r.status, r.data);
     return r.data;
   }
@@ -774,8 +846,8 @@ export function createClient(options, { log = () => {} } = {}) {
     identity,
     requireAgent,
     authConfig: () => authCall("GET", "/auth/config", undefined, undefined, { signIn: true }),
-    // Exchange a GitHub token for a gateway token. The GitHub token is not kept.
-    exchangeGithubToken: (githubToken, agent) => authCall("POST", "/auth/token", { github_token: githubToken, agent: agent || undefined }, "", { signIn: true }),
+    // Exchange a GitHub token for a gateway token. The GitHub token is not kept, and goes over https only.
+    exchangeGithubToken: (githubToken, agent) => authCall("POST", "/auth/token", { github_token: githubToken, agent: agent || undefined }, "", { signIn: true, secret: true }),
     whoami: () => authCall("GET", "/auth/whoami", undefined, undefined, { signIn: true }),
     agentToken: (agent, ttlDays) => authCall("POST", "/auth/agent-token", { agent, ttl_days: ttlDays || undefined }),
     listTokens: () => authCall("GET", "/auth/tokens"),
@@ -787,6 +859,8 @@ export function createClient(options, { log = () => {} } = {}) {
       const state = await call("GET", "/");
       const report = {};
       for (const repo of state.repos) {
+        // A name that is not a folder name is not read: no path is built from it.
+        if (repoNameProblem(repo.name)) continue;
         const d = path.join(dir, repo.name);
         if (existsSync(d)) report[repo.name] = await readRepoStatus(d, repo, opts);
       }

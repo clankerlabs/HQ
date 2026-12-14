@@ -1,4 +1,4 @@
-import { FLEET_FILE, resolveFleetFile } from "./fleet-file.js";
+import { resolveFleetFile } from "./fleet-file.js";
 import { WORKSPACE_ROOT_FLAG } from "./layout.js";
 import { cloneFailed, fleetClone, renderClone } from "./clone.js";
 import * as fs from "node:fs";
@@ -20,10 +20,27 @@ import {
   renderRun,
   unknownRepos,
 } from "./run.js";
-import { parseMax, type RunOne } from "./runner.js";
+import { parseMax } from "./runner.js";
+import {
+  applyLocalBump,
+  bumpIncomplete,
+  openBumpPrs,
+  planBump,
+  planLocalBump,
+  renderBump,
+  restGithub,
+} from "./bump.js";
+import { fetchTextVia } from "../container/fleet-sync.js";
+import { containerDeps } from "../verb-deps.js";
+import {
+  commaList,
+  flagString,
+  UsageError,
+  type VerbContext,
+} from "../verb-io.js";
 
 /**
- * The HQ's verbs: `fleet list`, `fleet clone`, `fleet exec`,
+ * The HQ's verbs: `fleet list`, `fleet clone`, `fleet exec`, `fleet workspace`,
  * `fleet run`. They read the fleet file and the checkouts next to it and
  * nothing else (no host, no GitHub, no credential), and they behave the same
  * on a laptop and in a pod, because a checkout is `../<name>` in both unless the layout says another place.
@@ -31,114 +48,25 @@ import { parseMax, type RunOne } from "./runner.js";
  * Exit codes are the CLI's: 0 done, 1 the verb ran and something failed, 2
  * the command was wrong. A missing fleet file is 2 with ONE line that says
  * how to make one.
+ *
+ * `fleet bump` is here too: it moves every repository's engine pins (it asks
+ * GitHub for the release's commit, so it is the one that is not offline).
  */
 
-const HQ_VERBS = ["list", "clone", "exec", "run", "workspace"] as const;
-export type HqVerb = (typeof HQ_VERBS)[number];
+type HqVerb = "list" | "clone" | "exec" | "run" | "workspace";
 
-export function isHqVerb(sub: string | undefined): sub is HqVerb {
-  return (HQ_VERBS as readonly string[]).includes(sub ?? "");
-}
-
-export interface HqVerbArgs {
-  /** Everything after `fleet <verb>`, as typed. */
-  argv: readonly string[];
-  flags: Readonly<Record<string, string | true>>;
-}
-
-export interface HqVerbIo {
-  out: (s: string) => void;
-  err: (s: string) => void;
-  env: NodeJS.ProcessEnv;
-  now?: () => Date;
-  /** The process runner (tests). */
-  runOne?: RunOne;
-}
-
-/** The flags each verb takes; `true` = a bare flag, `false` = it takes a value. */
-const FLAGS: Record<HqVerb, Record<string, boolean>> = {
-  list: { fleet: false, [WORKSPACE_ROOT_FLAG]: false, json: true },
-  workspace: {
-    fleet: false,
-    [WORKSPACE_ROOT_FLAG]: false,
-    write: false,
-    force: true,
-  },
-  clone: {
-    fleet: false,
-    [WORKSPACE_ROOT_FLAG]: false,
-    repos: false,
-    pull: true,
-    json: true,
-  },
-  exec: {
-    fleet: false,
-    [WORKSPACE_ROOT_FLAG]: false,
-    repos: false,
-    max: false,
-    "include-hq": true,
-    "allow-absent": true,
-    json: true,
-  },
-  run: {
-    fleet: false,
-    [WORKSPACE_ROOT_FLAG]: false,
-    task: false,
-    skill: false,
-    repos: false,
-    agent: false,
-    max: false,
-    "include-hq": true,
-    "allow-absent": true,
-    "dry-run": true,
-    json: true,
-  },
-};
-
-const HQ_USAGE: Record<HqVerb, string> = {
-  list: `fleet list [--fleet ${FLEET_FILE}] [--workspace-root <dir>] [--json]`,
-  workspace: `fleet workspace --write <file>.code-workspace [--force] [--fleet ${FLEET_FILE}] [--workspace-root <dir>]`,
-  clone: `fleet clone [--fleet ${FLEET_FILE}] [--workspace-root <dir>] [--repos <name,…>] [--pull] [--json]`,
-  exec: `fleet exec [--fleet ${FLEET_FILE}] [--workspace-root <dir>] [--repos <name,…>] [--max <n>] [--include-hq] [--allow-absent] [--json] -- <command> [args…]`,
-  run: `fleet run --task <file> [--skill <name>] [--fleet ${FLEET_FILE}] [--workspace-root <dir>] [--repos <name,…>] [--agent <worker>] [--max <n>] [--include-hq] [--allow-absent] [--dry-run] [--json]`,
-};
-
-function listOf(value: string | true | undefined): string[] | undefined {
-  if (typeof value !== "string") return undefined;
-  const items = value
-    .split(",")
-    .map((v) => v.trim())
-    .filter((v) => v !== "");
-  return items.length ? items : undefined;
-}
-
-export async function fleetHqVerb(
-  verb: HqVerb,
-  args: HqVerbArgs,
-  io: HqVerbIo,
-): Promise<number> {
-  const { flags } = args;
-  const usage = (why: string): number => {
-    io.err(`error: ${why}\nusage: orchestrator ${HQ_USAGE[verb]}`);
-    return 2;
+/** `fleet list|clone|exec|run|workspace`: the HQ's verbs. */
+async function fleetHqVerb(verb: HqVerb, ctx: VerbContext): Promise<number> {
+  const { flags, io } = ctx;
+  const usage = (why: string): never => {
+    throw new UsageError(why);
   };
-  for (const [name, value] of Object.entries(flags)) {
-    const bare = FLAGS[verb][name];
-    if (bare === undefined) return usage(`fleet ${verb} takes no --${name}`);
-    if (bare && value !== true)
-      return usage(`--${name} takes no value (got \`${String(value)}\`)`);
-    if (!bare && typeof value !== "string")
-      return usage(`--${name} needs a value`);
-  }
-  const str = (name: string): string | undefined =>
-    typeof flags[name] === "string" ? flags[name] : undefined;
+  const str = (name: string): string | undefined => flagString(flags, name);
 
   // `fleet exec` alone takes words that are not flags: the command, after `--`.
-  const dashes = args.argv.indexOf("--");
-  const command = dashes === -1 ? [] : args.argv.slice(dashes + 1);
-  const stray = strayWords(
-    dashes === -1 ? args.argv : args.argv.slice(0, dashes),
-  );
+  const dashes = ctx.argv.indexOf("--");
+  const command = dashes === -1 ? [] : ctx.argv.slice(dashes + 1);
+  const stray = ctx.args.slice(0, ctx.args.length - command.length);
   if (verb === "exec") {
     if (dashes === -1 || command.length === 0)
       return usage(
@@ -171,7 +99,7 @@ export async function fleetHqVerb(
     return 1;
   }
   const loaded: HqFleet = load.value;
-  const repos = listOf(flags.repos);
+  const repos = listOf(commaList(flags.repos));
   const json = flags.json === true;
   const allowAbsent = flags["allow-absent"] === true;
   const print = (value: unknown, text: string) =>
@@ -260,17 +188,91 @@ export async function fleetHqVerb(
   }
 }
 
-/** Words before `--` that are neither a flag nor a flag's value. */
-function strayWords(argv: readonly string[]): string[] {
-  const out: string[] = [];
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i]!;
-    if (!a.startsWith("--")) {
-      out.push(a);
-      continue;
-    }
-    const next = argv[i + 1];
-    if (!a.includes("=") && next !== undefined && !next.startsWith("--")) i++;
+function listOf(items: string[]): string[] | undefined {
+  return items.length ? items : undefined;
+}
+
+export const fleetListVerb = (ctx: VerbContext): Promise<number> =>
+  fleetHqVerb("list", ctx);
+export const fleetWorkspaceVerb = (ctx: VerbContext): Promise<number> =>
+  fleetHqVerb("workspace", ctx);
+export const fleetCloneVerb = (ctx: VerbContext): Promise<number> =>
+  fleetHqVerb("clone", ctx);
+export const fleetExecVerb = (ctx: VerbContext): Promise<number> =>
+  fleetHqVerb("exec", ctx);
+export const fleetRunVerb = (ctx: VerbContext): Promise<number> =>
+  fleetHqVerb("run", ctx);
+
+/** `fleet bump`: move every repository's engine pins to a release (fleet/bump.ts). */
+export async function fleetBumpVerb(ctx: VerbContext): Promise<number> {
+  const { flags, io } = ctx;
+  const to = flagString(flags, "to");
+  if (!to) {
+    io.err("error: fleet bump needs --to <release> (a tag such as v1.26.0)");
+    return 2;
   }
-  return out;
+  const checkout = flagString(flags, "dir");
+  if (checkout !== undefined) {
+    if (
+      flags["open-prs"] === true ||
+      flagString(flags, "repos") !== undefined
+    ) {
+      io.err(
+        "error: --dir bumps one checkout in place; --open-prs and --repos are the fleet form's",
+      );
+      return 2;
+    }
+    const sha = flagString(flags, "sha");
+    const token = io.env.FACTORY_GITHUB_TOKEN ?? io.env.GITHUB_TOKEN;
+    const plan = await planLocalBump({
+      dir: checkout,
+      to,
+      sha,
+      tagCommit: (repo, tag) =>
+        restGithub(containerDeps(io).fetch, token).tagCommit(repo, tag),
+      widenRange: flags["widen-range"] === true,
+    });
+    const written =
+      flags.write === true ? applyLocalBump(plan, checkout) : undefined;
+    io.out(
+      flags.json === true
+        ? JSON.stringify({ ...plan, written: written ?? null }, null, 2)
+        : renderBump(plan, undefined).replace(
+            /\u2014 dry run, nothing is written \(--open-prs opens the pull requests\)/,
+            written
+              ? `\u2014 ${written.length} file(s) written in ${checkout}`
+              : "\u2014 dry run, nothing is written (--write rewrites the files in place)",
+          ),
+    );
+    return bumpIncomplete(plan, undefined) ? 1 : 0;
+  }
+  if (flags["open-prs"] === true && flags["dry-run"] === true) {
+    io.err("error: --dry-run and --open-prs contradict each other");
+    return 2;
+  }
+  const token = io.env.FACTORY_GITHUB_TOKEN ?? io.env.GITHUB_TOKEN;
+  if (flags["open-prs"] === true && !token) {
+    io.err(
+      "error: --open-prs needs FACTORY_GITHUB_TOKEN (or GITHUB_TOKEN): a token that can write contents and pull requests in every repository of the fleet",
+    );
+    return 2;
+  }
+  const github = restGithub(containerDeps(io).fetch, token);
+  const plan = await planBump({
+    fleetFile: resolveFleetFile(flagString(flags, "fleet")),
+    to,
+    only: flagString(flags, "repos")?.split(",").filter(Boolean),
+    widenRange: flags["widen-range"] === true,
+    github,
+    fetchText: fetchTextVia(containerDeps(io).fetch),
+    env: io.env,
+  });
+  const outcomes =
+    flags["open-prs"] === true ? await openBumpPrs(plan, github) : undefined;
+  io.out(
+    flags.json === true
+      ? JSON.stringify({ ...plan, outcomes: outcomes ?? null }, null, 2)
+      : renderBump(plan, outcomes),
+  );
+  return bumpIncomplete(plan, outcomes) ? 1 : 0;
 }

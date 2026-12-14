@@ -37,14 +37,15 @@ function gateway(args, env = {}) {
   });
 }
 
-test("our options are read around `board`; the verb's own words are left alone", () => {
-  assert.deepEqual(parseBoardArgs(["--server", "http://s", "board", "--board=ops", "post", "dev", "hi", "--as", "claude", "--board", "x"]), {
-    own: { server: "http://s", board: "ops" },
-    args: ["post", "dev", "hi", "--as", "claude", "--board", "x"],
-  });
-  assert.deepEqual(parseBoardArgs(["board"]), { own: {}, args: [] });
-  assert.throws(() => parseBoardArgs(["--quiet", "board", "read"]), /unknown option --quiet/);
-  assert.throws(() => parseBoardArgs(["board", "--board"]), /needs a value/);
+test("our options are read after `board`, before the upstream verb; the verb's own words are left alone", () => {
+  const passed = parseBoardArgs(["--server", "http://s", "--board=ops", "post", "dev", "hi", "--as", "claude", "--board", "x"]);
+  assert.deepEqual({ ...passed.own }, { server: "http://s", board: "ops" });
+  assert.deepEqual(passed.args, ["post", "dev", "hi", "--as", "claude", "--board", "x"]);
+  const empty = parseBoardArgs([]);
+  assert.deepEqual([{ ...empty.own }, empty.args], [{}, []]);
+  assert.deepEqual({ ...parseBoardArgs(["--quiet", "read"]).own }, { quiet: true });
+  assert.throws(() => parseBoardArgs(["--board"]), /--board needs a value/);
+  assert.throws(() => parseBoardArgs(["review", "frob"]), /unknown verb: board review frob/);
   assert.equal(openName("Alice@laptop"), "Alice");
   assert.equal(openName("alice.code_review"), "alice.code_review");
   assert.equal(openName("we ird"), "we-ird");

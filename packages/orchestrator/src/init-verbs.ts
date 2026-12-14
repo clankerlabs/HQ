@@ -1,0 +1,190 @@
+import { FLEET_DIR } from "./fleet/fleet-file.js";
+import {
+  renderInitDevcontainer,
+  initDevcontainer,
+} from "./init-devcontainer.js";
+import {
+  initFleet,
+  renderInitFleet,
+  type InitFleetOptions,
+} from "./init-fleet.js";
+import { initHost, renderInitHost, type InitHostOptions } from "./init-host.js";
+import { initRepo, PROFILES, renderInit } from "./init.js";
+import { edgeAccountFromEnv } from "./providers/edge-account.js";
+import type { FetchLike } from "./providers/ingress/cloudflare-tunnel.js";
+import { renderRepoNew, repoNew } from "./repo-new.js";
+import { initStandard } from "./standard/init.js";
+import { listStandards, standardSearchDirs } from "./standard/load.js";
+import { engineDeps } from "./verb-deps.js";
+import {
+  commaList,
+  flagString,
+  flagValues,
+  type Io,
+  type VerbContext,
+} from "./verb-io.js";
+
+/**
+ * The verbs that write a repository's or an HQ's first files: `init`,
+ * `init host`, `init fleet`, `init devcontainer`, `repo new`.
+ */
+
+export async function initVerb(ctx: VerbContext): Promise<number> {
+  const { flags, io } = ctx;
+  const str = (n: string) => flagString(flags, n);
+  // `--profile` names a kind of repository (static-site, worker, …) or a standard: the
+  // engine's own (`repo`), the sets `replica.json` names, or a folder given as --standards.
+  const standards = str("standards") ?? io.env.ORCHESTRATOR_STANDARDS_DIR;
+  const dirs = standardSearchDirs(standards ? [standards] : []);
+  const profile = str("profile");
+  const isStandard =
+    profile !== undefined &&
+    !(PROFILES as readonly string[]).includes(profile) &&
+    listStandards(dirs).includes(profile);
+  const init = (o: Parameters<typeof initRepo>[0]) =>
+    isStandard ? initStandard(o, profile, dirs) : initRepo(o);
+  const r = init({
+    dir: str("dir") ?? ".",
+    name: str("name"),
+    zone: str("zone"),
+    static: flags.static === true,
+    profile: str("profile"),
+    account: str("account"),
+    ref: str("ref"),
+    release: str("release"),
+  });
+  (r.ok ? io.out : io.err)(renderInit(r));
+  return r.ok ? 0 : 1;
+}
+
+export async function initHostVerb(ctx: VerbContext): Promise<number> {
+  const { io } = ctx;
+  const r = initHost(
+    await withAccountFromToken(
+      hostInitOptions(ctx.flags),
+      io,
+      engineDeps(io).fetch,
+    ),
+  );
+  (r.ok ? io.out : io.err)(renderInitHost(r));
+  return r.ok ? 0 : 1;
+}
+
+export async function initFleetVerb(ctx: VerbContext): Promise<number> {
+  const r = initFleet(fleetInitOptions(ctx.flags));
+  (r.ok ? ctx.io.out : ctx.io.err)(renderInitFleet(r));
+  return r.ok ? 0 : 1;
+}
+
+export async function initDevcontainerVerb(ctx: VerbContext): Promise<number> {
+  const { flags, io } = ctx;
+  const str = (n: string) => flagString(flags, n);
+  const r = initDevcontainer({
+    dir: str("dir") ?? ".",
+    name: str("name"),
+    image: str("image"),
+    imageNamespace: str("image-namespace"),
+    ports: flagValues(flags, "port"),
+    postgres: flags.postgres === true,
+    engine: str("engine"),
+  });
+  (r.ok ? io.out : io.err)(renderInitDevcontainer(r));
+  return r.ok ? 0 : 1;
+}
+
+/** `repo new <name>`: a new repository next to the HQ, with every feature, and its fleet entry (repo-new.ts). */
+export async function repoNewVerb(ctx: VerbContext): Promise<number> {
+  const { flags, io } = ctx;
+  const str = (n: string) => flagString(flags, n);
+  const name = ctx.args[0];
+  const stray = ctx.args.slice(1);
+  const bad =
+    name === undefined
+      ? "repo new needs the repository's name: repo new <name> [--profile …] [--write]"
+      : stray.length
+        ? `unexpected ${stray.map((a) => `\`${a}\``).join(" ")}: repo new takes one name`
+        : undefined;
+  if (bad !== undefined) {
+    io.err(`error: ${bad}`);
+    return 2;
+  }
+  const standards = str("standards") ?? io.env.ORCHESTRATOR_STANDARDS_DIR;
+  const r = repoNew({
+    name: name!,
+    profile: str("profile"),
+    fleet: str("fleet"),
+    owner: str("owner"),
+    ref: str("ref"),
+    release: str("release"),
+    standard: str("standard"),
+    standards: standards ? [standards] : [],
+    write: flags.write === true,
+    workspaceRoot: str("workspace-root"),
+    env: io.env,
+  });
+  if (flags.json === true) io.out(JSON.stringify(r, null, 2));
+  else (r.ok ? io.out : io.err)(renderRepoNew(r));
+  return r.status === "usage" ? 2 : r.ok ? 0 : 1;
+}
+
+/**
+ * `--account` is the Cloudflare account that holds the state and the edge. When it is not given and the shell holds
+ * the account's token, ask Cloudflare whose it is: one account means that is the answer.
+ */
+export async function withAccountFromToken(
+  o: InitHostOptions,
+  io: Io,
+  fetch: FetchLike,
+): Promise<InitHostOptions> {
+  const needsAccount = o.profile === "hetzner" || o.state === "cloudflare";
+  if (o.account || !needsAccount) return o;
+  const found = await edgeAccountFromEnv(io.env, fetch);
+  if (!found) return o;
+  io.err(
+    `using the one Cloudflare account this token sees${found.name ? `: ${found.name}` : ""} (pass --account to name another)`,
+  );
+  return { ...o, account: found.id };
+}
+
+/** The `init host` flags, read once for `init host` and for `bootstrap`. */
+export function hostInitOptions(flags: VerbContext["flags"]): InitHostOptions {
+  const str = (n: string) => flagString(flags, n);
+  return {
+    dir: str("dir") ?? ".",
+    profile: str("profile"),
+    id: str("id"),
+    zone: str("zone"),
+    email: str("email"),
+    address: str("address"),
+    sshUser: str("ssh-user"),
+    state: str("state"),
+    region: str("region"),
+    instanceType: str("instance-type"),
+    hostedZone: str("hosted-zone"),
+    account: str("account"),
+    serverType: str("server-type"),
+    location: str("location"),
+    tag: str("tag"),
+    gateway: flags.gateway === true,
+    gatewayTag: str("gateway-tag"),
+    imageNamespace: str("image-namespace"),
+    privateImages: flags["private-images"] === true,
+  };
+}
+
+/** The `init fleet` flags, read once for `init fleet` and for `bootstrap` (which names the host itself). */
+export function fleetInitOptions(
+  flags: VerbContext["flags"],
+  host?: string,
+): InitFleetOptions {
+  const str = (n: string) => flagString(flags, n);
+  return {
+    dir: str("dir") ?? FLEET_DIR,
+    host: host ?? str("host"),
+    repos: commaList(flags.repo),
+    workspaces: commaList(flags.workspace),
+    default: str("default"),
+    users: commaList(flags.users),
+    org: str("org"),
+  };
+}

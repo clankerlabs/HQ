@@ -5,7 +5,7 @@
 // `chat-codex`), one window that is not a chat window (`web`), and one client attached through a
 // pseudo-terminal that this script reads. A stand-in for the chat runner writes the records the
 // way the runner does: wrapped in tmux's DCS passthrough, a record again on SIGUSR2, a clear when
-// it is stopped; a stand-in `factory-gateway` answers `status-clear` the way the real one does.
+// it is stopped; a stand-in `factory-gateway` answers `agent clear` the way the real one does.
 //
 // It pins exactly which reports reach the client:
 //   - the window the client shows: its reports arrive;
@@ -70,11 +70,11 @@ for (const d of [home, repo, stub, tmpdir]) fs.mkdirSync(d);
 fs.writeFileSync(
   path.join(stub, "runner.mjs"),
   `import * as fs from "node:fs";
-const [, , verb, ...rest] = process.argv;
+const [, , verb, sub, ...rest] = process.argv;
 const wrap = (s) => (process.env.TMUX ? "\\x1bPtmux;" + s.replaceAll("\\x1b", "\\x1b\\x1b") + "\\x1b\\\\" : s);
 const rec = (state, id) => wrap("\\x1b]7501;state=" + state + ";id=" + id + ";app=check\\x07");
-if (verb === "status-clear") {
-  process.stdout.write(rec("clear", rest[rest.indexOf("--label") + 1]));
+if (verb === "agent" && sub === "clear") {
+  process.stdout.write(rec("clear", rest[rest.indexOf("--name") + 1]));
   process.exit(0);
 }
 const label = process.env.FACTORY_GATEWAY_LABEL || "pod";

@@ -37,7 +37,7 @@ importers:
         specifier: 9.1.7
         version: 9.1.7
       jest:
-        specifier: ~29.7.0
+        specifier: 29.7.0
         version: 29.7.0(@types/node@22.20.5)
       knip:
         specifier: 6.49.0
@@ -58,13 +58,13 @@ importers:
         specifier: 4.20.6
         version: 4.20.6
       typescript:
-        specifier: ~6.0.3
+        specifier: 6.0.3
         version: 6.0.3
       varlock:
         specifier: 1.25.0
         version: 1.25.0
       yaml:
-        specifier: ^2.8.2
+        specifier: 2.9.1
         version: 2.9.1
       zod:
         specifier: 4.6.7
@@ -147,7 +147,7 @@ importers:
         specifier: 4.20.6
         version: 4.20.6
       yaml:
-        specifier: ^2.8.2
+        specifier: 2.9.1
         version: 2.9.1
       zod:
         specifier: 4.6.7
@@ -163,10 +163,10 @@ importers:
         specifier: 22.20.5
         version: 22.20.5
       jest:
-        specifier: ~29.7.0
+        specifier: 29.7.0
         version: 29.7.0(@types/node@22.20.5)
       typescript:
-        specifier: ~6.0.3
+        specifier: 6.0.3
         version: 6.0.3
 
 packages:

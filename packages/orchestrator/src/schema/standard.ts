@@ -173,7 +173,7 @@ const SecretName = z.string().regex(SECRET_NAME);
 
 /**
  * The infrastructure conventions of a set, handed to `run(ctx)` as `ctx.conventions` and read by
- * the presets: the branch whose deploys are production, the resource types a protected stage
+ * the branch whose deploys are production, the resource types a protected stage
  * protects, the labels every labelled resource carries.
  */
 const Conventions = z.strictObject({

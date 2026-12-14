@@ -15,13 +15,8 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  BOTH_VERBS,
-  COORDINATOR_GROUPS,
-  ENGINE_VERBS,
-  POD_VERBS,
-  localHq,
-} from "../src/hq.mjs";
+import { ENGINE_VERBS, HQ_VERBS, localHq } from "../src/hq.mjs";
+import { TOP_WORDS, VERBS } from "../../coordinator/src/verbs.mjs";
 
 const HQ = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -81,34 +76,30 @@ function hq(args, env = {}) {
 }
 const inPod = { HQ_ORCHESTRATOR: path.join(dir, "absent", "orchestrator.js") };
 
-test("every coordinator verb reaches the coordinator with its arguments", () => {
-  for (const verb of Object.values(COORDINATOR_GROUPS).flat()) {
-    const r = hq([verb, "x", "--server", "http://s"]);
-    assert.equal(r.code, 0, verb);
-    assert.equal(
-      r.out,
-      `coordinator ${JSON.stringify([verb, "x", "--server", "http://s"])}\n`,
-    );
-  }
-});
-
-test("`hq pod <verb>` is the coordinator's `pod <verb>`", () => {
-  for (const verb of POD_VERBS) {
-    const r = hq(["pod", verb, "--once"]);
-    assert.equal(r.code, 0, verb);
-    assert.equal(
-      r.out,
-      `coordinator ${JSON.stringify(["pod", verb, "--once"])}\n`,
-    );
-  }
-});
-
-test("`hq pod` without a known verb is a usage error", () => {
-  for (const args of [["pod"], ["pod", "fleet"]]) {
+test("every verb of the coordinator's table reaches the coordinator with its arguments", () => {
+  for (const verbPath of Object.keys(VERBS)) {
+    if (HQ_VERBS.includes(verbPath)) continue; // help and version are hq's own
+    const args = [...verbPath.split(" "), "x", "--server", "http://s"];
     const r = hq(args);
-    assert.equal(r.code, 2);
+    assert.equal(r.code, 0, verbPath);
+    assert.equal(r.out, `coordinator ${JSON.stringify(args)}\n`, verbPath);
+  }
+});
+
+test("the coordinator judges its own words: `hq pod` without a known verb is its usage error", () => {
+  // HQ_COORDINATOR empty: the real coordinator beside this package.
+  for (const [args, said] of [
+    [["pod"], /^error: hq pod needs a verb: status\|/],
+    [["pod", "fleet"], /^error: unknown verb: pod fleet/],
+    [
+      ["pod", "status", "--once"],
+      /^error: unknown option --once\n\nusage: hq pod status/,
+    ],
+  ]) {
+    const r = hq(args, { HQ_COORDINATOR: "" });
+    assert.equal(r.code, 2, args.join(" "));
     assert.equal(r.out, "");
-    assert.match(r.err, /^error: .*\n\nusage: hq/);
+    assert.match(r.err, said, args.join(" "));
   }
 });
 
@@ -151,13 +142,10 @@ test("help lists every verb, with or without the word", () => {
     for (const group of ["Board", "Identity", "Agents", "Pod", "Engine"])
       assert.match(r.out, new RegExp(`^  ${group} `, "m"));
     const words = new Set(r.out.split(/[\s|`()]+/));
-    for (const verb of [
-      ...Object.values(COORDINATOR_GROUPS).flat(),
-      ...POD_VERBS,
-      ...ENGINE_VERBS,
-      ...BOTH_VERBS,
-    ])
+    for (const verb of [...TOP_WORDS, ...ENGINE_VERBS, ...HQ_VERBS])
       assert.ok(words.has(verb), `help names ${verb}`);
+    for (const verb of Object.keys(VERBS).filter((k) => k.startsWith("pod ")))
+      assert.ok(words.has(verb.slice(4)), `help names ${verb}`);
   }
 });
 
@@ -175,13 +163,37 @@ test("version prints hq's, then the coordinator's and the engine's", () => {
   );
 });
 
-test("an unknown verb is a usage error on stderr, exit 2", () => {
-  const r = hq(["frobnicate"]);
+test("a word that is not hq's or the coordinator's goes to the engine, which judges it", () => {
+  assert.equal(
+    hq(["frobnicate", "x"]).out,
+    `orchestrator ${JSON.stringify(["frobnicate", "x"])}\n`,
+  );
+  // With no engine (a pod), hq says it is no verb at all: a usage error on stderr, exit 2.
+  const r = hq(["frobnicate"], inPod);
   assert.equal(r.code, 2);
   assert.equal(r.out, "");
   assert.match(r.err, /^error: unknown verb `frobnicate`\n\nusage: hq/);
   // Options go after the verb: one in front of it is not a verb.
-  assert.equal(hq(["--server", "http://s", "login"]).code, 2);
+  const lead = hq(["--server", "http://s", "login"]);
+  assert.equal(lead.code, 2);
+  assert.match(
+    lead.err,
+    /^error: `--server` before a verb: options go after the verb\n\nusage: hq/,
+  );
+});
+
+test("`--version` is `version`; `--help` on hq's own verbs is their usage, exit 0", () => {
+  assert.equal(hq(["--version"]).out, hq(["version"]).out);
+  for (const [args, head] of [
+    [["status", "--help"], /^usage: hq status/],
+    [["status", "-h"], /^usage: hq status/],
+    [["doctor", "--help"], /^usage: hq doctor/],
+    [["help", "status"], /^usage: hq status/],
+  ]) {
+    const r = hq(args);
+    assert.equal(r.code, 0, args.join(" "));
+    assert.match(r.out, head, args.join(" "));
+  }
 });
 
 test("the real programs are found next to this package", () => {
@@ -220,7 +232,7 @@ const lines = (objs) => objs.map((o) => JSON.stringify(o)).join("\n") + "\n";
 const everything = {
   "orchestrator fleet list --json": { out: JSON.stringify(FLEET) },
   "coordinator whoami --all": { out: lines(SIGNED_IN) },
-  "coordinator pod json": {
+  "coordinator pod status --json": {
     out: JSON.stringify({ workspace: "w", repos: [] }),
   },
   "coordinator pod status": { out: "api  main  clean\n" },
@@ -297,7 +309,9 @@ test("`hq status` says which part is absent, and exits 0", () => {
   );
   // A pod whose gateway does not answer: the report says so and still exits 0.
   const down = hq(["status", "--json"], {
-    ...reply({ "coordinator pod json": { err: "GET / -> 502\n", code: 1 } }),
+    ...reply({
+      "coordinator pod status --json": { err: "GET / -> 502\n", code: 1 },
+    }),
     ...inPod,
     HQ_POD: "1",
     GATEWAY_ROOT: "/workspace",
@@ -398,6 +412,14 @@ const carried = path.join(
 );
 mkdirSync(path.dirname(carried), { recursive: true });
 writeFileSync(carried, FAKE("carried"));
+// The client's verb table travels with it (scripts/vendor-coordinator.mjs copies src/ whole).
+mkdirSync(path.join(installed, "dist", "coordinator", "src"), {
+  recursive: true,
+});
+cpSync(
+  path.join(PKG, "..", "coordinator", "src", "verbs.mjs"),
+  path.join(installed, "dist", "coordinator", "src", "verbs.mjs"),
+);
 const anHq = path.join(dir, "an-hq");
 const itsHq = path.join(anHq, "packages", "hq", "bin", "hq.mjs");
 mkdirSync(path.join(anHq, ".hq"), { recursive: true });
@@ -432,33 +454,28 @@ test("an HQ is found from any folder inside it, and nowhere else", () => {
   assert.equal(localHq(path.join(elsewhere, "bare")), null);
 });
 
-test("inside an HQ the installed hq hands the whole command line to that HQ's own hq", () => {
+test("inside an HQ the installed hq hands the whole command line to that HQ's own hq, and says so in one line", () => {
+  const said = `hq: hq ${PKG_VERSION} (installed) runs the hq of the HQ at ${realpathSync(anHq)}\n`;
   for (const args of [
     ["fleet", "list", "--json"],
-    ["board", "ls"],
+    ["board", "read"],
     ["status"],
     ["help"],
+    ["version"],
   ]) {
     const r = launcher(args, path.join(anHq, "docs", "deep"));
     assert.equal(r.code, 0, r.err);
     assert.equal(r.out, `its-own ${JSON.stringify(args)} 0\n`);
-    assert.equal(r.err, "");
+    assert.equal(r.err, said, args.join(" "));
   }
   // Its exit code comes back.
   assert.equal(launcher(["fleet"], anHq, { FAKE_EXIT: "7" }).code, 7);
-  // `version` says which one answers.
-  const v = launcher(["version"], anHq);
-  assert.equal(v.out, `its-own ["version"] 0\n`);
-  assert.equal(
-    v.err,
-    `hq ${PKG_VERSION} (installed) runs the hq of the HQ at ${realpathSync(anHq)}\n`,
-  );
 });
 
 test("outside an HQ the installed hq runs the client it carries, and names where the engine is", () => {
-  const board = launcher(["board", "ls"], elsewhere);
+  const board = launcher(["board", "read"], elsewhere);
   assert.equal(board.code, 0, board.err);
-  assert.equal(board.out, `carried ${JSON.stringify(["board", "ls"])}\n`);
+  assert.equal(board.out, `carried ${JSON.stringify(["board", "read"])}\n`);
   const fleet = launcher(["fleet", "list"], elsewhere);
   assert.equal(fleet.code, 2);
   assert.match(
@@ -468,15 +485,15 @@ test("outside an HQ the installed hq runs the client it carries, and names where
 });
 
 test("HQ_HANDOVER=0 keeps the installed hq from handing over", () => {
-  const r = launcher(["board", "ls"], anHq, { HQ_HANDOVER: "0" });
-  assert.equal(r.out, `carried ${JSON.stringify(["board", "ls"])}\n`);
+  const r = launcher(["board", "read"], anHq, { HQ_HANDOVER: "0" });
+  assert.equal(r.out, `carried ${JSON.stringify(["board", "read"])}\n`);
 });
 
 test("a checkout's hq never hands over: the programs beside it are the ones it runs", () => {
-  const r = spawnSync(process.execPath, [HQ, "board", "ls"], {
+  const r = spawnSync(process.execPath, [HQ, "board", "read"], {
     encoding: "utf8",
     cwd: anHq,
     env: { ...process.env, HQ_COORDINATOR: coordinator, HQ_POD: "0" },
   });
-  assert.equal(r.stdout, `coordinator ${JSON.stringify(["board", "ls"])}\n`);
+  assert.equal(r.stdout, `coordinator ${JSON.stringify(["board", "read"])}\n`);
 });

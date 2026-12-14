@@ -116,7 +116,7 @@ describe("ci audit", () => {
   it("refuses an unknown flag and a bad run count", async () => {
     const flag = await audit(["--nope"]);
     expect(flag.code).toBe(2);
-    expect(flag.err).toContain("no flag --nope");
+    expect(flag.err).toContain("ci audit takes no --nope");
     const runs = await audit(["--runs", "zero"]);
     expect(runs.code).toBe(2);
   });

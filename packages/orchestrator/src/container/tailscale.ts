@@ -3,7 +3,6 @@ import type { HostSpec } from "../schema/host.js";
 import { secretName } from "../schema/refs.js";
 import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.js";
 import {
-  isHostDeviceName,
   isOwnDeviceRegistration,
   NO_DEVICE_CLAIMS,
   devicesOf,
@@ -73,14 +72,6 @@ async function accessToken(c: TailscaleClient): Promise<string> {
   if (!token)
     throw new Error("Tailscale OAuth token exchange returned no access_token");
   return token;
-}
-
-/** The container's device-name predicate: `name.split('.')[0] === hostname || /^hostname-\d+$/`. */
-export function isContainerDeviceName(
-  hostname: string,
-  deviceName: string,
-): boolean {
-  return isHostDeviceName(hostname, deviceName);
 }
 
 /**

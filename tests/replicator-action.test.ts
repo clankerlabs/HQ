@@ -395,20 +395,18 @@ describe("the replicator action, executed: the inputs and the loop guard", () =>
       }
     });
 
-    it.each([".replica/source.json", ".distribution/source.json"])(
-      "refuses the repository a copy's source marker (%s) names as its source",
-      (marker) => {
-        const { dir } = sandbox();
-        fs.mkdirSync(path.join(dir, path.dirname(marker)), { recursive: true });
-        fs.writeFileSync(
-          path.join(dir, marker),
-          JSON.stringify({ source: { tag: TAG, repository: "Acme/Hq" } }),
-        );
-        const r = exec(resolve, dir, CALLER);
-        expect(r.status).not.toBe(0);
-        expect(r.out).toMatch(/never published to an ancestor/);
-      },
-    );
+    it("refuses the repository a copy's source marker names as its source", () => {
+      const { dir } = sandbox();
+      const marker = ".replica/source.json";
+      fs.mkdirSync(path.join(dir, path.dirname(marker)), { recursive: true });
+      fs.writeFileSync(
+        path.join(dir, marker),
+        JSON.stringify({ source: { tag: TAG, repository: "Acme/Hq" } }),
+      );
+      const r = exec(resolve, dir, CALLER);
+      expect(r.status).not.toBe(0);
+      expect(r.out).toMatch(/never published to an ancestor/);
+    });
 
     it("lets a copy publish to a repository its marker does not name, and says it is a link of a chain", () => {
       const { dir } = sandbox();
@@ -615,35 +613,16 @@ console.log("secret " + name + " written to " + a[a.indexOf("--out") + 1]);
     expect(r.raw).not.toContain("state-token-value");
   });
 
-  it("falls back to the earlier names for one release, with a warning", () => {
+  it("reads the current names only: an App stored under any other name is not configured", () => {
     const { dir } = sandbox();
     const r = exec(
       app,
       dir,
       base(dir, { distributionAppId: "777", distributionAppPrivateKey: KEY }),
     );
-    expect(r.status).toBe(0);
-    expect(r.outputs.id).toBe("777");
-    expect(r.out).toMatch(
-      /::warning::the App is stored under the old name distributionAppId/,
-    );
-    expect(r.out).toMatch(/old name distributionAppPrivateKey/);
-  });
-
-  it("prefers the current name when both are stored", () => {
-    const { dir } = sandbox();
-    const r = exec(
-      app,
-      dir,
-      base(dir, {
-        replicatorAppId: "1",
-        replicatorAppPrivateKey: KEY,
-        distributionAppId: "2",
-        distributionAppPrivateKey: "old",
-      }),
-    );
-    expect(r.outputs.id).toBe("1");
-    expect(r.out).not.toMatch(/::warning::/);
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain("replicatorAppId is not stored");
+    expect(r.outputs.id).toBeUndefined();
   });
 
   it("fails, naming the command that stores it, when no App is stored", () => {

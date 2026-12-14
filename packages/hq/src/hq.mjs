@@ -4,6 +4,13 @@
 //   the coordinator client (packages/coordinator)   the board, sign-in, agents, a pod's repositories
 //   the engine (packages/orchestrator)              fleets, hosts, containers, infrastructure
 //
+// It routes by elimination: hq's own verbs (help, version, status, doctor), then the coordinator's
+// (the first words of its verb table, src/verbs.mjs of the coordinator, read from the coordinator
+// it runs), and everything else goes to the engine, which refuses an unknown verb itself (exit 2).
+// The one hand list is ENGINE_VERBS: where there is no engine (a pod), it tells an engine verb ("the
+// engine is not here") from a word that is no verb at all ("unknown verb"). The engine's own table
+// is TypeScript, which this plain-JavaScript command cannot load without a loader.
+//
 // Each program runs as its own process with the same arguments, stdio and exit code, so `hq X` is
 // `coordinator X` or `orchestrator X`. Both are found next to this package: packages/<name> in a
 // checkout, /opt/<name> in the base image (/opt/hq/../coordinator). HQ_COORDINATOR and
@@ -19,7 +26,7 @@
 //   anywhere else   it runs the coordinator client it carries (dist/coordinator, copied in when the
 //                   package is packed), and an engine verb says where the engine is.
 //
-// HQ_HANDOVER=0 keeps the launcher from handing over.
+// HQ_HANDOVER=0 keeps the launcher from handing over. A handover says so in one line on stderr.
 //
 // Two verbs are hq's own, because they are about both parts: `status` (the HQ, the gateways this
 // machine is signed in to, and the pod when it runs in one) and `doctor` (the engine's doctor and
@@ -28,32 +35,14 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { constants } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const PKG = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const VERSION = JSON.parse(
   readFileSync(path.join(PKG, "package.json"), "utf8"),
 ).version;
 
-/** The coordinator's verbs, as `hq <verb>` passes them on unchanged. */
-export const COORDINATOR_GROUPS = {
-  Board: ["board"],
-  Identity: ["login", "logout", "whoami", "token", "tokens", "revoke"],
-  Agents: ["agent", "mcp", "hook", "status-clear"],
-};
-/** `hq pod <verb>` is the coordinator's `pod <verb>`: a pod's repositories and its peers. */
-export const POD_VERBS = [
-  "status",
-  "json",
-  "add",
-  "rm",
-  "sync",
-  "publish",
-  "peers",
-  "events",
-  "leave",
-];
-/** The engine's verbs: they run where the engine is (the HQ, a laptop, CI), never in a pod. */
+/** The engine's verbs: they run where the engine is (the HQ, a laptop, CI), never in a pod. Only for the message where there is no engine. */
 export const ENGINE_VERBS = [
   "fleet",
   "host",
@@ -72,45 +61,71 @@ export const ENGINE_VERBS = [
   "standard",
   "replicator",
 ];
-/** Verbs of both parts: `status` and `doctor` report on each, `version` names each. */
-export const BOTH_VERBS = ["status", "doctor", "version", "help"];
+/** hq's own verbs: `status` and `doctor` report on each part, `version` names each. */
+export const HQ_VERBS = ["status", "doctor", "version", "help"];
 
-const COORDINATOR_VERBS = new Set(Object.values(COORDINATOR_GROUPS).flat());
+const STATUS_USAGE =
+  "usage: hq status [--json]\n  what is here: the HQ, the gateways this machine is signed in to, the pod it runs in (exit 0 whatever is absent)\n";
+const DOCTOR_USAGE =
+  "usage: hq doctor [the engine doctor's options, --json]\n  the engine's doctor where the engine is, then each gateway's sign-in; exit non-zero when either fails\n";
 
-function usage() {
-  const rows = [
-    [
-      "Board",
-      "board <verb ...>",
-      "channels, threads, tasks; `hq board help` for the rest",
-    ],
-    [
-      "Identity",
-      COORDINATOR_GROUPS.Identity.join(" "),
-      "sign in with GitHub, agent tokens",
-    ],
-    [
-      "Agents",
-      COORDINATOR_GROUPS.Agents.join(" "),
-      "agents on the board, MCP, incoming hooks",
-    ],
-    ["Pod", `pod ${POD_VERBS.join("|")}`, "a pod's repositories and peers"],
-    ["Engine", ENGINE_VERBS.join(" "), "the HQ, a laptop or CI; not in a pod"],
-    [
-      "Anywhere",
-      BOTH_VERBS.join(" "),
-      "status [--json], doctor: every part that is here",
-    ],
+/** Text from the command line, fit for a terminal: no control character. */
+const printable = (v) => String(v).replace(/\p{Cc}/gu, "?");
+
+/**
+ * The coordinator's verb table (its src/verbs.mjs): from beside the coordinator hq runs, else the
+ * sibling package, else the copy this package carries. Null when there is no coordinator here.
+ */
+async function verbTable(env) {
+  const candidates = [
+    ...(env.HQ_COORDINATOR
+      ? [path.join(path.dirname(env.HQ_COORDINATOR), "..", "src", "verbs.mjs")]
+      : []),
+    path.join(PKG, "..", "coordinator", "src", "verbs.mjs"),
+    path.join(PKG, "dist", "coordinator", "src", "verbs.mjs"),
   ];
-  const w = Math.max(...rows.map((r) => r[0].length));
-  const lines = rows.map(
-    ([group, verbs, what]) => `  ${group.padEnd(w)}  ${verbs}   (${what})`,
-  );
-  return `usage: hq <verb> [args]   (options go after the verb)\n\n${lines.join("\n")}\n`;
+  const file = candidates.find((f) => existsSync(f));
+  return file ? import(pathToFileURL(file).href) : null;
 }
 
-function usageError(message) {
-  process.stderr.write(`error: ${message}\n\n${usage()}`);
+function usage(table) {
+  const rows = [];
+  for (const group of table?.GROUPS ?? []) {
+    if (group === "Other") continue;
+    const words = new Map();
+    for (const [verbPath, entry] of Object.entries(table.VERBS)) {
+      if (entry.group !== group) continue;
+      const [first, ...more] = verbPath.split(" ");
+      if (!words.has(first)) words.set(first, []);
+      if (more.length) words.get(first).push(more.join(" "));
+    }
+    const text = [...words]
+      .map(([first, subs]) =>
+        subs.length && !table.VERBS[first]
+          ? `${first} ${subs.join("|")}`
+          : first,
+      )
+      .join("  ");
+    rows.push([group, text]);
+  }
+  if (!table) rows.push(["Coordinator", "(not installed here)"]);
+  rows.push([
+    "Engine",
+    `${ENGINE_VERBS.join(" ")}   (the HQ, a laptop or CI; not in a pod)`,
+  ]);
+  rows.push([
+    "hq",
+    `${HQ_VERBS.join(" ")}   (status [--json], doctor: every part that is here)`,
+  ]);
+  const w = Math.max(...rows.map((r) => r[0].length));
+  const lines = rows.map(([group, verbs]) => `  ${group.padEnd(w)}  ${verbs}`);
+  return `usage: hq <verb> [args]   (options go after the verb; hq <verb> --help for one)\n\n${lines.join("\n")}\n`;
+}
+
+async function usageError(message, env) {
+  process.stderr.write(
+    `error: ${printable(message)}\n\n${usage(await verbTable(env))}`,
+  );
   return 2;
 }
 
@@ -205,15 +220,15 @@ function coordinator(env, args) {
   return run(bin, args);
 }
 
-function engine(env, verb, args) {
+async function engine(env, verb, args) {
   const bin = engineBin(env);
-  if (!bin) {
-    process.stderr.write(
-      `error: the engine is not here; run \`pnpm hq ${verb}\` from your HQ (your copy of the HQ repository)\n`,
-    );
-    return 2;
-  }
-  return run(bin, args);
+  if (bin) return run(bin, args);
+  if (!ENGINE_VERBS.includes(verb))
+    return usageError(`unknown verb \`${verb}\``, env);
+  process.stderr.write(
+    `error: the engine is not here; run \`pnpm hq ${verb}\` from your HQ (your copy of the HQ repository)\n`,
+  );
+  return 2;
 }
 
 function version(env) {
@@ -327,7 +342,7 @@ function gatewaysPart(env) {
   return { gateways, code: 0 };
 }
 
-/** The pod this runs in (`pod json` for the report, `pod status` for the text), or null outside one. */
+/** The pod this runs in (`pod status --json` for the report, `pod status` for the text), or null outside one. */
 function podPart(env, json) {
   if (!inPod(env)) return { pod: null, note: "not in a pod" };
   const root = env.GATEWAY_ROOT || "/workspace";
@@ -336,7 +351,7 @@ function podPart(env, json) {
     return {
       pod: { root, state: null, error: "the coordinator client is not here" },
     };
-  const r = capture(bin, ["pod", json ? "json" : "status"], env);
+  const r = capture(bin, ["pod", "status", ...(json ? ["--json"] : [])], env);
   if (r.code !== 0)
     return {
       pod: {
@@ -362,10 +377,18 @@ const signIn = (g) =>
 
 /** `hq status [--json]`: what is here, part by part. Exit 0 whatever is absent. */
 function status(env, args) {
+  if (args.includes("--help") || args.includes("-h")) {
+    process.stdout.write(STATUS_USAGE);
+    return 0;
+  }
   const json = args.includes("--json");
   const unknown = args.filter((a) => a !== "--json");
-  if (unknown.length)
-    return usageError(`hq status takes --json only, not \`${unknown[0]}\``);
+  if (unknown.length) {
+    process.stderr.write(
+      `error: hq status takes --json only, not \`${printable(unknown[0])}\`\n\n${STATUS_USAGE}`,
+    );
+    return 2;
+  }
   const h = hqPart(env);
   const g = gatewaysPart(env);
   const p = podPart(env, json);
@@ -407,6 +430,10 @@ function status(env, args) {
  * report is one object: `{version: 1, ok, engine: <the engine's report> | null, gateways: [...]}`.
  */
 function doctorBoth(env, args) {
+  if (args.includes("--help") || args.includes("-h")) {
+    process.stdout.write(DOCTOR_USAGE);
+    return 0;
+  }
   const json = args.includes("--json");
   let code = 0;
   const lines = [];
@@ -450,34 +477,36 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   const [verb, ...rest] = argv;
   const local = handover(env);
   if (local) {
-    // `version` says which one answers: the lines after this one are the HQ's own.
-    if (verb === "version" || verb === "--version")
-      process.stderr.write(
-        `hq ${VERSION} (installed) runs the hq of the HQ at ${path.resolve(path.dirname(local), "..", "..", "..")}\n`,
-      );
+    // One line says which hq answers: the lines after it are the HQ's own.
+    process.stderr.write(
+      `hq: hq ${VERSION} (installed) runs the hq of the HQ at ${path.resolve(path.dirname(local), "..", "..", "..")}\n`,
+    );
     return run(local, argv, { ...env, HQ_HANDOVER: "0" });
   }
-  if (
-    verb === undefined ||
-    verb === "help" ||
-    verb === "-h" ||
-    verb === "--help"
-  ) {
-    process.stdout.write(usage());
+  if (verb === undefined || verb === "-h" || verb === "--help") {
+    process.stdout.write(usage(await verbTable(env)));
     return 0;
   }
   if (verb === "version" || verb === "--version") return version(env);
-  if (COORDINATOR_VERBS.has(verb)) return coordinator(env, argv);
   if (verb === "status") return status(env, rest);
   if (verb === "doctor") return doctorBoth(env, rest);
-  if (verb === "pod") {
-    const [sub] = rest;
-    if (!POD_VERBS.includes(sub))
-      return usageError(
-        sub ? `unknown pod verb \`${sub}\`` : "`hq pod` needs a verb",
-      );
-    return coordinator(env, argv);
+  const table = await verbTable(env);
+  if (verb === "help") {
+    // `hq help <verb>`: that verb's usage, from the part that has it.
+    if (rest[0] === "status" || rest[0] === "doctor") {
+      process.stdout.write(rest[0] === "status" ? STATUS_USAGE : DOCTOR_USAGE);
+      return 0;
+    }
+    if (rest.length && table?.TOP_WORDS.includes(rest[0]))
+      return coordinator(env, argv);
+    process.stdout.write(usage(table));
+    return 0;
   }
-  if (ENGINE_VERBS.includes(verb)) return engine(env, verb, argv);
-  return usageError(`unknown verb \`${verb}\``);
+  if (verb.startsWith("-"))
+    return usageError(
+      `\`${verb}\` before a verb: options go after the verb`,
+      env,
+    );
+  if (table?.TOP_WORDS.includes(verb)) return coordinator(env, argv);
+  return engine(env, verb, argv);
 }

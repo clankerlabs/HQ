@@ -399,8 +399,8 @@ describe("the default skills stand alone", () => {
 /**
  * The commands the skills show are the CLI's own. A skill that drifts from the CLI is an agent
  * that fails on step four, so every `hq …` line in a shell block of a skill is a verb `hq` has
- * (its verb table, `packages/hq/src/hq.mjs`), and, for the part `hq` passes it to, a verb (and
- * flags) that part's own usage text has: the engine's `help`, or the coordinator's header comment.
+ * (`packages/hq/src/hq.mjs`), and, for the part `hq` passes it to, a verb (and flags) that part
+ * has: the engine's `help` text, or the coordinator's verb table (`packages/coordinator/src/verbs.mjs`).
  * No skill shows the parts' own command names, and every verb of the engine that is not an internal
  * one, and `hq status` and `hq doctor`, has exactly one skill that explains it.
  */
@@ -415,28 +415,40 @@ describe("the commands the skills show are the CLI's own", () => {
     void run(["help"], io);
     return out.join("\n");
   })();
-  const coordinator = fs.readFileSync(
-    path.join(ROOT, "packages/coordinator/bin/coordinator.mjs"),
-    "utf8",
-  );
-  /** hq's verb table, read from the module itself (it is plain ESM, so a child node loads it). */
+  /**
+   * hq's own verbs and the engine's (`hq.mjs`), and the coordinator's verb table (`verbs.mjs`):
+   * read from the modules themselves (plain ESM, so a child node loads them).
+   */
   const HQ = (() => {
     const r = node([
       "--input-type=module",
       "-e",
-      `import * as m from ${JSON.stringify(
+      `import * as h from ${JSON.stringify(
         `file://${path.join(ROOT, "packages/hq/src/hq.mjs")}`,
       )};\n` +
-        "console.log(JSON.stringify({ coordinator: Object.values(m.COORDINATOR_GROUPS).flat(), pod: m.POD_VERBS, engine: m.ENGINE_VERBS, both: m.BOTH_VERBS }));",
+        `import * as v from ${JSON.stringify(
+          `file://${path.join(ROOT, "packages/coordinator/src/verbs.mjs")}`,
+        )};\n` +
+        "console.log(JSON.stringify({ engine: h.ENGINE_VERBS, own: h.HQ_VERBS, top: v.TOP_WORDS, verbs: Object.fromEntries(Object.entries(v.VERBS).map(([k, e]) => [k, { options: Object.keys(e.options), passthrough: !!e.passthrough }])) }));",
     ]);
     if (r.status !== 0) throw new Error(r.stderr);
     return JSON.parse(r.stdout) as {
-      coordinator: string[];
-      pod: string[];
       engine: string[];
-      both: string[];
+      own: string[];
+      top: string[];
+      verbs: Record<string, { options: string[]; passthrough: boolean }>;
     };
   })();
+  /** The coordinator's verb a command line names: the longest run of its leading words that is one. */
+  const coordinatorVerb = (line: string) => {
+    const words = line.split(/\s+/);
+    let found = "";
+    for (let i = 1; i <= words.length; i++) {
+      const p = words.slice(0, i).join(" ");
+      if (HQ.verbs[p]) found = p;
+    }
+    return found;
+  };
   const owners = (
     FULL ? JSON.parse(read(`${set.skills.dir}/owners.json`)) : { hq: {} }
   ) as { hq: Record<string, string> };
@@ -515,23 +527,29 @@ describe("the commands the skills show are the CLI's own", () => {
       );
       return unknown.length ? `the engine has no ${unknown.join(" ")}` : null;
     }
-    // A verb of the coordinator, as it is or under `pod`: `board` hands the rest to the board's
-    // own CLI; every other verb is in the header comment of the CLI, which is its usage text.
-    const coordinatorHas = (verb: string) =>
-      new RegExp(`^// +coordinator .*\\b${verb}\\b`, "m").test(coordinator);
-    if (HQ.coordinator.includes(first))
-      return coordinatorHas(first) ? null : `the coordinator has no ${first}`;
-    if (first === "pod") {
-      if (!second || !HQ.pod.includes(second)) return `hq has no pod ${second}`;
-      return new RegExp(`^// +coordinator pod .*\\b${second}\\b`, "m").test(
-        coordinator,
-      )
-        ? null
-        : `the coordinator has no pod ${second}`;
-    }
     if (first === "status")
       return flags.every((f) => f === "--json") ? null : "status takes --json";
-    if (HQ.both.includes(first)) return null;
+    if (HQ.own.includes(first)) return null;
+    // A verb of the coordinator's table, with the options its row takes. `board` past its own
+    // verbs hands the rest to the board's CLI, which has its own words.
+    if (HQ.top.includes(first)) {
+      const verb = coordinatorVerb(line);
+      if (!verb)
+        return `the coordinator has no \`${[first, second].filter(Boolean).join(" ")}\``;
+      const words = line.split(/\s+/);
+      const next = words[verb.split(" ").length];
+      // A word that opens a longer verb of the table (`board task …`) must finish it.
+      if (
+        next &&
+        Object.keys(HQ.verbs).some((k) => k.startsWith(`${verb} ${next} `))
+      )
+        return `the coordinator has no \`${verb} ${next}\``;
+      if (HQ.verbs[verb]!.passthrough) return null;
+      const unknown = flags.filter(
+        (f) => !HQ.verbs[verb]!.options.includes(f.slice(2)),
+      );
+      return unknown.length ? `hq ${verb} takes no ${unknown.join(" ")}` : null;
+    }
     return `hq has no \`${first}\``;
   };
 
@@ -540,17 +558,16 @@ describe("the commands the skills show are the CLI's own", () => {
 
   it("finds the commands, and the verbs of hq and its parts", () => {
     expect(shown.length).toBeGreaterThan(FULL ? 30 : 5);
-    const toCoordinator = shown.filter((c) => {
-      const [first] = verbOf(c.line);
-      return first === "pod" || HQ.coordinator.includes(first ?? "");
-    });
+    const toCoordinator = shown.filter((c) =>
+      HQ.top.includes(verbOf(c.line)[0] ?? ""),
+    );
     if (FULL) expect(toCoordinator.length).toBeGreaterThan(5);
     expect(usageVerbs.has("host converge")).toBe(true);
     expect(usageVerbs.has("container purge")).toBe(true);
     expect(HQ.engine).toContain("fleet");
-    expect(HQ.coordinator).toContain("board");
-    expect(HQ.pod).toContain("sync");
-    expect(HQ.both).toEqual(expect.arrayContaining(["status", "doctor"]));
+    expect(HQ.top).toEqual(expect.arrayContaining(["board", "pod", "login"]));
+    expect(HQ.verbs["pod sync"]!.options).toContain("once");
+    expect(HQ.own).toEqual(expect.arrayContaining(["status", "doctor"]));
   });
 
   it("the check refuses what hq or its part does not have (break) and passes what it has (fix)", () => {
@@ -561,6 +578,9 @@ describe("the commands the skills show are the CLI's own", () => {
       "pod frobnicate",
       "pod",
       "sync --once",
+      "pod status --once",
+      "token --name ci",
+      "board task frobnicate",
       "status --all",
     ])
       expect({ bad, refused: refusal(bad) !== null }).toEqual({
@@ -572,6 +592,9 @@ describe("the commands the skills show are the CLI's own", () => {
       "doctor --dir .",
       "pod sync --once",
       "board list --all",
+      "board post dev hello",
+      "token create --name ci",
+      "agent clear --name pod",
       "login",
       "status --json",
       "version",

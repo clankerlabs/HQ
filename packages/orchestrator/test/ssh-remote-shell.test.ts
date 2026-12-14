@@ -1,7 +1,12 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { defaultSshRunner, remoteShell } from "../src/host/ssh.js";
+import {
+  defaultSshRunner,
+  remoteShell,
+  sshDestination,
+} from "../src/host/ssh.js";
+import { HostSpecSchema } from "../src/schema/host.js";
 
 /**
  * Every script the engine sends is written for root. A login that is not root
@@ -15,6 +20,38 @@ describe("the remote shell", () => {
     process.env.PATH = oldPath;
     for (const d of dirs.splice(0))
       fs.rmSync(d, { recursive: true, force: true });
+  });
+
+  it("a login or an address that ssh would read as an option is refused, in the spec and at the call", () => {
+    expect(sshDestination({ user: "ubuntu", host: "203.0.113.7" })).toBe(
+      "ubuntu@203.0.113.7",
+    );
+    expect(sshDestination({ user: "root", host: "2001:db8::1" })).toBe(
+      "root@2001:db8::1",
+    );
+    expect(() =>
+      sshDestination({ user: "-oProxyCommand=id", host: "203.0.113.7" }),
+    ).toThrow(/not a login name/);
+    expect(() =>
+      sshDestination({ user: "root", host: "-oProxyCommand=id" }),
+    ).toThrow(/not a host name or an address/);
+    expect(() => sshDestination({ user: "root", host: "a b" })).toThrow(
+      /not a host name/,
+    );
+    const spec = (existingHost: unknown) =>
+      HostSpecSchema.safeParse({
+        id: "dev",
+        zone: "example.com",
+        compute: { provider: "existing-host", existingHost },
+      });
+    const messages = (r: ReturnType<typeof spec>) =>
+      r.success ? [] : r.error.issues.map((i) => i.message);
+    expect(
+      messages(spec({ address: "-oProxyCommand=id", sshUser: "root" })),
+    ).toContain("a host name or an IP address");
+    expect(
+      messages(spec({ address: "203.0.113.7", sshUser: "-l root" })),
+    ).toContain("a login name: letters, digits, `_`, `.` and `-`");
   });
 
   it("root pipes into bash; any other login pipes into non-interactive sudo", () => {

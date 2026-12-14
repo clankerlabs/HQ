@@ -62,6 +62,11 @@ import {
   hostKeyFingerprint,
   parseHostKeyLine,
 } from "./hostkey.js";
+import {
+  hostKeyEffects,
+  hostKeyStateOf,
+  withRekeyIntent,
+} from "./host-key.machine.js";
 import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.js";
 import { ingressProvider } from "../providers/ingress/index.js";
 import { dnsProvider } from "../providers/dns/index.js";
@@ -718,6 +723,10 @@ function hostSshTarget(
  * is creating or replacing the server): the recorded key is not used, the key
  * the next connection sees is recorded in its place, and `expect` (an
  * OpenSSH fingerprint the operator read on the host) must match it first.
+ *
+ * A recorded `rekey-pending` intent (host-key.machine.ts: a `host up` wrote it before an apply
+ * that creates or replaces the server, and did not get to record the new key) is honoured like
+ * that run's own rekey. Any other key change is refused.
  */
 async function hostKeyPolicy(
   spec: HostSpec,
@@ -727,21 +736,19 @@ async function hostKeyPolicy(
   const provider = secretsProvider(spec, deps, await openState(spec, deps));
   let recorded: string | undefined;
   if (!opts.rekey) {
-    try {
-      recorded = (await provider.resolve([HOST_KEY_SECRET]))[HOST_KEY_SECRET];
-    } catch (e) {
-      if (!(e instanceof MissingSecretsError)) throw e;
-    }
+    recorded = await recordedHostKey(spec, provider);
     if (recorded !== undefined) {
-      const p = parseHostKeyLine(recorded);
-      if (!p || p.alias !== spec.id)
-        throw new Error(
-          `host ${spec.id}: the stored ${HOST_KEY_SECRET} in ${provider.describe()} is not a \`${spec.id} ssh-ed25519 <key>\` line — fix it, or record the host's key again with \`orchestrator host trust --host ${spec.id}\``,
+      const p = parseHostKeyLine(recorded)!;
+      const line = `${p.alias} ${p.type} ${p.key}`;
+      if (hostKeyEffects(hostKeyStateOf(recorded), "connect").includes("pin")) {
+        deps.log(
+          `ssh: host key ${hostKeyFingerprint(line)} (recorded in ${provider.describe()})`,
         );
+        return { alias: spec.id, line };
+      }
       deps.log(
-        `ssh: host key ${hostKeyFingerprint(recorded)} (recorded in ${provider.describe()})`,
+        `ssh: an earlier run planned to replace ${spec.id} and did not record the new server's key — the key this connection sees is recorded in place of ${hostKeyFingerprint(line)}`,
       );
-      return { alias: spec.id, line: `${p.alias} ${p.type} ${p.key}` };
     }
   }
   return {
@@ -766,6 +773,55 @@ async function hostKeyPolicy(
       );
     },
   };
+}
+
+/** The stored host key line, checked to be this host's; undefined when none is stored. */
+async function recordedHostKey(
+  spec: HostSpec,
+  provider: ReturnType<typeof secretsProvider>,
+): Promise<string | undefined> {
+  let recorded: string | undefined;
+  try {
+    recorded = (await provider.resolve([HOST_KEY_SECRET]))[HOST_KEY_SECRET];
+  } catch (e) {
+    if (!(e instanceof MissingSecretsError)) throw e;
+  }
+  if (recorded === undefined) return undefined;
+  const p = parseHostKeyLine(recorded);
+  if (!p || p.alias !== spec.id)
+    throw new Error(
+      `host ${spec.id}: the stored ${HOST_KEY_SECRET} in ${provider.describe()} is not a \`${spec.id} ssh-ed25519 <key>\` line — fix it, or record the host's key again with \`orchestrator host trust --host ${spec.id}\``,
+    );
+  return recorded;
+}
+
+/**
+ * Record, BEFORE an apply that creates or replaces the server, that the recorded key is about to
+ * be void (host-key.machine.ts `replace_planned`): ONE write of the stored line with the intent
+ * after it. The run that applies records the new key (the plain line, which clears the intent);
+ * a run that dies first leaves the intent for the next connection to honour. Nothing is written
+ * when no key is recorded (the first connection records one anyway) or the intent is there.
+ */
+async function recordRekeyIntent(
+  spec: HostSpec,
+  deps: HostEngineDeps,
+): Promise<void> {
+  const provider = secretsProvider(spec, deps, await openState(spec, deps));
+  const recorded = await recordedHostKey(spec, provider);
+  if (
+    !hostKeyEffects(hostKeyStateOf(recorded), "replace_planned").includes(
+      "write-intent",
+    )
+  )
+    return;
+  if (!provider.set)
+    throw new Error(
+      `host ${spec.id}: ${provider.describe()} has no write path, so the replacement of the server cannot be recorded before it is applied`,
+    );
+  await provider.set(HOST_KEY_SECRET, withRekeyIntent(recorded!));
+  deps.log(
+    `host up: the server is about to be replaced — recorded in ${provider.describe()} that its key ${hostKeyFingerprint(recorded!)} is void until the new one is recorded`,
+  );
 }
 
 /** How long the tailnet address gets to answer ssh before the public fallback: 6 × 5 s. */
@@ -1351,6 +1407,7 @@ export async function hostUp(
   }
   if (reachable) {
     const steps = await gatedPreview(opened.stack, deps);
+    if (createsOrReplacesServer(steps)) await recordRekeyIntent(spec, deps);
     const outputs = await opened.stack.up();
     assertOutputKeys(outputs);
     const target = targetFromOutputs(spec, outputs);
@@ -1379,6 +1436,7 @@ export async function hostUp(
     sshBootstrap: true,
   });
   const bootSteps = await gatedPreview(boot.stack, deps);
+  if (createsOrReplacesServer(bootSteps)) await recordRekeyIntent(spec, deps);
   const bootOutputs = await boot.stack.up();
   assertOutputKeys(bootOutputs);
   const bootTarget = targetFromOutputs(spec, bootOutputs);

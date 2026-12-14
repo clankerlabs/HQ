@@ -27,7 +27,7 @@ export type StandardLike = StandardDefinition & { dir?: string };
 /**
  * The folders a standard is looked for in, first match wins: the caller's own (a repository's
  * `standard.source`, `--standards`, `ORCHESTRATOR_STANDARDS_DIR`), then the sets this
- * distribution names (`distribution.json` `standardSets`), then the engine's own.
+ * replica names (`replica.json` `standardSets`), then the engine's own.
  */
 export function standardSearchDirs(first: readonly string[] = []): string[] {
   const dirs = [

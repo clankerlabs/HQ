@@ -72,7 +72,6 @@ export function releaseMessage({ tag, notes, deny = [] }) {
   );
 }
 
-/** Whether a commit message of the target is the release of `tag` (the earlier format named it by a trailer too). */
 /**
  * The commit of main that makes a release in today's form (its subject is `release <tag>` and its message
  * names the tag), or null: the one a publish that pushed main and lost the tag left behind. A commit that
@@ -130,7 +129,7 @@ export function stage({
 }) {
   const work = mkdtempSync(path.join(os.tmpdir(), "cn-publish-"));
   const cargs = credentialArgs(remote);
-  git(work, [...cargs, "clone", "--quiet", remote, "repo"], { env });
+  git(work, [...cargs, "clone", "--quiet", "--", remote, "repo"], { env });
   const repo = path.join(work, "repo");
   // An empty target has no main yet: the first release becomes its first commit.
   if (refExists(repo, "origin/main"))

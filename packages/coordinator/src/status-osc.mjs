@@ -219,6 +219,7 @@ export const STATUS = Object.freeze({
     running: { state: "working", msg: "working" },
     asking: { state: "blocked", kind: "permission", msg: "waiting for its owner to allow a step" },
     ending: { state: "working", msg: "writing its answer" },
+    unsettled: { state: "working", msg: "writing its answer" },
     done: { state: "done", msg: "answered" },
     failed: { state: "error", msg: "failed" },
     canceled: { state: "idle", msg: "stopped" },
@@ -230,6 +231,8 @@ export const STATUS = Object.freeze({
     denied: RUN_SAYS,
     expired: RUN_SAYS,
     orphaned: RUN_SAYS,
+    unsettled: RUN_SAYS,
+    closed: RUN_SAYS,
   }),
   login_ask: Object.freeze({
     needed: { state: "blocked", kind: "auth", msg: "waiting for its owner to sign it in" },

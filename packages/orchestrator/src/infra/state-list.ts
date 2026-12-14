@@ -25,19 +25,6 @@ export interface StateLister {
   list(prefix: string): Promise<StateObject[]>;
 }
 
-/** An in-memory lister: what tests and a dry run use. */
-export function memoryStateLister(
-  accountId: string,
-  objects: readonly StateObject[],
-): StateLister {
-  return {
-    accountId,
-    async list(prefix) {
-      return objects.filter((o) => o.key.startsWith(prefix));
-    },
-  };
-}
-
 export interface CloudflareListerOptions {
   accountId: string;
   /** The state token (`REPLICATOR_STATE_TOKEN`). Sent as the bearer and never put in a message. */

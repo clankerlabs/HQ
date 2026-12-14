@@ -728,7 +728,7 @@ describe("verify: the posture of an isolated member", () => {
     expect(script).toContain("tailnet-probe=\"'lab'\":reachable");
     expect(script).toContain("proxy-probe=\"'lab'\":open");
     expect(
-      parsePostureProbe("posture=supported\nreach-probe=lab:literal:refused\n")
+      parsePostureProbe("posture=ready\nreach-probe=lab:literal:refused\n")
         .reach,
     ).toEqual([{ service: "lab", target: "literal", result: "refused" }]);
   });

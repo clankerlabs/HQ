@@ -113,14 +113,14 @@ test("board list --all lists every gateway signed in to, each row naming its gat
   B.seen.length = 0;
   const out = lines();
   const err = lines();
-  const code = await runBoard(["board", "list", "--all"], { server: A.url, token: TOKEN_A, workspace: "acme", agent: "ada" }, { env: env(), stdout: out, stderr: err });
+  const code = await runBoard(["list", "--all"], { server: A.url, token: TOKEN_A, workspace: "acme", agent: "ada" }, { env: env(), stdout: out, stderr: err });
   assert.equal(code, 0, err.text());
   assert.deepEqual(out.json().map((b) => [b.server, b.name]).sort(), [[A.url, "acme"], [B.url, "beta"], [B.url, "ops"]].sort());
   assert.ok(only(A, TOKEN_A), "A saw A's token only");
   assert.ok(only(B, TOKEN_B), "B saw B's token only");
   // Without --all it is the one gateway, in the shape it always was (no `server` field).
   const one = lines();
-  assert.equal(await runBoard(["board", "list"], { server: A.url, token: TOKEN_A, workspace: "acme", agent: "ada" }, { env: env(), stdout: one, stderr: lines() }), 0);
+  assert.equal(await runBoard(["list"], { server: A.url, token: TOKEN_A, workspace: "acme", agent: "ada" }, { env: env(), stdout: one, stderr: lines() }), 0);
   assert.deepEqual(one.json(), [{ name: "acme", creator: null }]);
 });
 
@@ -128,10 +128,10 @@ test("a gateway that has forgotten you is said, with the command to sign in agai
   saveCredential(B.url, { token: "cbt_expired", token_id: "tx", login: "ada", agent: "ada" }, env());
   const out = lines();
   const err = lines();
-  const code = await runBoard(["board", "list", "--all"], { server: A.url, token: TOKEN_A, workspace: "acme" }, { env: env(), stdout: out, stderr: err });
+  const code = await runBoard(["list", "--all"], { server: A.url, token: TOKEN_A, workspace: "acme" }, { env: env(), stdout: out, stderr: err });
   assert.equal(code, 1);
   assert.deepEqual(out.json().map((b) => b.name), ["acme"]);
-  assert.match(err.text(), new RegExp(`${B.url.replace(/[.]/g, "\\.")}: not signed in \\(sign in again with \`coordinator --server ${B.url.replace(/[.]/g, "\\.")} login\``));
+  assert.match(err.text(), new RegExp(`${B.url.replace(/[.]/g, "\\.")}: not signed in \\(sign in again with \`hq login --server ${B.url.replace(/[.]/g, "\\.")}\``));
   saveCredential(B.url, { token: TOKEN_B, token_id: "tb", login: "ada", agent: "ada" }, env());
 });
 
@@ -141,17 +141,17 @@ test("a board named on another gateway is spoken to with that gateway's login, n
   const out = lines();
   const err = lines();
   // GATEWAY_TOKEN is A's; the board is B's.
-  const code = await runBoard(["board", "--board", `ops@${B.url}`, "create", "ideas"], { server: A.url, token: TOKEN_A, workspace: "acme" }, { env: { ...env(), GATEWAY_TOKEN: TOKEN_A }, stdout: out, stderr: err });
+  const code = await runBoard(["--board", `ops@${B.url}`, "create", "ideas"], { server: A.url, token: TOKEN_A, workspace: "acme" }, { env: { ...env(), GATEWAY_TOKEN: TOKEN_A }, stdout: out, stderr: err });
   assert.equal(code, 0, err.text());
   assert.ok(B.seen.length > 0 && B.seen.every((r) => r.bearer === TOKEN_B), JSON.stringify(B.seen));
   assert.equal(A.seen.length, 0, "A was not asked");
   // `url` names B's address.
   const url = lines();
-  await runBoard(["board", "--board", `ops@${B.url}`, "url"], { server: A.url, token: TOKEN_A, workspace: "acme" }, { env: env(), stdout: url, stderr: lines() });
+  await runBoard(["--board", `ops@${B.url}`, "url"], { server: A.url, token: TOKEN_A, workspace: "acme" }, { env: env(), stdout: url, stderr: lines() });
   assert.equal(url.text().trim(), `${B.url}/b/ops`);
   // The address `board url` prints works as it is.
   const again = lines();
-  await runBoard(["board", "--board", `${B.url}/b/ops`, "url"], { server: A.url, token: TOKEN_A, workspace: "acme" }, { env: env(), stdout: again, stderr: lines() });
+  await runBoard(["--board", `${B.url}/b/ops`, "url"], { server: A.url, token: TOKEN_A, workspace: "acme" }, { env: env(), stdout: again, stderr: lines() });
   assert.equal(again.text().trim(), `${B.url}/b/ops`);
 });
 
@@ -159,9 +159,9 @@ test("a gateway with no saved login gets no token, and the person is told how to
   const lonely = await gateway("c", { boards: ["gamma"] });
   try {
     const err = lines();
-    const code = await runBoard(["board", "--board", `x@${lonely.url}`, "create", "y"], { server: A.url, token: TOKEN_A, workspace: "acme" }, { env: { ...env(), GATEWAY_TOKEN: TOKEN_A }, stdout: lines(), stderr: err });
+    const code = await runBoard(["--board", `x@${lonely.url}`, "create", "y"], { server: A.url, token: TOKEN_A, workspace: "acme" }, { env: { ...env(), GATEWAY_TOKEN: TOKEN_A }, stdout: lines(), stderr: err });
     assert.equal(code, 1);
-    assert.match(err.text(), /sign in to http:\/\/127\.0\.0\.1:\d+ first with `coordinator --server http:\/\/127\.0\.0\.1:\d+ login`/);
+    assert.match(err.text(), /sign in to http:\/\/127\.0\.0\.1:\d+ first with `hq login --server http:\/\/127\.0\.0\.1:\d+`/);
     assert.ok(lonely.seen.every((r) => r.bearer !== TOKEN_A), "A's token never reached it");
   } finally {
     await lonely.close();
@@ -174,7 +174,7 @@ test("a redirect to another gateway does not carry the token along", async () =>
   try {
     saveCredential(bouncer.url, { token: TOKEN_A, token_id: "tr", login: "ada", agent: "ada" }, env());
     const err = lines();
-    await runBoard(["board", "list"], { server: bouncer.url, token: TOKEN_A, workspace: "acme" }, { env: env(), stdout: lines(), stderr: err });
+    await runBoard(["list"], { server: bouncer.url, token: TOKEN_A, workspace: "acme" }, { env: env(), stdout: lines(), stderr: err });
     assert.ok(target.seen.length > 0, "the redirect was followed, so the check below means something");
     assert.ok(target.seen.every((r) => r.bearer === null), `the other origin saw ${JSON.stringify(target.seen.map((r) => r.bearer))}`);
   } finally {
@@ -265,7 +265,7 @@ test("board list --gateway: this gateway's boards and its peers', a peer that di
   try {
     const out = lines();
     const err = lines();
-    const code = await runBoard(["board", "list", "--gateway"], { server: url, token: TOKEN_A, workspace: "acme", agent: "ada" }, { env: env(), stdout: out, stderr: err });
+    const code = await runBoard(["list", "--gateway"], { server: url, token: TOKEN_A, workspace: "acme", agent: "ada" }, { env: env(), stdout: out, stderr: err });
     assert.equal(code, 0, err.text());
     assert.deepEqual(out.json(), [
       { gateway: "alpha", name: "acme", newest: "c9", mentions: 0, asks: 2 },
@@ -279,8 +279,8 @@ test("board list --gateway: this gateway's boards and its peers', a peer that di
     // A gateway that does not know the routes (an older one) is a failure of the command, said with what to do.
     answers["/auth/summary"] = undefined;
     const old = lines();
-    assert.equal(await runBoard(["board", "list", "--gateway"], { server: url, token: TOKEN_A, workspace: "acme" }, { env: env(), stdout: lines(), stderr: old }), 1);
-    assert.match(old.text(), /\[gateway\] error:/);
+    assert.equal(await runBoard(["list", "--gateway"], { server: url, token: TOKEN_A, workspace: "acme" }, { env: env(), stdout: lines(), stderr: old }), 1);
+    assert.match(old.text(), /^error:/);
   } finally {
     await new Promise((r) => server.close(r));
   }

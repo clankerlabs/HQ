@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { agentDirectories, defaultLayout } from "../src/fleet/layout.js";
 import { spawnSync } from "node:child_process";
 import { AGENT_FILES_MODES } from "../src/schema/fleet.js";
-import { agentFilesMode, checkHq, syncHq } from "../src/standard/hq.js";
+import { checkHq, syncHq } from "../src/standard/hq.js";
 
 /**
  * The folders an agent started in the HQ may read besides the HQ: they follow the
@@ -107,7 +107,6 @@ describe("agentFiles", () => {
 
   it("an HQ in .hq/ is pointer by default: its own AGENTS.md, nothing else of the host's", () => {
     const { top, hq } = embedded();
-    expect(agentFilesMode(hq)).toBe("pointer");
     fs.writeFileSync(path.join(top, "CLAUDE.md"), "# host rules\n");
     const r = syncHq({ dir: hq, write: true });
     expect(fs.existsSync(path.join(hq, "AGENTS.md"))).toBe(true);
@@ -137,7 +136,6 @@ describe("agentFiles", () => {
 
   it("none writes and checks nothing", () => {
     const { hq } = embedded("agentFiles: none\n");
-    expect(agentFilesMode(hq)).toBe("none");
     const r = syncHq({ dir: hq, write: true });
     expect([r.created, r.refreshed]).toEqual([[], []]);
     expect(fs.readdirSync(hq)).toEqual(["factory.yml"]);
@@ -146,6 +144,5 @@ describe("agentFiles", () => {
 
   it("the modes are `pointer` and `none`: there is no third", () => {
     expect(AGENT_FILES_MODES).toEqual(["pointer", "none"]);
-    expect(agentFilesMode(hqWith(""))).toBe("pointer");
   });
 });

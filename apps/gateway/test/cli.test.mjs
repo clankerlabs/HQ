@@ -47,32 +47,32 @@ test("version, help, the server's commands gone, and argument errors", () => {
   assert.match(run("x", dir, ["version"]).stdout, /^coordinator \d+\.\d+\.\d+/);
   let r = run("x", dir, []);
   assert.equal(r.code, 0);
-  assert.match(r.stdout, /coordinator pod sync \[--once\]/);
+  assert.match(r.stdout, /hq pod sync \[--once\]/);
   // The page leads with the board, then identity, hooks, agents and the pod's own verbs; -h / --help are the same page as `help`.
   for (const flag of [["-h"], ["--help"], ["help"]]) {
     r = run("x", dir, flag);
     assert.equal(r.code, 0, flag.join(" "));
-    assert.match(r.stdout, /\n\nBOARD\n {2}coordinator board/);
+    assert.match(r.stdout, /\n\nBOARD\n {2}hq board/);
     const at = ["BOARD", "IDENTITY", "HOOKS", "AGENTS", "POD", "OTHER"].map((h) => r.stdout.indexOf(`\n${h}`));
     assert.ok(at.every((i, n) => i > 0 && (n === 0 || i > at[n - 1])), "board first, the pod's verbs last");
-    assert.doesNotMatch(r.stdout, /RUN A SERVER|coordinator serve/, "the client runs no server: that is gateway-server");
+    assert.doesNotMatch(r.stdout, /RUN A SERVER|hq serve/, "the client runs no server: that is gateway-server");
   }
   r = run("x", dir, ["bogus"]);
   assert.equal(r.code, 2);
-  assert.match(r.stderr, /unknown command: bogus/);
+  assert.match(r.stderr, /unknown verb: bogus/);
   r = run("x", dir, ["--nope"]);
   assert.equal(r.code, 2);
-  assert.match(r.stderr, /unknown option --nope/);
+  assert.match(r.stderr, /`--nope` before a verb: options go after the verb/);
   r = run("x", dir, ["pod", "add", "onlyname"]);
   assert.equal(r.code, 2);
-  assert.match(r.stderr, /usage: coordinator pod add/);
+  assert.match(r.stderr, /usage: hq pod add/);
   r = run("x", dir, ["pod", "bogus"]);
   assert.equal(r.code, 2);
-  assert.match(r.stderr, /unknown pod verb: bogus/);
+  assert.match(r.stderr, /unknown verb: pod bogus/);
   for (const verb of ["serve", "config"]) {
     r = run("x", dir, [verb]);
-    assert.equal(r.code, 2, `coordinator ${verb} no longer exists`);
-    assert.match(r.stderr, new RegExp(`unknown command: ${verb}`));
+    assert.equal(r.code, 2, `hq ${verb} does not exist`);
+    assert.match(r.stderr, new RegExp(`unknown verb: ${verb}`));
   }
   r = serverRun(["config", "--port", "4242", "--data", path.join(dir, "d"), "--github-org", "clankerlabs"], { GATEWAY_ALARM_MS: "500" });
   assert.equal(r.code, 0);
@@ -88,21 +88,21 @@ test("version, help, the server's commands gone, and argument errors", () => {
   r = serverRun(["serve", "--host", "0.0.0.0", "--port", "4243", "--data", path.join(dir, "d2")]);
   assert.equal(r.code, 2, "an open server on a public interface is refused");
   assert.match(r.stderr, /refusing to serve 0\.0\.0\.0 without sign-in/);
-  r = run("x", dir, ["status"], { env: { GATEWAY_SERVER: "http://127.0.0.1:1" } });
+  r = run("x", dir, ["pod", "status"], { env: { GATEWAY_SERVER: "http://127.0.0.1:1" } });
   assert.equal(r.code, 1, "unreachable server is an error");
 });
 
 test("add, status, json on an empty workspace", () => {
-  const r = run("alice", A, ["add", "demo", origin, "main"]);
+  const r = run("alice", A, ["pod", "add", "demo", origin, "main"]);
   assert.equal(r.code, 0);
   assert.equal(r.json.name, "demo");
   assert.equal(r.json.head, null);
-  assert.match(run("alice", A, ["status"]).stdout, /- demo {2}.*origin\.git {2}branch=main {2}head=-/);
-  assert.equal(JSON.parse(run("alice", A, ["json"]).stdout).repos.length, 1);
+  assert.match(run("alice", A, ["pod", "status"]).stdout, /- demo {2}.*origin\.git {2}branch=main {2}head=-/);
+  assert.equal(JSON.parse(run("alice", A, ["pod", "status", "--json"]).stdout).repos.length, 1);
 });
 
 test("first sync clones, publishes the head, and heartbeats", async () => {
-  let r = run("alice", A, ["sync", "--once", "--task", "first clone"]);
+  let r = run("alice", A, ["pod", "sync", "--once", "--task", "first clone"]);
   assert.equal(r.code, 0, r.stderr);
   assert.equal(r.json.demo.status, "synced");
   assert.equal(r.json.demo.head, c0);
@@ -112,7 +112,7 @@ test("first sync clones, publishes the head, and heartbeats", async () => {
   assert.equal(st.repos[0].head_by, "alice");
   assert.equal(st.agents[0].id, "alice");
   assert.equal(st.agents[0].info.task, "first clone");
-  r = run("bob", B, ["sync", "--once"]);
+  r = run("bob", B, ["pod", "sync", "--once"]);
   assert.equal(r.json.demo.status, "synced");
   assert.equal(git(path.join(B, "demo"), "rev-parse", "HEAD"), c0);
 });
@@ -122,29 +122,29 @@ test("ahead, publish with --session provenance, and a one-shot fast-forward", as
   git(path.join(A, "demo"), "add", ".");
   git(path.join(A, "demo"), "commit", "-q", "-m", "alice adds a.txt");
   const c1 = git(path.join(A, "demo"), "rev-parse", "HEAD");
-  let r = run("alice", A, ["sync", "--once"]);
+  let r = run("alice", A, ["pod", "sync", "--once"]);
   assert.equal(r.json.demo.status, "ahead");
   assert.match(r.json.demo.detail, /1 unpushed commit/);
   git(path.join(A, "demo"), "push", "-q", "origin", "main");
-  r = run("alice", A, ["publish", "demo", "--session", "sess-123"]);
+  r = run("alice", A, ["pod", "publish", "demo", "--session", "sess-123"]);
   assert.equal(r.code, 0, r.stderr);
   assert.equal(r.json.head, c1);
   assert.equal(r.json.changed, true);
   assert.deepEqual(r.json.provenance, { session: "sess-123", agent: "alice" });
-  assert.equal(run("alice", A, ["publish", "demo"]).json.changed, false);
-  assert.equal(run("alice", A, ["publish", "nope"]).code, 1);
-  r = run("bob", B, ["sync", "--once"]);
+  assert.equal(run("alice", A, ["pod", "publish", "demo"]).json.changed, false);
+  assert.equal(run("alice", A, ["pod", "publish", "nope"]).code, 1);
+  r = run("bob", B, ["pod", "sync", "--once"]);
   assert.equal(r.json.demo.status, "synced");
   assert.equal(git(path.join(B, "demo"), "rev-parse", "HEAD"), c1);
-  assert.match(run("bob", B, ["status"]).stdout, /head=\w{10} {2}\(by alice, \d+s ago\) {2}session=sess-123/);
+  assert.match(run("bob", B, ["pod", "status"]).stdout, /head=\w{10} {2}\(by alice, \d+s ago\) {2}session=sess-123/);
 });
 
 let bobDaemon;
 test("live sync: the daemon fast-forwards on a head event within seconds", async () => {
-  bobDaemon = cliDaemon({ url: srv.url, ws: WS }, "bob", B, ["sync", "--interval", "60"]);
+  bobDaemon = cliDaemon({ url: srv.url, ws: WS }, "bob", B, ["pod", "sync", "--interval", "60"]);
   await waitFor(() => bobDaemon.log.includes("websocket connected"), { what: "bob's websocket" });
   const c2 = commitAndPush(path.join(A, "demo"), "b.txt", "second\n", "alice adds b.txt");
-  run("alice", A, ["publish"]);
+  run("alice", A, ["pod", "publish"]);
   await waitFor(() => git(path.join(B, "demo"), "rev-parse", "HEAD") === c2, { what: "bob to fast-forward" });
   assert.match(bobDaemon.log, /fast-forwarded/);
   const bob = (await api("GET", "/")).data.agents.find((a) => a.id === "bob");
@@ -155,13 +155,13 @@ test("live sync: the daemon fast-forwards on a head event within seconds", async
 test("dirty, blocked, diverged, off-branch and error checkouts are reported, never touched", async () => {
   const bdemo = path.join(B, "demo");
   writeFileSync(path.join(bdemo, "README.md"), "# demo (edited by bob)\n");
-  let r = run("bob", B, ["sync", "--once"]);
+  let r = run("bob", B, ["pod", "sync", "--once"]);
   assert.equal(r.json.demo.dirty, true);
   assert.equal(r.json.demo.status, "synced");
   // A remote change to the same file: fast-forward would clobber bob's edit -> blocked.
   commitAndPush(path.join(A, "demo"), "README.md", "# demo (alice)\n", "alice edits readme");
-  run("alice", A, ["publish"]);
-  r = run("bob", B, ["sync", "--once"]);
+  run("alice", A, ["pod", "publish"]);
+  r = run("bob", B, ["pod", "sync", "--once"]);
   assert.equal(r.code, 1);
   assert.equal(r.json.demo.status, "blocked");
   assert.match(r.json.demo.detail, /fast-forward refused/);
@@ -169,48 +169,48 @@ test("dirty, blocked, diverged, off-branch and error checkouts are reported, nev
   // Commit it locally: now bob and the remote both moved -> diverged.
   git(bdemo, "commit", "-q", "-am", "bob edits readme");
   const bobHead = git(bdemo, "rev-parse", "HEAD");
-  r = run("bob", B, ["sync", "--once"]);
+  r = run("bob", B, ["pod", "sync", "--once"]);
   assert.equal(r.code, 1);
   assert.equal(r.json.demo.status, "diverged");
   assert.equal(git(bdemo, "rev-parse", "HEAD"), bobHead);
   // Off the tracked branch: left alone.
   git(bdemo, "checkout", "-q", "-b", "experiment");
-  r = run("bob", B, ["sync", "--once"]);
+  r = run("bob", B, ["pod", "sync", "--once"]);
   assert.equal(r.json.demo.status, "off-branch");
   assert.match(r.json.demo.detail, /checked out experiment/);
   // Back on main and reset to origin: synced again.
   git(bdemo, "checkout", "-q", "main");
   git(bdemo, "reset", "-q", "--hard", "origin/main");
-  r = run("bob", B, ["sync", "--once"]);
+  r = run("bob", B, ["pod", "sync", "--once"]);
   assert.equal(r.json.demo.status, "synced");
   // A non-git directory in the way is an error.
   const C = path.join(dir, "C");
   mkdirSync(path.join(C, "demo"), { recursive: true });
   writeFileSync(path.join(C, "demo", "junk"), "");
-  r = run("carol", C, ["sync", "--once"]);
+  r = run("carol", C, ["pod", "sync", "--once"]);
   assert.equal(r.code, 1);
   assert.equal(r.json.demo.status, "error");
   assert.match(r.json.demo.detail, /not a git repo/);
 });
 
 test("peers through the CLI; the verbs the board replaced are refused by name", () => {
-  let r = run("alice", A, ["peers"]);
+  let r = run("alice", A, ["pod", "peers"]);
   assert.ok(r.json.peers.some((p) => p.agent === "bob"));
   assert.ok(!r.json.peers.some((p) => p.agent === "alice"));
-  assert.equal(run("alice", A, ["peers", "--repo", "nothing"]).json.count, 0);
-  // Talking and claiming work are `coordinator board ...` now: the old verbs are not commands.
+  assert.equal(run("alice", A, ["pod", "peers", "--repo", "nothing"]).json.count, 0);
+  // Talking and claiming work are `hq board ...` now: the old verbs are not commands.
   for (const gone of [["claim", "demo", "src"], ["release", "demo", "src"], ["send", "bob", "--", "hi"], ["inbox"], ["messages"], ["read", "m1"]]) {
     r = run("alice", A, gone);
     assert.notEqual(r.code, 0, gone[0]);
     assert.match(r.stderr, /usage|unknown/i, gone[0]);
   }
   const help = run("alice", A, ["help"]);
-  assert.match(help.stdout + help.stderr, /coordinator board/);
+  assert.match(help.stdout + help.stderr, /hq board/);
   assert.doesNotMatch(help.stdout + help.stderr, /gateway (claim|send|inbox|messages)\b/);
 });
 
 test("events, rm, leave", async () => {
-  let r = run("alice", A, ["events", "--since", "0"]);
+  let r = run("alice", A, ["pod", "events", "--since", "0"]);
   const types = r.jsonLines().map((e) => e.type);
   for (const t of ["repo.added", "head", "agent.joined", "agent.state"]) {
     assert.ok(types.includes(t), `event log has ${t}`);
@@ -219,13 +219,13 @@ test("events, rm, leave", async () => {
   assert.equal(heads[0], c0);
   assert.equal(new Set(heads).size, heads.length, "no duplicate head events");
   const last = r.jsonLines().at(-1).seq;
-  assert.equal(run("alice", A, ["events", "--since", String(last)]).stdout, "");
+  assert.equal(run("alice", A, ["pod", "events", "--since", String(last)]).stdout, "");
   await bobDaemon.stop();
-  r = run("bob", B, ["leave"]);
+  r = run("bob", B, ["pod", "leave"]);
   assert.equal(r.json.ok, true);
   assert.ok(!(await api("GET", "/agents")).data.some((a) => a.id === "bob"), "bob is gone from the workspace");
-  assert.equal(run("alice", A, ["rm", "demo"]).json.ok, true);
-  assert.equal(run("alice", A, ["rm", "demo"]).code, 1);
+  assert.equal(run("alice", A, ["pod", "remove", "demo"]).json.ok, true);
+  assert.equal(run("alice", A, ["pod", "remove", "demo"]).code, 1);
   assert.deepEqual((await api("GET", "/repos")).data, []);
 });
 

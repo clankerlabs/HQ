@@ -8,7 +8,7 @@ import { defineMachine, step } from "../machine/machine.js";
  *   a v2 record                       → `running`
  *   a v2 record marked `tearing-down` → `tearing-down` (a teardown or purge started and
  *                                        its DNS names or tailnet device are not all gone)
- *   a v1 record, or a record-less v1 layout (`manifest.json`) → `needs-migration`
+ *   a v1 record                       → `needs-migration`
  *
  * The other states exist inside one run: `provisioning` (the script holds the flock),
  * `stale` (an unattended run left a running container as it was), `purged` (a purge
@@ -138,11 +138,9 @@ export const podMachine = defineMachine<
 /** What the host record says (see the header). `record` is the parsed container.json, if any. */
 export function podStateOf(host: {
   record: { v?: number; phase?: string } | undefined;
-  /** A record-less v1 layout (`<dir>/manifest.json` and no `container.json`). */
-  legacyLayout?: boolean | undefined;
 }): PodState {
   const r = host.record;
-  if (!r) return host.legacyLayout ? "needs-migration" : "absent";
+  if (!r) return "absent";
   if (r.v !== 2) return "needs-migration";
   return r.phase === "tearing-down" ? "tearing-down" : "running";
 }

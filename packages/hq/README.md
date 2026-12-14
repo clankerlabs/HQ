@@ -29,7 +29,7 @@ The package is a launcher. It defers to the copy your team holds:
 | Anywhere else                                | The board client this package carries: sign-in, boards, agents, MCP. An engine verb (`fleet`, `host`, `container`) tells you to run it from your HQ. |
 | Inside a pod                                 | The command the pod's image already holds. This package is not involved.                                                                             |
 
-`hq version` says which one answered. `HQ_HANDOVER=0` keeps the installed command from deferring.
+A handover says so in one line on stderr (`hq: hq <version> (installed) runs the hq of the HQ at <folder>`). `HQ_HANDOVER=0` keeps the installed command from deferring.
 
 ## Without a registry
 

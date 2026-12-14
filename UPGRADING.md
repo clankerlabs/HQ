@@ -49,15 +49,11 @@ converge.
 The mechanism that turns a release into a copy is the replicator feature (`hq replicator export|check|notes|publish`).
 Each repository it publishes to is a **replica**, and a repository declares its replicas in the `replicas` block of its
 `orchestrator.config.ts` ([Replicas](docs/replicas.md)). `hq standard sync --write` renders the workflow
-`replicas.yml` from that block, one job per replica, named after it. The mechanism's earlier name
-survives only in the aliases of the last item below. When you take the release that carries the change:
+`replicas.yml` from that block, one job per replica, named after it. When you take the release that carries the
+change:
 
-- **`replica.json`.** The file that says who a copy of the engine is was `distribution.json`; it is now `replica.json`,
-  with the same keys. Your copy arrives with the new file in the release commit and the old one is gone: nothing
-  reads it. If you changed `distribution.json` (the image names, the docs URL, the brand), make the same change in
-  `replica.json`. A workflow of your own that reads the file (`jq .baseImage distribution.json`) reads `replica.json`.
-- **`.replica/source.json`.** The file a copy keeps about where it came from is `.replica/source.json`;
-  `.distribution/source.json` is gone. Neither carries a commit id or a name of the source.
+- **`replica.json`.** It says who a copy of the engine is. The file a copy keeps about where it came from is
+  `.replica/source.json`; it carries no commit id and no name of the source.
 - **The App.** The GitHub App that publishes a replica has the purpose `replicator`
   (`hq setup app link --purpose replicator --repository <owner/name>`), and its stored values are `replicatorAppId`
   and `replicatorAppPrivateKey`. It holds four permissions on the one repository: Contents (read and write),
@@ -70,11 +66,6 @@ survives only in the aliases of the last item below. When you take the release t
 - **The workflow.** A repository that declares replicas has `replicas.yml`, rendered by `hq standard sync --write`.
   It starts on a release tag, and a dispatch with `dry_run` set to `true` shows the commit it would make and pushes
   nothing. A repository that declares none has no such file.
-- **Aliases, for one release.** These earlier names are still read when the new ones are absent: the stored values
-  `distributionAppId` and `distributionAppPrivateKey`, the App purpose `--purpose distribution`, and the marker
-  `.distribution/source.json` of a copy published before the change. `hq doctor` warns while the stored values are
-  in use. The release after the one that carries this change removes all three, and its notes say so. Store the
-  App under the new names before then.
 
 ## One command: `hq`
 

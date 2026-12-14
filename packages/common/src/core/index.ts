@@ -5,7 +5,6 @@
 export {
   ApiError,
   ErrorCodes,
-  STATUS_CODES,
   codeForStatus,
   defineErrorCodes,
   errorBody,
@@ -52,13 +51,6 @@ export {
   type ThemeMode,
   type ThemeStorage,
 } from "./theme.js";
-export {
-  defineThemeTokens,
-  themeCss,
-  tokensToCssVars,
-  type ThemeTokens,
-  type TokenValues,
-} from "./tokens.js";
 export { parseSSEChunk, type SSECallbacks } from "./sse.js";
 export {
   formatFutureTime,
@@ -76,7 +68,6 @@ export {
 export {
   CODE_ALPHABET,
   CODE_LENGTH,
-  codeFromBytes,
   formatCode,
   isCompleteCode,
   normalizeCode,

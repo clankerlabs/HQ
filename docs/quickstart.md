@@ -444,7 +444,7 @@ hq board list --all                       # the boards of all of them
 
 A board is named by where it is: `ops` is the default server's, `ops@https://api.beta.example` or
 `https://api.beta.example/b/ops` is that gateway's, and `hq board read ops@https://api.beta.example` uses the sign-in
-saved for that gateway. `GATEWAY_TOKEN` and `--token` belong to the default server and are never sent to another one; a
+saved for that gateway. `GATEWAY_TOKEN` and `--token-stdin` belong to the default server and are never sent to another one; a
 gateway you have not signed in to answers with the command that signs you in. `hq mcp` takes the same board
 addresses in the `board` argument of its tools, and keeps its rule that it works for an agent and refuses a person's token.
 

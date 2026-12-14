@@ -1,36 +1,6 @@
 import * as fs from "node:fs";
+import { commaList, flagString, type VerbContext } from "../verb-io.js";
 import { analyze, fetchRuns, render, type Run } from "./audit.js";
-
-/** The flags `ci audit` takes; any other is refused, so a typo never reads as "no filter". */
-const FLAGS = new Set([
-  "workflow",
-  "runs",
-  "repo",
-  "branch",
-  "event",
-  "fixture",
-  "json",
-]);
-
-export interface CiAuditArgs {
-  /** Every flag the invocation carried, to refuse unknown ones. */
-  flagNames: string[];
-  /** `--workflow`, repeated or comma separated. */
-  workflows: string[];
-  runs: string | undefined;
-  repo: string | undefined;
-  branch: string | undefined;
-  event: string | undefined;
-  fixture: string | undefined;
-  json: boolean;
-}
-
-export interface CiAuditIo {
-  out: (s: string) => void;
-  err: (s: string) => void;
-  env: NodeJS.ProcessEnv;
-  fetch?: typeof fetch;
-}
 
 /**
  * `orchestrator ci audit`: the audit of docs/ci-speed.md. Reads completed workflow
@@ -38,17 +8,17 @@ export interface CiAuditIo {
  * (read-only, `actions: read`), or a saved run list (`--fixture`), and prints the
  * markdown table, or the numbers with `--json`. Changes nothing.
  */
-export async function ciAuditVerb(
-  a: CiAuditArgs,
-  io: CiAuditIo,
-): Promise<number> {
-  const unknown = a.flagNames.find((n) => !FLAGS.has(n));
-  if (unknown !== undefined) {
-    io.err(
-      `error: ci audit has no flag --${unknown} (it takes --workflow, --runs, --repo, --branch, --event, --fixture, --json)`,
-    );
-    return 2;
-  }
+export async function ciAuditVerb(ctx: VerbContext): Promise<number> {
+  const { flags, io } = ctx;
+  const a = {
+    workflows: commaList(flags.workflow),
+    runs: flagString(flags, "runs"),
+    repo: flagString(flags, "repo"),
+    branch: flagString(flags, "branch"),
+    event: flagString(flags, "event"),
+    fixture: flagString(flags, "fixture"),
+    json: flags.json === true,
+  };
   const limit = a.runs === undefined ? 150 : Number(a.runs);
   if (!Number.isInteger(limit) || limit < 1) {
     io.err("error: --runs takes a whole number of runs, 1 or more");

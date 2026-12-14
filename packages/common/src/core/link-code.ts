@@ -32,13 +32,3 @@ export function formatCode(normalized: string): string {
 export function isCompleteCode(raw: string): boolean {
   return normalizeCode(raw).length === CODE_LENGTH;
 }
-
-/** A fresh code from `CODE_LENGTH` random bytes (a CSPRNG's: `crypto.getRandomValues`). */
-export function codeFromBytes(bytes: ArrayLike<number>): string {
-  if (bytes.length < CODE_LENGTH)
-    throw new Error(`a code needs ${CODE_LENGTH} random bytes`);
-  let out = "";
-  for (let i = 0; i < CODE_LENGTH; i++)
-    out += CODE_ALPHABET[bytes[i]! % CODE_ALPHABET.length];
-  return out;
-}

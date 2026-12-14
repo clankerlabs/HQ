@@ -60,14 +60,6 @@ export const GITHUB_APP_PURPOSES = {
 
 export type AppPurpose = keyof typeof GITHUB_APP_PURPOSES;
 
-/**
- * Names a purpose went by, accepted for ONE release and resolved to the current one
- * (`distribution` is the replicator's earlier name). They are never listed in a usage line.
- */
-const APP_PURPOSE_ALIASES: Readonly<Record<string, AppPurpose>> = {
-  distribution: "replicator",
-};
-
 /** The purposes, for a usage line and for the refusal. */
 export const APP_PURPOSE_NAMES = Object.keys(
   GITHUB_APP_PURPOSES,
@@ -77,12 +69,9 @@ function isAppPurpose(x: string): x is AppPurpose {
   return Object.hasOwn(GITHUB_APP_PURPOSES, x);
 }
 
-/** The current purpose a name stands for: a purpose itself, or one of its one-release aliases. */
+/** The purpose a name stands for, or undefined when it names none. */
 export function resolveAppPurpose(x: string): AppPurpose | undefined {
-  if (isAppPurpose(x)) return x;
-  return Object.hasOwn(APP_PURPOSE_ALIASES, x)
-    ? APP_PURPOSE_ALIASES[x]
-    : undefined;
+  return isAppPurpose(x) ? x : undefined;
 }
 
 /** The stored names an App of this purpose is kept under (what the release workflows read). */
@@ -91,21 +80,6 @@ export function githubAppNames(purpose: AppPurpose): {
   privateKey: string;
 } {
   return { appId: `${purpose}AppId`, privateKey: `${purpose}AppPrivateKey` };
-}
-
-/**
- * The names an App of this purpose was kept under before the rename, read for ONE release when
- * the current names are not stored (`doctor` warns). Absent for a purpose that was never renamed.
- */
-export function legacyGithubAppNames(
-  purpose: AppPurpose,
-): { appId: string; privateKey: string } | undefined {
-  const old = Object.entries(APP_PURPOSE_ALIASES).find(
-    ([, current]) => current === purpose,
-  )?.[0];
-  return old
-    ? { appId: `${old}AppId`, privateKey: `${old}AppPrivateKey` }
-    : undefined;
 }
 
 /** Every purpose's two names: the inbox's allowlist takes them. */

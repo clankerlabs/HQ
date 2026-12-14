@@ -48,9 +48,9 @@ test("coordinator --help names itself everywhere and tells nobody to run another
   const r = coordinator(["--help"]);
   assert.equal(r.status, 0);
   assert.match(r.stdout, /^coordinator \d+\.\d+\.\d+ \(server: /);
-  assert.match(r.stdout, /\n\nBOARD\n {2}coordinator board/);
-  assert.match(r.stdout, /\nIDENTITY\n {2}coordinator login/);
-  assert.match(r.stdout, /coordinator board/);
+  assert.match(r.stdout, /\n\nBOARD\n {2}hq board/);
+  assert.match(r.stdout, /\nIDENTITY\n {2}hq login/);
+  assert.match(r.stdout, /hq board/);
   assert.doesNotMatch(r.stdout, COMMAND, "no earlier name left in the help page");
   assert.equal(r.stderr, "", "no notice, no second name");
   for (const flag of ["-h", "help"]) assert.equal(coordinator([flag]).stdout, r.stdout);
@@ -63,14 +63,13 @@ test("every message that tells a person to run a command says coordinator", () =
   assert.match(readFileSync(path.join(projectRoot, "src", "auth.js"), "utf8"), /sign in with `coordinator login`/);
   const r = coordinator(["pod", "add", "only"]);
   assert.equal(r.status, 2);
-  assert.match(r.stderr, /usage: coordinator pod add/);
-  // The pod's verbs at the top level still run for one release, and say once where they went.
+  assert.match(r.stderr, /usage: hq pod add/);
+  // The pod's verbs are under `pod` only: the top-level words are unknown, like any other.
   const old = coordinator(["add", "only"]);
   assert.equal(old.status, 2);
-  assert.match(old.stderr, /^note: `coordinator add` is now `hq pod add`\n/);
-  assert.equal(old.stderr.split("\n").filter((l) => l.startsWith("note:")).length, 1);
-  assert.match(coordinator(["bogus"]).stderr, /^unknown command: bogus/);
-  assert.match(coordinator(["--nope"]).stderr, /^\[coordinator\] error: unknown option --nope/);
+  assert.match(old.stderr, /^error: unknown verb: add\n/);
+  assert.match(coordinator(["bogus"]).stderr, /^error: unknown verb: bogus/);
+  assert.match(coordinator(["--nope"]).stderr, /^error: `--nope` before a verb: options go after the verb/);
 });
 
 test("a sign-in saved earlier is still the sign-in: same file, no logout", async () => {
@@ -93,12 +92,12 @@ test("a sign-in saved earlier is still the sign-in: same file, no logout", async
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, JSON.stringify({ servers: { [url]: { token: "cbt_saved_earlier", token_id: "t1", login: "alice" } } }), { mode: 0o600 });
     const env = { HOME: home, XDG_CONFIG_HOME: "", GATEWAY_CONFIG_DIR: "", GATEWAY_TOKEN: "", GATEWAY_SERVER: url };
-    const r = await coordinatorAsync(["--quiet", "whoami"], env);
+    const r = await coordinatorAsync(["whoami", "--quiet"], env);
     assert.equal(r.status, 0, r.stderr);
     assert.equal(JSON.parse(r.stdout).login, "alice");
     assert.equal(seen, "Bearer cbt_saved_earlier", "the saved token was used");
     // Logging out edits the same file; no second config folder appears.
-    const out = await coordinatorAsync(["--quiet", "logout"], env);
+    const out = await coordinatorAsync(["logout", "--quiet"], env);
     assert.equal(out.status, 0, out.stderr);
     assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).servers, {});
     assert.ok(!existsSync(path.join(home, ".config", "coordinator")), "no new config folder");

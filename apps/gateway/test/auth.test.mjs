@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { readFileSync, readdirSync, statSync, rmSync } from "node:fs";
 import path from "node:path";
-import { testServer, client, wsClient, fakeGithub, tmp, CLI, cliRunner, waitFor, sleep } from "./helpers.mjs";
+import { testServer, client, wsClient, fakeGithub, tmp, CLI, cliRunner, quietly, waitFor, sleep } from "./helpers.mjs";
 
 const USERS = {
   ghp_octo: { login: "OctoCat", id: 1001 },
@@ -261,7 +261,7 @@ test("the GitHub token is never stored", async () => {
 // process, so a synchronous child would deadlock against it.
 function cliAsync(args, { env = {}, input } = {}) {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [CLI, "--quiet", ...args], {
+    const child = spawn(process.execPath, [CLI, ...quietly(args)], {
       cwd: dir,
       env: { ...process.env, GATEWAY_SERVER: srv.url, GATEWAY_WORKSPACE: WS, GATEWAY_CONFIG_DIR: path.join(dir, "config"), ...env },
     });
@@ -286,8 +286,8 @@ function cli(args, { env = {}, input } = {}) {
   return cliRunner({ url: srv.url, ws: WS })("", dir, args, { env: { GATEWAY_CONFIG_DIR: path.join(dir, "config"), ...env }, input });
 }
 
-test("coordinator login with GitHub's device flow, whoami, status, logout", async () => {
-  const child = spawn(process.execPath, [CLI, "login"], {
+test("hq login with GitHub's device flow, whoami, status, logout", async () => {
+  const child = spawn(process.execPath, [CLI, "login", "--github-host", gh.url], {
     cwd: dir,
     env: { ...process.env, GATEWAY_SERVER: srv.url, GATEWAY_CONFIG_DIR: path.join(dir, "config") },
   });
@@ -317,19 +317,19 @@ test("coordinator login with GitHub's device flow, whoami, status, logout", asyn
 
   let r = cli(["whoami"]);
   assert.equal(r.json.agent, "octocat");
-  r = cli(["status"]);
+  r = cli(["pod", "status"]);
   assert.equal(r.code, 0, r.stderr);
   assert.match(r.stdout, /^# workspace auth-/);
   r = cli(["logout"]);
   assert.deepEqual(r.json, { ok: true, signed_in: false });
   assert.equal((await get(srv.url, "/auth/whoami", saved.token)).status, 401, "logout revoked the token");
-  r = cli(["status"]);
+  r = cli(["pod", "status"]);
   assert.equal(r.code, 1, "signed out: refused");
   assert.match(r.stderr, /GET \/summary -> 401/);
 });
 
 test("a denied device code fails the login", async () => {
-  const child = spawn(process.execPath, [CLI, "login"], { cwd: dir, env: { ...process.env, GATEWAY_SERVER: srv.url, GATEWAY_CONFIG_DIR: path.join(dir, "config") } });
+  const child = spawn(process.execPath, [CLI, "login", "--github-host", gh.url], { cwd: dir, env: { ...process.env, GATEWAY_SERVER: srv.url, GATEWAY_CONFIG_DIR: path.join(dir, "config") } });
   let err = "";
   child.stderr.on("data", (d) => (err += d));
   await waitFor(() => /enter the code (\S+)/.test(err), { what: "the device code" });
@@ -337,7 +337,7 @@ test("a denied device code fails the login", async () => {
   assert.equal(await new Promise((r) => child.once("exit", r)), 1);
   assert.match(err, /sign-in was cancelled on GitHub/);
   // Signed out again: the next login goes through, and the later tests rely on it.
-  const again = spawn(process.execPath, [CLI, "login"], { cwd: dir, env: { ...process.env, GATEWAY_SERVER: srv.url, GATEWAY_CONFIG_DIR: path.join(dir, "config") } });
+  const again = spawn(process.execPath, [CLI, "login", "--github-host", gh.url], { cwd: dir, env: { ...process.env, GATEWAY_SERVER: srv.url, GATEWAY_CONFIG_DIR: path.join(dir, "config") } });
   let err2 = "";
   again.stderr.on("data", (d) => (err2 += d));
   await waitFor(() => /enter the code (\S+)/.test(err2), { what: "the device code" });
@@ -345,8 +345,8 @@ test("a denied device code fails the login", async () => {
   assert.equal(await new Promise((r) => again.once("exit", r)), 0);
 });
 
-test("an agent token from `coordinator token` identifies the agent everywhere", async () => {
-  let r = cli(["token", "--name", "ci-bot", "--ttl-days", "3"]);
+test("an agent token from `hq token create` identifies the agent everywhere", async () => {
+  let r = cli(["token", "create", "--name", "ci-bot", "--ttl-days", "3"]);
   assert.equal(r.code, 0, r.stderr);
   assert.equal(r.json.agent, "octocat.ci-bot");
   const agentToken = r.json.token;
@@ -356,14 +356,14 @@ test("an agent token from `coordinator token` identifies the agent everywhere", 
   const bot = client(srv.url, WS, { token: agentToken });
   assert.equal((await bot("POST", "/agents/octocat.ci-bot/heartbeat", {})).status, 200);
   assert.equal((await bot("POST", "/agents/hubot/heartbeat", {})).data.code, "not_you");
-  r = cli(["leave"], { env: { ...env, GATEWAY_AGENT: "hubot" } });
+  r = cli(["pod", "leave"], { env: { ...env, GATEWAY_AGENT: "hubot" } });
   assert.equal(r.code, 1);
   assert.equal(JSON.parse(r.stderr).code, "not_you", "an explicit agent that is not the token's is refused");
-  assert.equal(cli(["leave"], { env }).json.ok, true);
-  r = cli(["tokens"]);
+  assert.equal(cli(["pod", "leave"], { env }).json.ok, true);
+  r = cli(["token", "list"]);
   assert.ok(r.jsonLines().some((t) => t.agent === "octocat.ci-bot"));
   const id = r.jsonLines().find((t) => t.agent === "octocat.ci-bot").id;
-  assert.deepEqual(cli(["revoke", id]).json, { ok: true });
+  assert.deepEqual(cli(["token", "revoke", id]).json, { ok: true });
   assert.equal(cli(["whoami"], { env }).code, 1, "a revoked agent token stops working");
 });
 

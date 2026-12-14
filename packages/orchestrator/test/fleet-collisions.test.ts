@@ -661,7 +661,7 @@ describe("orchestrator validate --against", () => {
     const beta = writeTeam(root, "beta");
     const bare = io();
     expect(await run(["validate", acme, "--against"], bare.io)).toBe(2);
-    expect(bare.err.join("\n")).toContain("--against needs a fleet file");
+    expect(bare.err.join("\n")).toContain("--against needs a value");
     const twice = io();
     expect(await run(["validate", acme, "--against", acme], twice.io)).toBe(2);
     const mixed = io();

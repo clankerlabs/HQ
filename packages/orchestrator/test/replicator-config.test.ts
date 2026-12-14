@@ -368,9 +368,9 @@ describe("orchestrator doctor --dir: replicas", () => {
     expect(none.map((x) => x.message)).toContain(
       "replica hq: last published tag not read (no checkout of acme/hq beside this repository)",
     );
-    fs.mkdirSync(path.join(parent, "hq", ".distribution"), { recursive: true });
+    fs.mkdirSync(path.join(parent, "hq", ".replica"), { recursive: true });
     fs.writeFileSync(
-      path.join(parent, "hq", ".distribution", "source.json"),
+      path.join(parent, "hq", ".replica", "source.json"),
       JSON.stringify({ source: { tag: "v2.0.1", committedAt: "2026-12-01" } }),
     );
     const read = await doctorOf(dir, [entry()]);
@@ -401,8 +401,7 @@ describe("orchestrator doctor --dir: replicas", () => {
   it("is ok when the App's id and key are stored under the current names", async () => {
     const dir = repoWithManifest();
     const f = await doctorOf(dir, [entry()], {
-      storedNames: async () =>
-        stored(names.current.appId, names.current.privateKey),
+      storedNames: async () => stored(names.appId, names.privateKey),
     });
     expect(f.at(-1)).toMatchObject({
       level: "ok",
@@ -410,24 +409,22 @@ describe("orchestrator doctor --dir: replicas", () => {
     });
   });
 
-  it("warns, naming the old names, when only those are stored", async () => {
+  it("reads the current names only: an App kept under any other name is not configured", async () => {
     const dir = repoWithManifest();
     const f = await doctorOf(dir, [entry()], {
       storedNames: async () =>
-        stored(names.legacy.appId, names.legacy.privateKey),
+        stored("distributionAppId", "distributionAppPrivateKey"),
     });
-    expect(f.at(-1)).toMatchObject({
-      level: "warn",
-      message: expect.stringContaining(
-        "old names (distributionAppId, distributionAppPrivateKey)",
-      ),
-    });
+    expect(f.at(-1)).toMatchObject({ level: "warn" });
+    expect(f.at(-1)!.message).toContain(
+      "replicatorAppId, replicatorAppPrivateKey not stored",
+    );
   });
 
   it("warns, naming what is missing and how to link the App, when it is not stored", async () => {
     const dir = repoWithManifest();
     const f = await doctorOf(dir, [entry()], {
-      storedNames: async () => stored(names.current.appId),
+      storedNames: async () => stored(names.appId),
     });
     expect(f.at(-1)).toMatchObject({ level: "warn" });
     expect(f.at(-1)!.message).toContain("replicatorAppPrivateKey not stored");
@@ -440,11 +437,10 @@ describe("orchestrator doctor --dir: replicas", () => {
     const dir = repoWithManifest();
     const secret = "PRIVATE-KEY-VALUE-42";
     const f = await doctorOf(dir, [entry()], {
-      storedNames: async () =>
-        stored(names.current.appId, names.current.privateKey),
+      storedNames: async () => stored(names.appId, names.privateKey),
       env: {
         GITHUB_REPOSITORY: "acme/source",
-        [names.current.privateKey]: secret,
+        [names.privateKey]: secret,
       },
     });
     expect(JSON.stringify(f)).not.toContain(secret);

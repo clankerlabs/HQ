@@ -143,25 +143,6 @@ standard: {
 },
 ```
 
-## Presets
-
-A convention an organisation states once should read the same in every repository that
-follows it. `orchestrator.presets` are plain functions you call at the top of `run(ctx)`; each
-registers a rule over every resource declared after it (a component's own resources included)
-or builds components under the convention:
-
-| Preset                          | What it does                                                                                                        |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `presets.labels({ … })`         | Labels every server, firewall and login key. A label a resource sets itself wins.                                   |
-| `presets.stageProtection(ctx)`  | Protects buckets and sites on a protected stage and on no other, whatever a component's default says.               |
-| `presets.site(ctx, conv, n, a)` | A static site on the zone's conventions: the production branch, a tagged record per domain, the stage's protection. |
-
-`orchestrator.transform(type, edit)` is the primitive underneath: `edit({ type, name, props, opts })`
-returns the `props` or `opts` to use instead, or nothing to leave the resource alone. A rule lives
-for one stage's run and nothing carries over to another. Two repositories calling one preset differ
-only in their own names, which is what a preset is for. Shared YAML defaults (`extends`) are for
-the fleet file and the dev-container block, never for infrastructure.
-
 ## Hostnames
 
 `orchestrator.hostnames(zone, stage, rules)` gives each stage its own names. The
@@ -549,12 +530,11 @@ declared, or two entries share a name or a repository. `hq doctor --dir` adds th
 that names this repository itself, and a manifest that is not a file inside it, are `SKEW`.
 
 For each replica `hq doctor --dir` reports the target and mode, the last release tag the target holds (read from its
-`.replica/source.json` (or `.distribution/source.json`, the name a copy published before the rename carries) only when a checkout of the target sits beside this repository, otherwise it says it did not
+`.replica/source.json` only when a checkout of the target sits beside this repository, otherwise it says it did not
 read it), and whether the GitHub App that publishes to it is stored. The last line needs the stage's stored names, so
 it is read with `hq doctor --dir . --stage <stage>` (and `REPLICATOR_STATE_TOKEN`); without `--stage` it says the
 App values were not checked. The App's id and private key are the stored values `replicatorAppId` and
-`replicatorAppPrivateKey`; `distributionAppId` and `distributionAppPrivateKey` are read as a fallback and warn. Only
-names are read, never a value.
+`replicatorAppPrivateKey`. Only names are read, never a value.
 
 ## Finding drift
 

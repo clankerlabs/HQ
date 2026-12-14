@@ -304,7 +304,7 @@ test("4.8 nothing but the fixed sentences is ever in a report: the emitter takes
 
 test("5.1 the console log has no control character: what an agent or a server wrote cannot move the cursor, set a title or write a status", () => {
   const evil = `x\x1b]7501;state=working:id=evil:app=x\x1b\\y\x1b[2J\x07`;
-  const r = spawnSync(process.execPath, [bin, `--${evil}`], { encoding: "utf8", env: { ...process.env, GATEWAY_TOKEN: "", HOME: "/nonexistent" } });
+  const r = spawnSync(process.execPath, [bin, "pod", "status", `--${evil}`], { encoding: "utf8", env: { ...process.env, GATEWAY_TOKEN: "", HOME: "/nonexistent" } });
   assert.equal(r.status, 2);
   // eslint-disable-next-line no-control-regex
   assert.doesNotMatch(r.stderr, /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/);
@@ -315,16 +315,17 @@ test("5.1 the console log has no control character: what an agent or a server wr
   assert.doesNotMatch(c.stderr, /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/);
 });
 
-test("5.2 `coordinator status-clear --label` exits 0 with no terminal; with no label it is a usage error", () => {
+test("5.2 `hq agent clear --name` exits 0 with no terminal; with no name it is a usage error", () => {
   // `detached` starts the process in a session of its own: it has no controlling terminal
-  const run = (...args) => spawnSync(process.execPath, [bin, "status-clear", ...args], { encoding: "utf8", detached: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, GATEWAY_TOKEN: "", GATEWAY_AGENT_LABEL: "" } });
-  const ok = run("--label", "pod-claude");
+  const run = (...args) => spawnSync(process.execPath, [bin, "agent", "clear", ...args], { encoding: "utf8", detached: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, GATEWAY_TOKEN: "" } });
+  const ok = run("--name", "pod-claude");
   assert.equal(ok.status, 0, ok.stderr);
   assert.equal(ok.stdout, "");
-  assert.equal(run("--label", "a:b").status, 0, "a label outside the grammar is the hash the runner wrote under");
+  assert.equal(run("--name", "a:b").status, 0, "a name outside the grammar is the hash the runner wrote under");
   const none = run();
   assert.equal(none.status, 2);
-  assert.match(none.stderr, /usage: coordinator status-clear --label/);
+  assert.match(none.stderr, /usage: hq agent clear --name NAME/);
+  assert.equal(run("--label", "pod-claude").status, 2, "--label is gone: the agent's name is --name everywhere");
 });
 
 test("5.3 a process touches its terminal only from the foreground: its group is the one the terminal gives its keyboard to", () => {

@@ -17,8 +17,11 @@
  *      repository. The return page shows the one-time code SEALED to the
  *      inbox key; the person hands that sealed text to `accept`.
  *   3. `accept`: open the sealed code with the stored inbox key, exchange it
- *      through the GitHub API, store `<purpose>AppId` and
- *      `<purpose>AppPrivateKey`, burn the inbox key, and verify.
+ *      through the GitHub API, store `<purpose>AppPrivateKey` and then
+ *      `<purpose>AppId`, burn the inbox key, and verify. A record with no
+ *      secret in it (`<purpose>AppIntent`) is written before the exchange and
+ *      before the key, so a run that stops partway is finished or named by
+ *      the next one (`app-setup.machine.ts`).
  *   4. `verify`: sign as the App, find its installation on the repository,
  *      mint a one-repository token with exactly the purpose's permissions the
  *      way the release workflow does, and read the repository with it.
@@ -30,30 +33,41 @@
  */
 import { ActionNeededError } from "../action-needed.js";
 import { sharedMasker } from "../providers/secrets/mask.js";
-import {
-  MissingSecretsError,
-  type SecretsProvider,
-} from "../providers/secrets/types.js";
+import type { SecretsProvider } from "../providers/secrets/types.js";
 import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.js";
 import { appJwt } from "../container/org-token.js";
 import type { HostSpec } from "../schema/host.js";
 import {
   appSecretNames,
+  assertManifestCode,
   buildManifest,
+  CodeRefusedError,
+  defaultAppName,
   exchangeManifestCode,
   githubApiBase,
   GITHUB_WEB,
   newAppUrl,
   storeApp,
+  storeFailure,
+  type AppConversion,
   type AppManifest,
   type StoredApp,
 } from "../setup/github-app.js";
+import {
+  appIntentName,
+  appSetupEffects,
+  appSetupStateOf,
+  keyFingerprint,
+  readIntent,
+  type AppIntent,
+  type AppObservation,
+  type AppSetupState,
+} from "./app-setup.machine.js";
 import { openState, secretsProvider, type HostEngineDeps } from "./engine.js";
 import {
   describePermissions,
   GITHUB_APP_PURPOSES,
   githubAppNames,
-  legacyGithubAppNames,
   purposePermissions,
   type AppPurpose,
   type PermissionAccess,
@@ -90,6 +104,17 @@ export function parseRepository(repository: string): {
   return { owner: m[1]!, name: m[2]! };
 }
 
+/** A purpose App's name when `--name` gives none: `<repository name>-<purpose>`, cut to GitHub's limit. */
+function defaultPurposeAppName(
+  repository: string,
+  purpose: AppPurpose,
+): string {
+  return `${parseRepository(repository).name}-${purpose}`.slice(
+    0,
+    APP_NAME_MAX,
+  );
+}
+
 export interface PurposeManifest {
   name: string;
   url: string;
@@ -114,9 +139,8 @@ export function buildPurposeManifest(o: {
   name?: string | undefined;
   webBase?: string | undefined;
 }): PurposeManifest {
-  const { name: repoName } = parseRepository(o.repository);
   const p = GITHUB_APP_PURPOSES[o.purpose];
-  const name = o.name ?? `${repoName}-${o.purpose}`.slice(0, APP_NAME_MAX);
+  const name = o.name ?? defaultPurposeAppName(o.repository, o.purpose);
   if (!/^[A-Za-z0-9][A-Za-z0-9 ._-]*$/.test(name) || name.length > APP_NAME_MAX)
     throw new ActionNeededError(
       `the App name must be 1 to ${APP_NAME_MAX} letters, digits, spaces, dots, dashes or underscores (GitHub's limit): got \`${name}\``,
@@ -415,32 +439,105 @@ export async function verifyGithubApp(o: {
 
 // ── store, link, accept ───────────────────────────────────────────────────────
 
-async function storedApp(
+/** What the store holds of one App: its intent record, its key and its id (the key masked), and every stored name. */
+async function observeApp(
   provider: SecretsProvider,
-  purpose: AppPurpose,
-): Promise<
-  { appId: string; privateKey: string; legacyNames?: string[] } | undefined
-> {
-  // The current names first; for one release the names the purpose had before its rename are read
-  // when the current ones are not stored.
-  const read = async (n: { appId: string; privateKey: string }) => {
-    try {
-      const got = await provider.resolve([n.appId, n.privateKey]);
-      const privateKey = got[n.privateKey]!;
-      sharedMasker.add([privateKey]);
-      return { appId: got[n.appId]!, privateKey };
-    } catch (e) {
-      if (e instanceof MissingSecretsError) return undefined;
-      throw e;
-    }
+  names: { appId: string; privateKey: string },
+  intentName: string,
+): Promise<AppObservation & { held: Set<string>; state: AppSetupState }> {
+  const held = new Set(await provider.list());
+  const want = [intentName, names.privateKey, names.appId].filter((n) =>
+    held.has(n),
+  );
+  const got = want.length ? await provider.resolve(want) : {};
+  const key = got[names.privateKey];
+  if (key) sharedMasker.add([key]);
+  const seen = {
+    intent: readIntent(got[intentName]),
+    key,
+    id: got[names.appId],
   };
-  const current = await read(githubAppNames(purpose));
-  if (current) return current;
-  const old = legacyGithubAppNames(purpose);
-  const found = old ? await read(old) : undefined;
-  return found && old
-    ? { ...found, legacyNames: [old.appId, old.privateKey] }
-    : undefined;
+  return { ...seen, held, state: appSetupStateOf(seen) };
+}
+
+const CLOSED: AppIntent = { phase: "closed" };
+
+/** The note for a run that stopped while it exchanged the code: GitHub may have made the App. */
+function lostExchange(intent: AppIntent): string {
+  const at = intent.phase === "exchanging" ? intent : undefined;
+  return `an earlier run stopped while it exchanged GitHub's one-time code${at ? ` (${at.at})` : ""}, before it stored anything: GitHub may have made the App ${at?.name ?? "it was setting up"} without its key, which is not kept anywhere. If the App is there (GitHub: Settings, Developer settings, GitHub Apps), delete it; then run the setup again for a new link`;
+}
+
+/** The note for an App whose key a stopped run lost: its page, for the person to delete it. */
+function orphaned(intent: AppIntent): string {
+  if (intent.phase !== "exchanged") return lostExchange(intent);
+  return `an earlier run made the App ${intent.slug} (id ${intent.id}) and stopped before it stored the App's key, which is not kept anywhere else: delete the App at ${intent.html_url}, then run the setup again for a new link`;
+}
+
+/**
+ * Say what a stopped run left (`report-orphan`, `report-lost-exchange`) and close the record, so the run
+ * after this one makes the next App. The inbox key is left as it is.
+ */
+async function reportAndClose(
+  provider: SecretsProvider,
+  intentName: string,
+  seen: AppObservation,
+  effects: readonly string[],
+): Promise<never> {
+  if (effects.includes("close-record"))
+    await provider.set!(intentName, JSON.stringify(CLOSED));
+  throw new ActionNeededError(
+    effects.includes("report-orphan")
+      ? orphaned(seen.intent)
+      : lostExchange(seen.intent),
+  );
+}
+
+/**
+ * The exchange, recorded first (`record-exchanging`), so a run killed while GitHub answers leaves a
+ * record the next run reads. A code GitHub does not know created nothing: the record is closed again.
+ * Anything less clear keeps the record. Never the code in a message: each is the exchange's own.
+ */
+async function recordedExchange(
+  provider: SecretsProvider,
+  intentName: string,
+  state: AppSetupState,
+  code: string,
+  fetch: FetchLike,
+  apiBase: string,
+  name: string | undefined,
+): Promise<AppConversion> {
+  const retry = state === "exchanging";
+  if (appSetupEffects(state, "accept").includes("record-exchanging")) {
+    const record: AppIntent = {
+      phase: "exchanging",
+      at: new Date().toISOString(),
+      ...(name ? { name } : {}),
+    };
+    await provider.set!(intentName, JSON.stringify(record));
+  }
+  try {
+    return await exchangeManifestCode(code, fetch, apiBase);
+  } catch (e) {
+    if (!(e instanceof CodeRefusedError)) {
+      appSetupEffects("exchanging", "exchange_unknown");
+      throw new ActionNeededError((e as Error).message);
+    }
+    const effects = appSetupEffects("exchanging", "exchange_refused", {
+      retry,
+    });
+    // The record of the run that stopped, read before it is closed.
+    const before = retry
+      ? readIntent((await provider.resolve([intentName]))[intentName])
+      : CLOSED;
+    if (effects.includes("close-record"))
+      await provider.set!(intentName, JSON.stringify(CLOSED));
+    throw new ActionNeededError(
+      effects.includes("report-lost-exchange")
+        ? `${e.message}. ${lostExchange(before)}`
+        : e.message,
+    );
+  }
 }
 
 export interface AppSetupOptions {
@@ -465,7 +562,9 @@ export type LinkOutcome =
  * `setup app link`: where does this purpose stand, and what is the ONE next
  * step? A stored App that verifies is done. A stored App that is not yet
  * installed asks for the install. Anything else opens the inbox and makes the
- * link that creates the App.
+ * link that creates the App. A run that stopped partway is finished here when
+ * the key is stored (`key_stored`), and named once when it is not (an App that
+ * may exist without its key), instead of making another App.
  */
 export async function setupAppLink(
   spec: HostSpec,
@@ -474,22 +573,32 @@ export async function setupAppLink(
 ): Promise<LinkOutcome> {
   parseRepository(o.repository);
   const provider = secretsProvider(spec, deps, await openState(spec, deps));
-  const found = await storedApp(provider, o.purpose);
+  const n = githubAppNames(o.purpose);
+  const intentName = appIntentName(o.purpose);
+  const seen = await observeApp(provider, n, intentName);
+  const effects = appSetupEffects(seen.state, "link", {
+    stored: seen.key !== undefined && seen.id !== undefined,
+  });
+  if (effects.includes("close-record"))
+    return reportAndClose(provider, intentName, seen, effects);
   let note: string | undefined;
-  if (found) {
-    const { legacyNames, ...stored } = found;
+  let appId = seen.id;
+  if (effects.includes("write-id") && seen.intent.phase === "exchanged") {
+    appId = String(seen.intent.id);
+    await provider.set!(n.appId, appId);
+    note = `an earlier run stopped before it stored ${n.appId}: it is stored now`;
+  }
+  if (effects.includes("check-stored")) {
     const v = await verifyGithubApp({
       purpose: o.purpose,
       repository: o.repository,
-      ...stored,
+      appId: appId!,
+      privateKey: seen.key!,
       fetch: deps.fetch,
       ...(o.webBase ? { webBase: o.webBase } : {}),
     });
-    const old = legacyNames
-      ? `the App is stored under the old names (${legacyNames.join(", ")}), read for one release: store it as ${githubAppNames(o.purpose).appId} and ${githubAppNames(o.purpose).privateKey}`
-      : undefined;
     if (v.ok)
-      return { kind: "verified", slug: v.slug, ...(old ? { note: old } : {}) };
+      return { kind: "verified", slug: v.slug, ...(note ? { note } : {}) };
     if (v.reason === "not_installed" || v.reason === "permission_missing")
       return {
         kind: "install",
@@ -535,8 +644,11 @@ export interface AcceptOutcome {
  * and verify. A verify that fails (usually: not installed yet) leaves the App
  * stored; `setup app link` says the next step and verifies again.
  *
+ * The writes follow the app-setup machine (`app-setup.machine.ts`): the record
+ * `exchanging`, the exchange, the record of the App, the key, then the id.
  * A failed exchange keeps the inbox key, so a transient failure can be retried
- * with the same sealed text; a spent code says so.
+ * with the same sealed text; a spent code says so. The same sealed text after
+ * a run that stopped with the key stored finishes that run and exchanges nothing.
  */
 export async function setupAppAccept(
   spec: HostSpec,
@@ -546,49 +658,97 @@ export async function setupAppAccept(
   now?: () => number,
 ): Promise<AcceptOutcome> {
   parseRepository(o.repository);
-  const { provider, value: code } = await readSealed(
+  const { provider, value: sealed } = await readSealed(
     spec,
     "accept",
     sealedCode,
     deps,
   );
-  const apiBase = githubApiBase(o.webBase ?? GITHUB_WEB);
-  let app;
+  const code = sealed.trim();
   try {
-    app = await exchangeManifestCode(code.trim(), deps.fetch, apiBase);
+    assertManifestCode(code);
   } catch (e) {
-    // Never the code: the message is the exchange's own and names none.
     throw new ActionNeededError((e as Error).message);
   }
-  sharedMasker.add([app.pem]);
   const n = githubAppNames(o.purpose);
+  const intentName = appIntentName(o.purpose);
+  const seen = await observeApp(provider, n, intentName);
+  const verifyAs = (appId: string, privateKey: string) =>
+    verifyGithubApp({
+      purpose: o.purpose,
+      repository: o.repository,
+      appId,
+      privateKey,
+      fetch: deps.fetch,
+      ...(now ? { now } : {}),
+      ...(o.webBase ? { webBase: o.webBase } : {}),
+    });
+
+  if (seen.state === "exchanged" || seen.state === "key_stored") {
+    const effects = appSetupEffects(seen.state, "accept");
+    if (effects.includes("close-record"))
+      return reportAndClose(provider, intentName, seen, effects);
+    // `key_stored`: the run that stopped had the key stored; store its id and finish.
+    const intent = seen.intent as Extract<AppIntent, { phase: "exchanged" }>;
+    await provider.set!(n.appId, String(intent.id));
+    await burnInbox(provider);
+    deps.log(
+      `secrets ${n.privateKey}, ${n.appId} set in ${provider.describe()}`,
+    );
+    return {
+      stored: [n.privateKey, n.appId],
+      slug: intent.slug,
+      verify: await verifyAs(String(intent.id), seen.key!),
+    };
+  }
+
+  const app = await recordedExchange(
+    provider,
+    intentName,
+    seen.state,
+    code,
+    deps.fetch,
+    githubApiBase(o.webBase ?? GITHUB_WEB),
+    o.name ?? defaultPurposeAppName(o.repository, o.purpose),
+  );
+  sharedMasker.add([app.pem]);
   const written: string[] = [];
-  // The id goes LAST: an id is never stored before its key.
-  for (const [name, val] of [
-    [n.privateKey, app.pem],
-    [n.appId, String(app.id)],
-  ] as const) {
+  const write = async (name: string, value: string, mine = true) => {
     try {
-      await provider.set!(name, val);
-      written.push(name);
+      await provider.set!(name, value);
     } catch (e) {
-      throw new Error(
-        `storing ${name} failed (${(e as Error).message}); stored so far: ${written.length ? written.join(", ") : "nothing"}. The App ${app.slug} (id ${app.id}) exists at ${app.html_url} and its key is not kept anywhere else: delete the App there and run the setup again`,
+      throw storeFailure(
+        name,
+        e,
+        written,
+        app,
+        written.includes(n.privateKey),
+        "`setup app link`",
       );
     }
-  }
+    if (mine) written.push(name);
+  };
+  // Each step is the write the machine names for it. The id goes LAST: an id is never stored before its key.
+  appSetupEffects("exchanging", "exchange_ok");
+  const record: AppIntent = {
+    phase: "exchanged",
+    id: app.id,
+    slug: app.slug,
+    html_url: app.html_url,
+    key: keyFingerprint(app.pem) ?? "",
+  };
+  await write(intentName, JSON.stringify(record), false);
+  appSetupEffects("exchanged", "store_key");
+  await write(n.privateKey, app.pem);
+  appSetupEffects("key_stored", "store_id");
+  await write(n.appId, String(app.id));
   await burnInbox(provider);
   deps.log(`secrets ${written.join(", ")} set in ${provider.describe()}`);
-  const verify = await verifyGithubApp({
-    purpose: o.purpose,
-    repository: o.repository,
-    appId: String(app.id),
-    privateKey: app.pem,
-    fetch: deps.fetch,
-    ...(now ? { now } : {}),
-    ...(o.webBase ? { webBase: o.webBase } : {}),
-  });
-  return { stored: written, slug: app.slug, verify };
+  return {
+    stored: written,
+    slug: app.slug,
+    verify: await verifyAs(String(app.id), app.pem),
+  };
 }
 
 // ── the host's own sign-in App, from a phone ──────────────────────────────────
@@ -597,11 +757,22 @@ export type SignInLinkOutcome =
   | { kind: "stored"; names: string[] }
   | { kind: "link"; link: string; publicKey: string };
 
+/** Store what a stopped run of the sign-in App left unstored once its key was (`key_stored`): its client id, then its id. */
+async function finishSignInApp(
+  provider: SecretsProvider,
+  names: ReturnType<typeof appSecretNames>,
+  intent: Extract<AppIntent, { phase: "exchanged" }>,
+): Promise<void> {
+  if (intent.client_id) await provider.set!(names.clientId, intent.client_id);
+  await provider.set!(names.appId, String(intent.id));
+}
+
 /**
  * `setup github-app --link`: the App a host's gateway signs people in with (`setup/github-app.ts`), made
  * with no browser on the machine that runs the engine. An App already in the store is left alone (a second
- * one would orphan the first). Otherwise the inbox is opened and the link carries the host's manifest to
- * the same static page the release Apps use, which returns the one-time code sealed.
+ * one would orphan the first). A run that stopped with the key stored is finished here; one that lost the
+ * key names its App once. Otherwise the inbox is opened and the link carries the host's manifest to the
+ * same static page the release Apps use, which returns the one-time code sealed.
  */
 export async function signInAppLink(
   spec: HostSpec,
@@ -613,11 +784,20 @@ export async function signInAppLink(
   },
   deps: Deps,
 ): Promise<SignInLinkOutcome> {
-  const names = Object.values(appSecretNames(spec));
+  const all = appSecretNames(spec);
+  const names = Object.values(all);
   const manifest = buildManifest(spec, { name: o.name, redirectUrl: o.page });
   const provider = secretsProvider(spec, deps, await openState(spec, deps));
-  const held = new Set(await provider.list());
-  if (names.every((n) => held.has(n))) return { kind: "stored", names };
+  const intentName = appIntentName("signin");
+  const seen = await observeApp(provider, all, intentName);
+  const effects = appSetupEffects(seen.state, "link", {
+    stored: names.every((n) => seen.held.has(n)),
+  });
+  if (effects.includes("close-record"))
+    return reportAndClose(provider, intentName, seen, effects);
+  if (effects.includes("write-id") && seen.intent.phase === "exchanged")
+    await finishSignInApp(provider, all, seen.intent);
+  if (effects.includes("check-stored")) return { kind: "stored", names };
   const { publicKey } = await openInbox(spec, deps);
   return {
     kind: "link",
@@ -635,7 +815,7 @@ export async function signInAppLink(
 /**
  * `setup github-app --sealed`: open the sealed one-time code, exchange it, store the App under the names
  * the host spec reads, burn the inbox key. A failed exchange keeps the key, so the same sealed text can be
- * tried again.
+ * tried again; after a run that stopped with the key stored, the same text finishes it.
  */
 export async function signInAppAccept(
   spec: HostSpec,
@@ -643,25 +823,49 @@ export async function signInAppAccept(
   deps: Deps,
   webBase: string = GITHUB_WEB,
 ): Promise<StoredApp> {
-  const { provider, value: code } = await readSealed(
+  const { provider, value: sealed } = await readSealed(
     spec,
     "accept",
     sealedCode,
     deps,
   );
-  let app;
+  const code = sealed.trim();
   try {
-    app = await exchangeManifestCode(
-      code.trim(),
-      deps.fetch,
-      githubApiBase(webBase),
-    );
+    assertManifestCode(code);
   } catch (e) {
-    // Never the code: the message is the exchange's own and names none.
     throw new ActionNeededError((e as Error).message);
   }
-  sharedMasker.add([app.pem, app.client_secret]);
-  const stored = await storeApp(spec, provider, app, webBase);
+  const all = appSecretNames(spec);
+  const intentName = appIntentName("signin");
+  const seen = await observeApp(provider, all, intentName);
+  let stored: StoredApp;
+  if (seen.state === "exchanged" || seen.state === "key_stored") {
+    const effects = appSetupEffects(seen.state, "accept");
+    if (effects.includes("close-record"))
+      return reportAndClose(provider, intentName, seen, effects);
+    const intent = seen.intent as Extract<AppIntent, { phase: "exchanged" }>;
+    await finishSignInApp(provider, all, intent);
+    stored = {
+      id: intent.id,
+      slug: intent.slug,
+      owner: intent.owner,
+      settingsUrl: intent.html_url,
+      installUrl: `${webBase}/apps/${encodeURIComponent(intent.slug)}/installations/new`,
+      stored: [all.privateKey, all.clientId, all.clientSecret, all.appId],
+    };
+  } else {
+    const app = await recordedExchange(
+      provider,
+      intentName,
+      seen.state,
+      code,
+      deps.fetch,
+      githubApiBase(webBase),
+      defaultAppName(spec),
+    );
+    sharedMasker.add([app.pem, app.client_secret]);
+    stored = await storeApp(spec, provider, app, webBase);
+  }
   await burnInbox(provider);
   deps.log(`secrets ${stored.stored.join(", ")} set in ${provider.describe()}`);
   return stored;

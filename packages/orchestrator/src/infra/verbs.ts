@@ -1,35 +1,60 @@
+import * as fs from "node:fs";
 import * as path from "node:path";
-import { classifyStage, isPreviewStage } from "../index.js";
+import { classifyStage, isPreviewStage } from "../app.js";
 import { engineRangeProblem } from "../engine-range.js";
+import { parseFleetText } from "../fleet/read.js";
+import { toolkitVersion } from "../init.js";
 import { maskInCi } from "../providers/secrets/types.js";
-import type { SstRunner } from "./driver.js";
+import type { FleetPolicy } from "../schema/fleet.js";
+import { readStdin } from "../verb-deps.js";
+import { commaList, flagString, type VerbContext } from "../verb-io.js";
+import { detectDrift, renderDrift, renderDriftSummary } from "./drift.js";
+import { writeEnvFile, writeSecretFile } from "./env-file.js";
+import { encodeSecretName } from "./names.js";
+import { assertNoSecretOutputs, renderViolations } from "./policy.js";
 import { listPreviews, renderPreviews } from "./previews.js";
-import { loadDefinition, openRepoInfra } from "./repo.js";
-import { removeStage } from "./remove.js";
+import {
+  diffWithPolicy,
+  loadDefinition,
+  openRepoInfra,
+  programEnv,
+} from "./repo.js";
+import { ProtectedStageError, removeStage } from "./remove.js";
+import { preflightSecrets } from "./secrets-schema.js";
+import { wrapValue } from "./secrets.js";
 import { STATE_TOKEN_ENV, assertStateAccount } from "./state.js";
 import { cloudflareStateLister } from "./state-list.js";
+import { buildStaticContract } from "./static-contract.js";
 import { renderTokenCheck, tokenCheck } from "./token-check.js";
 import { inspectWorkers, renderWorkerInspection } from "./worker-inspect.js";
 
 /**
- * The CLI bodies of `orchestrator infra token-check` and `orchestrator infra
- * previews`, kept out of cli.ts: each takes the parsed flags and the few seams
- * of the CLI's `Io` it needs (output, environment, the HTTP client, the
- * clock, the binary's runner), so a test runs them with fakes and no network.
+ * The `infra` verbs: a repository's own environments, declared in its
+ * `orchestrator.config.ts` and run one stage at a time. Each takes the CLI's
+ * context; the seams it needs (the HTTP client, the clock, the binary's
+ * runner) are the `Io`'s, so a test runs them with fakes and no network.
  */
-export interface VerbIo {
-  out: (s: string) => void;
-  err: (s: string) => void;
-  env: NodeJS.ProcessEnv;
-  fetch?: typeof fetch;
-  now?: () => Date;
-  infraRun?: SstRunner;
+
+/** `--config` and `--stage`, which nearly every infra verb needs; `null` when one is missing (reported). */
+function configStage(
+  ctx: VerbContext,
+  key: string,
+): { config: string; stage: string } | null {
+  const config = flagString(ctx.flags, "config");
+  const stage = flagString(ctx.flags, "stage");
+  if (!config || !stage) {
+    ctx.io.err(
+      `error: ${key} needs --config <orchestrator.config.ts> --stage <stage>`,
+    );
+    return null;
+  }
+  return { config, stage };
 }
 
-export async function infraTokenCheckVerb(
-  a: { config: string; stage: string; json: boolean },
-  io: VerbIo,
-): Promise<number> {
+export async function infraTokenCheckVerb(ctx: VerbContext): Promise<number> {
+  const a = configStage(ctx, "infra token-check");
+  if (!a) return 2;
+  const { io } = ctx;
   const def = await loadDefinition(path.resolve(a.config));
   const outside = engineRangeProblem(
     def.engine,
@@ -59,7 +84,7 @@ export async function infraTokenCheckVerb(
       }),
     ...(io.fetch ? { fetch: io.fetch } : {}),
   });
-  if (a.json) io.out(`${JSON.stringify(report)}\n`);
+  if (ctx.flags.json === true) io.out(`${JSON.stringify(report)}\n`);
   else for (const l of renderTokenCheck(report)) io.out(l);
   return report.ok ? 0 : 1;
 }
@@ -70,73 +95,68 @@ export async function infraTokenCheckVerb(
  * names the family's repositories use); the answer is names and tags only.
  */
 export async function infraWorkerInspectVerb(
-  a: {
-    config: string;
-    stage: string;
-    only: readonly string[];
-    accountSecret: string;
-    tokenSecret: string;
-    account?: string;
-    json: boolean;
-  },
-  io: VerbIo,
+  ctx: VerbContext,
 ): Promise<number> {
+  const where = configStage(ctx, "infra worker");
+  if (!where) return 2;
+  const { flags, io } = ctx;
+  const json = flags.json === true;
+  const accountSecret =
+    flagString(flags, "account-secret") ?? "cloudflareAccountId";
+  const tokenSecret = flagString(flags, "token-secret") ?? "cloudflareApiToken";
   const infra = await openRepoInfra({
-    config: path.resolve(a.config),
-    stage: a.stage,
+    config: path.resolve(where.config),
+    stage: where.stage,
     env: io.env,
-    log: (l) => (a.json ? io.err(l) : io.out(l)),
+    log: (l) => (json ? io.err(l) : io.out(l)),
     ...(io.infraRun ? { run: io.infraRun } : {}),
   });
   const held = await infra.secretsEnv();
-  const token = held[a.tokenSecret];
+  const token = held[tokenSecret];
   if (!token) {
     io.err(
-      `error: ${a.tokenSecret} is not stored for ${infra.definition.name}/${a.stage} (the Cloudflare token to read the Workers with; --token-secret names another)`,
+      `error: ${tokenSecret} is not stored for ${infra.definition.name}/${where.stage} (the Cloudflare token to read the Workers with; --token-secret names another)`,
     );
     return 1;
   }
   maskInCi([token]);
-  const account = a.account ?? held[a.accountSecret];
+  const account = flagString(flags, "account") ?? held[accountSecret];
   if (!account) {
     io.err(
-      `error: ${a.accountSecret} is not stored for ${infra.definition.name}/${a.stage} (the account to read; pass --account <id> or --account-secret <name>)`,
+      `error: ${accountSecret} is not stored for ${infra.definition.name}/${where.stage} (the account to read; pass --account <id> or --account-secret <name>)`,
     );
     return 1;
   }
-  let report;
-  try {
-    report = await inspectWorkers({
-      accountId: account,
-      token,
-      only: a.only,
-      ...(io.fetch ? { fetch: io.fetch } : {}),
-    });
-  } catch (e) {
-    io.err(`error: ${(e as Error).message}`);
-    return 1;
-  }
-  if (a.json) io.out(`${JSON.stringify(report)}\n`);
+  const report = await inspectWorkers({
+    accountId: account,
+    token,
+    only: commaList(flags.only),
+    ...(io.fetch ? { fetch: io.fetch } : {}),
+  });
+  if (json) io.out(`${JSON.stringify(report)}\n`);
   else for (const l of renderWorkerInspection(report)) io.out(l);
   // A requested script the account does not hold is a typo until proven otherwise.
   return report.missing.length ? 1 : 0;
 }
 
-export async function infraPreviewsVerb(
-  a: {
-    config: string;
-    expired: boolean;
-    remove: boolean;
-    yes: boolean;
-    json: boolean;
-  },
-  io: VerbIo,
-): Promise<number> {
-  const config = path.resolve(a.config);
+export async function infraPreviewsVerb(ctx: VerbContext): Promise<number> {
+  const { flags, io } = ctx;
+  const configFlag = flagString(flags, "config");
+  if (!configFlag) {
+    io.err("error: infra previews needs --config <orchestrator.config.ts>");
+    return 2;
+  }
+  const a = {
+    expired: flags.expired === true,
+    remove: flags.remove === true,
+    yes: flags.yes === true,
+    json: flags.json === true,
+  };
+  const config = path.resolve(configFlag);
   const def = await loadDefinition(config);
   const outside = engineRangeProblem(
     def.engine,
-    `${a.config}: \`engine\``,
+    `${configFlag}: \`engine\``,
     io.env,
   );
   if (outside) throw new Error(outside);
@@ -230,14 +250,15 @@ export async function infraPreviewsVerb(
  * `--confirm "unlock <stage>"` (exactly). It reads and writes no resource and
  * never takes a stage down; it only lets the next command start.
  */
-export async function infraUnlockVerb(
-  a: { config: string; stage: string; yes: boolean; confirm?: string },
-  io: VerbIo,
-): Promise<number> {
+export async function infraUnlockVerb(ctx: VerbContext): Promise<number> {
+  const a = configStage(ctx, "infra unlock");
+  if (!a) return 2;
+  const { io } = ctx;
+  const confirm = flagString(ctx.flags, "confirm");
   const typed = `unlock ${a.stage}`;
-  if (!a.yes && a.confirm !== typed) {
+  if (ctx.flags.yes !== true && confirm !== typed) {
     io.err(
-      `error: infra unlock clears ${a.stage}'s state lock, which protects the stage from two runs at once; confirm that no run is using it with --yes, or --confirm '${typed}'${a.confirm !== undefined ? ` (got '${a.confirm}')` : ""}`,
+      `error: infra unlock clears ${a.stage}'s state lock, which protects the stage from two runs at once; confirm that no run is using it with --yes, or --confirm '${typed}'${confirm !== undefined ? ` (got '${confirm}')` : ""}`,
     );
     return 2;
   }
@@ -258,3 +279,281 @@ export async function infraUnlockVerb(
   io.out(`${infra.definition.name}/${a.stage} unlocked`);
   return 0;
 }
+
+/** `infra stage`: read the declaration only (no state, no credential). */
+export async function infraStageVerb(ctx: VerbContext): Promise<number> {
+  const a = configStage(ctx, "infra stage");
+  if (!a) return 2;
+  ctx.io.out(
+    `${JSON.stringify(classifyStage(await loadDefinition(path.resolve(a.config)), a.stage))}\n`,
+  );
+  return 0;
+}
+
+/** `infra static-contract`: the static-site toolkit's contract, built from the config's static block. */
+export async function infraStaticContractVerb(
+  ctx: VerbContext,
+): Promise<number> {
+  const { io } = ctx;
+  const config = flagString(ctx.flags, "config");
+  if (!config) {
+    io.err(
+      "error: infra static-contract needs --config <orchestrator.config.ts>",
+    );
+    return 2;
+  }
+  const contract = buildStaticContract(
+    await loadDefinition(path.resolve(config)),
+    toolkitVersion(),
+  );
+  if (contract === undefined) {
+    io.err(
+      `${path.basename(config)} declares no static block: nothing to publish`,
+    );
+    return 3;
+  }
+  const text = `${JSON.stringify(contract, null, 2)}\n`;
+  const out = flagString(ctx.flags, "out");
+  if (out) fs.writeFileSync(path.resolve(out), text);
+  else io.out(text);
+  return 0;
+}
+
+const SECRET_NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
+
+/** `infra secrets get <NAME> --out <file>`: one stored value to a 0600 file (masked, never printed). */
+export async function infraSecretsGetVerb(ctx: VerbContext): Promise<number> {
+  const a = configStage(ctx, "infra secrets");
+  if (!a) return 2;
+  const { io } = ctx;
+  const name = ctx.args[0];
+  const out = flagString(ctx.flags, "out");
+  // Checked before the config is bundled, so a typo costs nothing.
+  if (!name || !SECRET_NAME.test(name) || !out) {
+    io.err("error: infra secrets get <NAME> --out <file> --config … --stage …");
+    return 2;
+  }
+  const infra = await openRepoInfra({
+    config: path.resolve(a.config),
+    stage: a.stage,
+    env: io.env,
+    log: (l) => io.out(l),
+    ...(io.infraRun ? { run: io.infraRun } : {}),
+  });
+  const value = (await infra.secretsEnv())[name];
+  if (value === undefined) {
+    io.err(
+      `error: ${name} is not stored for ${infra.definition.name}/${a.stage}`,
+    );
+    return 1;
+  }
+  writeSecretFile(path.resolve(out), value, io.out);
+  io.out(`secret ${name} written to ${out}`);
+  return 0;
+}
+
+/** `infra secrets set <NAME>`: store a secret of one stage (value on stdin). */
+export async function infraSecretsSetVerb(ctx: VerbContext): Promise<number> {
+  const a = configStage(ctx, "infra secrets");
+  if (!a) return 2;
+  const { flags, io } = ctx;
+  const name = ctx.args[0];
+  // Checked before the config is bundled, so a typo costs nothing.
+  if (!name || !SECRET_NAME.test(name)) {
+    io.err(
+      "error: infra secrets set <NAME> --config … --stage … (value on stdin)",
+    );
+    return 2;
+  }
+  const infra = await openRepoInfra({
+    config: path.resolve(a.config),
+    stage: a.stage,
+    env: io.env,
+    log: (l) => io.out(l),
+    ...(io.infraRun ? { run: io.infraRun } : {}),
+  });
+  // `--all-stages`: the value is the app-wide default every stage reads
+  // until a stage stores its own (the store's fallback); without it the
+  // value belongs to this stage alone.
+  const everyStage = flags["all-stages"] === true;
+  const where = everyStage
+    ? `${infra.definition.name} (every stage)`
+    : `${infra.definition.name}/${a.stage}`;
+  // `--if-absent`: a stored value is never replaced (a re-run of a
+  // bootstrap must not rotate a key the host already holds).
+  if (flags["if-absent"]) {
+    const held = everyStage
+      ? await infra.driver.listFallbackSecrets()
+      : await infra.driver.listSecrets();
+    if (held[encodeSecretName(name)] !== undefined) {
+      io.out(`secret ${name} already set for ${where}`);
+      return 0;
+    }
+  }
+  const value = (await readStdin(io)).replace(/\r?\n$/, "");
+  if (!value) {
+    io.err("error: infra secrets set read an empty value from stdin");
+    return 2;
+  }
+  await infra.driver.setSecret(encodeSecretName(name), wrapValue(value), {
+    fallback: everyStage,
+  });
+  io.out(`secret ${name} set for ${where}`);
+  return 0;
+}
+
+type PlanKey = "infra diff" | "infra deploy" | "infra remove" | "infra drift";
+
+/** `infra diff|deploy|remove|drift`: the stage's program against its state, under the policy. */
+async function infraPlan(ctx: VerbContext, key: PlanKey): Promise<number> {
+  const a = configStage(ctx, key);
+  if (!a) return 2;
+  const { flags, io } = ctx;
+  const { config, stage } = a;
+  const infra = await openRepoInfra({
+    config: path.resolve(config),
+    stage,
+    env: io.env,
+    log: (l) => io.out(l),
+    ...(io.infraRun ? { run: io.infraRun } : {}),
+  });
+  // The preflight: every secret the repository declares as required is held, or nothing is planned.
+  if (key === "infra diff" || key === "infra deploy") {
+    const pre = await preflightSecrets(infra, { config, stage });
+    if (!pre.ok) {
+      io.err(`error: ${pre.message}`);
+      return 1;
+    }
+  }
+  const allow = commaList(flags["allow-destroy"]);
+  // `--import name=id,name=id`: adopt live resources the program declares
+  // (the logical name, then the provider's id) instead of creating them.
+  const imports: Record<string, string> = {};
+  for (const pair of commaList(flags.import)) {
+    const at = pair.indexOf("=");
+    if (at < 1 || at === pair.length - 1) {
+      io.err(`error: --import wants name=id pairs, got \`${pair}\``);
+      return 2;
+    }
+    imports[pair.slice(0, at)] = pair.slice(at + 1);
+  }
+  const importMap = Object.keys(imports).length ? imports : undefined;
+  // `--policy <factory.yml>`: the organisation's `policy:` block, checked beside the built-in rules.
+  let policyData: FleetPolicy | undefined;
+  const policyFile = flagString(flags, "policy");
+  if (policyFile) {
+    const parsed = parseFleetText(
+      fs.readFileSync(path.resolve(policyFile), "utf8"),
+      policyFile,
+    );
+    if (!parsed.fleet) {
+      io.err(`error: ${parsed.errors.join("\n")}`);
+      return 2;
+    }
+    policyData = parsed.fleet.policy;
+  }
+  const policy = {
+    allowDestroy: allow,
+    ...(policyData ? { data: policyData } : {}),
+  };
+  if (key === "infra drift") {
+    const report = await detectDrift(infra, {
+      policy,
+      ...(importMap ? { imports: importMap } : {}),
+    });
+    for (const l of renderDrift(report)) io.out(l);
+    const summaryOut = flagString(flags, "summary-out");
+    if (summaryOut) {
+      fs.writeFileSync(path.resolve(summaryOut), renderDriftSummary(report));
+      io.out(`wrote the drift summary to ${summaryOut}`);
+    }
+    // 0 clean, 2 drift (1 stays the error exit, as everywhere).
+    return report.drifted ? 2 : 0;
+  }
+  const { events, violations } = await diffWithPolicy(infra, {
+    policy,
+    ...(importMap ? { imports: importMap } : {}),
+  });
+  for (const e of events) {
+    // The properties whose inputs differ, so a reviewer can see what an update changes.
+    const props = e.diffs && e.diffs.length ? ` (${e.diffs.join(", ")})` : "";
+    io.out(`${e.op} ${e.type} ${e.urn.split("::").pop()}${props}`);
+  }
+  if (key === "infra diff") {
+    if (violations.length) {
+      io.err(
+        `policy: ${violations.length} violation(s)\n${renderViolations(violations)}`,
+      );
+      return 1;
+    }
+    io.out(
+      `${infra.definition.name}/${stage}: ${events.length} step(s), policy ok`,
+    );
+    return 0;
+  }
+  if (key === "infra deploy") {
+    if (violations.length) {
+      io.err(
+        `policy: ${violations.length} violation(s), nothing applied\n${renderViolations(violations)}`,
+      );
+      return 1;
+    }
+    const envOut = flagString(flags, "env-out");
+    if (envOut) infra.driver.clearEnv();
+    const outputs = await infra.driver.deploy(
+      await programEnv(infra, importMap, {
+        policy,
+        ...(envOut ? { envFile: infra.driver.envFile() } : {}),
+      }),
+    );
+    assertNoSecretOutputs(outputs, await infra.credentialValues());
+    // Other apps in this state account may read these (`ctx.output`).
+    await infra.publishOutputs(outputs);
+    if (envOut) {
+      const env = infra.driver.readEnv();
+      const format = flagString(flags, "env-format") ?? "shell";
+      if (format !== "shell" && format !== "docker") {
+        io.err("error: --env-format is `shell` (default) or `docker`");
+        return 2;
+      }
+      writeEnvFile(envOut, env, io.out, format);
+      io.out(`wrote ${Object.keys(env).length} variable(s) to ${envOut}`);
+    }
+    const outputsOut = flagString(flags, "outputs-out");
+    if (outputsOut) {
+      fs.writeFileSync(
+        path.resolve(outputsOut),
+        `${JSON.stringify(outputs, null, 2)}\n`,
+        { mode: 0o600 },
+      );
+      io.out(`wrote the outputs to ${outputsOut}`);
+    }
+    io.out(
+      `${infra.definition.name}/${stage} deployed: ${Object.keys(outputs).join(", ") || "no outputs"}`,
+    );
+    return 0;
+  }
+  try {
+    io.out(
+      await removeStage(infra, allow, {
+        env: io.env,
+        ...(io.fetch ? { fetch: io.fetch } : {}),
+        log: io.out,
+      }),
+    );
+  } catch (e) {
+    if (!(e instanceof ProtectedStageError)) throw e;
+    io.err(`error: ${e.message}`);
+    return 1;
+  }
+  return 0;
+}
+
+export const infraDiffVerb = (ctx: VerbContext): Promise<number> =>
+  infraPlan(ctx, "infra diff");
+export const infraDeployVerb = (ctx: VerbContext): Promise<number> =>
+  infraPlan(ctx, "infra deploy");
+export const infraRemoveVerb = (ctx: VerbContext): Promise<number> =>
+  infraPlan(ctx, "infra remove");
+export const infraDriftVerb = (ctx: VerbContext): Promise<number> =>
+  infraPlan(ctx, "infra drift");

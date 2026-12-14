@@ -5,85 +5,22 @@
  * safety is the in-code ownership tag.
  *
  * What the gate holds:
- *   - IT FAILS CLOSED. An unparseable or empty preview means the gate
+ *   - IT FAILS CLOSED. An empty preview means the gate
  *     learned nothing, and "learned nothing" is not "safe to apply". Both
  *     refusal classes have a NAMED override so an operator can proceed
  *     deliberately and the reason lands in the log:
  *       ALLOW_DNS_DELETION="<reason>"   permit delete/replace of DNS records
  *       ALLOW_EMPTY_PREVIEW="<reason>"  permit a plan with no parsed steps
- *   - BOTH JSON SHAPES, UNIONED. A `--json` preview is either one object
- *     with a `steps` array or a stream of newline-delimited events; a
- *     single-line event stream is also valid JSON, so an if/else on
- *     `JSON.parse` reports "no deletions" while holding a delete.
  *   - THE SIGNAL IS THE RETURN VALUE, never a piped `tee`'s exit status.
  *
  * The orchestrator state feeds the diff events straight in
- * (`stepsFromDiff`, infra/automation.ts), so the gate reads the same
- * `{op,type,urn}` triples whether a preview came from the binary's JSON or
- * a parsed document.
+ * (`stepsFromDiff`, infra/automation.ts) as `{op,type,urn}` triples.
  */
 export type Step = [op: string, type: string, urn: string];
 
 const DANGEROUS_OPS = new Set(["delete", "replace", "delete-replaced"]);
 const isDns = (type: string) =>
   (type || "").includes("DnsRecord") || (type || "").includes("route53/record");
-
-interface StepMeta {
-  op?: string;
-  type?: string;
-  urn?: string;
-}
-
-function dedupeSort(steps: Step[]): Step[] {
-  const seen = new Set<string>();
-  const out: Step[] = [];
-  for (const s of steps) {
-    const k = s.join(" ");
-    if (!seen.has(k)) {
-      seen.add(k);
-      out.push(s);
-    }
-  }
-  return out.sort((a, b) => a.join().localeCompare(b.join()));
-}
-
-/** Collect `[op, type, urn]` from a raw preview `--json` document (either shape). */
-export function collectSteps(raw: string): Step[] {
-  const steps: Step[] = [];
-  const add = (meta: StepMeta | undefined) => {
-    if (meta && meta.op) steps.push([meta.op, meta.type ?? "", meta.urn ?? ""]);
-  };
-  let doc: unknown = null;
-  try {
-    doc = JSON.parse(raw);
-  } catch {
-    doc = null;
-  }
-  if (doc && typeof doc === "object" && !Array.isArray(doc)) {
-    const d = doc as {
-      steps?: StepMeta[];
-      resourcePreEvent?: { metadata?: StepMeta };
-    };
-    for (const entry of d.steps ?? []) add(entry);
-    add(d.resourcePreEvent?.metadata);
-  }
-  for (const line of raw.split("\n")) {
-    const t = line.trim();
-    if (!t) continue;
-    let event: unknown;
-    try {
-      event = JSON.parse(t);
-    } catch {
-      continue;
-    }
-    if (event && typeof event === "object")
-      add(
-        (event as { resourcePreEvent?: { metadata?: StepMeta } })
-          .resourcePreEvent?.metadata,
-      );
-  }
-  return dedupeSort(steps);
-}
 
 export interface GateInput {
   steps: Step[];

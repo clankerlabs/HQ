@@ -237,7 +237,7 @@ protocol needs:
 
 ```bash
 export BOARD_URL=https://api.example.com/b/ops
-export BOARD_TOKEN=<a token from `hq token`>
+export BOARD_TOKEN=<a token from `hq token create --name NAME`>
 ```
 
 `GET <address>/openapi.json` describes every route.

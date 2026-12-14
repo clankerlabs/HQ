@@ -15,19 +15,18 @@ description: >-
 # THE CREDENTIALS. There is exactly one secret, the state token, passed as the input `state-token`: it
 # is the `env:` of the one step that reads the App out of the stage's store, never written to GITHUB_ENV and
 # never in argv. The App that may push to the replica is a STORED value of the stage (`replicatorAppId`
-# and `replicatorAppPrivateKey`, set with `hq setup app link --purpose replicator --repository <owner/name>`;
-# the earlier names `distributionAppId` and `distributionAppPrivateKey` are read for one release when the
-# current ones are absent). A token is minted from it for ONE repository, the replica's, for an hour: first
-# read-only, for the guard below, then again for the publish (write; read-only in a dry run), so a long gate
-# between the two never runs a token out. The token reaches `git` through a credential helper that reads it
+# and `replicatorAppPrivateKey`, set with `hq setup app link --purpose replicator --repository <owner/name>`).
+# A token is minted from it for ONE repository, the replica's, for an hour: first read-only, for the guard
+# below, then again for the publish (write; read-only in a dry run), so a long gate between the two never
+# runs a token out. The token reaches `git` through a credential helper that reads it
 # from the environment: never a URL, a config file or an argument. The action reads no `secrets` context.
 # Why an App token and not the workflow's own: a push made with `GITHUB_TOKEN` does not start the
 # replica's workflows, and the chain needs it to.
 #
 # THE LOOP GUARD. A replica is never published to an ancestor. The job refuses, before any credential is
 # read, a target that is the calling repository itself and one that the copy's own source marker
-# (`.replica/source.json`, or `.distribution/source.json` in an older copy) names as its source. With the
-# credential it then reads the target: a target that holds the tag as a release this source published
+# (`.replica/source.json`) names as its source. With the credential it then reads the target: a target
+# that holds the tag as a release this source published
 # (a commit that says `Source tag: <tag>`) is left alone and the run ends `skipped`, so a re-run, a retry
 # and a double trigger do nothing twice; a target that holds the tag as anything else (the source this copy
 # was made from holds every tag of its own) is REFUSED. `publish` is idempotent per tag on its own, too.
@@ -167,11 +166,8 @@ runs:
         if [ -n "$self" ] && [ "${REPOSITORY,,}" = "${self,,}" ]; then
           fail "replica $NAME names $REPOSITORY, which is this repository: a replica is never published to its own source"
         fi
-        marker=""
-        for m in .replica/source.json .distribution/source.json; do
-          if [ -f "$m" ]; then marker="$m"; break; fi
-        done
-        if [ -n "$marker" ]; then
+        marker=.replica/source.json
+        if [ -f "$marker" ]; then
           upstream="$(jq -r '.source.repository // empty' "$marker" 2>/dev/null || true)"
           if [ -n "$upstream" ] && [ "${upstream,,}" = "${REPOSITORY,,}" ]; then
             fail "replica $NAME names $REPOSITORY, the repository this copy was made from ($marker): a replica is never published to an ancestor in its chain"
@@ -209,21 +205,12 @@ runs:
         dir="$(mktemp -d "${RUNNER_TEMP:?}/replica-app.XXXXXX")"
         chmod 700 "$dir"
         trap 'rm -rf "$dir"' EXIT
-        # The current name first; the earlier name is read for one release, with a warning.
         read_value() {
-          local current="$1" legacy="$2" file="$3"
-          if node "$FACTORY_BIN" infra secrets get "$current" --out "$dir/$file" --config "$CONFIG" --stage "$STAGE" 2>"$dir/err"; then
-            return 0
-          fi
-          if node "$FACTORY_BIN" infra secrets get "$legacy" --out "$dir/$file" --config "$CONFIG" --stage "$STAGE" 2>"$dir/err"; then
-            echo "::warning::the App is stored under the old name $legacy: store it as $current (the old name is read for one release)"
-            return 0
-          fi
-          return 1
+          node "$FACTORY_BIN" infra secrets get "$1" --out "$dir/$2" --config "$CONFIG" --stage "$STAGE" 2>"$dir/err"
         }
         missing="the App that publishes to $REPOSITORY is not configured for stage $STAGE: run \`hq setup app link --purpose replicator --repository $REPOSITORY\`"
-        read_value replicatorAppId distributionAppId id || fail "$missing (replicatorAppId is not stored)"
-        read_value replicatorAppPrivateKey distributionAppPrivateKey key || fail "$missing (replicatorAppPrivateKey is not stored)"
+        read_value replicatorAppId id || fail "$missing (replicatorAppId is not stored)"
+        read_value replicatorAppPrivateKey key || fail "$missing (replicatorAppPrivateKey is not stored)"
         id="$(tr -d '[:space:]' < "$dir/id")"
         printf '%s' "$id" | grep -Eq '^[0-9]+$' || fail "the stored App id is not a number"
         [ -s "$dir/key" ] || fail "the stored App key is empty"

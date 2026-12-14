@@ -1,6 +1,5 @@
 import {
   cloudflareOutputsStore,
-  memoryOutputsStore,
   parseStoredOutputs,
   type StoredOutputs,
 } from "../../src/infra/outputs-store.js";
@@ -129,15 +128,5 @@ describe("the Cloudflare outputs store", () => {
     expect(() => parseStoredOutputs("{}", "api", "staging")).toThrow(
       /malformed/,
     );
-  });
-});
-
-describe("the in-memory store", () => {
-  it("round-trips and deletes", async () => {
-    const s = memoryOutputsStore(ACCOUNT);
-    await s.put(doc);
-    expect(await s.get("api", "staging")).toEqual(doc);
-    await s.delete("api", "staging");
-    expect(await s.get("api", "staging")).toBeUndefined();
   });
 });

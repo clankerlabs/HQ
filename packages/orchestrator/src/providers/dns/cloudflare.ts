@@ -19,7 +19,7 @@ import {
  *   CONTAINER records (`dev-<user>.<zone>`, `<port>-dev-<user>.<zone>`) are
  *   NOT Pulumi resources. N developers provisioning in parallel would
  *   serialise on one stack and every provision would be a `pulumi up` of
- *   the host; instead they are idempotent API writes (`reconcileRecords`)
+ *   the host; instead they are idempotent API writes (`reconcileContainerDns`)
  *   that the container engine calls. The gate never sees them, so
  *   the safety is IN THE CODE: a record is touched only if it carries this
  *   host's ownership tag in its `comment`, asserted before every update and
@@ -207,127 +207,7 @@ export async function readRecord(args: {
   return r ? { type: r.type, content: r.content } : undefined;
 }
 
-interface DesiredRecord {
-  /** Fully-qualified name. */
-  name: string;
-  /** CNAME target (the tunnel). */
-  target: string;
-}
-
-export interface ReconcileArgs {
-  zoneId: string;
-  /** Ownership tag; every record written carries it as `comment`, and nothing without it is touched. */
-  ownerTag: string;
-  desired: DesiredRecord[];
-  /** Names that should NOT exist any more (teardown). Same ownership rule. */
-  remove?: string[];
-  apiToken: string;
-  fetch: FetchLike;
-  log?: (line: string) => void;
-}
-
-export interface ReconcileResult {
-  created: string[];
-  updated: string[];
-  deleted: string[];
-  unchanged: string[];
-  /** Records that exist under a desired/removed name but are NOT ours — reported, never touched. */
-  refused: { name: string; comment: string }[];
-}
-
-/** The in-code ownership assertion. Exported so the test pins it. */
+/** The in-code ownership assertion, before every write to a container record (`cloudflare-records.ts`). */
 export function assertOwned(record: CfRecord, ownerTag: string): boolean {
   return (record.comment ?? "") === ownerTag;
-}
-
-export async function reconcileRecords(
-  a: ReconcileArgs,
-): Promise<ReconcileResult> {
-  const log = a.log ?? (() => {});
-  const result: ReconcileResult = {
-    created: [],
-    updated: [],
-    deleted: [],
-    unchanged: [],
-    refused: [],
-  };
-  const lookup = (name: string) =>
-    cfJson<CfRecord[]>(
-      a.fetch,
-      a.apiToken,
-      "GET",
-      `/zones/${a.zoneId}/dns_records?name=${encodeURIComponent(name)}`,
-    );
-
-  for (const want of a.desired) {
-    const existing = await lookup(want.name);
-    const body = {
-      type: "CNAME",
-      name: want.name,
-      content: want.target,
-      proxied: true,
-      ttl: RECORD_TTL_AUTO,
-      comment: a.ownerTag,
-    };
-    const mine = existing.find((r) => assertOwned(r, a.ownerTag));
-    const foreign = existing.filter((r) => !assertOwned(r, a.ownerTag));
-    if (foreign.length) {
-      // Someone else's record under this name: we neither update nor shadow it.
-      for (const f of foreign)
-        result.refused.push({ name: f.name, comment: f.comment ?? "" });
-      log(
-        `refusing ${want.name}: ${foreign.length} record(s) not tagged ${a.ownerTag}`,
-      );
-      continue;
-    }
-    if (mine) {
-      if (
-        mine.type === "CNAME" &&
-        mine.content === want.target &&
-        mine.proxied === true
-      ) {
-        result.unchanged.push(want.name);
-      } else {
-        await cfJson(
-          a.fetch,
-          a.apiToken,
-          "PUT",
-          `/zones/${a.zoneId}/dns_records/${mine.id}`,
-          body,
-        );
-        result.updated.push(want.name);
-        log(`updated CNAME ${want.name} → ${want.target}`);
-      }
-    } else {
-      await cfJson(
-        a.fetch,
-        a.apiToken,
-        "POST",
-        `/zones/${a.zoneId}/dns_records`,
-        body,
-      );
-      result.created.push(want.name);
-      log(`created CNAME ${want.name} → ${want.target}`);
-    }
-  }
-
-  for (const name of a.remove ?? []) {
-    const existing = await lookup(name);
-    for (const r of existing) {
-      if (!assertOwned(r, a.ownerTag)) {
-        result.refused.push({ name: r.name, comment: r.comment ?? "" });
-        log(`refusing to delete ${name}: not tagged ${a.ownerTag}`);
-        continue;
-      }
-      await cfJson(
-        a.fetch,
-        a.apiToken,
-        "DELETE",
-        `/zones/${a.zoneId}/dns_records/${r.id}`,
-      );
-      result.deleted.push(name);
-      log(`deleted CNAME ${name}`);
-    }
-  }
-  return result;
 }

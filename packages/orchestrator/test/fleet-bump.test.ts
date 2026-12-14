@@ -54,6 +54,11 @@ interface FakeRepo {
 
 function fakeBump(repos: Record<string, FakeRepo>) {
   const writes: { op: string; repo: string; detail?: unknown }[] = [];
+  // Branches this fake's own writes made: a branch outlives the run that created it.
+  const created = new Set<string>();
+  const exists = (repo: string, branch: string) =>
+    repos[repo]?.branches?.[branch] !== undefined ||
+    created.has(`${repo}#${branch}`);
   const gh: BumpGithub = {
     async tagCommit(repo, tag) {
       if (repo === ENGINE_REPO && tag === TAG) return NEW;
@@ -80,8 +85,22 @@ function fakeBump(repos: Record<string, FakeRepo>) {
     async findPull(repo) {
       return repos[repo]!.openPull;
     },
+    async branchExists(repo, branch) {
+      return exists(repo, branch);
+    },
     async createBranch(repo, branch, from) {
+      // What GitHub answers for a ref that is already there.
+      if (exists(repo, branch))
+        throw new Error(`POST /repos/${repo}/git/refs -> HTTP 422`);
+      created.add(`${repo}#${branch}`);
       writes.push({ op: "branch", repo, detail: { branch, from } });
+    },
+    async resetBranch(repo, branch, to) {
+      if (!exists(repo, branch))
+        throw new Error(
+          `PATCH /repos/${repo}/git/refs/heads/${branch} -> HTTP 422`,
+        );
+      writes.push({ op: "reset", repo, detail: { branch, to } });
     },
     async writeFile(repo, branch, file, content, message) {
       writes.push({
@@ -609,6 +628,147 @@ describe("opening the pull requests", () => {
     expect(writes).toEqual([]);
     expect(bumpIncomplete(plan, outcomes)).toBe(true);
   });
+
+  describe("a branch left without a pull request (bump-pr.machine.ts)", () => {
+    const BASE = "a1" + "0".repeat(38);
+    const api = () => fleetFile(entry("acme/api")).toString();
+
+    it("a run that died after it created the branch is resumed by the next one: the branch is reset to the base and the pull request is opened", async () => {
+      const { gh, writes } = fakeBump({ "acme/api": FLEET["acme/api"] });
+      // The first run: the branch is created, then the write is refused (or the runner is killed).
+      let dead = true;
+      const dying: BumpGithub = {
+        ...gh,
+        async writeFile(...args) {
+          if (dead) throw new Error("PUT /contents -> HTTP 502");
+          return gh.writeFile(...args);
+        },
+      };
+      const plan = await planBump({ fleetFile: api(), to: TAG, github: dying });
+      expect(await openBumpPrs(plan, dying)).toEqual([
+        {
+          slug: "acme/api",
+          result: "failed",
+          reason: "PUT /contents -> HTTP 502",
+        },
+      ]);
+      expect(writes.map((w) => w.op)).toEqual(["branch"]);
+
+      // The next run finds the branch and no pull request.
+      dead = false;
+      const again = await planBump({
+        fleetFile: api(),
+        to: TAG,
+        github: dying,
+      });
+      const outcomes = await openBumpPrs(again, dying);
+      expect(outcomes).toEqual([
+        {
+          slug: "acme/api",
+          result: "opened",
+          url: "https://github.com/acme/api/pull/7",
+        },
+      ]);
+      expect(writes.map((w) => w.op)).toEqual([
+        "branch",
+        "reset",
+        "write",
+        "pull",
+      ]);
+      expect(writes[1]!.detail).toEqual({ branch: bumpBranch(TAG), to: BASE });
+      expect(bumpIncomplete(again, outcomes)).toBe(false);
+    });
+
+    it("a run that died after the files and before the pull request is resumed the same way", async () => {
+      const { gh, writes } = fakeBump({ "acme/api": FLEET["acme/api"] });
+      let dead = true;
+      const dying: BumpGithub = {
+        ...gh,
+        async openPull(...args) {
+          if (dead) throw new Error("POST /pulls -> HTTP 500");
+          return gh.openPull(...args);
+        },
+      };
+      const plan = await planBump({ fleetFile: api(), to: TAG, github: dying });
+      expect((await openBumpPrs(plan, dying))[0]!.result).toBe("failed");
+      dead = false;
+      expect((await openBumpPrs(plan, dying))[0]!.result).toBe("opened");
+      expect(writes.map((w) => w.op)).toEqual([
+        "branch",
+        "write",
+        "reset",
+        "write",
+        "pull",
+      ]);
+    });
+
+    it("a pull request closed unmerged leaves the branch: the next bump resets it and opens a new one", async () => {
+      const { gh, writes } = fakeBump({
+        "acme/api": {
+          ...FLEET["acme/api"],
+          // the branch of the closed pull request, on an older base
+          branches: { main: BASE, [bumpBranch(TAG)]: "0d" + "0".repeat(38) },
+        },
+      });
+      const plan = await planBump({ fleetFile: api(), to: TAG, github: gh });
+      expect(await openBumpPrs(plan, gh)).toEqual([
+        {
+          slug: "acme/api",
+          result: "opened",
+          url: "https://github.com/acme/api/pull/7",
+        },
+      ]);
+      expect(writes.map((w) => w.op)).toEqual(["reset", "write", "pull"]);
+      expect(writes[0]!.detail).toEqual({ branch: bumpBranch(TAG), to: BASE });
+    });
+
+    it("an open pull request wins over the branch: nothing is reset or written", async () => {
+      const { gh, writes } = fakeBump({
+        "acme/api": {
+          ...FLEET["acme/api"],
+          branches: { main: BASE, [bumpBranch(TAG)]: "0d" + "0".repeat(38) },
+          openPull: "https://github.com/acme/api/pull/3",
+        },
+      });
+      const plan = await planBump({ fleetFile: api(), to: TAG, github: gh });
+      expect(await openBumpPrs(plan, gh)).toEqual([
+        {
+          slug: "acme/api",
+          result: "exists",
+          url: "https://github.com/acme/api/pull/3",
+        },
+      ]);
+      expect(writes).toEqual([]);
+    });
+
+    it("a branch that cannot be reset is a failure with GitHub's answer, and nothing is written on it", async () => {
+      const { gh, writes } = fakeBump({
+        "acme/api": {
+          ...FLEET["acme/api"],
+          branches: { main: BASE, [bumpBranch(TAG)]: "0d" + "0".repeat(38) },
+        },
+      });
+      const refusing: BumpGithub = {
+        ...gh,
+        async resetBranch() {
+          throw new Error("PATCH /git/refs -> HTTP 403");
+        },
+      };
+      const plan = await planBump({
+        fleetFile: api(),
+        to: TAG,
+        github: refusing,
+      });
+      expect(await openBumpPrs(plan, refusing)).toEqual([
+        {
+          slug: "acme/api",
+          result: "failed",
+          reason: "PATCH /git/refs -> HTTP 403",
+        },
+      ]);
+      expect(writes).toEqual([]);
+    });
+  });
 });
 
 describe("GitHub's REST API behind the seam", () => {
@@ -689,6 +849,36 @@ describe("GitHub's REST API behind the seam", () => {
     expect(
       ff.calls.find((c) => c.url.includes("pulls?state=open"))!.url,
     ).toContain("head=acme%3Aorchestrator%2Fbump-v1.26.0");
+  });
+
+  it("reads whether a branch exists (a 404 is `no`, any other failure is raised) and resets one with a forced update", async () => {
+    const ff = fakeFetch([
+      (c) =>
+        c.method === "GET" && c.url.endsWith("/git/ref/heads/orchestrator/bump")
+          ? { body: { object: { sha: A } } }
+          : undefined,
+      (c) =>
+        c.method === "GET" && c.url.endsWith("/git/ref/heads/gone")
+          ? { status: 404, body: {} }
+          : undefined,
+      (c) =>
+        c.method === "GET" && c.url.endsWith("/git/ref/heads/denied")
+          ? { status: 403, body: {} }
+          : undefined,
+      (c) => (c.method === "PATCH" ? { body: {} } : undefined),
+    ]);
+    const gh = restGithub(ff.fetch, "tok");
+    expect(await gh.branchExists("acme/api", "orchestrator/bump")).toBe(true);
+    expect(await gh.branchExists("acme/api", "gone")).toBe(false);
+    await expect(gh.branchExists("acme/api", "denied")).rejects.toThrow(
+      "GET /repos/acme/api/git/ref/heads/denied -> HTTP 403",
+    );
+    await gh.resetBranch("acme/api", "orchestrator/bump", A);
+    const patch = ff.calls.find((c) => c.method === "PATCH")!;
+    expect(patch.url).toBe(
+      "https://api.github.com/repos/acme/api/git/refs/heads/orchestrator/bump",
+    );
+    expect(JSON.parse(patch.body!)).toEqual({ sha: A, force: true });
   });
 
   it("raises a failure with the method, path and status", async () => {

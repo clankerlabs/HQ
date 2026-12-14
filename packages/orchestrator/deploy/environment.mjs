@@ -18,15 +18,11 @@ export function normalizeOrigin(value) {
 export const previewAlias = branch => (branch || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 28).replace(/^-+|-+$/g, "");
 
 const PROFILE_KEYS = ["environments", "dynamicOrigin", "appOrigin"];
-// Options 1.x accepted and 2.0.0 removed: every run now reads absolute origins from
-// STATIC_SITE_BASE_URL (and STATIC_SITE_ORIGIN / STATIC_SITE_APP_ORIGIN), nothing else.
-const REMOVED_PROFILE_KEYS = ["baseUrlKeys", "allowHostname", "allowUrlPrefix"];
 
 /** The environment profile is exactly the allowlist plus the two optional origin requirements. */
 export function assertProfile(profile) {
   if (!profile || typeof profile !== "object") throw new Error("Declare the environment allowlist");
   for (const key of Object.keys(profile)) {
-    if (REMOVED_PROFILE_KEYS.includes(key)) throw new Error(`environmentProfile.${key} was removed in 2.0.0: set STATIC_SITE_BASE_URL to the full origin (https://host) and drop the option`);
     if (!PROFILE_KEYS.includes(key)) throw new Error(`Unknown environmentProfile key: ${key}`);
   }
 }

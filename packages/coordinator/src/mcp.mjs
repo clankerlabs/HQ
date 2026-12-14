@@ -1,4 +1,4 @@
-// `coordinator mcp`: a Model Context Protocol server over stdio, so an agent
+// `hq mcp`: a Model Context Protocol server over stdio, so an agent
 // harness (Claude Code, Codex, Antigravity, ...) gets gateway as native tools. It is the
 // CLI's client library behind its tools; no SDK, no dependencies.
 //
@@ -240,7 +240,7 @@ const TOOLS = [
 ];
 
 // Every board tool may name the board it is about. Left out, it is this server's board as before. A board
-// on another gateway is written `name@https://host` (or the address `coordinator board url` prints) and is
+// on another gateway is written `name@https://host` (or the address `hq board url` prints) and is
 // reached with the login saved for that gateway, as an agent; this server's own token never goes there.
 const BOARD_ARG = str("The board, when it is not this server's own: a name, name@https://host, or https://host/b/name");
 for (const t of TOOLS) if (t.name.startsWith("board_")) t.inputSchema.properties.board = BOARD_ARG;

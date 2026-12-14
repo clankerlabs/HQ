@@ -203,54 +203,7 @@ export async function showReview({ client, id }) {
   return answer(client, await client.call("GET", `/reviews/${seg(id)}${await as(client)}`));
 }
 
-// ---- the command line (`coordinator board review ...`, src/board-cli.mjs) ------------------------
-
-export const REVIEW_USAGE = `usage: coordinator board review open --repo <name> [--base <ref>] [--title <t>] [--pr <url>] [--reviewer <login>]... [--json]
-       coordinator board review revise <id> [--repo <name>] [--base <ref>] [--json]
-       coordinator board review list [--state open|changes_requested|approved|closed|all] [--mine] [--needs-me] [--json]
-       coordinator board review show <id> [--json]`;
-
-const VALUED = new Set(["repo", "base", "title", "pr", "reviewer", "state"]);
-const FLAGS = new Set(["json", "mine", "needs-me"]);
-const ALLOWED = {
-  open: ["repo", "base", "title", "pr", "reviewer", "json"],
-  revise: ["repo", "base", "json"],
-  list: ["state", "mine", "needs-me", "json"],
-  show: ["json"],
-};
-
-/** `review <sub> [id] [--flags]` -> `{sub, id, repo, base, title, pr, reviewers, state, mine, needsMe, json}`; throws on a bad line. */
-export function parseReviewArgs(args) {
-  const [sub, ...rest] = args;
-  if (!sub || !ALLOWED[sub]) throw new Error(sub ? `unknown review verb: ${sub}` : "review needs a verb");
-  const out = { sub, id: "", repo: "", base: "", title: "", pr: "", reviewers: [], state: "", mine: false, needsMe: false, json: false };
-  const ids = [];
-  for (let i = 0; i < rest.length; i++) {
-    const m = /^--([a-z-]+)(?:=([\s\S]*))?$/.exec(rest[i]);
-    if (!m) {
-      ids.push(rest[i]);
-      continue;
-    }
-    const [, k, inline] = m;
-    if (!ALLOWED[sub].includes(k)) throw new Error(`review ${sub} takes no --${k}`);
-    if (FLAGS.has(k)) {
-      if (inline !== undefined) throw new Error(`--${k} takes no value`);
-      out[k === "needs-me" ? "needsMe" : k] = true;
-      continue;
-    }
-    if (!VALUED.has(k)) throw new Error(`unknown option --${k}`);
-    const v = inline !== undefined ? inline : rest[++i];
-    if (v === undefined || v === "") throw new Error(`--${k} needs a value`);
-    if (k === "reviewer") out.reviewers.push(v.replace(/^@/, ""));
-    else out[k === "pr" ? "pr" : k] = v;
-  }
-  const wantsId = sub === "revise" || sub === "show";
-  if (wantsId && ids.length !== 1) throw new Error(`review ${sub} takes one review id`);
-  if (!wantsId && ids.length) throw new Error(`review ${sub} takes no ${ids[0]}`);
-  if (wantsId) out.id = ids[0];
-  if (sub === "open" && !out.repo) throw new Error("review open needs --repo <name>");
-  return out;
-}
+// ---- the command line (`hq board review ...`, src/board-cli.mjs; its options: src/verbs.mjs) -------
 
 // Text from the server, fit for a terminal: no control characters but newline.
 const clean = (v) => String(v ?? "").replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, "");
@@ -277,23 +230,20 @@ function shown(r) {
   return out.join("\n");
 }
 
-/** Runs `review ...` (the words after `board`). Resolves to the exit code. */
-export async function runReview(args, { client, root, stdout = process.stdout, stderr = process.stderr }) {
-  let a;
-  try {
-    a = parseReviewArgs(args);
-  } catch (e) {
-    stderr.write(`[gateway] error: ${e.message}\n${REVIEW_USAGE}\n`);
-    return 2;
-  }
+/**
+ * Runs `board review <sub>` with its options and positionals as src/verbs.mjs read them (`values`:
+ * repo, base, title, pr, reviewer, state, mine, needs-me, json). Resolves to the exit code.
+ */
+export async function runReview(sub, values, positionals, { client, root, stdout = process.stdout, stderr = process.stderr }) {
+  const a = { ...values, reviewers: (values.reviewer ?? []).map((r) => String(r).replace(/^@/, "")), id: positionals[0] };
   const print = (v, human) => stdout.write(`${a.json ? JSON.stringify(v) : human(v)}\n`);
   try {
-    if (a.sub === "open") {
+    if (sub === "open") {
       print(await openReview({ client, dir: repoDir(root, a.repo), repo: a.repo, base: a.base, title: a.title, pr: a.pr, reviewers: a.reviewers }), (r) => described(r, "opened"));
-    } else if (a.sub === "revise") {
+    } else if (sub === "revise") {
       print(await reviseReview({ client, root, id: a.id, repo: a.repo, base: a.base, dir: a.repo ? repoDir(root, a.repo) : undefined }), (r) => described(r, "revised"));
-    } else if (a.sub === "list") {
-      const list = await listReviews({ client, state: a.state, needsMe: a.needsMe, mine: a.mine });
+    } else if (sub === "list") {
+      const list = await listReviews({ client, state: a.state, needsMe: !!a["needs-me"], mine: !!a.mine });
       for (const r of list) print(r, line);
     } else {
       print(await showReview({ client, id: a.id }), shown);
@@ -301,11 +251,11 @@ export async function runReview(args, { client, root, stdout = process.stdout, s
     return 0;
   } catch (e) {
     if (e instanceof ReviewRefused) {
-      stderr.write(`[gateway] error: ${e.message}\n`);
+      stderr.write(`error: ${e.message}\n`);
       return 1;
     }
     const why = e?.data?.error?.message ?? e?.data?.detail ?? (typeof e?.data === "string" ? e.data : null) ?? e.message;
-    stderr.write(`[gateway] error: ${clean(why)}\n`);
+    stderr.write(`error: ${clean(why)}\n`);
     return e?.status === 409 ? 3 : 1;
   }
 }

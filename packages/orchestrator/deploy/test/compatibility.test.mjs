@@ -65,16 +65,13 @@ test("one origin per run: absolute, from STATIC_SITE_BASE_URL only", () => {
   assert.throws(() => readEnvironment(contracts[1].environmentProfile, { env: { ...env, STATIC_SITE_APP_ORIGIN: "app.example.test" } }), /absolute HTTP\(S\) origin/);
 });
 
-test("the 1.x environment options are refused with a clear message, in a contract and in a direct read", () => {
-  for (const key of ["baseUrlKeys", "allowHostname", "allowUrlPrefix"]) {
-    const legacy = structuredClone(contracts[0]);
-    legacy.environmentProfile[key] = key === "baseUrlKeys" ? ["STATIC_SITE_BASE_URL", "APP_URL"] : true;
-    assert.throws(() => validateContract(legacy), new RegExp(`environmentProfile\\.${key} was removed in 2\\.0\\.0: set STATIC_SITE_BASE_URL to the full origin`));
-    assert.throws(() => readEnvironment(legacy.environmentProfile, { env: baseEnv }), /was removed in 2\.0\.0/);
+test("an environment option the profile does not know is refused, in a contract and in a direct read", () => {
+  for (const key of ["baseUrlKeys", "allowHostname", "somethingElse"]) {
+    const unknown = structuredClone(contracts[0]);
+    unknown.environmentProfile[key] = true;
+    assert.throws(() => validateContract(unknown), new RegExp(`Unknown environmentProfile key: ${key}`));
+    assert.throws(() => readEnvironment(unknown.environmentProfile, { env: baseEnv }), new RegExp(`Unknown environmentProfile key: ${key}`));
   }
-  const unknown = structuredClone(contracts[0]);
-  unknown.environmentProfile.somethingElse = true;
-  assert.throws(() => validateContract(unknown), /Unknown environmentProfile key: somethingElse/);
   // the pinned Pages project ID option is gone too: a contract naming one is refused, not silently ignored
   const pinned = structuredClone(contracts[0]);
   pinned.targets[0].id = "a-project-id";

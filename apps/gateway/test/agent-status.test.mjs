@@ -8,14 +8,14 @@
 // Proved here: the question is asked; a terminal that answers gets plain reports and one that does not
 // gets none of the plain form inside tmux (the wrapped form) and the plain form outside it; the
 // agent's records are cleared when it starts and when it stops; SIGUSR2 writes them again;
-// `coordinator status-clear --label` removes an agent's records; no message text and no tool's
+// `hq agent clear --name` removes an agent's records; no message text and no tool's
 // content is in a report.
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { CLI, fakeAcpEnv, projectRoot, sleep, testServer, tmp, watchAcpViolations } from "./helpers.mjs";
+import { CLI, quietly, fakeAcpEnv, projectRoot, sleep, testServer, tmp, watchAcpViolations } from "./helpers.mjs";
 import { STATUS, RUN_SAYS } from "@clankerlabs/coordinator/status-osc";
 import { parse, sequences, unwrapTmux } from "../../../tests/standards/osc7501/parser.mjs";
 
@@ -53,7 +53,7 @@ const quote = (s) => `'${String(s).replaceAll("'", `'\\''`)}'`;
  * the protocol, then the device attributes), "da" (only the device attributes) or "none".
  */
 function onTerminal(args, { env = {}, answer = "yes" } = {}) {
-  const command = [process.execPath, CLI, ...(process.env.STATUS_DEBUG ? [] : ["--quiet"]), ...args].map(quote).join(" ");
+  const command = [process.execPath, CLI, ...(process.env.STATUS_DEBUG ? args : quietly(args))].map(quote).join(" ");
   const child = spawn("script", ["-qfec", command, "/dev/null"], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...env } });
   let out = "";
   let answered = false;
@@ -249,17 +249,17 @@ test("5 a terminal that answers inside tmux (a reader is there) gets the plain f
   }
 });
 
-test("6 `coordinator status-clear --label` removes an agent's records from the terminal it is run in, wrapped inside tmux; exit 0", async () => {
+test("6 `hq agent clear --name` removes an agent's records from the terminal it is run in, wrapped inside tmux; exit 0", async () => {
   for (const [tmux, expected] of [["", `${ESC}]7501;state=clear:id=pod${ESC}\\`], ["/tmp/tmux-1000/default,100,0", `${ESC}Ptmux;${ESC}${ESC}]7501;state=clear:id=pod${ESC}${ESC}\\${ESC}\\`]]) {
-    const t = onTerminal(["status-clear", "--label", "pod"], { env: { TMUX: tmux, GATEWAY_TOKEN: "", GATEWAY_AGENT_LABEL: "" }, answer: "none" });
+    const t = onTerminal(["agent", "clear", "--name", "pod"], { env: { TMUX: tmux, GATEWAY_TOKEN: "" }, answer: "none" });
     const end = await Promise.race([t.exited, sleep(15000).then(() => null)]);
     assert.ok(end, "it ended");
     assert.equal(end.code, 0);
     assert.equal(t.out.replace(/\r\n$/, ""), expected);
     assert.ok(parse(unwrapTmux(t.out)).ok);
   }
-  // another agent's label is another id: it removes that agent's records and no other's
-  const t = onTerminal(["status-clear", "--label", "pod-codex"], { env: { TMUX: "", GATEWAY_TOKEN: "" }, answer: "none" });
+  // another agent's name is another id: it removes that agent's records and no other's
+  const t = onTerminal(["agent", "clear", "--name", "pod-codex"], { env: { TMUX: "", GATEWAY_TOKEN: "" }, answer: "none" });
   await t.exited;
   assert.equal(parse(t.out.trim()).report.id, "pod-codex");
 });
@@ -366,7 +366,7 @@ test("8 inside a real tmux the wrapped clear reaches the attached terminal only 
       tmux("kill-server");
     }
   };
-  const run = `GATEWAY_TOKEN= ${quote(process.execPath)} ${quote(CLI)} status-clear --label pod`;
+  const run = `GATEWAY_TOKEN= ${quote(process.execPath)} ${quote(CLI)} agent clear --name pod`;
   assert.ok((await trial("on", run)).includes(clearBytes), "wrapped, passthrough on: it arrives");
   assert.ok(!(await trial("off", run)).includes(clearBytes), "wrapped, passthrough off: tmux drops it");
   assert.ok(!(await trial("on", "printf '\\033]7501;state=clear:id=pod\\033\\\\'")).includes(clearBytes), "plain, passthrough on: tmux does not forward it");

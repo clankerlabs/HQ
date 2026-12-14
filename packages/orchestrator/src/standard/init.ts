@@ -79,8 +79,3 @@ export function initStandard(
     ],
   };
 }
-
-/** `init --profile repo`, the engine's own standard. */
-export function initMonorepo(opts: InitOptions): InitResult {
-  return initStandard(opts, "repo");
-}

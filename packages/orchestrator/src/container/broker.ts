@@ -6,8 +6,6 @@ import { GITHUB_API } from "./identity.js";
 
 /** Where gateway answers a container's git credential helper with a GitHub App installation token. */
 const BROKER_PATH = "/broker/git-credential";
-/** Where gateway answers the pod owner's CONNECTED credentials (`agents.http[].connect`), under the same capability. */
-const BROKER_CONNECTIONS_PATH = "/broker/connections";
 
 export interface BrokerEnv {
   url: string;
@@ -370,103 +368,4 @@ function brokerHeaders(env: BrokerEnv): Record<string, string> {
         }
       : {}),
   };
-}
-
-/**
- * `GET /broker/connections`: the capability's subject's connections by server
- * NAME and the VERSION they are (null from a gateway that predates it), or
- * why they could not be read.
- */
-export type BrokerConnections =
-  | { ok: true; version: number | null; values: Map<string, string> }
-  | { ok: false; reason: string };
-
-/** The longest a held read may wait, in seconds (the gateway caps it there too). */
-export const BROKER_CONNECTIONS_WAIT_MAX_S = 25;
-
-/**
- * Optional long-poll: with `since` (a version this caller holds) and `wait`
- * (seconds, at most {@link BROKER_CONNECTIONS_WAIT_MAX_S}) the gateway holds
- * the answer until the subject's connections move past `since` or the wait
- * runs out, and answers the same shape either way.
- */
-export interface BrokerConnectionsWait {
-  since: number;
-  wait: number;
-}
-
-/**
- * The pod owner's connections (CONTRACT C; `version` and the
- * long-poll): `GET /broker/connections[?since=<n>&wait=<s>]` with
- * the pod's capability answers
- * `{"version":<n>,"connections":[{"name":"<server name>","value":"<credential>"}]}`
- * for the capability's subject — the developer, and nobody else's. `version`
- * moves on every connect, disconnect and stored refresh of that person's
- * connections. Never a throw: a provision treats a failure as a WARNING (the
- * host store stands), so this reports the reason and nothing more. No value
- * reaches the reason.
- */
-export async function brokerConnections(
-  env: BrokerEnv,
-  fetchFn: FetchLike,
-  poll?: BrokerConnectionsWait,
-): Promise<BrokerConnections> {
-  const origin = new URL(env.url).origin;
-  let query = "";
-  if (poll) {
-    if (!Number.isSafeInteger(poll.since) || poll.since < 0)
-      return {
-        ok: false,
-        reason: "since is a version: a non-negative integer",
-      };
-    if (!Number.isFinite(poll.wait) || poll.wait < 0)
-      return { ok: false, reason: "wait is a number of seconds, 0 or more" };
-    const wait = Math.min(BROKER_CONNECTIONS_WAIT_MAX_S, poll.wait);
-    query = `?since=${poll.since}&wait=${wait}`;
-  }
-  let res: Awaited<ReturnType<FetchLike>>;
-  try {
-    res = await fetchFn(`${origin}${BROKER_CONNECTIONS_PATH}${query}`, {
-      method: "GET",
-      headers: brokerHeaders(env),
-    });
-  } catch (e) {
-    return {
-      ok: false,
-      reason: `gateway at ${origin}: ${e instanceof Error ? e.message : String(e)}`,
-    };
-  }
-  if (res.status !== 200)
-    return {
-      ok: false,
-      reason: `gateway at ${origin} answered HTTP ${res.status}`,
-    };
-  let body: unknown;
-  try {
-    body = JSON.parse(await res.text());
-  } catch {
-    return { ok: false, reason: `gateway at ${origin} answered with no JSON` };
-  }
-  const list = (body as { connections?: unknown })?.connections;
-  if (!Array.isArray(list))
-    return {
-      ok: false,
-      reason: `gateway at ${origin} answered without a \`connections\` list`,
-    };
-  const rawVersion = (body as { version?: unknown })?.version;
-  const version =
-    typeof rawVersion === "number" &&
-    Number.isSafeInteger(rawVersion) &&
-    rawVersion >= 0
-      ? rawVersion
-      : null;
-  const values = new Map<string, string>();
-  for (const c of list as unknown[]) {
-    const name = (c as { name?: unknown })?.name;
-    const value = (c as { value?: unknown })?.value;
-    if (typeof name !== "string" || typeof value !== "string" || !value)
-      continue;
-    values.set(name, value);
-  }
-  return { ok: true, version, values };
 }

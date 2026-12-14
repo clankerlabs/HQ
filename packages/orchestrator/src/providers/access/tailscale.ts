@@ -20,7 +20,7 @@ import type { FetchLike } from "../ingress/cloudflare-tunnel.js";
  * The prune matches the host's device name EXACTLY or with a `-N` suffix —
  * never a prefix: `startswith("<host>")` would also match `<host>-gateway`,
  * or a container named after the host. Historical registrations are deleted only after `staleDays`,
- * except for an explicitly offline exact current/legacy host registration,
+ * except for an explicitly offline registration under the host's exact name,
  * which is safe to remove immediately.
  */
 const OAUTH_TOKEN_URL = "https://api.tailscale.com/api/v2/oauth/token";
@@ -265,19 +265,12 @@ export function selectStaleHostDevices(
   const cutoff = now.getTime() - staleDays * 86_400_000;
   return devices.filter((d) => {
     const label = d.name.split(".")[0] ?? d.name;
-    const isOfflineLegacyExact =
-      label === spec.namePrefix &&
-      spec.namePrefix !== hostname &&
-      d.online === false;
-    if (!isHostDeviceName(hostname, d.name) && !isOfflineLegacyExact)
-      return false;
+    if (!isHostDeviceName(hostname, d.name)) return false;
     // A rebuilt host can leave a recently-seen, offline registration under
-    // the current or legacy exact name while Tailscale gives the live
-    // replacement a `-N` suffix. Remove only that exact offline record
-    // immediately; do not apply this exception to suffixed or merely
-    // unreported devices.
-    if (d.online === false && (label === hostname || isOfflineLegacyExact))
-      return true;
+    // the exact name while Tailscale gives the live replacement a `-N`
+    // suffix. Remove only that exact offline record immediately; do not
+    // apply this exception to suffixed or merely unreported devices.
+    if (d.online === false && label === hostname) return true;
     const seen = d.lastSeen ? Date.parse(d.lastSeen) : NaN;
     // "never seen" is stale; an unparseable timestamp is NOT (learned nothing ≠ safe to delete).
     if (d.lastSeen && Number.isNaN(seen)) return false;

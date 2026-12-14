@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import { sharedMasker } from "../providers/secrets/mask.js";
+import { SSH_ADDRESS_PATTERN, SSH_LOGIN_PATTERN } from "../schema/refs.js";
 import { HostKeyError, firstHostKeyLine, isHostKeyRefusal } from "./hostkey.js";
 
 /**
@@ -86,12 +87,44 @@ interface SshFiles {
   knownHosts: string;
 }
 
+/**
+ * `user@host` as ssh's destination argument. Both come from a host spec or a provider's
+ * output, and ssh reads a word that starts with `-` as an option (`-oProxyCommand=...`), so a
+ * value that is not a plain login or a plain address is refused before ssh sees it.
+ */
+export function sshDestination(
+  target: Pick<SshTarget, "user" | "host">,
+): string {
+  if (!SSH_LOGIN_PATTERN.test(target.user))
+    throw new Error(`ssh: \`${target.user}\` is not a login name`);
+  if (!SSH_ADDRESS_PATTERN.test(target.host))
+    throw new Error(`ssh: \`${target.host}\` is not a host name or an address`);
+  return `${target.user}@${target.host}`;
+}
+
+// The folders that hold a private key right now. A signal ends the process without running
+// any `finally`, so the first one removes them and then lets the signal do its work.
+const keyDirs = new Set<string>();
+let cleanupOnSignal = false;
+function removeKeyDirsOnSignal(): void {
+  if (cleanupOnSignal) return;
+  cleanupOnSignal = true;
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
+    process.once(signal, () => {
+      for (const dir of keyDirs)
+        fs.rmSync(dir, { recursive: true, force: true });
+      process.kill(process.pid, signal);
+    });
+}
+
 /** The private key and the known_hosts of one run, in a 0700 folder that is removed with them. */
 async function withSshFiles<T>(
   target: SshTarget,
   fn: (files: SshFiles) => Promise<T>,
 ): Promise<T> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "factory-ssh-"));
+  keyDirs.add(dir);
+  removeKeyDirsOnSignal();
   const keyFile = path.join(dir, "key");
   const { privateKey } = target;
   fs.writeFileSync(
@@ -104,6 +137,7 @@ async function withSshFiles<T>(
     return await fn({ keyFile, knownHosts });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+    keyDirs.delete(dir);
   }
 }
 
@@ -157,7 +191,7 @@ function sshExec(
         ...hostKeyArgs(target, files.knownHosts),
         "-i",
         files.keyFile,
-        `${target.user}@${target.host}`,
+        sshDestination(target),
         ...remote,
       ],
       { stdio: ["pipe", "pipe", "pipe"], env: process.env },
@@ -243,7 +277,7 @@ export const defaultSshRunner: SshRunner = {
         if (target.hostKey.line && isHostKeyRefusal(output))
           throw new HostKeyError(
             target.hostKey.alias,
-            `${target.user}@${target.host}`,
+            sshDestination(target),
             target.hostKey.line,
           );
         throw new Error(
@@ -274,7 +308,7 @@ export const defaultSshRunner: SshRunner = {
         if (target.hostKey.line && isHostKeyRefusal(output))
           throw new HostKeyError(
             target.hostKey.alias,
-            `${target.user}@${target.host}`,
+            sshDestination(target),
             target.hostKey.line,
           );
         opts.log?.(`ssh ${target.host}: not ready (attempt ${i}/${attempts})`);

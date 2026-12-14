@@ -1,8 +1,8 @@
 // The guards that keep an agent from using a person's token, as far as the code has them. Only the owner, in person, answers what their
 // agent asks (docs/board.md), so what an agent runs as must be an agent:
-//   - `coordinator agent run` (the runner that answers on the board) refuses to start under a person's
+//   - `hq agent run` (the runner that answers on the board) refuses to start under a person's
 //     identity, before it has opened a session or written one message;
-//   - `coordinator mcp` (the agent's tool server) refuses a person's token, always: it answers the protocol,
+//   - `hq mcp` (the agent's tool server) refuses a person's token, always: it answers the protocol,
 //     so the agent is told why, and runs no tool and reports no presence under it;
 //   - every verb of the CLI, and the board CLI, refuses a person's token when what runs it is marked an
 //     agent's tool (GATEWAY_ROLE=agent: the pod's wrapper and the runner's environment set it), and
@@ -174,7 +174,7 @@ test("the MCP server starts under an agent's token and serves its tools", async 
 test("a CLI run as an agent's tool refuses a person's token on every verb that acts, and says who it is", async () => {
   const person = await mint("ghp_octo");
   const env = { GATEWAY_ROLE: "agent", GATEWAY_TOKEN: person };
-  for (const args of [["status"], ["json"], ["peers"], ["sync", "--once"], ["publish"], ["add", "x", "https://example.invalid/x.git"], ["rm", "x"], ["events"], ["leave"], ["hook", "list"], ["tokens"], ["token", "--name", "x"], ["revoke", "1"], ["board", "list"], ["board", "read", "dev"], ["board", "create", "nope"], ["board", "review", "list"], ["board", "review", "open", "--repo", "x"], ["pod", "status"], ["pod", "sync", "--once"]]) {
+  for (const args of [["pod", "status"], ["pod", "status", "--json"], ["pod", "peers"], ["pod", "sync", "--once"], ["pod", "publish"], ["pod", "add", "x", "https://example.invalid/x.git"], ["pod", "remove", "x"], ["pod", "events"], ["pod", "leave"], ["hook", "list"], ["token", "list"], ["token", "create", "--name", "x"], ["token", "revoke", "1"], ["board", "list"], ["board", "read", "dev"], ["board", "create", "nope"], ["board", "review", "list"], ["board", "review", "open", "--repo", "x"]]) {
     const r = await run(signed, args, env);
     assert.notEqual(r.code, 0, `${args.join(" ")} ran under a person's token`);
     assert.match(r.stderr, /octocat is a person, not an agent/, args.join(" "));
@@ -189,28 +189,28 @@ test("a CLI run as an agent's tool works under an agent's token", async () => {
   const person = await mint("ghp_octo");
   const agent = await mintAgent(person, "tool");
   const env = { GATEWAY_ROLE: "agent", GATEWAY_TOKEN: agent };
-  const r = await run(signed, ["status"], env);
+  const r = await run(signed, ["pod", "status"], env);
   assert.equal(r.code, 0, r.stderr);
   assert.equal((await run(signed, ["board", "list"], env)).code, 0);
 });
 
 test("the role is the environment's: no flag lifts it, and sign-in is not an agent tool's", async () => {
   const person = await mint("ghp_octo");
-  const flag = await run(signed, ["--role", "", "status"], { GATEWAY_ROLE: "agent", GATEWAY_TOKEN: person });
+  const flag = await run(signed, ["pod", "status", "--role", ""], { GATEWAY_ROLE: "agent", GATEWAY_TOKEN: person });
   assert.equal(flag.code, 2);
   assert.match(flag.stderr, /unknown option --role/);
   for (const verb of ["login", "logout"]) {
     const r = await run(signed, [verb], { GATEWAY_ROLE: "agent", GATEWAY_TOKEN: person });
     assert.equal(r.code, 1, verb);
-    assert.match(r.stderr, new RegExp(`coordinator ${verb} is a person's`));
+    assert.match(r.stderr, new RegExp(`hq ${verb} is a person's`));
   }
 });
 
 test("a person's token still works where nothing marks the CLI an agent's tool: a person at a shell", async () => {
   const person = await mint("ghp_octo");
-  const r = await run(signed, ["status"], { GATEWAY_TOKEN: person });
+  const r = await run(signed, ["pod", "status"], { GATEWAY_TOKEN: person });
   assert.equal(r.code, 0, r.stderr);
-  assert.equal((await run(signed, ["tokens"], { GATEWAY_TOKEN: person })).code, 0);
+  assert.equal((await run(signed, ["token", "list"], { GATEWAY_TOKEN: person })).code, 0);
 });
 
 test("a person's login saved on the machine is refused too: the agent finds it where it was left", async () => {
@@ -219,7 +219,7 @@ test("a person's login saved on the machine is refused too: the agent finds it w
   const person = await mint("ghp_octo");
   const { saveCredential } = await import("@clankerlabs/coordinator/client");
   saveCredential(signed.url, { token: person, token_id: "x", login: "octocat", agent: "octocat" }, { GATEWAY_CONFIG_DIR: path.join(root, "config") });
-  const r = await run(signed, ["status"], { GATEWAY_CONFIG_DIR: path.join(root, "config"), GATEWAY_ROLE: "agent", GATEWAY_TOKEN: "" });
+  const r = await run(signed, ["pod", "status"], { GATEWAY_CONFIG_DIR: path.join(root, "config"), GATEWAY_ROLE: "agent", GATEWAY_TOKEN: "" });
   assert.equal(r.code, 1, r.stderr);
   assert.match(r.stderr, /octocat is a person, not an agent/);
 });

@@ -322,9 +322,6 @@ describe("schema/fleet.ts", () => {
 
   it("detectFileKind accepts fleet documents only", () => {
     expect(detectFileKind({ version: 1 })).toBe("fleet");
-    // The retired per-repository manifest was `version: 1` too: a top-level
-    // `repo:` and no `repos:`. Not a fleet file.
-    expect(detectFileKind({ version: 1, repo: { url: "x" } })).toBeNull();
     expect(detectFileKind({ version: "1" })).toBeNull();
     expect(detectFileKind({})).toBeNull();
     expect(detectFileKind(null)).toBeNull();
@@ -678,16 +675,13 @@ describe("fleet/read.ts", () => {
 });
 
 describe("validate accepts fleet YAML and devcontainer JSON only", () => {
-  it("rejects the retired per-repository YAML format", async () => {
+  it("refuses a `version: 1` file that is not a fleet by the fleet's own keys", async () => {
     const { file } = fleetDir(
       "version: 1\nrepo:\n  name: old-app\nhost:\n  ref: ./hosts/dev-host.yml\n",
     );
     const r = await validateFile(file);
-    expect(r.kind).toBe("unknown");
     expect(r.ok).toBe(false);
-    expect(r.errors[0]).toContain("is not a supported configuration file");
-    expect(r.errors[0]).toContain("factory.yml");
-    expect(r.errors[0]).toContain(".devcontainer/devcontainer.json");
+    expect(r.errors[0]).toContain('Unrecognized key: "repo"');
   });
 
   it("rejects unsupported fleet versions", async () => {

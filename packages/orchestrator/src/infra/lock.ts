@@ -1,66 +1,21 @@
 /**
- * The stage's STATE LOCK as a named machine (`state_lock`), and what a reader
- * is told about it.
+ * What a reader is told about the stage's STATE LOCK.
  *
  * A deploy, a removal or a refresh takes the stage's lock for the length of the
  * run and releases it at the end. A run that is killed (a cancelled job, a lost
  * runner) leaves the lock behind, and every later run then fails on it. The
  * error has always said to run `orchestrator infra unlock`; this module is why
- * that verb exists and what makes the message exact:
+ * that verb exists and what makes the message exact.
+ *
+ * The lock is the infrastructure binary's own: the engine never moves it, it
+ * only READS a failed command's text, so this is a classification and not a
+ * machine of ours:
  *
  *   FREE   no lock stands in the way
  *   HELD   a command failed on a lock younger than the longest a run may take
  *   STALE  the lock is older than that: its run cannot still be going
- *
- * The table is DATA in the shape every machine of this repository has
- * (`{ name, initial, states, events, transitions }`), so the guard test can
- * enumerate every (state, event) pair, and a pair absent from it is a REFUSAL
- * with a reason, never a silent no-op.
  */
-
-export const STATE_LOCK = {
-  name: "state_lock",
-  initial: "FREE",
-  states: ["FREE", "HELD", "STALE"],
-  events: ["locked", "aged", "unlock", "released"],
-  transitions: {
-    FREE: {
-      locked: { to: "HELD" },
-      aged: { to: "STALE" },
-      unlock: { to: "FREE" },
-    },
-    HELD: {
-      locked: { to: "HELD" },
-      aged: { to: "STALE" },
-      unlock: { to: "FREE" },
-      released: { to: "FREE" },
-    },
-    STALE: {
-      locked: { to: "STALE" },
-      aged: { to: "STALE" },
-      unlock: { to: "FREE" },
-      released: { to: "FREE" },
-    },
-  },
-} as const;
-
-export type LockState = (typeof STATE_LOCK.states)[number];
-export type LockEvent = (typeof STATE_LOCK.events)[number];
-
-export type LockStep =
-  | { ok: true; to: LockState }
-  | { ok: false; reason: string };
-
-/** The one way to move the machine: a transition, or a refusal that says which pair. */
-export function lockStep(state: LockState, event: LockEvent): LockStep {
-  const row = STATE_LOCK.transitions[state] as Partial<
-    Record<LockEvent, { to: LockState }>
-  >;
-  const t = row[event];
-  return t
-    ? { ok: true, to: t.to }
-    : { ok: false, reason: `a ${state} lock cannot be ${event}` };
-}
+type LockState = "FREE" | "HELD" | "STALE";
 
 /**
  * The longest a run may take: the reusable workflow's `timeout-minutes`
@@ -111,11 +66,9 @@ export function classifyLock(
   const times = (text.match(TIMESTAMP) ?? [])
     .map(parseTime)
     .filter((t): t is number => t !== undefined);
-  const first = lockStep("FREE", "locked");
-  if (!times.length) return { state: first.ok ? first.to : "HELD" };
+  if (!times.length) return { state: "HELD" };
   const ageMs = Math.max(0, now.getTime() - Math.min(...times));
-  const next = lockStep("FREE", ageMs > timeoutMs ? "aged" : "locked");
-  return { state: next.ok ? next.to : "HELD", ageMs };
+  return { state: ageMs > timeoutMs ? "STALE" : "HELD", ageMs };
 }
 
 function humanAge(ms: number): string {

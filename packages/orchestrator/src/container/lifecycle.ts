@@ -2,6 +2,12 @@ import { ingressProvider } from "../providers/ingress/index.js";
 import { assertPodVerb, podStateOf } from "./pod.machine.js";
 import { podDeviceEffects, podDeviceStateOf } from "./pod-device.machine.js";
 import { podDnsEffects, podDnsStateOf } from "./pod-dns.machine.js";
+import {
+  podMemberStartEffects,
+  podMemberStartStateOf,
+  podStartAbandoned,
+  type PodStartingIntent,
+} from "./pod-member-start.machine.js";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -1687,6 +1693,8 @@ export interface PodRecord {
     sshLedger?: SshLedger;
     /** The `pod.start: on-demand` members running in this pod (by slug) — kept so a later provision or sync does not stop them. Absent when none. */
     started?: string[];
+    /** An on-demand member a select started and has not verified yet (pod-member-start.machine.ts): written with `started`, dropped when it is promoted or reverted. Absent otherwise. */
+    starting?: PodStartingIntent;
     /** The tailnet device `net` registered, by id: what a removal or a keep names. Written after a verified join; absent until one. */
     tailscaleDeviceId?: string;
     /**
@@ -1722,7 +1730,9 @@ export function podRecord(c: {
   /** ISO time of this choice; the host keeps the previous one when the selection is unchanged. */
   selectedAt: string;
   /** What the previous record learned that a plan cannot know: the device id and the DNS names. Carried so a provision never forgets it. */
-  carry?: Pick<PodRecord["pod"], "tailscaleDeviceId" | "dns"> | undefined;
+  carry?:
+    | Pick<PodRecord["pod"], "tailscaleDeviceId" | "dns" | "starting">
+    | undefined;
 }): PodRecord {
   const { pod } = c;
   const selected =
@@ -1745,6 +1755,7 @@ export function podRecord(c: {
         ? { tailscaleDeviceId: c.carry.tailscaleDeviceId }
         : {}),
       ...(c.carry?.dns ? { dns: c.carry.dns } : {}),
+      ...(c.carry?.starting ? { starting: c.carry.starting } : {}),
     },
     ...(pod.coordination ? { coordination: pod.coordination } : {}),
     ...(pod.hq ? { hq: pod.hq } : {}),
@@ -1850,13 +1861,16 @@ function replanForHost(
 function carryWithDns(
   previous: AnyContainerRecord | undefined,
   pending: readonly string[],
-): Pick<PodRecord["pod"], "tailscaleDeviceId" | "dns"> | undefined {
+):
+  | Pick<PodRecord["pod"], "tailscaleDeviceId" | "dns" | "starting">
+  | undefined {
   const carried = carriedFromRecord(previous);
   const dns = dnsForRecord(previous, pending);
   const out = {
     ...(carried?.tailscaleDeviceId
       ? { tailscaleDeviceId: carried.tailscaleDeviceId }
       : {}),
+    ...(carried?.starting ? { starting: carried.starting } : {}),
     ...(dns ? { dns } : {}),
   };
   return Object.keys(out).length ? out : undefined;
@@ -1865,14 +1879,25 @@ function carryWithDns(
 /** What a previous record learned that a plan cannot know (see `podRecord`'s `carry`). */
 function carriedFromRecord(
   record: AnyContainerRecord | undefined,
-): Pick<PodRecord["pod"], "tailscaleDeviceId" | "dns"> | undefined {
+):
+  | Pick<PodRecord["pod"], "tailscaleDeviceId" | "dns" | "starting">
+  | undefined {
   if (!record || !isPodRecord(record) || !record.pod) return undefined;
-  const { tailscaleDeviceId, dns } = record.pod;
-  if (!tailscaleDeviceId && !dns) return undefined;
+  const { tailscaleDeviceId, dns, starting } = record.pod;
+  if (!tailscaleDeviceId && !dns && !starting) return undefined;
   return {
     ...(tailscaleDeviceId ? { tailscaleDeviceId } : {}),
     ...(dns ? { dns } : {}),
+    ...(starting ? { starting } : {}),
   };
+}
+
+/** The start a select recorded and did not finish (`pod.starting`), if any. */
+function startingFromRecord(
+  record: AnyContainerRecord | undefined,
+): PodStartingIntent | undefined {
+  const s = record && isPodRecord(record) ? record.pod?.starting : undefined;
+  return s && typeof s.slug === "string" && s.slug ? s : undefined;
 }
 
 /** The tailnet device id the pod's record holds. */
@@ -2059,8 +2084,6 @@ export interface PodHostState {
    * script re-reads the selection under the flock anyway.
    */
   digest: string;
-  /** A record-less v1 layout: `<dir>/manifest.json` and no `container.json`. */
-  legacyLayout: boolean;
 }
 
 /** How many times a verb reads the record again after the host said it moved. */
@@ -2072,7 +2095,7 @@ const POD_GUARD_ATTEMPTS = 4;
  */
 const POD_DIGEST_FN = `pod_digest() {
   if [ -f "$1" ]; then
-    jq -S -c '.pod as $p | {v: .v, phase: .phase, ledger: $p.sshLedger, started: $p.started, dns: $p.dns, device: $p.tailscaleDeviceId, names: [.repos[]? | select(.kind == "container") | .hostnames]}' "$1" 2>/dev/null | sha256sum | cut -c1-16 || echo unreadable
+    jq -S -c '.pod as $p | {v: .v, phase: .phase, ledger: $p.sshLedger, started: $p.started, starting: $p.starting, dns: $p.dns, device: $p.tailscaleDeviceId, names: [.repos[]? | select(.kind == "container") | .hostnames]}' "$1" 2>/dev/null | sha256sum | cut -c1-16 || echo unreadable
   else
     echo absent
   fi
@@ -2127,7 +2150,6 @@ function podStateScript(
     POD_DIGEST_FN,
     `if [ -f ${shellQuote(paths.record)} ]; then echo "pod-record-begin"; cat ${shellQuote(paths.record)}; echo; echo "pod-record-end"; fi`,
     `echo "pod-record-digest=$(pod_digest ${shellQuote(paths.record)})"`,
-    `if [ ! -f ${shellQuote(paths.record)} ] && [ -f ${shellQuote(`${paths.dir}/manifest.json`)} ]; then echo "pod-legacy-layout=1"; fi`,
     `if [ -f ${shellQuote(paths.egress.managementEnv)} ]; then printf 'pod-egress-key=%s\\n' "$(sed -n 's/^${EGRESS_MANAGEMENT_KEY_ENV}=//p' ${shellQuote(paths.egress.managementEnv)} | head -1)"; fi`,
   ];
   for (const svc of services) {
@@ -2211,7 +2233,6 @@ export function parsePodState(output: string): PodHostState {
     redisTokens: {},
     s3Secrets: {},
     digest: /^pod-record-digest=(\S+)$/m.exec(output)?.[1] ?? "absent",
-    legacyLayout: /^pod-legacy-layout=1$/m.test(output),
   };
   const rec = /^pod-record-begin\n([\s\S]*?)\npod-record-end$/m.exec(output);
   if (rec) {
@@ -2344,9 +2365,8 @@ function v1RecordRefusal(project: string, fleetPath: string): string {
  * The remote provision script for a POD. Under ONE flock (which also
  * creates the lock file `net` bind-mounts, before any compose command):
  *
- *   0. a v1 single container under the pod's name — a v1 record, OR a
- *      record-less v0 layout (`<dir>/manifest.json`, which the pod layout
- *      never writes) — REFUSES before anything is staged, so "nothing was
+ *   0. a v1 single container under the pod's name (a v1 record) REFUSES
+ *      before anything is staged, so "nothing was
  *      changed" is literally true (there is no automatic migration path
  *      from a single container to a pod);
  *   1. the new compose is staged first;
@@ -2428,12 +2448,9 @@ export function provisionPodScript(c: {
   // The record this plan was made from must still be the host's.
   if (c.expect) parts.push(podGuard(paths.record, c.expect.digest));
 
-  // What a v1 single container under the pod's name looks like on the host:
-  // a v1 record, or — provisioned before records existed (fleet-sync's
-  // `v: 0`) — a bare `<dir>/manifest.json`, which the pod layout never writes.
+  // What a v1 single container under the pod's name looks like on the host: a v1 record.
   const v1Detect = `V1_SRC=""; V1_URL=""; V1_SLUG=""
-if [ -f ${q(paths.record)} ] && [ "$(jq -r '.v // 1' ${q(paths.record)} 2>/dev/null || echo 1)" != 2 ]; then V1_SRC=${q(paths.record)}
-elif [ ! -f ${q(paths.record)} ] && [ -f ${q(`${paths.dir}/manifest.json`)} ]; then V1_SRC=${q(`${paths.dir}/manifest.json`)}; fi
+if [ -f ${q(paths.record)} ] && [ "$(jq -r '.v // 1' ${q(paths.record)} 2>/dev/null || echo 1)" != 2 ]; then V1_SRC=${q(paths.record)}; fi
 if [ -n "$V1_SRC" ]; then
   V1_URL=$(jq -r '.repo.url // ""' "$V1_SRC" 2>/dev/null || true)
   V1_SLUG=$(jq -r '.repo.slug // ""' "$V1_SRC" 2>/dev/null || true)
@@ -2822,6 +2839,8 @@ function podBrokerRepos(pod: PodPlan): string[] {
 export interface PodProvisionOptions {
   /** Never recreate a running container; report `stale` instead (the cron's mode). */
   unattended?: boolean | undefined;
+  /** A select starting an on-demand member: the intent the record is written with (pod-member-start.machine.ts). */
+  start?: PodStartingIntent | undefined;
 }
 
 /**
@@ -2882,6 +2901,7 @@ export async function provisionPod(
   let state: PodHostState = parsePodState("");
   let out = "";
   let pendingNames: string[] = [];
+  let leftoverDone = false;
   // An isolated member's sshd address on the pod's egress network (`pod.isolated`), for the card.
   const isolatedAddresses = new Map<string, string>();
   const verifyMembers: { plan: PodMemberPlan; manifest: ResolvedManifest }[] =
@@ -2920,6 +2940,20 @@ export async function provisionPod(
       assertPodVerb(hostState, "provision", pod.project);
     if (options.unattended && hostState === "absent")
       throw new PodGoneError(pod.project);
+    // A start a run left in the record (pod-member-start.machine.ts) is finished before this
+    // plan is made: verified and promoted, or reverted. The cron runs beside a developer's
+    // select, so it leaves a start younger than any run could be alone and carries its intent.
+    const leftover = startingFromRecord(state.record);
+    if (
+      leftover &&
+      !leftoverDone &&
+      (!options.unattended || podStartAbandoned(leftover, deps.now()))
+    ) {
+      leftoverDone = true;
+      await finishLeftoverStart(ctx, state.record, deps, "provision");
+      attempt--;
+      continue;
+    }
     // A NEW pod is admitted against what the host says it holds (`pods` in the
     // host spec) before anything is written; an existing pod never is refused.
     if (hostState === "absent" && state.podCount !== undefined) {
@@ -3252,7 +3286,11 @@ export async function provisionPod(
           pod,
           members,
           selectedAt: deps.now().toISOString(),
-          carry: carryWithDns(state.record, pendingNames),
+          carry: {
+            ...carryWithDns(state.record, pendingNames),
+            // A select's start: the intent is written with the member it starts.
+            ...(options.start ? { starting: options.start } : {}),
+          },
         }),
         null,
         2,
@@ -3448,73 +3486,175 @@ echo "select-rc=$RC"
 }
 
 /**
- * The host-side half of undoing a start that failed: the member leaves the
- * record's `pod.started` (the next provision no longer runs it), in place
- * (the inode every member's read-only mount follows), under the pod's flock.
- * Removing a slug that is not there is a no-op.
+ * The ONE record write that finishes a start (pod-member-start.machine.ts), under the pod's flock
+ * and only while the record still holds that start's intent (`pod.starting.slug`), in place (the
+ * inode every member's read-only mount follows). `promote` drops the intent. `revert` drops the
+ * member from `pod.started`, drops the intent and, when the name is on the member, puts it back on
+ * the member selected before the start (else the first other container member) in the same edit;
+ * it prints that member as `pod-start-reselect=`, for the applier in `net` to load its routes and
+ * front door. `pod-start=none`: no such intent, nothing was written.
  */
-function unstartScript(
-  paths: { lock: string; record: string },
-  slug: string,
-): string {
+function podStartOutcomeScript(c: {
+  paths: Pick<PodPaths, "dir" | "routes" | "lock" | "record">;
+  slug: string;
+  outcome: "promote" | "revert";
+  /** ISO time a revert stamps as the new `selectedAt`. */
+  at: string;
+}): string {
   const q = shellQuote;
-  return `set -u
-exec 9>>${q(paths.lock)}
-flock -w 120 9 || { echo "could not take the pod lock ${dq(paths.lock)}" >&2; exit 1; }
-[ -f ${q(paths.record)} ] || exit 0
-jq --arg s ${q(slug)} '(.pod.started // []) as $a | if ($a | index($s)) == null then . else .pod.started = ($a - [$s]) | (if (.pod.started | length) == 0 then del(.pod.started) else . end) end' ${q(paths.record)} > ${q(`${paths.record}.tmp.unstart`)} \
-  && cat ${q(`${paths.record}.tmp.unstart`)} > ${q(paths.record)}
-rc=$?
-rm -f ${q(`${paths.record}.tmp.unstart`)}
-exit $rc
+  const { paths } = c;
+  const tmp = `${paths.record}.tmp.start`;
+  const edit =
+    c.outcome === "promote"
+      ? "del(.pod.starting)"
+      : `(.pod.starting.previous // "") as $p
+  | .pod.started = ((.pod.started // []) - [$s])
+  | (if (.pod.started | length) == 0 then del(.pod.started) else . end)
+  | del(.pod.starting)
+  | if .selected == $s then
+      [.repos[] | select(.kind == "container" and .slug != $s)] as $c
+      | ((($c | map(select(.slug == $p)))[0]) // $c[0]) as $m
+      | if $m == null then . else .selected = $m.slug | .selectedAt = $at | .repo = {url: $m.url, slug: $m.slug, name: $m.name} | .pod.frontDoor.target = $m.sshPort end
+    else . end`;
+  return `${lockPreamble(paths, "select")}if [ ! -f ${q(paths.record)} ] || [ "$(jq -r '.pod.starting.slug // ""' ${q(paths.record)} 2>/dev/null)" != ${q(c.slug)} ]; then
+  echo "pod-start=none"
+  exit 0
+fi
+BEFORE=$(jq -r '.selected // ""' ${q(paths.record)})
+jq --arg s ${q(c.slug)} --arg at ${q(c.at)} '${edit}' ${q(paths.record)} > ${q(tmp)} \
+  && cat ${q(tmp)} > ${q(paths.record)} || { rm -f ${q(tmp)}; exit 1; }
+rm -f ${q(tmp)}
+echo "pod-start=${c.outcome === "promote" ? "promoted" : "reverted"}"
+AFTER=$(jq -r '.selected // ""' ${q(paths.record)})
+if [ "$BEFORE" != "$AFTER" ]; then echo "pod-start-reselect=$AFTER"; fi
 `;
 }
 
 /**
- * Best effort, never masks the failure that called it: put the public name
- * back on the member that was selected before (the applier in `net`, which
- * does it as one intent), then drop the failed member from `pod.started`.
+ * Finish a start: `verified` promotes it, `failed` reverts it (the record first, in one write,
+ * then the applier in `net` for the name it put back). Best effort when `strict` is off: the
+ * start's own run calls it on its way out and never masks the failure that called it; a write that
+ * did not land leaves the intent for the next verb. `strict`: a verb finishing a LEFTOVER start
+ * does not go on over an intent it could not finish.
  */
-async function revertFailedStart(c: {
-  paths: { lock: string; record: string };
-  net: string;
-  target: SshTarget;
+async function finishStart(c: {
+  ctx: Pick<PodContext, "paths" | "target"> & { pod: Pick<PodPlan, "net"> };
   slug: string;
-  previous: string | undefined;
+  event: "verified" | "failed";
   deps: ContainerDeps;
+  strict?: boolean;
 }): Promise<void> {
-  const { deps } = c;
-  if (c.previous && c.previous !== c.slug) {
-    try {
-      const out = await deps.ssh.run(
-        c.target,
-        selectScript(c.net, c.previous),
-        {
-          log: deps.log,
-        },
-      );
-      const { rc, message } = parseSelectOutput(out);
-      deps.log(
-        rc === 0
-          ? `select: ${c.slug} did not come up — the pod's name is back on ${c.previous}`
-          : `select: ${c.slug} did not come up and ${c.previous} could not be selected again (exit ${rc ?? "?"}: ${message || "no detail"})`,
-      );
-    } catch (error) {
-      deps.log(
-        `select: ${c.slug} did not come up and ${c.previous} could not be selected again: ${(error as Error).message}`,
-      );
-    }
-  }
+  const { ctx, slug, deps } = c;
+  const effects = podMemberStartEffects("starting", c.event);
+  const outcome = effects.includes("promote") ? "promote" : "revert";
+  let out: string;
   try {
-    await deps.ssh.run(c.target, unstartScript(c.paths, c.slug), {
-      log: deps.log,
-    });
-    deps.log(`select: ${c.slug} is no longer recorded as started`);
+    out = await deps.ssh.run(
+      ctx.target,
+      podStartOutcomeScript({
+        paths: ctx.paths,
+        slug,
+        outcome,
+        at: deps.now().toISOString(),
+      }),
+      { log: deps.log },
+    );
+  } catch (error) {
+    const msg =
+      outcome === "promote"
+        ? `select: ${slug} came up but could not be recorded as started: ${(error as Error).message}`
+        : `select: could not drop ${slug} from the started members: ${(error as Error).message}`;
+    if (c.strict) throw new Error(`${msg} — run the verb again`);
+    deps.log(`${msg} (the next verb finishes it)`);
+    return;
+  }
+  const done = /^pod-start=(promoted|reverted|none)$/m.exec(out)?.[1];
+  if (done !== (outcome === "promote" ? "promoted" : "reverted")) {
+    if (done === "none") return;
+    const msg = `select: the record did not take the ${outcome} of ${slug}`;
+    if (c.strict) throw new Error(`${msg} — run the verb again`);
+    deps.log(`${msg} (the next verb finishes it)`);
+    return;
+  }
+  if (outcome === "promote") return;
+  deps.log(`select: ${slug} is no longer recorded as started`);
+  const back = /^pod-start-reselect=(\S+)$/m.exec(out)?.[1];
+  if (!back || !effects.includes("reselect")) return;
+  // The record names it already; the applier loads its routes and moves the front door.
+  try {
+    const res = await deps.ssh.run(
+      ctx.target,
+      selectScript(ctx.pod.net, back),
+      {
+        log: deps.log,
+      },
+    );
+    const { rc, message } = parseSelectOutput(res);
+    deps.log(
+      rc === 0
+        ? `select: ${slug} did not come up — the pod's name is back on ${back}`
+        : `select: ${slug} did not come up and ${back} could not be selected again (exit ${rc ?? "?"}: ${message || "no detail"})`,
+    );
   } catch (error) {
     deps.log(
-      `select: could not drop ${c.slug} from the started members: ${(error as Error).message}`,
+      `select: ${slug} did not come up and ${back} could not be selected again: ${(error as Error).message}`,
     );
   }
+}
+
+/**
+ * A start a run that did not finish left in the record: verified (the name is on it and the
+ * pod's routes and front door reach it) and promoted, else reverted, before the verb's own work.
+ * Returns whether there was one. Throws when it could not be finished.
+ */
+async function finishLeftoverStart(
+  ctx: PodContext,
+  record: AnyContainerRecord | undefined,
+  deps: ContainerDeps,
+  verb: string,
+): Promise<boolean> {
+  const intent = startingFromRecord(record);
+  if (!intent || !record || !isPodRecord(record)) return false;
+  const { slug } = intent;
+  deps.log(
+    `${verb}: ${slug} was left starting by a run that did not finish — verifying it first`,
+  );
+  const replanned = replanForHost(ctx, record, deps);
+  const member = replanned.members.find((m) => m.plan.slug === slug);
+  let ok = false;
+  if (member && record.selected === slug) {
+    try {
+      await verifySelect({
+        spec: ctx.input.spec,
+        pod: { ...replanned.pod, selected: slug },
+        member: { plan: member.plan, manifest: member.manifest },
+        paths: { routes: ctx.paths.routes },
+        target: ctx.target,
+        deps: {
+          ssh: deps.ssh,
+          fetch: deps.fetch,
+          sleep: deps.sleep,
+          log: deps.log,
+        },
+      });
+      ok = true;
+    } catch (error) {
+      deps.log(`${verb}: ${slug} did not verify: ${(error as Error).message}`);
+    }
+  } else {
+    deps.log(
+      `${verb}: ${slug} ${member ? "is not the pod's selection any more" : "is no longer a member of the pod"}, so it cannot be verified — its start is undone`,
+    );
+  }
+  await finishStart({
+    ctx,
+    slug,
+    event: ok ? "verified" : "failed",
+    deps,
+    strict: true,
+  });
+  if (ok) deps.log(`${verb}: ${slug} is up and recorded as started`);
+  return true;
 }
 
 function parseSelectOutput(output: string): {
@@ -3546,16 +3686,23 @@ export async function selectPod(
   // applier in `net` takes the pod's flock itself, so this read cannot be
   // guarded by the host's lock; the applier refuses a member the record does
   // not hold, and the verify below reads what the host really did.
-  const held = parsePodState(
-    await deps.ssh.run(
-      target,
-      podStateScript(
-        paths,
-        ctx.planned.kept.map((m) => m.plan.service),
+  const readHeld = async () =>
+    parsePodState(
+      await deps.ssh.run(
+        target,
+        podStateScript(
+          paths,
+          ctx.planned.kept.map((m) => m.plan.service),
+        ),
       ),
-    ),
-  );
+    );
+  let held = await readHeld();
   assertPodVerb(podStateOf(held), "select", ctx.pod.project);
+  // A start a run that did not finish left behind is finished first.
+  if (await finishLeftoverStart(ctx, held.record, deps, "select")) {
+    held = await readHeld();
+    assertPodVerb(podStateOf(held), "select", ctx.pod.project);
+  }
   const replanned = replanForHost(ctx, held.record, deps);
   const member = replanned.members.find((m) => m.plan.slug === input.entry);
   if (!member)
@@ -3564,66 +3711,73 @@ export async function selectPod(
     );
   // An `on-demand` member the host is not running yet is STARTED first, and
   // only it: an unattended provision (never recreates a running container)
-  // adds its service, records it as started and moves the name in the same run.
-  if (member.plan.start === "on-demand") {
-    if (!startedFromRecord(held.record).includes(member.plan.slug)) {
-      deps.log(
-        `select: ${member.plan.slug} is on-demand and not running — starting it (no other container is recreated)`,
-      );
+  // adds its service, records it as started and moves the name in the same
+  // write, with the start's intent (pod-member-start.machine.ts); the member is
+  // then verified and the intent promoted, or the whole start reverted.
+  const startState = podMemberStartStateOf(
+    held.record && isPodRecord(held.record) ? held.record.pod : undefined,
+    member.plan.slug,
+  );
+  if (
+    member.plan.start === "on-demand" &&
+    podMemberStartEffects(startState, "start").includes("write-starting")
+  ) {
+    deps.log(
+      `select: ${member.plan.slug} is on-demand and not running — starting it (no other container is recreated)`,
+    );
+    const intent: PodStartingIntent = {
+      slug: member.plan.slug,
       // The selection the pod had before this run: where it goes back to if
       // the member does not come up.
-      const previous =
-        held.record && isPodRecord(held.record)
-          ? held.record.selected
-          : undefined;
-      try {
-        const started = await provisionPod(input, deps, { unattended: true });
-        const now = started.members.find(
-          (m) => m.plan.slug === member.plan.slug,
+      ...(held.record && isPodRecord(held.record)
+        ? { previous: held.record.selected }
+        : {}),
+      at: deps.now().toISOString(),
+    };
+    let result: PodSelectResult;
+    try {
+      const started = await provisionPod(input, deps, {
+        unattended: true,
+        start: intent,
+      });
+      const now = started.members.find((m) => m.plan.slug === member.plan.slug);
+      if (!now)
+        throw new Error(
+          `select ${member.plan.slug}: the pod did not start it — ${started.pod.members.length} member(s) run`,
         );
-        if (!now)
-          throw new Error(
-            `select ${member.plan.slug}: the pod did not start it — ${started.pod.members.length} member(s) run`,
-          );
-        const startedPod: PodPlan = { ...started.pod, selected: now.plan.slug };
-        const verify = await verifySelect({
-          spec,
+      const startedPod: PodPlan = { ...started.pod, selected: now.plan.slug };
+      const verify = await verifySelect({
+        spec,
+        pod: startedPod,
+        member: { plan: now.plan, manifest: now.manifest },
+        paths: { routes: paths.routes },
+        target,
+        deps: {
+          ssh: deps.ssh,
+          fetch: deps.fetch,
+          sleep: deps.sleep,
+          log: deps.log,
+        },
+      });
+      result = {
+        pod: startedPod,
+        member: now,
+        verify,
+        summary: renderSelection({
           pod: startedPod,
           member: { plan: now.plan, manifest: now.manifest },
-          paths: { routes: paths.routes },
-          target,
-          deps: {
-            ssh: deps.ssh,
-            fetch: deps.fetch,
-            sleep: deps.sleep,
-            log: deps.log,
-          },
-        });
-        return {
-          pod: startedPod,
-          member: now,
           verify,
-          summary: renderSelection({
-            pod: startedPod,
-            member: { plan: now.plan, manifest: now.manifest },
-            verify,
-          }),
-          concurrencyKey: ctx.key,
-        };
-      } catch (error) {
-        // A member that did not come up must not stay recorded as started
-        // with the public name pointing at it: back to the last good one.
-        await revertFailedStart({
-          paths,
-          net: ctx.pod.net,
-          target,
-          slug: member.plan.slug,
-          previous,
-          deps,
-        });
-        throw error;
-      }
+        }),
+        concurrencyKey: ctx.key,
+      };
+    } catch (error) {
+      // A member that did not come up must not stay recorded as started
+      // with the public name pointing at it: back to the last good one.
+      await finishStart({ ctx, slug: member.plan.slug, event: "failed", deps });
+      throw error;
     }
+    await finishStart({ ctx, slug: member.plan.slug, event: "verified", deps });
+    return result;
   }
   const pod: PodPlan = { ...replanned.pod, selected: member.plan.slug };
   deps.log(
@@ -3761,6 +3915,7 @@ export async function syncPod(
   let pod = ctx.pod;
   let members: { member: PodMember; branch: string }[] = [];
   let held: PodHostState = parsePodState("");
+  let leftoverDone = false;
   // Read where it is applied: the plan comes from the host's record
   // (its ssh ledger, its started on-demand members), and the script checks
   // under the pod's flock that the record is still that one.
@@ -3775,6 +3930,15 @@ export async function syncPod(
       ),
     );
     assertPodVerb(podStateOf(held), "sync", ctx.pod.project);
+    // A start a run left in the record is finished first, then the record is read again.
+    if (
+      !leftoverDone &&
+      (await finishLeftoverStart(ctx, held.record, deps, "sync"))
+    ) {
+      leftoverDone = true;
+      attempt--;
+      continue;
+    }
     const replanned = replanForHost(ctx, held.record, deps);
     pod = replanned.pod;
     const chosen = input.entry

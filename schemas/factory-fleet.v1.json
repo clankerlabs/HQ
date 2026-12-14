@@ -93,7 +93,7 @@
                       "default": "root",
                       "description": "The login your image gives: root, or a user with passwordless sudo.",
                       "type": "string",
-                      "minLength": 1
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$"
                     }
                   },
                   "required": [
@@ -197,12 +197,13 @@
                   "properties": {
                     "address": {
                       "type": "string",
-                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9:][A-Za-z0-9.:%-]*$",
                       "description": "IP or hostname of the VM to converge (Ubuntu 24.04, root SSH)."
                     },
                     "sshUser": {
                       "default": "root",
-                      "type": "string"
+                      "type": "string",
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$"
                     }
                   },
                   "required": [
@@ -1406,7 +1407,7 @@
                         "default": "root",
                         "description": "The login your image gives: root, or a user with passwordless sudo.",
                         "type": "string",
-                        "minLength": 1
+                        "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$"
                       }
                     },
                     "required": [
@@ -1510,12 +1511,13 @@
                     "properties": {
                       "address": {
                         "type": "string",
-                        "minLength": 1,
+                        "pattern": "^[A-Za-z0-9:][A-Za-z0-9.:%-]*$",
                         "description": "IP or hostname of the VM to converge (Ubuntu 24.04, root SSH)."
                       },
                       "sshUser": {
                         "default": "root",
-                        "type": "string"
+                        "type": "string",
+                        "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$"
                       }
                     },
                     "required": [

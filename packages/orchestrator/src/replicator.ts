@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import * as path from "node:path";
+import type { Io, VerbHandler } from "./verb-io.js";
 
 /**
  * `replicator export|check|notes|publish`: the mechanism that turns a release of a repository into a
@@ -19,16 +20,6 @@ type ReplicatorVerb = (typeof REPLICATOR_VERBS)[number];
 
 /** Where the plain Node files are: `replicator/` beside `src/`. */
 const REPLICATOR_DIR = path.resolve(__dirname, "..", "replicator");
-
-export interface ReplicatorIo {
-  out: (s: string) => void;
-  err: (s: string) => void;
-  env: NodeJS.ProcessEnv;
-}
-
-function isVerb(v: string | undefined): v is ReplicatorVerb {
-  return REPLICATOR_VERBS.some((x) => x === v);
-}
 
 /** Calls `emit` with each whole line of what the program writes, and with the rest when it ends. */
 function lineSink(emit: (line: string) => void): {
@@ -54,20 +45,18 @@ function lineSink(emit: (line: string) => void): {
 }
 
 /**
- * Runs `argv` (the words after `replicator`: the verb, then its arguments unchanged) and resolves to the
- * program's exit code. An unknown or missing verb is a usage error (2).
+ * The handler of `replicator <verb>`: runs the verb's file with the words after the verb unchanged
+ * (the CLI has already refused a flag the verb does not take) and resolves to the program's exit code.
  */
-export async function replicatorVerb(
-  argv: string[],
-  io: ReplicatorIo,
+export function replicatorVerb(verb: ReplicatorVerb): VerbHandler {
+  return (ctx) => runReplicator(verb, ctx.argv, ctx.io);
+}
+
+function runReplicator(
+  verb: ReplicatorVerb,
+  args: string[],
+  io: Io,
 ): Promise<number> {
-  const [verb, ...args] = argv;
-  if (!isVerb(verb)) {
-    io.err(
-      `error: replicator takes one of: ${REPLICATOR_VERBS.map((v) => `\`hq replicator ${v}\``).join(", ")} (see \`hq help\`)`,
-    );
-    return 2;
-  }
   const script = path.join(REPLICATOR_DIR, `${verb}.mjs`);
   return new Promise<number>((resolve) => {
     const child = spawn(process.execPath, [script, ...args], {

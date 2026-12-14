@@ -10,7 +10,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createClient } from "../src/client.mjs";
-import { PATCH_MAX, ReviewRefused, defaultBase, listReviews, openReview, parseReviewArgs, readRange, repoDir, reviseReview, showReview } from "../src/review.mjs";
+import { PATCH_MAX, ReviewRefused, defaultBase, listReviews, openReview, readRange, repoDir, reviseReview, showReview } from "../src/review.mjs";
+import { parseBoardArgs } from "../src/board-cli.mjs";
 
 const bin = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", "coordinator.mjs");
 const GIT_ENV = {
@@ -248,34 +249,29 @@ test("open, then revise: revision 1, then 2 at a new pushed head against the rev
 });
 
 test("the CLI: board review parses its verbs, and opens and lists through the gateway", async () => {
-  assert.deepEqual(parseReviewArgs(["open", "--repo", "demo", "--base=develop", "--title", "t", "--pr", "https://x.invalid/1", "--reviewer", "@bob", "--reviewer", "carol", "--json"]), {
-    sub: "open",
-    id: "",
-    repo: "demo",
-    base: "develop",
-    title: "t",
-    pr: "https://x.invalid/1",
-    reviewers: ["bob", "carol"],
-    state: "",
-    mine: false,
-    needsMe: false,
-    json: true,
-  });
-  assert.equal(parseReviewArgs(["revise", "rv_1", "--repo", "demo"]).id, "rv_1");
-  assert.deepEqual([parseReviewArgs(["list", "--state", "open", "--mine", "--needs-me"])].map((a) => [a.state, a.mine, a.needsMe]), [["open", true, true]]);
-  assert.equal(parseReviewArgs(["show", "rv_2", "--json"]).json, true);
+  // The words after `board`, read by the verb table (src/verbs.mjs), strict.
+  const review = (...words) => parseBoardArgs(["review", ...words]);
+  const open = review("open", "--repo", "demo", "--base=develop", "--title", "t", "--pr", "https://x.invalid/1", "--reviewer", "@bob", "--reviewer", "carol", "--json");
+  assert.equal(open.verb, "board review open");
+  assert.deepEqual([open.own.repo, open.own.base, open.own.title, open.own.pr, open.own.reviewer, open.own.json], ["demo", "develop", "t", "https://x.invalid/1", ["@bob", "carol"], true]);
+  assert.deepEqual(review("revise", "rv_1", "--repo", "demo").positionals, ["rv_1"]);
+  const list = review("list", "--state", "open", "--mine", "--needs-me").own;
+  assert.deepEqual([list.state, list.mine, list["needs-me"]], ["open", true, true]);
+  assert.equal(review("show", "rv_2", "--json").own.json, true);
+  // Our options before the verb are read too; a board option after it as well.
+  assert.equal(parseBoardArgs(["--board", "ops", "review", "list"]).own.board, "ops");
   for (const [bad, why] of [
-    [[], /needs a verb/],
-    [["frob"], /unknown review verb/],
+    [[], /hq board review needs a verb/],
+    [["frob"], /unknown verb: board review frob/],
     [["open"], /needs --repo/],
     [["open", "--repo"], /--repo needs a value/],
-    [["open", "--repo", "d", "--state", "open"], /takes no --state/],
-    [["revise"], /one review id/],
-    [["show", "a", "b"], /one review id/],
-    [["list", "extra"], /takes no extra/],
-    [["list", "--json=yes"], /takes no value/],
+    [["open", "--repo", "d", "--state", "open"], /unknown option --state/],
+    [["revise"], /needs <id>/],
+    [["show", "a", "b"], /at most 1 argument/],
+    [["list", "extra"], /takes no argument, not `extra`/],
+    [["list", "--json=yes"], /--json takes no value/],
   ]) {
-    assert.throws(() => parseReviewArgs(bad), why, bad.join(" "));
+    assert.throws(() => review(...bad), why, bad.join(" "));
   }
 
   const w = world();
@@ -315,14 +311,14 @@ test("the CLI: board review parses its verbs, and opens and lists through the ga
     r = await run(["board", "review", "open"]);
     assert.equal(r.code, 2);
     assert.match(r.stderr, /needs --repo/);
-    assert.match(r.stderr, /usage: coordinator board review open/);
+    assert.match(r.stderr, /usage: hq board review open/);
   } finally {
     await gw.close();
     w.done();
   }
 });
 
-test("the pod's verbs: `pod <verb>` runs the verb; the top-level name still runs, with one note on stderr", () => {
+test("the pod's verbs are `pod <verb>` only: the top-level names are gone, and each verb reads its own options", () => {
   const run = (...args) => execFileSync(process.execPath, [bin, ...args, "--server", "http://127.0.0.1:1"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   const fails = (...args) => {
     try {
@@ -334,19 +330,23 @@ test("the pod's verbs: `pod <verb>` runs the verb; the top-level name still runs
   };
   let r = fails("pod", "add", "only");
   assert.equal(r.code, 2);
-  assert.match(r.stderr, /^\[coordinator\] error: usage: coordinator pod add/);
-  r = fails("add", "only");
-  assert.equal(r.code, 2);
-  assert.match(r.stderr, /^note: `coordinator add` is now `hq pod add`\n\[coordinator\] error: usage: coordinator pod add/);
-  assert.equal(fails("add", "only", "--quiet").stderr.includes("note:"), false, "--quiet keeps it quiet");
+  assert.match(r.stderr, /^error: hq pod add needs <name> <url> \[branch\]\n\nusage: hq pod add/);
+  for (const old of ["add", "rm", "json", "sync", "publish", "peers", "events", "leave", "status", "tokens", "revoke", "status-clear"]) {
+    r = fails(old, "x");
+    assert.equal(r?.code, 2, old);
+    assert.match(r.stderr, new RegExp(`^error: unknown verb: ${old}\n`), old);
+  }
+  for (const old of ["json", "rm"]) assert.match(fails("pod", old).stderr, new RegExp(`unknown verb: pod ${old}`));
   r = fails("pod", "nope");
   assert.equal(r.code, 2);
-  assert.match(r.stderr, /unknown pod verb: nope/);
-  assert.match(fails("pod").stderr, /coordinator pod needs a verb/);
+  assert.match(r.stderr, /unknown verb: pod nope/);
+  assert.match(fails("pod").stderr, /hq pod needs a verb: status\|peers\|add\|remove\|sync\|publish\|events\|leave/);
+  // An option another verb takes is not this verb's.
+  assert.match(fails("pod", "status", "--once").stderr, /^error: unknown option --once\n\nusage: hq pod status/);
   // The usage leads with the board, and lists the pod's verbs under pod.
-  const help = run("help");
+  const help = execFileSync(process.execPath, [bin, "help"], { encoding: "utf8" });
   const at = ["BOARD", "IDENTITY", "HOOKS", "AGENTS", "POD", "OTHER"].map((h) => help.indexOf(`\n${h}`));
   assert.ok(at.every((i, n) => i > 0 && (n === 0 || i > at[n - 1])), help);
-  for (const v of ["status", "json", "add", "rm", "sync", "publish", "peers", "events", "leave"]) assert.match(help, new RegExp(`coordinator pod [^\\n]*\\b${v}\\b`), v);
-  assert.match(help, /coordinator board review open --repo/);
+  for (const v of ["status", "add", "remove", "sync", "publish", "peers", "events", "leave"]) assert.match(help, new RegExp(`hq pod ${v}\\b`), v);
+  assert.match(help, /hq board review open \[--board NAME\] --repo NAME/);
 });

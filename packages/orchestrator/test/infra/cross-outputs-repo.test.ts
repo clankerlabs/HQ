@@ -7,7 +7,7 @@ import { openRepoInfra, programEnv } from "../../src/infra/repo.js";
 import { orchestratorRepo } from "../../src/infra/repo-entry.js";
 import type { SstRunner } from "../../src/infra/driver.js";
 import { encodeSecretName } from "../../src/infra/names.js";
-import { memoryOutputsStore } from "../../src/infra/outputs-store.js";
+import { memoryOutputsStore } from "../helpers/memory-stores.js";
 import { installMocks } from "../helpers/host-pulumi-mock.js";
 
 const PRODUCER = path.join(__dirname, "fixtures", "orchestrator.config.ts");

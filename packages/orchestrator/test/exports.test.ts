@@ -3,9 +3,9 @@ import * as path from "node:path";
 import { spawnSync } from "node:child_process";
 
 /**
- * What `@clankerlabs/orchestrator` offers: the framework's typed API at `.`, the static-site
- * toolkit's files under `./deploy/*`, the replicator's under `./replicator/*`, nothing else, and the `orchestrator` CLI as its bin. The
- * toolkit folder keeps its own package.json.
+ * What `@clankerlabs/orchestrator` offers: the framework's typed API at `.`, nothing else, and the
+ * `orchestrator` CLI as its bin. The static-site toolkit (`deploy/`) and the replicator ship in the
+ * pack and are run by their file paths; the toolkit folder keeps its own package.json.
  */
 const ROOT = path.resolve(__dirname, "..");
 const pkg = JSON.parse(
@@ -13,13 +13,8 @@ const pkg = JSON.parse(
 );
 
 describe("@clankerlabs/orchestrator package surface", () => {
-  it("exports the API and the toolkit's files, and every exported file exists", () => {
-    expect(Object.keys(pkg.exports).sort()).toEqual([
-      ".",
-      "./deploy/*",
-      "./package.json",
-      "./replicator/*",
-    ]);
+  it("exports the API, and every exported file exists", () => {
+    expect(Object.keys(pkg.exports).sort()).toEqual([".", "./package.json"]);
     for (const target of [pkg.exports["."].types, pkg.exports["."].default])
       expect(fs.existsSync(path.join(ROOT, target))).toBe(true);
     expect(pkg.main).toBe(pkg.exports["."].default.replace("./", ""));

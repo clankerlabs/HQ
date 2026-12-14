@@ -12,12 +12,14 @@ const row = (machine, moves) => Object.fromEntries(machine.events.map((e) => [e,
 test("run: every pair is decided", () => {
   const stop = (to, effects) => ({ to, effects });
   const finished = (to) => ({ to, ctx: { result: to } });
+  const ends = [finished("canceled"), finished("failed"), finished("done"), { refused: "guard-refused", ctx: { result: "elsewhere" } }];
   const n = expectTable(RUN, {
     queued: row(RUN, { dequeue: { to: "starting" }, stop: stop("canceled", ["post-canceled"]), runner_restart: { to: "interrupted", effects: ["post-interrupted"] } }),
     starting: row(RUN, {
       session_open: { to: "starting" },
       prompt_sent: { to: "running" },
       stop: stop("ending", ["abort-login", "skip-prompt"]),
+      abort: { to: "ending", effects: ["session-cancel", "skip-prompt"] },
       adapter_error: { to: "ending" },
       runner_restart: { to: "interrupted", effects: ["post-interrupted"] },
     }),
@@ -25,6 +27,7 @@ test("run: every pair is decided", () => {
       needs_login: { to: "starting" },
       ask_raised: { to: "asking" },
       stop: stop("ending", ["session-cancel"]),
+      abort: { to: "ending", effects: ["session-cancel"] },
       adapter_end: { to: "ending" },
       adapter_error: { to: "ending" },
       runner_restart: { to: "interrupted", effects: ["post-interrupted"] },
@@ -32,12 +35,19 @@ test("run: every pair is decided", () => {
     asking: row(RUN, {
       answer: { to: "running" },
       stop: stop("ending", ["session-cancel", "deny-asks"]),
+      abort: { to: "ending", effects: ["session-cancel", "deny-asks"] },
       adapter_end: { to: "ending" },
       adapter_error: { to: "ending" },
       runner_restart: { to: "interrupted", effects: ["post-interrupted"] },
     }),
     ending: row(RUN, {
-      finished: [finished("canceled"), finished("failed"), finished("done"), { refused: "guard-refused", ctx: { result: "elsewhere" } }],
+      finished: ends,
+      label_failed: { to: "unsettled", effects: ["retry-label"] },
+      runner_restart: { to: "interrupted", effects: ["post-interrupted"] },
+    }),
+    // Ended with its label refused: still the runner's, a Stop or an abort is said to an ended run.
+    unsettled: row(RUN, {
+      finished: ends,
       runner_restart: { to: "interrupted", effects: ["post-interrupted"] },
     }),
     done: row(RUN, {}),
@@ -45,11 +55,13 @@ test("run: every pair is decided", () => {
     canceled: row(RUN, {}),
     interrupted: row(RUN, {}),
   });
-  assert.equal(n, 9 * 11);
+  assert.equal(n, 10 * 13);
 });
 
 test("ask: every pair is decided, and a question that has left `raised` is closed to every answer", () => {
   const closed = row(ASK, {});
+  // Decided: closed to every answer, and closed for good once its label is on the board.
+  const labelling = row(ASK, { labelled: { to: "closed" }, label_failed: { to: "unsettled", effects: ["retry-label"] } });
   const n = expectTable(ASK, {
     raised: row(ASK, {
       allow: { to: "answered", effects: ["label-answer"] },
@@ -58,12 +70,14 @@ test("ask: every pair is decided, and a question that has left `raised` is close
       timeout: { to: "expired", effects: ["label-expired"] },
       runner_restart: { to: "orphaned", effects: ["label-expired"] },
     }),
-    answered: closed,
-    denied: closed,
-    expired: closed,
+    answered: labelling,
+    denied: labelling,
+    expired: labelling,
+    unsettled: row(ASK, { labelled: { to: "closed" } }),
+    closed,
     orphaned: closed,
   });
-  assert.equal(n, 5 * 5);
+  assert.equal(n, 7 * 7);
 });
 
 test("login_ask: every pair is decided; allow and deny are never an answer to a sign-in", () => {

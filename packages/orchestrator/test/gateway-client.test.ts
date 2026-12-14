@@ -96,16 +96,16 @@ describe("factory-gateway", () => {
     expect(stdin).toContain(repos);
   });
 
-  it("runs `status-clear` without a token: it asks no broker, so it works with no broker.env, with the broker down, and for an agent that has no capability", () => {
+  it("runs `agent clear` without a token: it asks no broker, so it works with no broker.env, with the broker down, and for an agent that has no capability", () => {
     // It only writes a status sequence to the terminal; the restart loop of a chat window calls it
     // after the runner returns, when the broker may be the very thing that is down.
     fs.rmSync(path.join(home, ".config", "factory", "broker.env"));
-    const r = run(["status-clear", "--label", "octo-claude"], {
+    const r = run(["agent", "clear", "--name", "octo-claude"], {
       CURL_MODE: "offline",
     });
     expect(r.status).toBe(0);
     expect(r.stdout.trim()).toBe(
-      "COORDINATOR status-clear --label octo-claude token= server= role=",
+      "COORDINATOR agent clear --name octo-claude token= server= role=",
     );
     expect(fs.existsSync(path.join(dir, "calls"))).toBe(false);
     // Every other verb still asks for a token first, and refuses without a broker.

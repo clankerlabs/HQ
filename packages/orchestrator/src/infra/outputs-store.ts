@@ -65,29 +65,6 @@ export function parseStoredOutputs(
   return d as StoredOutputs;
 }
 
-/** An in-memory store: what tests and a dry run use. */
-export function memoryOutputsStore(
-  accountId: string,
-  seed: readonly StoredOutputs[] = [],
-): OutputsStore & { readonly docs: Map<string, StoredOutputs> } {
-  const docs = new Map<string, StoredOutputs>();
-  const k = (app: string, stage: string) => `${app}/${stage}`;
-  for (const d of seed) docs.set(k(d.app, d.stage), d);
-  return {
-    accountId,
-    docs,
-    async get(app, stage) {
-      return docs.get(k(app, stage));
-    },
-    async put(doc) {
-      docs.set(k(doc.app, doc.stage), doc);
-    },
-    async delete(app, stage) {
-      docs.delete(k(app, stage));
-    },
-  };
-}
-
 export interface CloudflareStoreOptions {
   accountId: string;
   /** The state token (`REPLICATOR_STATE_TOKEN`). Sent as the bearer and never put in a message. */

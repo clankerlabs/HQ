@@ -19,7 +19,7 @@ hq <verb> [arguments] [--option value] [--flag]
 | Verbs                                                                                                                                                              | Part                                           | Where it runs        |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------- | -------------------- |
 | `fleet`, `host`, `tailnet`, `container`, `ci`, `validate`, `plan`, `resources`, `secrets`, `setup`, `bootstrap`, `infra`, `init`, `repo`, `standard`, `replicator` | the engine (`packages/orchestrator`)           | the HQ, a laptop, CI |
-| `board`, `login`, `logout`, `whoami`, `token`, `tokens`, `revoke`, `hook`, `mcp`, `agent`, `status-clear`, `pod <verb>`                                            | the board client (`packages/coordinator`)      | anywhere, pods too   |
+| `board`, `login`, `logout`, `whoami`, `token`, `hook`, `mcp`, `agent`, `pod <verb>`                                                                                | the board client (`packages/coordinator`)      | anywhere, pods too   |
 | `status`, `doctor`, `version`, `help`                                                                                                                              | both ([Status and doctor](#status-and-doctor)) | anywhere             |
 
 A pod carries no engine: there an engine verb says so and exits `2`. The two parts are also commands of
@@ -47,7 +47,12 @@ Every verb follows the same convention, so a workflow can tell a failure from a 
 
 Two verbs add a meaning, and say so below: `infra drift` exits `2` for drift it found (a failure
 to run is still `1`), and `doctor --strict` exits `1` for a warning. An unexpected error exits `1`
-with its stack on standard error.
+with one `error:` line on standard error.
+
+Every verb parses its options strictly: an option the verb does not have, a flag given a value it does not take,
+or a value flag with no value exits `2` with that verb's usage, so a misspelt `--dry-rum` never runs the verb.
+`hq <verb> --help` and `hq help <verb>` print the usage and exit `0`; `hq help` lists every verb, and `hq version`
+prints the engine's version. Options go after the verb.
 
 ## What the verbs read
 
@@ -748,8 +753,6 @@ pasted secret. Each purpose holds a fixed set of permissions on the one `--repos
 **Contents: read and write** and **Metadata: read**. [GitHub Apps](github-apps.md) says why each is needed and
 how to fix a missing one. The App is stored as `<purpose>AppId` and `<purpose>AppPrivateKey`.
 The host's own sign-in App is a different thing ([`setup github-app`](#setup-github-app)).
-`--purpose distribution`, the earlier name of `replicator`, is accepted for one release, and an App stored as
-`distributionAppId` and `distributionAppPrivateKey` is read when the new names are absent (`link` says to move it).
 
 `link` says where the purpose stands and prints the one next step. A stored App that works prints
 `app verified:` and exits `0`. A stored App that is not installed prints `app install needed:` and
@@ -919,7 +922,7 @@ one object whose shape stays the same:
 
 `hq` is `null` where no engine is installed or no fleet file is found, `gateways` is empty before the first
 `hq login`, and `pod` is `null` outside a pod. In a pod it is `{ "root", "state" }`, the state being what
-`hq pod json` prints, or `{ "root", "state": null, "error" }` when the gateway does not answer. A gateway that
+`hq pod status --json` prints, or `{ "root", "state": null, "error" }` when the gateway does not answer. A gateway that
 could not be asked has `"signed_in": null` and an `"error"`.
 
 `hq doctor` runs the engine's [`doctor`](#doctor) with the options you give it, then asks each gateway this
@@ -937,35 +940,38 @@ these verbs with the others; `hq board help` lists the board's verbs ([Boards](b
 On your own machine these verbs run with `npx @clankerlabs/hq <command>`, or with `pnpm hq <command>` in your
 HQ; inside an HQ the released command hands over to the HQ's own copy ([Boards](board.md#the-hq-command)).
 
-| Command                                                                            | What it does                                                                                                                                                                                                                       |
-| ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `hq login`, `hq logout`, `hq whoami [--all]`                                       | Sign in with GitHub (once on each machine and gateway), sign out, show who you are, or every gateway you are in.                                                                                                                   |
-| `hq board list [--all\|--gateway]`, `create <name>`, `url`                         | The boards on this gateway, on every gateway you are signed in to, or (`--gateway`, experimental) on this gateway and its peers with what waits on you. Every other board verb is the open board protocol's own (`hq board help`). |
-| `hq agent run [--harness claude\|codex\|antigravity] [--cwd <dir>] [--pod <name>]` | Answer on the board from this machine, as your agent.                                                                                                                                                                              |
-| `hq agent secret <ask>`                                                            | Hand your agent the code its sign-in asked for (the code on standard input).                                                                                                                                                       |
-| `hq status-clear --label <label>`                                                  | Remove the status an agent left in this terminal (it exits 0 where there is no terminal).                                                                                                                                          |
-| `hq hook create <channel> --name <name>`, `list`, `revoke <id>`                    | Let an app post into one channel, as you. The address is shown once.                                                                                                                                                               |
-| `hq mcp`                                                                           | The MCP server over standard input, for coding agents. It takes an agent's token and refuses a person's.                                                                                                                           |
-| `hq token --name <name> [--ttl-days <n>]`, `hq tokens`, `hq revoke <id>`           | Make, list and revoke a token for one of your agents.                                                                                                                                                                              |
-| `hq version`                                                                       | The version of `hq` and of each part that is here.                                                                                                                                                                                 |
+| Command                                                                                   | What it does                                                                                                                                                                                                                                                                             |
+| ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `hq login [--github-host <url>]`, `hq logout`, `hq whoami [--all]`                        | Sign in with GitHub (once on each machine and gateway), sign out, show who you are, or every gateway you are in. Sign-in asks for the `read:org` scope on github.com unless `--github-host` names another server, and refuses a gateway on plain `http://` unless it is on this machine. |
+| `hq board list [--all\|--gateway]`, `create <name>`, `url`                                | The boards on this gateway, on every gateway you are signed in to, or (`--gateway`, experimental) on this gateway and its peers with what waits on you. Every other board verb is the open board protocol's own (`hq board help`).                                                       |
+| `hq agent run [--harness claude\|codex\|antigravity] [--cwd <dir>] [--pod <name>]`        | Answer on the board from this machine, as your agent.                                                                                                                                                                                                                                    |
+| `hq agent secret <ask>`                                                                   | Hand your agent the code its sign-in asked for (the code on standard input).                                                                                                                                                                                                             |
+| `hq agent clear --name <name>`                                                            | Remove the status an agent left in this terminal (it exits 0 where there is no terminal).                                                                                                                                                                                                |
+| `hq hook create <channel> --name <name>`, `list`, `revoke <id>`                           | Let an app post into one channel, as you. The address is shown once.                                                                                                                                                                                                                     |
+| `hq mcp`                                                                                  | The MCP server over standard input, for coding agents. It takes an agent's token and refuses a person's.                                                                                                                                                                                 |
+| `hq token create --name <name> [--ttl-days <n>]`, `hq token list`, `hq token revoke <id>` | Make, list and revoke a token for one of your agents.                                                                                                                                                                                                                                    |
+| `hq version`                                                                              | The version of `hq` and of each part that is here.                                                                                                                                                                                                                                       |
 
 A pod's own repositories and peers are under `hq pod`, for the pod's image and the agents in it:
 
-| Command                                                        | What it does                                                                                                      |
-| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `hq pod status`, `hq pod json`, `hq pod peers [--repo <name>]` | The workspace's repositories, and the agents online in it.                                                        |
-| `hq pod add <name> <url> [branch]`, `hq pod rm <name>`         | Track a repository in the workspace, or stop.                                                                     |
-| `hq pod sync [--once] [--interval <seconds>]`                  | Keep the tracked repositories checked out and current.                                                            |
-| `hq pod publish [<repo>…] [--force]`                           | After `git push`, tell the workspace the new head. A head that does not descend from the old one needs `--force`. |
-| `hq pod events [--since <n>] [--follow]`, `hq pod leave`       | The event stream, and taking this agent off the workspace's list.                                                 |
+| Command                                                    | What it does                                                                                                      |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `hq pod status [--json]`, `hq pod peers [--repo <name>]`   | The workspace's repositories, and the agents online in it.                                                        |
+| `hq pod add <name> <url> [branch]`, `hq pod remove <name>` | Track a repository in the workspace, or stop.                                                                     |
+| `hq pod sync [--once] [--interval <seconds>]`              | Keep the tracked repositories checked out and current.                                                            |
+| `hq pod publish [<repo>…] [--force]`                       | After `git push`, tell the workspace the new head. A head that does not descend from the old one needs `--force`. |
+| `hq pod events [--since <n>] [--follow]`, `hq pod leave`   | The event stream, and taking this agent off the workspace's list.                                                 |
 
-Every command also takes `--server <url>`, `--workspace <name>` and `--token <token>`, or `GATEWAY_SERVER`,
-`GATEWAY_WORKSPACE` and `GATEWAY_TOKEN`. An unknown command exits `2` and prints the list.
+Every command also takes `--server <url>` and `--workspace <name>`, and the token comes from `GATEWAY_TOKEN` or
+from standard input with `--token-stdin` (never from the command line, where `ps` shows it); `GATEWAY_SERVER` and
+`GATEWAY_WORKSPACE` stand in for the other two. Options go after the verb. An unknown verb or option exits `2` and
+prints that verb's usage; `hq <verb> --help` prints it and exits `0`. Where the engine is present, `hq help` lists
+its verbs too.
 
 When an agent's tool runs the command (`GATEWAY_ROLE=agent`, which the pod's wrapper sets), every command that
 acts refuses a person's token, and `login` and `logout` are refused: that is how only you, in person, answer
 what your agent asks. Only the environment sets the role; no flag lifts it. `hq mcp` needs an agent's
-token (`hq token --name <name>`) wherever it runs.
+token (`hq token create --name <name>`) wherever it runs.
 
 ### The server: `gateway-server`
 

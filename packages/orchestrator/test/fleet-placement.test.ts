@@ -5,7 +5,6 @@ import {
   fleetHostNames,
   fleetOneHost,
   fleetView,
-  fleetViewFor,
   isMultiHost,
   placementFor,
 } from "../src/fleet/placement.js";
@@ -137,15 +136,13 @@ describe("who is placed where", () => {
 
   it("a view is the fleet as one host sees it: that host, no `hosts`, no `place`", () => {
     const f = fleet(MULTI);
-    const v = fleetViewFor(f, "carol");
+    const v = fleetView(f, placementFor(f, "carol"));
     expect(v.host).toBe("./hosts/acme-hel1.yml");
     expect(v.hosts).toBeUndefined();
     expect(v.place).toBeUndefined();
     expect(fleetView(f, "eu").host).toBe("./hosts/acme-hel1.yml");
     expect(() => fleetView(f, "asia")).toThrow(/no host `asia`/);
     expect(fleetOneHost(f).host).toBeUndefined();
-    const single = fleet(`version: 1\nhost: ./hosts/acme-hel1.yml\n${BODY}`);
-    expect(fleetViewFor(single, "anyone")).toBe(single);
   });
 });
 
@@ -340,7 +337,6 @@ ${BODY}`;
     expect(placementFor(f, "ALICE", t)).toBe("eu");
     expect(placementFor(f, "bob", t)).toBe("us");
     expect(placementFor(f, "carol", t)).toBe("us");
-    expect(fleetViewFor(f, "alice", t).host).toBe("./hosts/acme-hel1.yml");
   });
 
   it("a login in two teams gets the first rule that matches; `users` and `team` rules are tried in file order", () => {

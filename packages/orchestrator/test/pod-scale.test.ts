@@ -651,6 +651,21 @@ describe("membership modes, maxMembers, enforceBudget", () => {
       const script = findScript(f, "pod-selected=");
       expect(script).toContain("--no-recreate");
       expect(script).not.toContain("--force-recreate --no-deps 'other'");
+      // The start's intent is in the same record write that starts it, before compose starts it.
+      const written = JSON.parse(
+        heredocFile(
+          script,
+          "/opt/factory/containers/dev-alice/container.json.tmp",
+        ),
+      ) as { pod: { started?: string[]; starting?: { slug: string } } };
+      expect(written.pod.started).toEqual(["acme/hello"]);
+      expect(written.pod.starting).toMatchObject({
+        slug: "acme/hello",
+        previous: "acme/other",
+      });
+      expect(script.indexOf("container.json.tmp' <<")).toBeLessThan(
+        script.indexOf("up -d --no-recreate"),
+      );
       // The applier in `net` was NOT used to start a container.
       expect(
         f.sshScripts.some((s) => s.script.includes("factory-pod-select")),
@@ -676,6 +691,12 @@ describe("membership modes, maxMembers, enforceBudget", () => {
             },
           ],
         },
+        // The host's answer to the revert: the start's intent was there, the name moved back.
+        sshHook: (script) =>
+          script.includes("del(.pod.starting)") &&
+          script.includes(".pod.started")
+            ? "pod-start=reverted\npod-start-reselect=acme/other\n"
+            : undefined,
       });
       await expect(
         selectPod(
@@ -684,24 +705,28 @@ describe("membership modes, maxMembers, enforceBudget", () => {
         ),
       ).rejects.toThrow();
       const scripts = f.sshScripts.map((x) => x.script);
-      // 1. the applier in net puts the public name back on the member that was selected before
+      // 1. ONE record edit under the pod lock: out of `pod.started`, the intent dropped, the name back
+      const revert = scripts.findIndex(
+        (x) =>
+          x.includes("flock -w 600 9") &&
+          x.includes(".pod.started") &&
+          x.includes("del(.pod.starting)") &&
+          x.includes("'acme/hello'"),
+      );
+      expect(revert).toBeGreaterThanOrEqual(0);
+      expect(scripts[revert]).toContain(
+        "cat '/opt/factory/containers/dev-alice/container.json.tmp.start' > '/opt/factory/containers/dev-alice/container.json'",
+      );
+      // 2. then the applier in net loads the routes and the front door of the member the record names again
       const back = scripts.findIndex(
         (x) => x.includes("factory-pod-select") && x.includes("'acme/other'"),
       );
-      expect(back).toBeGreaterThanOrEqual(0);
-      // 2. then the failed member leaves `pod.started`, in place, under the pod lock
-      const unstart = scripts.findIndex(
-        (x) =>
-          x.includes("flock -w 120 9") &&
-          x.includes(".pod.started") &&
-          x.includes("'acme/hello'"),
-      );
-      expect(unstart).toBeGreaterThan(back);
-      expect(scripts[unstart]).toContain(
-        "cat '/opt/factory/containers/dev-alice/container.json.tmp.unstart' > '/opt/factory/containers/dev-alice/container.json'",
-      );
+      expect(back).toBeGreaterThan(revert);
       expect(f.logs.join("\n")).toContain(
         "acme/hello did not come up — the pod's name is back on acme/other",
+      );
+      expect(f.logs.join("\n")).toContain(
+        "select: acme/hello is no longer recorded as started",
       );
     });
 

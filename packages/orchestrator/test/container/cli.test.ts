@@ -28,9 +28,7 @@ describe("orchestrator container rejects the retired repo YAML format", () => {
         i,
       ),
     ).toBe(1);
-    expect(err.join("\n")).toContain(
-      "standard .devcontainer/devcontainer.json",
-    );
+    expect(err.join("\n")).toContain('Unrecognized key: "repo"');
     expect(f.sshScripts).toEqual([]);
   });
 });

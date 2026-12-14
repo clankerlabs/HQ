@@ -107,10 +107,11 @@ const GITHUB = {
 };
 
 describe("discovery", () => {
-  it("the script reads container.json when present, else the manifest + env file; the parser keeps records and pre-record containers apart", () => {
+  it("the script reads each container.json and nothing else; the parser keeps records and drops any other line", () => {
     const script = discoverScript({ id: "h" } as never);
     expect(script).toContain("container.json");
-    expect(script).toContain("FACTORY_USER=");
+    expect(script).not.toContain("manifest.json");
+    expect(script).not.toContain("FACTORY_USER=");
     const out = parseDiscovery(
       [
         JSON.stringify({
@@ -133,19 +134,18 @@ describe("discovery", () => {
         "not json",
       ].join("\n"),
     );
-    expect(out).toHaveLength(2);
+    expect(out).toHaveLength(1);
     expect(out[0]).toMatchObject({
       project: "dev-alice",
       user: "alice",
       repoUrl: "https://github.com/acme/web",
     });
-    expect(out[0]!.record?.source).toBe("fleet");
-    expect(out[1]!.record).toBeUndefined();
+    expect(out[0]!.record.source).toBe("fleet");
   });
 });
 
 describe("fleet sync", () => {
-  it("converges: re-provisions a fleet repo's container at the fleet's sha, tears down a departed repo's, adopts a pre-record one", async () => {
+  it("converges: re-provisions a fleet repo's container at the fleet's sha, tears down a departed repo's", async () => {
     const file = fleetDir(FLEET);
     const departed = {
       // The resolved manifest the departed container carries on the host.
@@ -192,10 +192,15 @@ describe("fleet sync", () => {
           source: "manifest",
         },
         {
-          v: 0,
+          v: 1,
           project: "dev-bob",
           user: "bob",
-          repo: { url: "https://github.com/acme/api" },
+          repo: {
+            url: "https://github.com/acme/api",
+            slug: "acme/api",
+            name: "api",
+          },
+          source: "fleet",
         },
       ],
       hostManifests: { "dev-carol": departed },
@@ -297,7 +302,7 @@ describe("fleet sync", () => {
     );
   });
 
-  it("a container without a record and without a holder is left alone; a disabled entry's container is left alone", async () => {
+  it("a record that names no holder is left alone; a disabled entry's container is left alone", async () => {
     const file = fleetDir(
       FLEET.replace(
         "  - url: acme/api\n",
@@ -307,7 +312,13 @@ describe("fleet sync", () => {
     const f = await containerFake({
       github: GITHUB,
       hostContainers: [
-        { v: 0, project: "legacy-thing", user: "", repo: { url: "" } },
+        {
+          v: 1,
+          project: "legacy-thing",
+          user: "",
+          repo: { url: "", slug: "", name: "" },
+          source: "fleet",
+        },
         {
           v: 1,
           project: "dev-bob",
@@ -622,11 +633,11 @@ function scriptsFor(
 ): string[] {
   return f.sshScripts
     .map((s) => s.script)
-    .filter((s) => s.includes(marker) && !s.includes("jq -cn"));
+    .filter((s) => s.includes(marker) && !s.includes("{project: (.project //"));
 }
 
 describe("fleet sync on a POD fleet: the pod is the unit", () => {
-  it("routes on the record's v: a v2 pod is CONVERGED (one provision at the fleet's shas: every member, the workspace, the selection); a v1 container is `needs-migration` and NO script touches it; a pre-record container is `skipped-unmanaged`", async () => {
+  it("routes on the record's v: a v2 pod is CONVERGED (one provision at the fleet's shas: every member, the workspace, the selection); a v1 container is `needs-migration` and NO script touches it", async () => {
     const file = fleetDir(POD_FLEET);
     const f = await containerFake({
       github: POD_GITHUB,
@@ -651,12 +662,6 @@ describe("fleet sync on a POD fleet: the pod is the unit", () => {
             devcontainerPath: ".devcontainer/devcontainer.json",
           },
         },
-        {
-          v: 0,
-          project: "dev-carol",
-          user: "carol",
-          repo: { url: "https://github.com/acme/api" },
-        },
       ],
       frontDoor: 2201,
     });
@@ -664,7 +669,6 @@ describe("fleet sync on a POD fleet: the pod is the unit", () => {
     expect(r.items.map((i) => [i.project, i.user, i.outcome])).toEqual([
       ["dev-alice", "alice", "converged"],
       ["dev-bob", "bob", "needs-migration"],
-      ["dev-carol", "carol", "skipped-unmanaged"],
     ]);
 
     // alice: ONE pod provision — both members at the fleet's shas, the
@@ -739,9 +743,6 @@ describe("fleet sync on a POD fleet: the pod is the unit", () => {
     expect(bob.detail).toContain("v1 single container (acme/web)");
     expect(bob.detail).toContain("removes it manually");
     expect(scriptsFor(f, "dev-bob")).toEqual([]);
-    // carol: nothing.
-    expect(scriptsFor(f, "dev-carol")).toEqual([]);
-    expect(r.items[2]!.detail).toContain("no record");
 
     // The summary: one pod row with the members column and the selection;
     // the workspace is a (workspace) line; the v1 row says needs-migration.
@@ -1494,7 +1495,7 @@ describe("fleet sync and the developer's verbs share the pod's lock", () => {
       goneProjects: gone,
       sshHook: (script) => {
         // The discovery found the pod; the teardown ran right after it.
-        if (script.includes("jq -cn")) gone.push("dev-alice");
+        if (script.includes("{project: (.project //")) gone.push("dev-alice");
         return undefined;
       },
     });

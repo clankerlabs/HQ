@@ -184,8 +184,3 @@ export function credentialFor(spec: HostSpec, name: string): Credential {
     }
   );
 }
-
-/** True when a row exists for `name` (the generic fallback does not count). */
-export function hasCredentialRow(spec: HostSpec, name: string): boolean {
-  return credentialRows(spec).has(name);
-}

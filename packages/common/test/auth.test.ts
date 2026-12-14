@@ -48,7 +48,7 @@ import {
   type AccessGateDeps,
   type GateContext,
 } from "../src/auth/index.js";
-import { createAuth, socialProvidersStatus } from "../src/auth/better-auth.js";
+import { createAuth } from "../src/auth/better-auth.js";
 
 /**
  * `@clankerlabs/common/auth`: the one auth stack. Better Auth is faked where it would
@@ -651,11 +651,6 @@ describe("createAuth, the one way a product builds Better Auth", () => {
       body: { code: ORG_REFUSAL_CODE },
     });
     expect(typeof hooks.account!.create.before).toBe("function");
-    expect(
-      socialProvidersStatus({
-        socialProviders: { github: { clientId: "g", clientSecret: "s" } },
-      }),
-    ).toEqual({ github: true, google: false });
   });
 
   it("without a gate wires no account or session hook", () => {

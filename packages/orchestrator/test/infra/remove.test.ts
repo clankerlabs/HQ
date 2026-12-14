@@ -2,7 +2,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { SstRunner } from "../../src/infra/driver.js";
 import { removeStage } from "../../src/infra/remove.js";
-import { memoryOutputsStore } from "../../src/infra/outputs-store.js";
+import { memoryOutputsStore } from "../helpers/memory-stores.js";
 import { openRepoInfra } from "../../src/infra/repo.js";
 import { fakeFetch, type Route } from "../helpers/fake-fetch.js";
 

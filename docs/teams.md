@@ -229,7 +229,7 @@ each only to the gateway that gave it.
   ```
 
   A board is named by where it is: `ops` is the default server's, `ops@https://api.beta.example.dev` is that
-  gateway's. A token set with `GATEWAY_TOKEN` or `--token` belongs to the default server and is never sent to
+  gateway's. A token set with `GATEWAY_TOKEN` or `--token-stdin` belongs to the default server and is never sent to
   another one.
 
 [More than one gateway](quickstart.md#more-than-one-gateway) has the details.

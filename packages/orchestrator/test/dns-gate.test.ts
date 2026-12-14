@@ -1,6 +1,6 @@
-import { assertNoDnsDeletions, collectSteps } from "../src/host/dns-gate.js";
+import { assertNoDnsDeletions, type Step } from "../src/host/dns-gate.js";
 
-/** The DNS gate: fail closed, both JSON shapes, named overrides. */
+/** The DNS gate: fail closed, named overrides. */
 const dnsDelete = {
   op: "delete",
   type: "cloudflare:index/dnsRecord:DnsRecord",
@@ -13,31 +13,11 @@ const serverUpdate = {
 };
 
 describe("DNS deletion gate", () => {
-  it("parses the whole-document shape and the event-stream shape, unioned and deduplicated", () => {
-    const doc = JSON.stringify({ steps: [dnsDelete, serverUpdate] });
-    expect(collectSteps(doc)).toEqual([
+  it("refuses delete/replace of a DnsRecord; ALLOW_DNS_DELETION=<reason> permits and records the reason", () => {
+    const steps: Step[] = [
       ["delete", dnsDelete.type, dnsDelete.urn],
       ["update", serverUpdate.type, serverUpdate.urn],
-    ]);
-    const stream = [
-      JSON.stringify({ resourcePreEvent: { metadata: dnsDelete } }),
-      JSON.stringify({ resourcePreEvent: { metadata: dnsDelete } }),
-    ].join("\n");
-    expect(collectSteps(stream)).toEqual([
-      ["delete", dnsDelete.type, dnsDelete.urn],
-    ]);
-    // A one-line event stream is ALSO valid JSON as a whole document.
-    expect(
-      collectSteps(
-        JSON.stringify({ resourcePreEvent: { metadata: dnsDelete } }),
-      ),
-    ).toEqual([["delete", dnsDelete.type, dnsDelete.urn]]);
-  });
-
-  it("refuses delete/replace of a DnsRecord; ALLOW_DNS_DELETION=<reason> permits and records the reason", () => {
-    const steps = collectSteps(
-      JSON.stringify({ steps: [dnsDelete, serverUpdate] }),
-    );
+    ];
     const refused = assertNoDnsDeletions({ steps });
     expect(refused.ok).toBe(false);
     expect(refused.reason).toBe("dns-deletion");
@@ -75,13 +55,8 @@ describe("DNS deletion gate", () => {
     ).toBe(true);
   });
 
-  it("fails CLOSED on an empty or unparseable preview; ALLOW_EMPTY_PREVIEW=<reason> overrides", () => {
-    expect(assertNoDnsDeletions({ steps: collectSteps("") }).reason).toBe(
-      "empty-preview",
-    );
-    expect(
-      assertNoDnsDeletions({ steps: collectSteps("not json at all") }).reason,
-    ).toBe("empty-preview");
+  it("fails CLOSED on an empty preview; ALLOW_EMPTY_PREVIEW=<reason> overrides", () => {
+    expect(assertNoDnsDeletions({ steps: [] }).reason).toBe("empty-preview");
     expect(
       assertNoDnsDeletions({
         steps: [],

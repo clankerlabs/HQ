@@ -9,14 +9,12 @@ import {
 } from "../../src/infra/driver.js";
 import {
   LOCK_TIMEOUT_MS,
-  STATE_LOCK,
   classifyLock,
   lockAdvice,
-  lockStep,
 } from "../../src/infra/lock.js";
 
 /**
- * The stage's state lock (`state_lock`: FREE, HELD, STALE) and its verb,
+ * The stage's state lock (FREE, HELD, STALE) and its verb,
  * `orchestrator infra unlock` — the command the lock error has always pointed at.
  * The binary is faked; the lock lives in the fake, so a clear is observable.
  */
@@ -26,59 +24,6 @@ const MIN = 60_000;
 const at = (agoMs: number) => new Date(NOW.getTime() - agoMs).toISOString();
 const lockText = (when?: string) =>
   `Error: the stack is currently locked by 1 lock(s). Either wait for the other process(es) to end or delete the lock file with \`sst unlock\`.${when ? `\n  locked by runner@ci (pid 4242) at ${when}` : ""}`;
-
-describe("the state_lock machine", () => {
-  const STATES = ["FREE", "HELD", "STALE"] as const;
-  const EVENTS = ["locked", "aged", "unlock", "released"] as const;
-  // Every (state, event) pair is decided here; a new state or event that is not
-  // listed fails the build (the enumeration below).
-  const EXPECTED: Record<string, Record<string, string | null>> = {
-    FREE: { locked: "HELD", aged: "STALE", unlock: "FREE", released: null },
-    HELD: { locked: "HELD", aged: "STALE", unlock: "FREE", released: "FREE" },
-    STALE: {
-      locked: "STALE",
-      aged: "STALE",
-      unlock: "FREE",
-      released: "FREE",
-    },
-  };
-
-  it("has the declared shape, in data", () => {
-    expect(STATE_LOCK.name).toBe("state_lock");
-    expect(STATE_LOCK.initial).toBe("FREE");
-    expect([...STATE_LOCK.states]).toEqual([...STATES]);
-    expect([...STATE_LOCK.events]).toEqual([...EVENTS]);
-  });
-
-  it("decides every (state, event) pair: a transition or an explicit refusal", () => {
-    for (const s of STATES)
-      for (const e of EVENTS) {
-        const r = lockStep(s, e);
-        const want = EXPECTED[s]![e];
-        if (want === null) {
-          expect({ s, e, ok: r.ok }).toEqual({ s, e, ok: false });
-          expect(r.ok === false && r.reason).toMatch(new RegExp(s));
-        } else expect({ s, e, r }).toEqual({ s, e, r: { ok: true, to: want } });
-      }
-    // and the table holds nothing the test did not decide
-    expect(Object.keys(STATE_LOCK.transitions).sort()).toEqual(
-      [...STATES].sort(),
-    );
-    for (const s of STATES)
-      expect(Object.keys(STATE_LOCK.transitions[s]!).sort()).toEqual(
-        Object.keys(EXPECTED[s]!)
-          .filter((e) => EXPECTED[s]![e] !== null)
-          .sort(),
-      );
-  });
-
-  it("liveness: every state that is not FREE has a way out", () => {
-    for (const s of STATES.filter((x) => x !== "FREE")) {
-      expect(lockStep(s, "unlock")).toEqual({ ok: true, to: "FREE" });
-      expect(lockStep(s, "released")).toEqual({ ok: true, to: "FREE" });
-    }
-  });
-});
 
 describe("classifyLock", () => {
   it("is FREE for an error that is not a lock", () => {

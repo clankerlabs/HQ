@@ -120,9 +120,11 @@ its own. `hq setup app` stores them in the host's store. A workflow in a reposit
 from that stage's store, so store the two values there too when the workflow runs from that repository
 (`orchestrator infra secrets set <name> --config orchestrator.config.ts --stage <stage>`, the value on stdin).
 
-For one release the earlier names of the `replicator` purpose's two values, `distributionAppId` and
-`distributionAppPrivateKey`, are read when the new ones are absent, `--purpose distribution` still means `replicator`, and `hq doctor` warns while
-the old names are in use. Store the App under the new names.
+Beside the two values, `hq setup app` keeps one record per App, `<purpose>AppIntent` (`replicatorAppIntent`,
+`releaseAppIntent`; `signinAppIntent` for the host's own sign-in App). It holds no secret: the App's id, slug and
+page, and a fingerprint of its key's public half. It is written before the code is exchanged and before the key is
+stored, so a run that stops partway is finished by the next `link` or `accept` when the key is stored, and named
+once (with the App's page, for you to delete it) when the key was lost, instead of a second App being made.
 
 ## Rotate a key
 

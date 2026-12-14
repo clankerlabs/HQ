@@ -13,7 +13,7 @@ export async function edgeAccountFromEnv(
   env: NodeJS.ProcessEnv,
   fetch: FetchLike,
 ): Promise<{ id: string; name: string } | undefined> {
-  const token = env.CLOUDFLARE_API_TOKEN || env.CF_API_TOKEN;
+  const token = env.CLOUDFLARE_API_TOKEN;
   if (!token) return undefined;
   try {
     const res = await fetch("https://api.cloudflare.com/client/v4/accounts", {

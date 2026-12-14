@@ -177,13 +177,18 @@ describe("orchestrator infra token-check", () => {
     const none = await cli(f, { REPLICATOR_STATE_TOKEN: undefined });
     expect(none.code).toBe(2);
     expect(none.err).toContain("REPLICATOR_STATE_TOKEN");
-    await expect(
-      run(["infra", "token-check", "--config", CONFIG, "--stage", "nope"], {
-        out: () => undefined,
-        err: () => undefined,
-        env,
-        fetch: f.fetch,
-      }),
-    ).rejects.toThrow(/no stage `nope`/);
+    const errors: string[] = [];
+    expect(
+      await run(
+        ["infra", "token-check", "--config", CONFIG, "--stage", "nope"],
+        {
+          out: () => undefined,
+          err: (s) => errors.push(s),
+          env,
+          fetch: f.fetch,
+        },
+      ),
+    ).toBe(1);
+    expect(errors.join("\n")).toMatch(/no stage `nope`/);
   });
 });

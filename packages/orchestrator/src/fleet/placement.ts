@@ -59,17 +59,6 @@ export function fleetView(fleet: Fleet, hostName: string): Fleet {
   return { ...rest, host: entry };
 }
 
-/** The view for the host a login is placed on. */
-export function fleetViewFor(
-  fleet: Fleet,
-  login: string,
-  teams?: PlacementTeams,
-): Fleet {
-  return fleet.hosts
-    ? fleetView(fleet, placementFor(fleet, login, teams))
-    : fleet;
-}
-
 /** A multi-host fleet read with an explicit host (`--host`): no `hosts`, no `place`, and no `host` either; the caller's host wins. */
 export function fleetOneHost(fleet: Fleet): Fleet {
   const { hosts: _hosts, place: _place, ...rest } = fleet;

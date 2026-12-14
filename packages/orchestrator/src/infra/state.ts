@@ -177,7 +177,7 @@ const ACCOUNT_ID = /^[0-9a-f]{32}$/;
  * (`ORCHESTRATOR_STATE_ACCOUNT`, an identifier the workflow sets beside the
  * token); a config that points elsewhere is refused with both ids named,
  * before any store is opened. Offline: it compares identifiers and proves
- * nothing about the token — `verifyTokenAccount` asks Cloudflare.
+ * nothing about the token — `tokenAccounts` asks Cloudflare.
  */
 export function assertStateAccount(
   app: string,
@@ -225,19 +225,6 @@ export async function tokenAccounts(
     ids.push(...result.flatMap((a) => (a.id ? [a.id] : [])));
     if (result.length < PAGE) return ids;
   }
-}
-
-/** Throws when the token cannot open `account` — the online half of the trust-boundary check. */
-export async function verifyTokenAccount(
-  token: string,
-  account: string,
-  fetchImpl: typeof fetch = fetch,
-): Promise<void> {
-  const held = await tokenAccounts(token, fetchImpl);
-  if (!held.includes(account))
-    throw new Error(
-      `the state token cannot open account ${account} (it opens ${held.length ? held.join(", ") : "no account"}): a token is issued for one trust domain`,
-    );
 }
 
 /**

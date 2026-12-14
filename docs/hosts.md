@@ -1141,7 +1141,7 @@ and the only human acts are the two GitHub asks for, approving the App and
 installing it on the one repository.
 
 1. Run the host workflow with action `setup-github-app`, `app_purpose` set to
-   `replicator` or `release` (`distribution`, the earlier name of `replicator`, is accepted for one release), and `app_repository` set to the one `owner/name`.
+   `replicator` or `release`, and `app_repository` set to the one `owner/name`.
    The run summary shows one link. (From a terminal:
    `pnpm hq setup app link --host <id> --purpose <purpose> --repository <owner/name>`.)
 2. Open the link. The page lists what the App will ask for (the purpose's permissions

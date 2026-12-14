@@ -1,6 +1,4 @@
 import { app } from "./app.js";
-import { presets } from "./presets.js";
-import { transform } from "./transform.js";
 import { hostnames } from "./hostnames.js";
 import { Bucket } from "./components/bucket.js";
 import { DnsRecord } from "./components/dns-record.js";
@@ -99,8 +97,6 @@ export {
 } from "./app.js";
 export type { HostnameRules } from "./hostnames.js";
 export { MANAGED_BY, DURABLE_SCRIPT_SUFFIX } from "./tags.js";
-export type { SiteConventions } from "./presets.js";
-export type { Transform, TransformArgs, TransformResult } from "./transform.js";
 export type { ComponentRule, PolicyData } from "./policy.js";
 export { POLICY_ENV, PolicyError, activePolicy } from "./policy.js";
 
@@ -112,8 +108,6 @@ export { POLICY_ENV, PolicyError, activePolicy } from "./policy.js";
 export const orchestrator = {
   app,
   hostnames,
-  presets,
-  transform,
   Bucket,
   DnsRecord,
   GeneratedSecret,

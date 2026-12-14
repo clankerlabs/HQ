@@ -13,7 +13,14 @@ import {
 } from "./gateway-config.js";
 import { TailnetGroup } from "./access.js";
 import { experimental } from "./experimental.js";
-import { SECRET_REF_PATTERN, SecretRef, Slug, Zone } from "./refs.js";
+import {
+  SECRET_REF_PATTERN,
+  SSH_ADDRESS_PATTERN,
+  SSH_LOGIN_PATTERN,
+  SecretRef,
+  Slug,
+  Zone,
+} from "./refs.js";
 
 type SecretRefT = z.infer<typeof SecretRef>;
 
@@ -108,7 +115,10 @@ const Compute = z
     custom: CustomProvider.extend({
       sshUser: z
         .string()
-        .min(1)
+        .regex(
+          SSH_LOGIN_PATTERN,
+          "a login name: letters, digits, `_`, `.` and `-`",
+        )
         .default("root")
         .describe(
           "The login your image gives: root, or a user with passwordless sudo.",
@@ -186,11 +196,17 @@ const Compute = z
       .object({
         address: z
           .string()
-          .min(1)
+          .regex(SSH_ADDRESS_PATTERN, "a host name or an IP address")
           .describe(
             "IP or hostname of the VM to converge (Ubuntu 24.04, root SSH).",
           ),
-        sshUser: z.string().default("root"),
+        sshUser: z
+          .string()
+          .regex(
+            SSH_LOGIN_PATTERN,
+            "a login name: letters, digits, `_`, `.` and `-`",
+          )
+          .default("root"),
       })
       .strict()
       .optional(),

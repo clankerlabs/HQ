@@ -14,7 +14,6 @@ export * from "./dropdown-menu.js";
 export * from "./input.js";
 export * from "./label.js";
 export * from "./segmented.js";
-export * from "./separator.js";
 export * from "./sonner.js";
 export * from "./state-panel.js";
 export * from "./switch.js";

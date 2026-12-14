@@ -18,10 +18,10 @@
 # cannot be reached at all), so an agent never runs signed out by accident. The one exception is `mcp`:
 # the tool server starts with no credential, as an agent, and says why in each tool call.
 [ -n "${FACTORY_ENTRYPOINT_SOURCED:-}" ] && return 0
-# `status-clear` only writes a status sequence to this terminal (the restart loop of a chat window
+# `agent clear` only writes a status sequence to this terminal (the restart loop of a chat window
 # calls it after the runner returns): it speaks to no server, so it asks the broker for no token
 # and still works when the broker cannot be reached.
-if [ "${1:-}" = status-clear ]; then exec coordinator "$@"; fi
+if [ "${1:-}" = agent ] && [ "${2:-}" = clear ]; then exec coordinator "$@"; fi
 # When no token can be had, everything but `mcp` stops with the exit code that says why. The
 # coordination server (`mcp`) still starts, as an agent and with no credential, so the agent finds the
 # server and each of its tool calls says why it did nothing. Called as: fail <code> "$@".

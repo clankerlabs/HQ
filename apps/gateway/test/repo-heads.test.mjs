@@ -33,14 +33,14 @@ test("10 a sync whose fetch failed does not publish the stale head it still hold
   const { origin } = makeRemote(dir);
   const A = path.join(dir, "A");
   await api("PUT", "/repos/demo", { url: origin, branch: "main" });
-  assert.equal(run("alice", A, ["sync", "--once"]).code, 0, "alice clones and publishes c0");
+  assert.equal(run("alice", A, ["pod", "sync", "--once"]).code, 0, "alice clones and publishes c0");
   const c0 = (await api("GET", "/repos/demo")).data.head;
   // Someone else's newer head is the workspace's (a commit alice's clone has never seen).
   await api("POST", "/repos/demo/head", { sha: SHA(0xabc), agent: "bob" });
   assert.equal((await api("GET", "/repos/demo")).data.head, SHA(0xabc));
   // The remote is unreachable now: alice's fetch fails, and she holds only c0.
   renameSync(origin, `${origin}.gone`);
-  const r = run("alice", A, ["sync", "--once"]);
+  const r = run("alice", A, ["pod", "sync", "--once"]);
   assert.match(r.json.demo.detail ?? "", /fetch failed/);
   assert.equal((await api("GET", "/repos/demo")).data.head, SHA(0xabc), "the workspace's head did not go back to " + c0.slice(0, 7));
 });
@@ -51,17 +51,17 @@ test("10 publishing a head that does not descend from the workspace's is refused
   const { origin, seed, c0 } = makeRemote(dir);
   const A = path.join(dir, "A");
   await api("PUT", "/repos/demo", { url: origin, branch: "main" });
-  run("alice", A, ["sync", "--once"]);
+  run("alice", A, ["pod", "sync", "--once"]);
   const c1 = commitAndPush(seed, "one.txt", "1\n", "one");
-  assert.equal(run("alice", A, ["publish", "demo"]).json.head, c1);
+  assert.equal(run("alice", A, ["pod", "publish", "demo"]).json.head, c1);
   // The remote's branch is put back to c0 (a force-push, a lagging mirror): c0 is not newer than c1.
   git(seed, "push", "-q", "--force", "origin", `${c0}:refs/heads/main`);
-  const r = run("alice", A, ["publish", "demo"]);
+  const r = run("alice", A, ["pod", "publish", "demo"]);
   assert.equal(r.code, 1, r.stdout);
   assert.match(r.stderr, /does not descend|behind/i);
   assert.equal((await api("GET", "/repos/demo")).data.head, c1, "the head stayed");
   // On purpose, it can be done.
-  const forced = run("alice", A, ["publish", "demo", "--force"]);
+  const forced = run("alice", A, ["pod", "publish", "demo", "--force"]);
   assert.equal(forced.code, 0, forced.stderr);
   assert.equal((await api("GET", "/repos/demo")).data.head, c0);
 });
@@ -194,9 +194,9 @@ test("a daemon whose checkout can follow the remote forward still publishes, for
   const { origin, seed } = makeRemote(dir);
   const A = path.join(dir, "A");
   await api("PUT", "/repos/demo", { url: origin, branch: "main" });
-  run("alice", A, ["sync", "--once"]);
+  run("alice", A, ["pod", "sync", "--once"]);
   const c1 = commitAndPush(seed, "one.txt", "1\n", "one");
-  const r = run("alice", A, ["sync", "--once"]);
+  const r = run("alice", A, ["pod", "sync", "--once"]);
   assert.equal(r.json.demo.head, c1, "alice fast-forwards");
   assert.equal((await api("GET", "/repos/demo")).data.head, c1, "and the head follows the remote, forward");
 });

@@ -1,0 +1,97 @@
+import * as path from "node:path";
+import { fetchTextVia } from "./container/fleet-sync.js";
+import {
+  applyStrict,
+  doctor,
+  renderDoctor,
+  type DoctorReport,
+} from "./doctor.js";
+import { FLEET_FILE, resolveFleetFile } from "./fleet/fleet-file.js";
+import { defaultTailscaleCli } from "./host/tailnet.js";
+import { openRepoInfra } from "./infra/repo.js";
+import { heldSecretNames } from "./infra/secrets-schema.js";
+import { CONFIG_FILE } from "./repo-files.js";
+import { fleetDoctor, repoDoctor } from "./repo-doctor.js";
+import { containerDeps, engineDeps, hostOption } from "./verb-deps.js";
+import { flagString, type VerbContext } from "./verb-io.js";
+
+/**
+ * `orchestrator doctor`: with `--dir`/`--fleet`, do a repository's files agree
+ * (repo-doctor.ts); else the offline SKEW report of a fleet (doctor.ts).
+ */
+export async function doctorVerb(ctx: VerbContext): Promise<number> {
+  const { flags, io } = ctx;
+  const render = (r: DoctorReport) =>
+    flags.json === true
+      ? JSON.stringify(r, null, 2)
+      : renderDoctor(r).replace(/\n$/, "");
+  if (flags.dir !== undefined || flags.fleet !== undefined) {
+    const dir = flagString(flags, "dir");
+    const fleetFile = flagString(flags, "fleet");
+    if (
+      (flags.dir !== undefined && !dir) ||
+      (flags.fleet !== undefined && !fleetFile)
+    ) {
+      io.err(
+        `error: doctor --dir <repo> and --fleet <${FLEET_FILE}> each take a path`,
+      );
+      return 2;
+    }
+    const reports: DoctorReport[] = [];
+    // `--stage <stage>` lets the replicas report read the stage's stored NAMES (never a value).
+    const doctorStage = flagString(flags, "stage");
+    if (dir)
+      reports.push(
+        await repoDoctor({
+          dir,
+          env: io.env,
+          ...(doctorStage
+            ? {
+                storedNames: async () =>
+                  heldSecretNames(
+                    await openRepoInfra({
+                      config: path.resolve(dir, CONFIG_FILE),
+                      stage: doctorStage,
+                      env: io.env,
+                      log: () => {},
+                      ...(io.infraRun ? { run: io.infraRun } : {}),
+                    }),
+                  ),
+              }
+            : {}),
+        }),
+      );
+    if (fleetFile)
+      reports.push(
+        await fleetDoctor({
+          file: fleetFile,
+          env: io.env,
+          fetchText: fetchTextVia(containerDeps(io).fetch),
+        }),
+      );
+    const merged = applyStrict(
+      {
+        findings: reports.flatMap((r) => r.findings),
+        ok: reports.every((r) => r.ok),
+      },
+      flags.strict === true,
+    );
+    io.out(render(merged));
+    return merged.ok ? 0 : 1;
+  }
+  const deps = engineDeps(io);
+  const h = hostOption(io, flagString(flags, "host"));
+  if (h === null) return 1;
+  const report = applyStrict(
+    await doctor({
+      file: resolveFleetFile(ctx.args[0]),
+      root: deps.engineRoot ?? deps.root,
+      // This device's own Tailscale client: the connection to the pod's device is read from it.
+      tailscale: io.tailscale ?? defaultTailscaleCli(io.env),
+      ...h,
+    }),
+    flags.strict === true,
+  );
+  io.out(render(report));
+  return report.ok ? 0 : 1;
+}

@@ -79,16 +79,6 @@ export interface CreateAuthOptions {
   >;
 }
 
-/** Which providers are configured, for a public `/auth/config`-style answer. */
-export function socialProvidersStatus(
-  opts: Pick<CreateAuthOptions, "socialProviders">,
-): { github: boolean; google: boolean } {
-  return {
-    github: !!opts.socialProviders?.github,
-    google: !!opts.socialProviders?.google,
-  };
-}
-
 type Hook = (...args: never[]) => Promise<unknown> | unknown;
 const chain = (
   first: Hook | undefined,

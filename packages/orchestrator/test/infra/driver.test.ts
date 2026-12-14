@@ -304,15 +304,9 @@ describe("the binary for this machine", () => {
   // layout that does not hoist (pnpm's) keeps it out of the engine's reach, and every
   // real verb died at "Cannot find module" on the runner while the mocked suites passed.
   it("is found where the tool's own package is installed, not by hoisting", () => {
-    const bin = resolveSstBinary({});
+    const bin = resolveSstBinary();
     expect(path.basename(bin)).toBe("sst");
     expect(fs.statSync(bin).isFile()).toBe(true);
     expect(bin).toContain(`sst-${process.platform}-${process.arch}`);
-  });
-
-  it("is the override when one is named", () => {
-    expect(resolveSstBinary({ ORCHESTRATOR_INFRA_BIN: "/opt/tool" })).toBe(
-      "/opt/tool",
-    );
   });
 });

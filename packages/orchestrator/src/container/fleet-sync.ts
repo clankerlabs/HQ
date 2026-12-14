@@ -76,9 +76,6 @@ import {
  *   repo not in the fleet → TEARDOWN (volumes per the container's own
  *                            `teardown.preserveVolumes`, read from the
  *                            resolved manifest on the host)
- *   no record (a container provisioned before records existed)
- *                          → adopted by URL when its manifest.json names a
- *                            fleet repo, else left alone and reported
  *
  * Repos ADDED to the fleet get no container here — containers are per
  * developer, and a developer provisions their own. A container whose holder
@@ -93,8 +90,7 @@ import {
  * fleet's shas (a repo ADDED to the fleet joins every pod; a REMOVED one is
  * dropped by `--remove-orphans`, its volumes kept unless its own policy
  * said not to), a v1 record is `needs-migration` (reported, NEVER touched —
- * there is no automatic conversion; its developer removes it manually), a
- * pre-record container `skipped-unmanaged`. A fleet
+ * there is no automatic conversion; its developer removes it manually). A fleet
  * WITHOUT `pod:` runs the loop above, byte for byte (`syncContainers`).
  *
  * UNATTENDED means no developer consented to a restart: a running container — a member's
@@ -218,20 +214,14 @@ export interface FleetSyncResult {
   hosts?: FleetSyncResult[];
 }
 
-/** Prints one JSON object per line: the record when present, else what the files say. */
+/** Prints one JSON object per line: each container's record. */
 export function discoverScript(spec: HostSpec): string {
   const base = `${hostDir(spec)}/containers`;
   return `set -u
 for d in ${shellQuote(base)}/*/; do
-  [ -d "$d" ] || continue
+  [ -f "$d/container.json" ] || continue
   p=$(basename "$d")
-  if [ -f "$d/container.json" ]; then
-    jq -c '. + {project: (.project // "'"$p"'")}' "$d/container.json" 2>/dev/null && continue
-  fi
-  # Pre-record container: the resolved manifest names the repo, the env file the holder.
-  url=$( [ -f "$d/manifest.json" ] && jq -r '.repo.url // ""' "$d/manifest.json" 2>/dev/null || true)
-  user=$( [ -f "$d/env" ] && sed -n "s/^FACTORY_USER='\\(.*\\)'$/\\1/p" "$d/env" 2>/dev/null | head -1 || true)
-  jq -cn --arg p "$p" --arg url "$url" --arg user "$user" '{v: 0, project: $p, user: $user, repo: {url: $url}}'
+  jq -c '. + {project: (.project // "'"$p"'")}' "$d/container.json" 2>/dev/null || true
 done
 `;
 }
@@ -241,9 +231,9 @@ export interface Discovered {
   user: string;
   /** The record's `repo.url` — for a pod, the SELECTED member's. */
   repoUrl: string;
-  /** `2` a pod, `1` a single container, `0` a pre-record container (no `container.json`). */
-  v: 0 | 1 | 2;
-  record: AnyContainerRecord | undefined;
+  /** `2` a pod, `1` a single container. */
+  v: 1 | 2;
+  record: AnyContainerRecord;
 }
 
 /** The members every pod record holds, one per slug — what a rule with an unreachable listing keeps. */
@@ -277,14 +267,14 @@ export function parseDiscovery(output: string): Discovered[] {
     } catch {
       continue;
     }
+    if (j.v !== 1 && j.v !== 2) continue;
     const repo = (j.repo ?? {}) as { url?: string };
-    const v = j.v === 1 || j.v === 2 ? j.v : 0;
     out.push({
       project: String(j.project ?? ""),
       user: String(j.user ?? ""),
       repoUrl: String(repo.url ?? ""),
-      v,
-      record: v === 0 ? undefined : (j as unknown as AnyContainerRecord),
+      v: j.v,
+      record: j as unknown as AnyContainerRecord,
     });
   }
   return out;
@@ -500,7 +490,7 @@ async function syncContainers(c: {
         user: "",
         repo,
         outcome: "skipped-unmanaged",
-        detail: "no record and no FACTORY_USER in its env file",
+        detail: "the record names no user — left as is",
       });
       continue;
     }
@@ -635,7 +625,6 @@ const MEMBER_VOLUME_KEYS = [
  *   1 (a v1 container) → `needs-migration`: reported, NEVER touched — there
  *                        is no automatic conversion; its developer removes
  *                        it manually before a pod can be provisioned there.
- *   0 (no record)      → `skipped-unmanaged`.
  */
 async function syncPods(c: {
   read: FleetRead;
@@ -656,17 +645,6 @@ async function syncPods(c: {
   const syncOne = async (d: Discovered): Promise<FleetSyncItem[]> => {
     const out: FleetSyncItem[] = [];
     const repo = d.repoUrl || "(unknown repo)";
-    if (d.v === 0 || !d.record) {
-      out.push({
-        project: d.project,
-        user: d.user,
-        repo,
-        outcome: "skipped-unmanaged",
-        detail:
-          "no record (provisioned before records existed) — left as is; its developer removes it manually before a pod can be provisioned there",
-      });
-      return out;
-    }
     if (!isPodRecord(d.record)) {
       out.push({
         project: d.project,

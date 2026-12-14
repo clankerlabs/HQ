@@ -114,8 +114,7 @@ export function presentLine(line: string): string {
  * is resolved from where that package is installed: a layout that does not hoist (pnpm's)
  * keeps it beside the tool and out of the engine's reach.
  */
-export function resolveSstBinary(env: NodeJS.ProcessEnv = process.env): string {
-  if (env.ORCHESTRATOR_INFRA_BIN) return env.ORCHESTRATOR_INFRA_BIN;
+export function resolveSstBinary(): string {
   const name = `sst-${process.platform}-${process.arch}`;
   const from = path.dirname(require.resolve("sst"));
   return require.resolve(path.join(name, "bin", "sst"), { paths: [from] });
@@ -123,7 +122,7 @@ export function resolveSstBinary(env: NodeJS.ProcessEnv = process.env): string {
 
 const realRunner: SstRunner = (args, opts) =>
   new Promise((resolve, reject) => {
-    const child = spawn(resolveSstBinary(opts.env), [...args], {
+    const child = spawn(resolveSstBinary(), [...args], {
       cwd: opts.cwd,
       env: opts.env,
       stdio: ["pipe", "pipe", "pipe"],

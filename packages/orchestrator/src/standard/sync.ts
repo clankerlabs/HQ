@@ -33,9 +33,9 @@ function typescriptVersion(): string {
         "utf8",
       ),
     ) as { devDependencies?: Record<string, string> };
-    return pkg.devDependencies?.typescript ?? "~6.0.3";
+    return pkg.devDependencies?.typescript ?? "6.0.3";
   } catch {
-    return "~6.0.3";
+    return "6.0.3";
   }
 }
 

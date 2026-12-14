@@ -6,9 +6,6 @@ import { cn } from "./utils.js";
 function Drawer(props: ComponentProps<typeof DrawerPrimitive.Root>) {
   return <DrawerPrimitive.Root data-slot="drawer" {...props} />;
 }
-function DrawerClose(props: ComponentProps<typeof DrawerPrimitive.Close>) {
-  return <DrawerPrimitive.Close data-slot="drawer-close" {...props} />;
-}
 
 function DrawerContent({
   className,
@@ -43,15 +40,6 @@ function DrawerHeader({ className, ...props }: ComponentProps<"div">) {
     />
   );
 }
-function DrawerFooter({ className, ...props }: ComponentProps<"div">) {
-  return (
-    <div
-      data-slot="drawer-footer"
-      className={cn("mt-auto flex flex-col gap-2 p-4", className)}
-      {...props}
-    />
-  );
-}
 function DrawerTitle({
   className,
   ...props
@@ -77,12 +65,4 @@ function DrawerDescription({
   );
 }
 
-export {
-  Drawer,
-  DrawerClose,
-  DrawerContent,
-  DrawerDescription,
-  DrawerFooter,
-  DrawerHeader,
-  DrawerTitle,
-};
+export { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle };

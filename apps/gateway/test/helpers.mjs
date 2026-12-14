@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { startServer, waitForServer } from "../lib/serve.mjs";
+import { findVerb } from "../../../packages/coordinator/src/verbs.mjs";
 
 export const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // The two programs: the client everyone runs (packages/coordinator) and the server (bin/gateway-server.mjs).
@@ -228,10 +229,17 @@ export function commitAndPush(repoDir, file, content, message) {
 
 // ---- CLI runner ----------------------------------------------------------------
 
+// `--quiet` goes after the verb's words (every option does), and only to a verb that takes it.
+export function quietly(args) {
+  const { entry, rest } = findVerb(args);
+  if (!entry?.options.quiet) return args;
+  return [...args.slice(0, args.length - rest.length), "--quiet", ...rest];
+}
+
 export function cliRunner({ url, ws }) {
   return function run(agent, root, args, { env = {}, input } = {}) {
     mkdirSync(root, { recursive: true });
-    const r = spawnSync(process.execPath, [CLI, "--quiet", ...args], {
+    const r = spawnSync(process.execPath, [CLI, ...quietly(args)], {
       cwd: root,
       encoding: "utf8",
       input,

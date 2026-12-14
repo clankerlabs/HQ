@@ -87,7 +87,7 @@ export function isErrorCode<T extends ErrorCodeTable>(
 }
 
 /** The code a bare HTTP status implies. */
-export const STATUS_CODES: Readonly<Record<number, ErrorCode>> = {
+const STATUS_CODES: Readonly<Record<number, ErrorCode>> = {
   400: ErrorCodes.INVALID_INPUT,
   401: ErrorCodes.UNAUTHORIZED,
   403: ErrorCodes.FORBIDDEN,

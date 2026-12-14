@@ -352,31 +352,13 @@ export function assertReplicas(replicas: unknown): void {
 
 // ── the doctor ──────────────────────────────────────────────────────────────
 
-/**
- * The stored names of the App that publishes to a replica: the current ones and the ones read for one
- * release when the current are absent. One place, so a per-target naming is one change.
- */
-export function replicaAppNames(): {
-  current: { appId: string; privateKey: string };
-  legacy: { appId: string; privateKey: string };
-} {
-  return {
-    current: {
-      appId: "replicatorAppId",
-      privateKey: "replicatorAppPrivateKey",
-    },
-    legacy: {
-      appId: "distributionAppId",
-      privateKey: "distributionAppPrivateKey",
-    },
-  };
+/** The stored names of the App that publishes to a replica. One place, so a per-target naming is one change. */
+export function replicaAppNames(): { appId: string; privateKey: string } {
+  return { appId: "replicatorAppId", privateKey: "replicatorAppPrivateKey" };
 }
 
-/**
- * The files a copy records where it came from, newest name first. The second is the name a copy
- * published before the rename carries; it is read, never written, and only to report a target's last tag.
- */
-const SOURCE_MARKERS = [".replica/source.json", ".distribution/source.json"];
+/** The file a copy records where it came from. */
+const SOURCE_MARKER = ".replica/source.json";
 const TAG = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
 
 /** The release tag a copy's source marker records, or undefined when the text is not a marker. */
@@ -405,13 +387,11 @@ export interface ReplicaDoctorOptions {
 /** A checkout of the target next to this repository (`../<name>`), read-only; nothing is fetched. */
 function localSource(dir: string, repository: string): string | undefined {
   const base = path.resolve(dir, "..", repository.split("/")[1]!);
-  for (const rel of SOURCE_MARKERS)
-    try {
-      return fs.readFileSync(path.join(base, rel), "utf8");
-    } catch {
-      /* not there: try the next name */
-    }
-  return undefined;
+  try {
+    return fs.readFileSync(path.join(base, SOURCE_MARKER), "utf8");
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -461,36 +441,18 @@ export function replicaFindings(
       );
       continue;
     }
-    const held = (current: string, legacy: string) =>
-      o.storedNames!.has(current)
-        ? ("current" as const)
-        : o.storedNames!.has(legacy)
-          ? ("legacy" as const)
-          : ("absent" as const);
-    const id = held(names.current.appId, names.legacy.appId);
-    const key = held(names.current.privateKey, names.legacy.privateKey);
-    const missing = [
-      ...(id === "absent" ? [names.current.appId] : []),
-      ...(key === "absent" ? [names.current.privateKey] : []),
-    ];
-    const old = [
-      ...(id === "legacy" ? [names.legacy.appId] : []),
-      ...(key === "legacy" ? [names.legacy.privateKey] : []),
-    ];
+    const missing = [names.appId, names.privateKey].filter(
+      (n) => !o.storedNames!.has(n),
+    );
     if (missing.length)
       add(
         "warn",
         `replica ${r.name}: the App that publishes to ${r.repository} is not configured (${missing.join(", ")} not stored): \`hq setup app link --purpose replicator --repository ${r.repository}\``,
       );
-    else if (old.length)
-      add(
-        "warn",
-        `replica ${r.name}: the App is configured under the old names (${old.join(", ")}): store it as ${names.current.appId} and ${names.current.privateKey}; the old names are read for one release`,
-      );
     else
       add(
         "ok",
-        `replica ${r.name}: the App values ${names.current.appId} and ${names.current.privateKey} are stored`,
+        `replica ${r.name}: the App values ${names.appId} and ${names.privateKey} are stored`,
       );
   }
   return out;

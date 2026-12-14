@@ -8,10 +8,7 @@ import {
   loadHostSpec,
   optionalHostSecretNames,
 } from "../src/host/engine.js";
-import {
-  credentialFor,
-  hasCredentialRow,
-} from "../src/setup/credential-catalog.js";
+import { credentialFor } from "../src/setup/credential-catalog.js";
 import { setupPlan } from "../src/setup/plan.js";
 import { fakeDeps } from "./helpers/fake-engine.js";
 import { fakeSecretStore } from "./helpers/fake-store.js";
@@ -70,6 +67,9 @@ function harness(dir: string, store: Record<string, string>) {
   return { out, err, io, deps };
 }
 
+/** What the generic fallback says: a name no field of the spec accounts for. */
+const GENERIC_WHAT = "a credential the host spec reads";
+
 describe("every profile's credentials have a row", () => {
   for (const profile of Object.keys(PROFILES)) {
     it(`${profile}: each name the spec reads is accounted for by a field of the spec`, () => {
@@ -79,7 +79,9 @@ describe("every profile's credentials have a row", () => {
         ...optionalHostSecretNames(spec),
       ];
       expect(names.length).toBeGreaterThan(0);
-      const bare = names.filter((n) => !hasCredentialRow(spec, n));
+      const bare = names.filter(
+        (n) => credentialFor(spec, n).what === GENERIC_WHAT,
+      );
       expect(bare).toEqual([]);
     });
   }
@@ -114,7 +116,7 @@ describe("every profile's credentials have a row", () => {
     expect(credentialFor(spec, "registryToken").scope).toContain(
       "read:packages",
     );
-    expect(hasCredentialRow(spec, "ghcrPullToken")).toBe(false);
+    expect(credentialFor(spec, "ghcrPullToken").what).toBe(GENERIC_WHAT);
   });
 });
 

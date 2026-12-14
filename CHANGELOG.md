@@ -5,6 +5,14 @@ What stays the same between releases, and how a removal is announced, is in
 [docs/stability.md](docs/stability.md). To take a release into a copy you run, see
 [UPGRADING.md](UPGRADING.md).
 
+## v2.1.4 (2026-12-14)
+
+- refactor(orchestrator): one verb table; machines; drop unused code
+- refactor(coordinator): one verb table, strict options, safer login
+- refactor(orchestrator): the stage lock is a reading, not a machine
+- fix(orchestrator): refuse an ssh login or address read as an option
+- fix(orchestrator): fleet bump resumes a branch left without a pull
+
 ## v2.1.3 (2026-12-14)
 
 No notable changes.

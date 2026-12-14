@@ -116,15 +116,6 @@ export function traefikToken(value: string): string {
 
 // ── names ───────────────────────────────────────────────────────────────────
 
-/** One DNS label. */
-const HOSTNAME_LABEL_PATTERN = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
-export const HostnameLabel = z
-  .string()
-  .regex(
-    HOSTNAME_LABEL_PATTERN,
-    "a DNS label: lower-case letters, digits and hyphens, not starting or ending with a hyphen",
-  );
-
 /**
  * An image reference (`registry/path:tag@sha256:…`): the container-image
  * grammar reduced to letters, digits and `. _ - / :` and one `@sha256:` digest.

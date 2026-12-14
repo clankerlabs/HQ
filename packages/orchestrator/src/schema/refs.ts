@@ -36,6 +36,13 @@ export function secretName(ref: string): string {
 }
 
 /**
+ * What ssh is given as `user@host`. Neither may start with `-`: ssh reads such a word as an
+ * option (`-oProxyCommand=...`), and both come from a file a person edits.
+ */
+export const SSH_LOGIN_PATTERN = /^[A-Za-z_][A-Za-z0-9_.-]*$/;
+export const SSH_ADDRESS_PATTERN = /^[A-Za-z0-9:][A-Za-z0-9.:%-]*$/;
+
+/**
  * An environment-variable NAME. Upper-case with digits and underscores, the
  * portable subset every shell, compose file and `.env` reader agrees on. A
  * lower-case key is not merely unconventional: `docker compose` interpolation

@@ -1,6 +1,6 @@
 ---
 title: Configuration reference
-description: Every option of a repository's environments file and its secrets — the app, stages, previews, dependencies on other apps, names, presets, components and the host owner's policy.
+description: Every option of a repository's environments file and its secrets — the app, stages, previews, dependencies on other apps, names, components and the host owner's policy.
 ---
 
 # Configuration reference
@@ -96,20 +96,6 @@ Returns a function `host(sub?)` that gives each stage its names inside one zone.
 | `rules.labels`     | `{ [stage]: string }` | the stage    | The label another stage adds, flat-dashed: `api-next.acme.example`, never a second level. |
 
 `host()` is the apex or the stage's own name; `host("api")` adds one DNS label.
-
-## Presets
-
-Plain functions you call at the top of `run(ctx)`; each applies to every resource declared after it.
-
-| Preset                                       | What it does                                                                                                                                                                                                                        |
-| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `presets.labels({ key: "value" })`           | Labels every server, firewall and login key. A label a resource sets itself wins.                                                                                                                                                   |
-| `presets.stageProtection(ctx)`               | Protects buckets and sites on a protected stage and on no other, whatever a component's default says.                                                                                                                               |
-| `presets.site(ctx, conventions, name, args)` | A static site on the zone's conventions: the production branch, a tagged record per domain, the stage's protection. `conventions` is `{ accountId, zoneId, productionBranch? }` (default `main`); `args` is `{ project, domains }`. |
-
-`orchestrator.transform(type, edit)` is the primitive underneath: `type` is a provider's type token or
-a regular expression, and `edit({ type, name, props, opts })` returns the `props` or `opts` to use
-instead, or nothing. A rule lives for one stage's run only.
 
 ## Components
 

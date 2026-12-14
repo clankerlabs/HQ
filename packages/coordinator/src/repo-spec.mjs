@@ -44,6 +44,18 @@ export function repoUrlProblem(value, { local = false } = {}) {
   return null;
 }
 
+/**
+ * Is this a repository's name in a workspace: the name of the folder it is checked out in, so never a
+ * path (`../x`, `a/b`), a hidden folder or an option. The server's rule (src/index.js NAME_RE), and the
+ * client's before it builds a path from a name the server sent. `null` when it is, else the reason.
+ */
+export function repoNameProblem(value) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value)) {
+    return "`name` is a folder name: letters, digits and . _ -, starting with a letter or digit, at most 128";
+  }
+  return null;
+}
+
 /** Is this a branch name git accepts as a ref and can never be an option or a refspec? `null` when it is. */
 export function branchProblem(value) {
   if (typeof value !== "string" || !value) return "`branch` is the branch's name";

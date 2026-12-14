@@ -43,7 +43,7 @@ export interface StandardContext {
 
 /**
  * The folders a repository's standard is looked for in: the caller's flag, the declaration's
- * `source` (relative to the repository), then the distribution's sets and the engine's own.
+ * `source` (relative to the repository), then the replica's sets and the engine's own.
  */
 export function searchDirsFor(
   dir: string,

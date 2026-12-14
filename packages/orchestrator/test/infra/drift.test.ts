@@ -262,18 +262,17 @@ describe("orchestrator infra drift", () => {
     expect(md).not.toContain("enam");
   });
 
-  it("exits 0 when clean; a run that fails throws (the process exits 1, never 2)", async () => {
+  it("exits 0 when clean; a run that fails exits 1, never 2", async () => {
     const clean = await cli(
       fakeRun({ before: state([]), after: state([]), diff: [] }),
     );
     expect(clean.code).toBe(0);
     expect(clean.out).toContain("fixture-app/staging: no drift");
-    await expect(
-      cli(async (args) =>
-        args[0] === "refresh"
-          ? { code: 1, stdout: "", stderr: "boom" }
-          : { code: 0, stdout: state([]), stderr: "" },
-      ),
-    ).rejects.toThrow();
+    const failed = await cli(async (args) =>
+      args[0] === "refresh"
+        ? { code: 1, stdout: "", stderr: "boom" }
+        : { code: 0, stdout: state([]), stderr: "" },
+    );
+    expect(failed.code).toBe(1);
   });
 });

@@ -486,7 +486,7 @@ if [ "$CHAT_ON" = 1 ] && ! factory_procfile_entries "$PROCFILE" | cut -f1 | grep
     # the adapter drops the board's server the runner hands a session (the name `gateway` is also in
     # Codex's own config, for an agent started by hand), and Codex then uses the entry that carries
     # no agent label.
-    launch "$win" "while :; do ${label_env}DISABLE_MCP_CONFIG_FILTERING=true GATEWAY_AGENT_LISTEN=$CHAT_LISTEN factory-gateway agent run --harness $h --cwd $(sq "$win_cwd")${win_hq:+ --hq $(sq "$win_hq")}${CHAT_POD:+ --pod $CHAT_POD}; timeout --foreground 5 factory-gateway status-clear --label $clear_label; echo 'factory: $who exited; restarting in 10 s'; sleep 10; done"
+    launch "$win" "while :; do ${label_env}DISABLE_MCP_CONFIG_FILTERING=true GATEWAY_AGENT_LISTEN=$CHAT_LISTEN factory-gateway agent run --harness $h --cwd $(sq "$win_cwd")${win_hq:+ --hq $(sq "$win_hq")}${CHAT_POD:+ --pod $CHAT_POD}; timeout --foreground 5 factory-gateway agent clear --name $clear_label; echo 'factory: $who exited; restarting in 10 s'; sleep 10; done"
   done
   # Status sequences from a chat window only. tmux hands a program's own terminal sequences on to
   # the client only when the program wraps them in its DCS passthrough and the window allows it: the

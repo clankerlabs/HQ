@@ -250,6 +250,25 @@ test("3.2 the run's first post is idempotent: a write that landed but whose answ
   assert.equal(r.prompts().length, 1);
 });
 
+test("3.2 a message the board refuses for good (a 4xx starting its run) is parked: the saved place moves past it, and no restart reads it again", async () => {
+  const r = rig();
+  const starts = () => r.fake.calls.filter((c) => c.method === "POST" && c.path === "/messages" && c.body?.labels?.run === "running").length;
+  r.fake.failing({ method: "POST", path: /^\/messages$/, when: (b) => b.labels?.run === "running" }, { status: 404, times: 99 });
+  await r.start();
+  const m = r.fake.say("go");
+  await until(() => starts() >= 1, 6000, "the run's start to be refused");
+  r.fake.say("not for the agent", { channel: "elsewhere" }); // moves the feed on
+  const saved = () => Number(JSON.parse(readFileSync(r.runner.stateFile(), "utf8")).cursor);
+  await until(() => saved() >= Number(m.id), 6000, "the saved place to pass the parked message");
+  await sleep(200);
+  assert.equal(starts(), 1, "a refusal for good is not tried again");
+  assert.ok(logged(r.runner, new RegExp(`event ${m.id} parked`)), "its outcome is recorded once");
+  r.crash();
+  await restart(r).start();
+  await sleep(400);
+  assert.equal(starts(), 1, "the restart does not read it again");
+});
+
 test("3.3 a message too old to be answered gets a visible reply saying so, not silence", async () => {
   const r = rig();
   await r.start();
@@ -279,6 +298,56 @@ test("3.4 an end that cannot be written is recorded in the runner's log", async 
   const ask = await until(() => r.fake.asks(m.id)[0]);
   r.fake.say("allow", { re: ask.id });
   await until(() => logged(r.runner, /could not (set|write).*(label|end)/i), 6000, "the failure in the log");
+});
+
+test("3.4 a run whose end label the board refuses stays the runner's (unsettled), and the label is tried again on the heartbeat tick until it lands", async () => {
+  const r = rig({ runner: { beatMs: 50 } });
+  const rule = r.fake.failing({ method: "POST", path: /\/labels$/, when: (b) => b.set?.run === "done" }, { status: 503, times: 99 });
+  await r.start();
+  const m = r.fake.say("go");
+  const ask = await until(() => r.fake.asks(m.id)[0]);
+  const runId = r.fake.runs(m.id)[0].id;
+  r.fake.say("allow", { re: ask.id });
+  await until(() => r.runner.runs.get(runId)?.state === "unsettled", 6000, "the run to be held unsettled");
+  assert.equal(r.fake.runs(m.id)[0].labels.run, "running", "the board has not taken the end yet");
+  assert.equal(r.fake.activities.filter((a) => a.kind === "run.finished" && a.run === runId).length, 0, "the feed hears of the end once it is on the board");
+  rule.left = 0; // the board takes writes again
+  await until(() => r.fake.runs(m.id)[0].labels.run === "done", 6000, "the label to land on a later tick");
+  await until(() => !r.runner.runs.has(runId), 6000, "the run to be let go");
+  const finished = await until(() => r.fake.activities.filter((a) => a.kind === "run.finished" && a.run === runId), 6000, "the feed's line");
+  assert.equal(finished.length, 1);
+  assert.equal(finished[0].state, "done");
+});
+
+test("3.4 a runner that dies with a run's end label unsettled: the next start ends it, and the feed hears of that run once", async () => {
+  const r = rig();
+  const rule = r.fake.failing({ method: "POST", path: /\/labels$/, when: (b) => b.set?.run === "done" }, { status: 503, times: 99 });
+  await r.start();
+  const m = r.fake.say("go");
+  const ask = await until(() => r.fake.asks(m.id)[0]);
+  const runId = r.fake.runs(m.id)[0].id;
+  r.fake.say("allow", { re: ask.id });
+  await until(() => logged(r.runner, /could not set the label of run/), 6000, "the end label to fail");
+  await sleep(300);
+  r.crash();
+  rule.left = 0;
+  await restart(r).start();
+  assert.equal(r.fake.runs(m.id)[0].labels.run, "failed");
+  assert.equal(r.fake.runs(m.id)[0].labels["run.reason"], "interrupted");
+  assert.equal(r.fake.activities.filter((a) => a.kind === "run.finished" && a.run === runId).length, 1, "one run.finished, not one per runner");
+});
+
+test("3.4 an answered question whose label the board refuses is labelled on a later heartbeat tick, never left for the next start to call `expired`", async () => {
+  const r = rig({ runner: { beatMs: 50 } });
+  const rule = r.fake.failing({ method: "POST", path: /\/labels$/, when: (b) => b.set?.answer !== undefined }, { status: 503, times: 99 });
+  await r.start();
+  const m = r.fake.say("go");
+  const ask = await until(() => r.fake.asks(m.id)[0]);
+  r.fake.say("allow", { re: ask.id });
+  await until(() => r.fake.runs(m.id)[0]?.labels.run === "done", 6000, "the run to end");
+  assert.equal(r.fake.get(ask.id).labels.answer, undefined);
+  rule.left = 0;
+  await until(() => r.fake.get(ask.id).labels.answer === "allow", 6000, "the question's label to land");
 });
 
 test("3.5 an answer whose later part could not be posted ends `failed: truncated`, never `done`", async () => {
@@ -402,6 +471,24 @@ test("4.1 Stop while a question waits answers it no and ends the run canceled (g
   const ended = await until(() => (r.fake.runs(m.id)[0].labels.run === "running" ? null : r.fake.runs(m.id)[0]), 6000, "the run to end");
   assert.equal(ended.labels.run, "canceled");
   assert.equal(r.fake.get(ask.id).labels.answer, "cancel");
+});
+
+test("4.2 a turn the runner ends itself (a question with no way to say no) reads `ending` when the session is told to stop, not `running`", async () => {
+  const r = rig({ env: { FAKE_ACP_OPTIONS: "allow-only" } });
+  await r.start();
+  const told = [];
+  const kill = r.runner.killIfIgnored.bind(r.runner);
+  r.runner.killIfIgnored = (run) => {
+    told.push(run.state);
+    return kill(run);
+  };
+  const m = r.fake.say("go");
+  const ask = await until(() => r.fake.asks(m.id)[0], 6000, "the question");
+  r.fake.say("deny", { re: ask.id });
+  const ended = await until(() => (r.fake.runs(m.id)[0].labels.run === "running" ? null : r.fake.runs(m.id)[0]), 6000, "the run to end");
+  assert.equal(ended.labels.run, "failed");
+  assert.match(ended.text, /no way to say no/);
+  assert.deepEqual(told, ["ending"], "the abort is a move of the run");
 });
 
 test("4.5 Stop that arrives while the sign-in is being checked stops the run: no prompt on the retry", async () => {

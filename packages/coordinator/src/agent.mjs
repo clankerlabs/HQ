@@ -37,7 +37,8 @@
 // ends what the last one left (a run `failed` with run.reason=interrupted, a question expired) before it
 // reads anything, and it reads the feed from the place BEFORE the oldest message not yet handled to a
 // recorded state; every post it makes for a message has a key made of that message's id, so reading one
-// again answers it once. The machines (run, ask, sign-in card): src/run.machine.mjs.
+// again answers it once. The machines (run, ask, sign-in card): src/run.machine.mjs; an event of the
+// feed: src/event.machine.mjs.
 //
 // SIGNING IN: a harness that is not signed in refuses with ACP's authRequired. The turn
 // then runs the harness's own login CLI (src/login.mjs) and posts its URL for the owner. A
@@ -54,6 +55,7 @@ import { fileURLToPath } from "node:url";
 import { diffFiles, diffLines, isAgentIdentity } from "./client.mjs";
 import { redactText } from "./diff-safety.mjs";
 import { loginSpec, runLogin, signedIn } from "./login.mjs";
+import { EVENT, refusedForGood } from "./event.machine.mjs";
 import { ANSWER_EVENT, ASK, LOGIN_ASK, RUN, move } from "./run.machine.mjs";
 import { APPS, STATUS, statusOf, stripControls, stripInvisible } from "./status-osc.mjs";
 
@@ -74,6 +76,9 @@ const PART_CHARS = 9000;
 /** What a run's message says before the answer has a first word. */
 export const WORKING = "_working…_";
 const ASK_TIMEOUT_MS = 30 * 60 * 1000;
+// How often the loop says the runner is alive, reads its repositories and tries again the labels the
+// board refused when a run or a question ended.
+const BEAT_MS = 60_000;
 /** How long an agent has to stop after it is told to cancel a turn, before its process is closed. */
 const CANCEL_GRACE_MS = 15_000;
 const IDLE_SESSION_MS = 15 * 60 * 1000;
@@ -647,7 +652,7 @@ function worktreeBranch(dir) {
 }
 
 export class AgentRunner {
-  constructor({ client, harness = "claude", command, args, cwd = process.cwd(), hq = "", listen = "owner", maxThreads = 2, stateDir, pollWaitMs = 25_000, flushMs = FLUSH_MS, askTimeoutMs = ASK_TIMEOUT_MS, cancelGraceMs = CANCEL_GRACE_MS, retryMs = 4000, writeRetryMs = 250, authTries = AUTH_TRIES, login, pod = "", podFile, selectCommand = "factory-select", version = "0.0.0", status = null, log = () => {} }) {
+  constructor({ client, harness = "claude", command, args, cwd = process.cwd(), hq = "", listen = "owner", maxThreads = 2, stateDir, pollWaitMs = 25_000, flushMs = FLUSH_MS, askTimeoutMs = ASK_TIMEOUT_MS, cancelGraceMs = CANCEL_GRACE_MS, beatMs = BEAT_MS, retryMs = 4000, writeRetryMs = 250, authTries = AUTH_TRIES, login, pod = "", podFile, selectCommand = "factory-select", version = "0.0.0", status = null, log = () => {} }) {
     this.client = client; // createClient(...) from src/client.mjs
     const h = HARNESSES[harness] ?? HARNESSES.claude;
     this.harness = harness;
@@ -707,6 +712,11 @@ export class AgentRunner {
     // The run's message id -> a run { state (src/run.machine.mjs RUN), conn, sessionId, cancelled, ... }.
     this.runs = new Map();
     this.turns = new Set(); // the turns under way, for a stop that waits for them
+    // The labels the board refused when a run or a question ended: the message's id -> { what,
+    // write(), landed() }. The run (RUN `unsettled`) or the question (ASK `unsettled`) is let go once
+    // its label lands; until then it is tried again on the heartbeat tick.
+    this.unsettled = new Map();
+    this.beatMs = beatMs;
     this.flushMs = flushMs;
     this.askTimeoutMs = askTimeoutMs;
     this.cancelGraceMs = cancelGraceMs;
@@ -719,7 +729,8 @@ export class AgentRunner {
     // The feed's place and what holds it back: a message is read from the board long before it is
     // answered, and the place saved is the one BEFORE the oldest message not yet handled to a
     // recorded state (its run, its skipped reply, its closed reply), so a restart reads it again.
-    this.inflight = new Map(); // token -> the cursor before that message
+    // An event the board refuses for good is parked instead (src/event.machine.mjs), and holds nothing back.
+    this.inflight = new Map(); // an event { state (EVENT), attempt } -> the cursor before it
     this.heartbeatFailures = 0; // in a row
     this.heartbeatRefused = 0; // 401/403 in a row
     // How this harness signs in (src/login.mjs); a test hands its own.
@@ -1003,8 +1014,9 @@ export class AgentRunner {
       }
       this.cursor = r.cursor ?? this.cursor;
       this.saveState();
-      if (Date.now() - beat > 60_000) {
+      if (Date.now() - beat > this.beatMs) {
         beat = Date.now();
+        this.settleUnsettled();
         this.refreshRepos().then(() => this.heartbeat(this.active > 0));
       }
     }
@@ -1022,20 +1034,40 @@ export class AgentRunner {
   // One event of the board's feed. It is handled to a recorded state before the feed's place moves
   // past it: `handle` returns the work (a promise) of an event that needs some, and while that is
   // not done the saved place stays before it, so a restart reads it again (every write it makes
-  // is idempotent, so reading it again does it once).
-  dispatch(ev, before, token = Symbol(ev?.cursor ?? "event"), attempt = 0) {
-    this.inflight.set(token, before);
+  // is idempotent, so reading it again does it once). Its machine: src/event.machine.mjs EVENT.
+  dispatch(ev, before, held = { state: EVENT.initial, attempt: 0 }) {
+    this.inflight.set(held, before); // a retry keeps the event's place in the order
+    const at = ev?.cursor ?? "?";
+    move(EVENT, held, held.state === "retrying" ? "retry" : "handle");
+    const release = (save) => {
+      this.inflight.delete(held);
+      if (!save) return;
+      try {
+        this.saveState();
+      } catch (e) {
+        this.log(`could not save the feed's place: ${e.message}`);
+      }
+    };
     const failed = (e, sync = false) => {
-      this.log(`event ${ev?.cursor ?? "?"} not handled${attempt ? ` (try ${attempt + 1})` : ""}: ${e.message}`);
-      // The place stays before it, so the next start tries it again; meanwhile this runner does,
-      // a few times and a little later each time, so one refused read is not a message that waits
-      // for a restart. (Its writes are idempotent: trying again does it once.)
-      if (this.stopped || attempt + 1 >= EVENT_TRIES) {
-        // An event that cannot even be read (a throw, not a refused write) holds nothing back.
-        if (sync) this.inflight.delete(token);
+      this.log(`event ${at} not handled${held.attempt ? ` (try ${held.attempt + 1})` : ""}: ${e.message}`);
+      const last = this.stopped || held.attempt + 1 >= EVENT_TRIES;
+      // The board's no for good (trying again asks the same thing), or an event that cannot even be
+      // read (a throw, not a refused write) on its last try: parked, said once, holding nothing back.
+      if (refusedForGood(e) || (sync && last)) {
+        move(EVENT, held, "refused");
+        this.log(`event ${at} parked: ${e.message}`);
+        release(true);
         return;
       }
-      const timer = setTimeout(() => this.dispatch(ev, before, token, attempt + 1), this.retryMs * 2 ** attempt);
+      // Otherwise the place stays before it, so the next start tries it again; meanwhile this runner
+      // does, a few times and a little later each time, so one refused read is not a message that
+      // waits for a restart. (Its writes are idempotent: trying again does it once.)
+      const r = move(EVENT, held, "failed", { last });
+      if (!r.ok || !r.effects.includes("retry-later")) return;
+      const timer = setTimeout(() => {
+        held.attempt += 1;
+        this.dispatch(ev, before, held);
+      }, this.retryMs * 2 ** held.attempt);
       timer.unref?.();
     };
     let work;
@@ -1046,20 +1078,14 @@ export class AgentRunner {
       return;
     }
     if (!work || typeof work.then !== "function") {
-      this.inflight.delete(token);
+      move(EVENT, held, "handled");
+      release(false);
       return;
     }
-    work.then(
-      () => {
-        this.inflight.delete(token);
-        try {
-          this.saveState();
-        } catch (e) {
-          this.log(`could not save the feed's place: ${e.message}`);
-        }
-      },
-      failed,
-    );
+    work.then(() => {
+      move(EVENT, held, "handled");
+      release(true);
+    }, failed);
   }
 
   // Three things matter to a runner, all of them a message someone posted: an answer to something
@@ -1076,7 +1102,10 @@ export class AgentRunner {
     const inPerson = by.principal === this.principal && !by.profile;
     const target = m.replyTo ?? null;
     const waiting = target ? this.waiting.get(target) : null;
-    const running = target ? this.runs.get(target) : null;
+    // A run that has ended while the board refused its end label is not running: what is said to it
+    // is said to an ended run (below, `late`).
+    const held = target ? this.runs.get(target) : null;
+    const running = held?.state === "unsettled" ? null : held;
     const answer = inPerson ? answerOf(m) : null;
     if (waiting || running) {
       if (answer === "cancel") {
@@ -1212,7 +1241,7 @@ export class AgentRunner {
   /** A stop an agent ignores ends with the agent: after a grace, a run still going has its process killed, and its prompt fails as a stopped one. */
   killIfIgnored(run) {
     const timer = setTimeout(() => {
-      if (this.runs.get(run.id) !== run) return;
+      if (this.runs.get(run.id) !== run || run.state === "unsettled") return;
       this.log(`run ${run.id}: the agent did not stop within ${this.cancelGraceMs} ms of being told to; it is closed`);
       run.conn?.kill().catch(() => {});
     }, this.cancelGraceMs);
@@ -1262,7 +1291,7 @@ export class AgentRunner {
       // answer any more, and the request behind it is answered now (ACP: `cancelled`, as for every question of a cancelled turn).
       const run = this.runs.get(runId);
       if (run?.cancelled || run?.aborted) this.resolveAsk(entry, "cancel");
-      return { id, answer: await answer };
+      return { id, entry, answer: await answer };
     } finally {
       uncount();
     }
@@ -1413,7 +1442,8 @@ export class AgentRunner {
     try {
       started = await this.post({ re: m.id, text: WORKING, labels: { run: "running", "run.of": m.id }, id: startKey });
     } catch (e) {
-      throw new Error(`could not start a run under ${m.id}: ${e.message}`);
+      // The board's status goes with it: a refusal for good parks the message (src/event.machine.mjs).
+      throw Object.assign(new Error(`could not start a run under ${m.id}: ${e.message}`), { status: e?.status });
     }
     const runId = started.message.id;
     const settle = async (state, body) => {
@@ -1502,15 +1532,22 @@ export class AgentRunner {
     // The last `usage_update` of the turn.
     let lastUsage = null;
     let messageId = null;
-    // The turn is ended for a reason of the runner's own: the session is told to stop, and every
-    // question still open is closed (its request is then answered `cancelled`, as ACP asks).
+    // The turn is ended for a reason of the runner's own (RUN `abort`): the session is told to stop,
+    // and every question still open is closed (its request is then answered `cancelled`, as ACP
+    // asks). `run.aborted` keeps the reason. A run that is already ending is not ended again.
     const abort = (why) => {
-      if (run.aborted) return;
+      const r = step("abort");
+      if (!r.ok) {
+        this.log(`run ${runId}: not ended for "${why}": it is ${run.state}`);
+        return;
+      }
       run.aborted = why;
-      t.conn?.notify("session/cancel", { sessionId: t.sessionId });
-      run.cancelSent = true;
-      this.killIfIgnored(run);
-      for (const w of [...this.waiting.values()]) if (w.run === runId && w.kind === "permission") this.resolveAsk(w, "cancel");
+      if (r.effects.includes("session-cancel")) {
+        t.conn?.notify("session/cancel", { sessionId: t.sessionId });
+        run.cancelSent = true;
+        this.killIfIgnored(run);
+      }
+      if (r.effects.includes("deny-asks")) for (const w of [...this.waiting.values()]) if (w.run === runId && w.kind === "permission") this.resolveAsk(w, "cancel");
     };
     const stepOf = (id) => steps.find((x) => x.id === id);
     const nowDoing = (title) => {
@@ -1636,8 +1673,13 @@ export class AgentRunner {
         }
         const answer = asking?.answer ?? null;
         if (asking) {
+          // The question is closed once its label is on the board; a label the board refused is
+          // tried again on the heartbeat tick (ASK `unsettled`), never left for the next start to call expired.
           const labels = { answer: answer?.said ?? "expired", ...(answer?.option ? { "answer.option": String(answer.option.n) } : {}) };
-          await this.wrote(`label the question ${asking.id}`, () => this.labelled(asking.id, labels));
+          const what = `label the question ${asking.id}`;
+          const write = () => this.labelled(asking.id, labels);
+          if (await this.wrote(what, write)) move(ASK, asking.entry, "labelled");
+          else if (move(ASK, asking.entry, "label_failed").ok) this.unsettled.set(asking.id, { what, write, landed: async () => move(ASK, asking.entry, "labelled") });
         }
         // Stopped, or ended by the runner, while the question was open.
         if (run.cancelled || run.aborted) return cancelled();
@@ -1678,10 +1720,18 @@ export class AgentRunner {
       }
       // The board spells it the way its own task states do.
       const label = result === "cancelled" ? "canceled" : result;
-      await this.wrote(`set the label of run ${runId} to ${label}`, () => this.labelled(runId, { run: label, ...(reason ? { "run.reason": reason } : {}) }));
-      this.runs.delete(runId);
+      // The run is the runner's until the board says how it ended: a label the board refused leaves it
+      // `unsettled`, held in `runs` and tried again on the heartbeat tick; the feed hears when it lands.
+      const what = `set the label of run ${runId} to ${label}`;
+      const write = () => this.labelled(runId, { run: label, ...(reason ? { "run.reason": reason } : {}) });
+      const landed = await this.wrote(what, write);
+      const finished = () => {
+        this.runs.delete(runId);
+        step("finished", { result: label });
+      };
+      if (landed) finished();
+      else step("label_failed");
       this.clearDoing(runId);
-      step("finished", { result: label });
       // What the run changed, then the feed's line about it. Neither can keep the line from the feed.
       try {
         await this.refreshRepos(true);
@@ -1697,7 +1747,7 @@ export class AgentRunner {
       } catch (e) {
         this.log(`run ${runId}: could not tell what it changed: ${e.message}`);
       }
-      await this.activity({
+      const report = {
         kind: "run.finished",
         run: runId,
         where,
@@ -1710,16 +1760,26 @@ export class AgentRunner {
         ...lines,
         usage,
         error: error === undefined || error === null ? error : redactLine(error),
-      });
+      };
+      if (landed) await this.activity(report);
+      else
+        this.unsettled.set(runId, {
+          what,
+          write,
+          landed: async () => {
+            finished();
+            await this.activity(report);
+          },
+        });
       this.heartbeat(this.active > 1);
     };
     try {
       clearTimeout(t.idleTimer);
       for (let attempt = 0; ; attempt++) {
         try {
-          // Stop is honoured before anything starts, and again after a sign-in: a prompt is never
-          // sent for a run that was stopped.
-          if (run.cancelled) return await end("cancelled");
+          // Stop (or the runner's own end) is honoured before anything starts, and again after a
+          // sign-in: a prompt is never sent for a run that is ending.
+          if (run.state === "ending") return await end(run.aborted ? "failed" : "cancelled", run.aborted ?? undefined);
           const fresh = !t.conn;
           if (fresh) await this.open(key, t);
           step("session_open");
@@ -1734,7 +1794,7 @@ export class AgentRunner {
           // The mode is read again where nothing can come between it and the prompt: the session may
           // have left it while the files and the prompt were made (the open handler keeps `t.mode` current).
           if (t.mode?.id !== this.requiredMode) await this.ensureMode(key, t);
-          if (run.cancelled) return await end("cancelled");
+          if (run.state === "ending") return await end(run.aborted ? "failed" : "cancelled", run.aborted ?? undefined);
           if (!step("prompt_sent").ok) throw new Error(`the run cannot send its prompt while ${run.state}`);
           const result = await run.conn.request("session/prompt", { sessionId: t.sessionId, prompt: [{ type: "text", text: prompt }, ...files.blocks] });
           const stop = result?.stopReason;
@@ -1775,7 +1835,8 @@ export class AgentRunner {
       t.conn = null;
     } finally {
       t.ctx = null;
-      this.runs.delete(runId);
+      // An unsettled run stays the runner's until its label lands (settleUnsettled).
+      if (run.state !== "unsettled") this.runs.delete(runId);
       this.scheduleIdle(key, t);
     }
   }
@@ -2279,6 +2340,27 @@ export class AgentRunner {
     return lines.join("\n");
   }
 
+  /**
+   * Tries again the labels the board refused when a run or a question ended (the heartbeat tick, and
+   * a stop): each that lands lets its run or question go, and the feed hears of the run's end then.
+   */
+  async settleUnsettled() {
+    for (const [id, u] of [...this.unsettled]) {
+      if (u.trying) continue;
+      u.trying = true;
+      try {
+        if (await this.wrote(u.what, u.write)) {
+          this.unsettled.delete(id);
+          await u.landed();
+        }
+      } catch (e) {
+        this.log(`could not finish ${id}: ${e.message}`);
+      } finally {
+        u.trying = false;
+      }
+    }
+  }
+
   async stop() {
     this.stopped = true;
     // A question nobody will answer now is a no; a sign-in nobody finishes is off.
@@ -2291,7 +2373,9 @@ export class AgentRunner {
     // The runs that ended with their agents write their last words before this returns, so a
     // runner that is stopped does not leave a run `running` behind.
     let bound;
-    await Promise.race([Promise.allSettled([...this.turns]), new Promise((r) => (bound = setTimeout(r, 8000)))]);
+    // A label the board refused at an end is tried once more: a runner that is stopped then leaves it
+    // to the next start.
+    await Promise.race([Promise.allSettled([...this.turns]).then(() => this.settleUnsettled()), new Promise((r) => (bound = setTimeout(r, 8000)))]);
     clearTimeout(bound);
     // Nothing of this agent is at work any more: its records leave the terminal with it.
     this.status?.clear();

@@ -168,7 +168,7 @@ on:
         type: string
         default: ""
       app_purpose:
-        description: "setup-github-app ONLY: which App (signin: the host's own, for sign-in and pods, from the host spec, no app_repository | replicator | release; `distribution` is the replicator's earlier name, accepted for one release). Each has one permission, Contents: read and write, on the one repository app_repository names."
+        description: "setup-github-app ONLY: which App (signin: the host's own, for sign-in and pods, from the host spec, no app_repository | replicator | release). Each has one permission, Contents: read and write, on the one repository app_repository names."
         required: false
         type: string
         default: ""
@@ -517,8 +517,7 @@ jobs:
             verb="setup github-app"
           elif [ "$ACTION" = setup-github-app ]; then
             case "$APP_PURPOSE" in
-              # `distribution` is the replicator's earlier name, accepted for one release (the engine resolves it).
-              replicator|distribution|release) ;;
+              replicator|release) ;;
               *) echo "::error::setup-github-app needs the \`app_purpose\` input: signin, replicator or release (got '$APP_PURPOSE')"; exit 1 ;;
             esac
             app_repo_shape='^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$'

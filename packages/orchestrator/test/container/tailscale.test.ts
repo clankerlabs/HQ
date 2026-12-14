@@ -1,10 +1,10 @@
 import {
-  isContainerDeviceName,
   mintContainerAuthKey,
   removeContainerDevices,
   selectContainerDevices,
   tailscaleClient,
 } from "../../src/container/tailscale.js";
+import { isHostDeviceName } from "../../src/providers/access/tailscale.js";
 import { fakeFetch } from "../helpers/fake-fetch.js";
 import { CONTAINER_SECRETS, loadInput } from "./helpers.js";
 
@@ -24,7 +24,7 @@ const TAILNET = [
   { id: "7", name: "dev-alice-12.tail.ts.net" },
 ];
 
-describe("isContainerDeviceName", () => {
+describe("the device-name predicate (`isHostDeviceName`)", () => {
   it.each([
     ["dev-al", "dev-al.tail.ts.net", true],
     ["dev-al", "dev-al-1.tail.ts.net", true],
@@ -39,7 +39,7 @@ describe("isContainerDeviceName", () => {
     ["alice-repo", "alice-repoA.tail.ts.net", false],
     ["dev-alice", "dev-alice", true],
   ])("hostname %s vs device %s → %s", (hostname, device, expected) => {
-    expect(isContainerDeviceName(hostname, device)).toBe(expected);
+    expect(isHostDeviceName(hostname, device)).toBe(expected);
   });
 });
 
@@ -72,7 +72,7 @@ describe("selectContainerDevices over the plan's tailnet", () => {
     expect(
       selectContainerDevices("dev-alice", withResidue).map((d) => d.name),
     ).toEqual(["dev-alice.tail.ts.net", "dev-alice-12.tail.ts.net"]);
-    expect(isContainerDeviceName("dev-alice", "dev-alice-web")).toBe(false);
+    expect(isHostDeviceName("dev-alice", "dev-alice-web")).toBe(false);
   });
 });
 

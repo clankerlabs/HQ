@@ -179,9 +179,8 @@ describe("secrets import", () => {
       }),
     ).toBe(2);
     expect(await h.importFrom(h.file("A=1"), "--map", "nope")).toBe(2);
-    await expect(h.importFrom(h.file("A=1", 0o640))).rejects.toThrow(
-      /chmod 600/,
-    );
+    expect(await h.importFrom(h.file("A=1", 0o640))).toBe(1);
+    expect(h.err.join("\n")).toMatch(/chmod 600/);
     expect(h.inputs).toEqual([]);
   });
 

@@ -4,10 +4,8 @@ import {
   resolveCrossOutputs,
   SAME_STATE_ACCOUNT,
 } from "../../src/infra/cross-outputs.js";
-import {
-  memoryOutputsStore,
-  type StoredOutputs,
-} from "../../src/infra/outputs-store.js";
+import type { StoredOutputs } from "../../src/infra/outputs-store.js";
+import { memoryOutputsStore } from "../helpers/memory-stores.js";
 
 const ACCOUNT = "1234567890abcdef1234567890abcdef";
 const OTHER = "11111111111111111111111111111111";

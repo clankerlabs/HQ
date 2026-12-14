@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import type { SstRunner } from "./driver.js";
+import { flagString, type VerbContext } from "../verb-io.js";
 import { loadDefinition, openRepoInfra } from "./repo.js";
 import {
   checkSecrets,
@@ -18,24 +18,26 @@ import {
  * Exit codes: 0 done (every required name is held), 1 a required name is
  * missing or the run failed, 2 the arguments are wrong.
  */
-export interface SecretsVerbIo {
-  out: (s: string) => void;
-  err: (s: string) => void;
-  env: NodeJS.ProcessEnv;
-  infraRun?: SstRunner | undefined;
-}
+export const infraSecretsCheckVerb = (ctx: VerbContext): Promise<number> =>
+  secretsSchemaVerb("check", ctx);
 
-export interface SecretsVerbArgs {
-  config: string;
-  stage: string;
-  flags: Record<string, string | true>;
-}
+export const infraSecretsEnsureVerb = (ctx: VerbContext): Promise<number> =>
+  secretsSchemaVerb("ensure", ctx);
 
-export async function secretsSchemaVerb(
+async function secretsSchemaVerb(
   sub: "check" | "ensure",
-  a: SecretsVerbArgs,
-  io: SecretsVerbIo,
+  ctx: VerbContext,
 ): Promise<number> {
+  const { io } = ctx;
+  const config = flagString(ctx.flags, "config");
+  const stage = flagString(ctx.flags, "stage");
+  if (!config || !stage) {
+    io.err(
+      "error: infra secrets needs --config <orchestrator.config.ts> --stage <stage>",
+    );
+    return 2;
+  }
+  const a = { config, stage, flags: ctx.flags };
   const where = { config: a.config, stage: a.stage };
   const loaded = declaredSecrets(await loadDefinition(a.config), a.config);
   if (loaded.kind === "none") {
@@ -47,9 +49,9 @@ export async function secretsSchemaVerb(
   const schema = loaded.schema;
 
   let values: Record<string, string> | undefined;
-  const valuesFile = a.flags["values-file"];
+  const valuesFile = flagString(a.flags, "values-file");
   if (valuesFile !== undefined) {
-    if (sub !== "ensure" || valuesFile === true || !valuesFile) {
+    if (sub !== "ensure" || !valuesFile) {
       io.err(
         sub !== "ensure"
           ? "error: --values-file belongs to `infra secrets ensure`"

@@ -1514,12 +1514,5 @@ export function detectFileKind(raw: unknown): ConfigFileKind | null {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw))
     return null;
   const v = (raw as { version?: unknown }).version;
-  if (v === FLEET_VERSION) {
-    // The retired per-repository manifest was also `version: 1`: it carried a
-    // top-level `repo:` and no `repos:`. It is not a fleet file.
-    const o = raw as Record<string, unknown>;
-    if ("repo" in o && !("repos" in o)) return null;
-    return "fleet";
-  }
-  return null;
+  return v === FLEET_VERSION ? "fleet" : null;
 }

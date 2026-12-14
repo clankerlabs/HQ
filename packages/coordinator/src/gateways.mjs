@@ -3,8 +3,9 @@
 // server share (the saved sign-ins and whose token goes where are in client.mjs, beside credentials.json).
 //
 // The rule underneath all of it: a token belongs to the gateway that minted it and is sent there and
-// nowhere else. The home gateway's token (GATEWAY_TOKEN, `--token`, the saved login of the default
-// server) is never the answer for another origin.
+// nowhere else. The home gateway's token (GATEWAY_TOKEN, `--token-stdin`, the saved login of the
+// default server) is never the answer for another origin. And it is sent over https only, or over
+// plain http to this machine (cleartextProblem).
 
 const BOARD_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
@@ -21,6 +22,30 @@ export function originOf(text) {
   return u.origin;
 }
 
+/** A host of this machine: localhost, 127.0.0.0/8 or ::1 (as a URL's hostname gives it). */
+export function isLoopback(hostname) {
+  const h = String(hostname ?? "")
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.$/, "");
+  return h === "localhost" || h === "::1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h);
+}
+
+/**
+ * Why a secret (a gateway token, a GitHub token) may not be sent to `url`, or null when it may: over
+ * https, or over plain http to this machine only. Anyone on the path reads plain http.
+ */
+export function cleartextProblem(url) {
+  let u;
+  try {
+    u = new URL(String(url));
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "http:" || isLoopback(u.hostname)) return null;
+  return `${u.origin} is plain http: a token goes to a gateway over https only (or over http to this machine: localhost, 127.0.0.0/8, ::1)`;
+}
+
 /** Do two server texts name the same gateway? (The scheme, host and port decide; a trailing slash does not.) */
 export function sameServer(a, b) {
   const x = originOf(a);
@@ -33,14 +58,14 @@ export function sameServer(a, b) {
  *
  *   ops                              a board of the default gateway
  *   ops@https://api.acme.example     a board of another gateway
- *   https://api.acme.example/b/ops   the address `coordinator board url` prints
+ *   https://api.acme.example/b/ops   the address `hq board url` prints
  *
  * -> {server, board, home}: `home` is true when the gateway is the default one (or the address names none).
  * Throws an Error that says what is wrong and what to write.
  */
 export function parseBoardAddress(text, { server } = {}) {
   const raw = String(text ?? "").trim();
-  const fix = "write a board name (ops), a board on another gateway as ops@https://host, or the address `coordinator board url` prints";
+  const fix = "write a board name (ops), a board on another gateway as ops@https://host, or the address `hq board url` prints";
   if (!raw) throw new Error(`no board named: ${fix}`);
   let name = raw;
   let target = null;

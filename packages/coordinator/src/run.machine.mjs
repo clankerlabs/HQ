@@ -12,15 +12,27 @@ import { defineMachine, step } from "./machine-kit.mjs";
  * A run: the reply the agent edits as its answer grows, and the label it carries.
  *
  *   queued -> starting -> running <-> asking -> ending -> done | failed | canceled
- *               ^------------ (signed out: sign in, try again) --'
+ *               ^------------ (signed out: sign in, try again) --'   |
+ *                                                                     '-> unsettled (the label did not land)
  *
+ * `stop` is the owner's Stop; `abort` is the runner ending the turn for a reason of its own (the
+ * agent left its mode, a question it cannot refuse). Both move the run to `ending` at once.
+ * `unsettled` is a run that has ended while the board refused its end label: it stays the
+ * runner's, the label is tried again on the heartbeat tick, and it is `finished` once it lands.
  * `interrupted` is the end of a run whose runner died: the next runner start writes it, because
  * nothing else is left to say how the run ended.
  */
+// How a run ends, once its label is on the board: the label it was given.
+const ENDS = [
+  { to: "canceled", guard: (c) => c?.result === "canceled" },
+  { to: "failed", guard: (c) => c?.result === "failed" },
+  { to: "done", guard: (c) => c?.result === "done" },
+];
+
 export const RUN = defineMachine({
   name: "run",
   initial: "queued",
-  events: ["dequeue", "session_open", "prompt_sent", "needs_login", "ask_raised", "answer", "stop", "adapter_end", "adapter_error", "runner_restart", "finished"],
+  events: ["dequeue", "session_open", "prompt_sent", "needs_login", "ask_raised", "answer", "stop", "abort", "adapter_end", "adapter_error", "runner_restart", "label_failed", "finished"],
   states: {
     // Waiting for its thread's turn (one at a time per thread, a few threads at once).
     queued: {
@@ -37,6 +49,7 @@ export const RUN = defineMachine({
         session_open: { to: "starting" },
         prompt_sent: { to: "running" },
         stop: { to: "ending", effects: ["abort-login", "skip-prompt"] },
+        abort: { to: "ending", effects: ["session-cancel", "skip-prompt"] },
         adapter_error: { to: "ending" },
         runner_restart: { to: "interrupted", effects: ["post-interrupted"] },
       },
@@ -47,6 +60,7 @@ export const RUN = defineMachine({
         needs_login: { to: "starting" },
         ask_raised: { to: "asking" },
         stop: { to: "ending", effects: ["session-cancel"] },
+        abort: { to: "ending", effects: ["session-cancel"] },
         adapter_end: { to: "ending" },
         adapter_error: { to: "ending" },
         runner_restart: { to: "interrupted", effects: ["post-interrupted"] },
@@ -57,6 +71,7 @@ export const RUN = defineMachine({
       on: {
         answer: { to: "running" },
         stop: { to: "ending", effects: ["session-cancel", "deny-asks"] },
+        abort: { to: "ending", effects: ["session-cancel", "deny-asks"] },
         adapter_end: { to: "ending" },
         adapter_error: { to: "ending" },
         runner_restart: { to: "interrupted", effects: ["post-interrupted"] },
@@ -65,11 +80,17 @@ export const RUN = defineMachine({
     // The answer is written out for the final time and the label says how it ended.
     ending: {
       on: {
-        finished: [
-          { to: "canceled", guard: (c) => c?.result === "canceled" },
-          { to: "failed", guard: (c) => c?.result === "failed" },
-          { to: "done", guard: (c) => c?.result === "done" },
-        ],
+        finished: ENDS,
+        // The board refused the end label (every try): the run is not let go, the label is owed.
+        label_failed: { to: "unsettled", effects: ["retry-label"] },
+        runner_restart: { to: "interrupted", effects: ["post-interrupted"] },
+      },
+    },
+    // Ended, but the board still says `running`: the label is tried again on the heartbeat tick, and
+    // the feed hears of the end when it lands. A Stop is said to a run that has ended.
+    unsettled: {
+      on: {
+        finished: ENDS,
         runner_restart: { to: "interrupted", effects: ["post-interrupted"] },
       },
     },
@@ -84,11 +105,23 @@ export const RUN = defineMachine({
  * A question under a run (`ask=permission`): answered allow or deny by its owner in person,
  * expired when nobody answers in time, orphaned when the runner that asked it died. Anything said
  * to an ask that has left `raised` is said to a closed question.
+ *
+ * `answered`, `denied` and `expired` are decided: the agent has its answer, and the label that
+ * says so is being written. It is `closed` once the label lands; while the board refuses it the
+ * question is `unsettled`, and the label is tried again on the heartbeat tick (so the next start
+ * does not call an answered question `expired`).
  */
+const LABELLING = {
+  on: {
+    labelled: { to: "closed" },
+    label_failed: { to: "unsettled", effects: ["retry-label"] },
+  },
+};
+
 export const ASK = defineMachine({
   name: "ask",
   initial: "raised",
-  events: ["allow", "deny", "cancel", "timeout", "runner_restart"],
+  events: ["allow", "deny", "cancel", "timeout", "runner_restart", "labelled", "label_failed"],
   states: {
     raised: {
       on: {
@@ -99,9 +132,11 @@ export const ASK = defineMachine({
         runner_restart: { to: "orphaned", effects: ["label-expired"] },
       },
     },
-    answered: { terminal: true },
-    denied: { terminal: true },
-    expired: { terminal: true },
+    answered: LABELLING,
+    denied: LABELLING,
+    expired: LABELLING,
+    unsettled: { on: { labelled: { to: "closed" } } },
+    closed: { terminal: true },
     orphaned: { terminal: true },
   },
 });

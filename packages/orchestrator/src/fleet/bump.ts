@@ -25,6 +25,11 @@ import {
   rewriteDependencyPins,
   type DependencyPinChange,
 } from "./dependency-pin.js";
+import {
+  bumpPrEffects,
+  bumpPrStateOf,
+  type BumpPrEffect,
+} from "./bump-pr.machine.js";
 
 /**
  * `orchestrator fleet bump --to <release> [--open-prs] [--repos a/b,c/d]`: moves
@@ -70,7 +75,11 @@ export interface BumpGithub {
   ): Promise<string | undefined>;
   /** The URL of an open pull request from `branch`, if there is one. */
   findPull(repo: string, branch: string): Promise<string | undefined>;
+  /** Does `branch` exist in `repo`? A missing branch is `false`, never an error. */
+  branchExists(repo: string, branch: string): Promise<boolean>;
   createBranch(repo: string, branch: string, fromSha: string): Promise<void>;
+  /** Moves an existing `branch` to `toSha`, whatever it held (a forced update of the ref). */
+  resetBranch(repo: string, branch: string, toSha: string): Promise<void>;
   writeFile(
     repo: string,
     branch: string,
@@ -548,7 +557,13 @@ export type BumpOutcome =
 
 export const bumpBranch = (tag: string) => `orchestrator/bump-${tag}`;
 
-/** One branch and one pull request per repository that has something to change. */
+/**
+ * One branch and one pull request per repository that has something to change.
+ *
+ * Where a repository stands is read from GitHub on every run (`bump-pr.machine.ts`): a branch
+ * an earlier run left without a pull request (it died after creating it, or the pull request
+ * was closed unmerged) is reset to the base and finished, never a failure on every later run.
+ */
 export async function openBumpPrs(
   plan: BumpPlan,
   github: BumpGithub,
@@ -558,27 +573,38 @@ export async function openBumpPrs(
     if (r.status !== "bump") continue;
     const slug = r.slug.replace(/ \(disabled\)$/, "");
     const branch = bumpBranch(plan.tag);
+    const title = `chore(deps): move orchestrator to ${plan.tag}`;
     try {
       const open = await github.findPull(slug, branch);
       if (open) {
         out.push({ slug: r.slug, result: "exists", url: open });
         continue;
       }
-      await github.createBranch(slug, branch, r.baseSha);
-      for (const f of r.files)
-        await github.writeFile(
-          slug,
-          branch,
-          f.file,
-          f.text,
-          `chore(deps): move orchestrator to ${plan.tag}`,
-        );
-      const url = await github.openPull(slug, {
-        head: branch,
-        base: r.base,
-        title: `chore(deps): move orchestrator to ${plan.tag}`,
-        body: prBody(plan, r.files),
+      const state = bumpPrStateOf({
+        openPull: false,
+        branch: await github.branchExists(slug, branch),
       });
+      let url: string | undefined;
+      const perform: Record<BumpPrEffect, () => Promise<void>> = {
+        "create-branch": () => github.createBranch(slug, branch, r.baseSha),
+        // What an earlier run left on the branch is dropped: the files are written again on the base.
+        "reset-branch": () => github.resetBranch(slug, branch, r.baseSha),
+        "write-files": async () => {
+          for (const f of r.files)
+            await github.writeFile(slug, branch, f.file, f.text, title);
+        },
+        "open-pull": async () => {
+          url = await github.openPull(slug, {
+            head: branch,
+            base: r.base,
+            title,
+            body: prBody(plan, r.files),
+          });
+        },
+      };
+      for (const effect of bumpPrEffects(state)) await perform[effect]();
+      if (url === undefined)
+        throw new Error(`no pull request was opened from ${branch}`);
       out.push({ slug: r.slug, result: "opened", url });
     } catch (e) {
       out.push({
@@ -799,11 +825,28 @@ export function restGithub(
       );
       return json<{ html_url: string }[]>(a)[0]?.html_url;
     },
+    async branchExists(repo, branch) {
+      const a = await call(
+        "GET",
+        `/repos/${repo}/git/ref/heads/${enc(branch)}`,
+      );
+      if (a.status === 404) return false;
+      must(a);
+      return true;
+    },
     async createBranch(repo, branch, fromSha) {
       must(
         await call("POST", `/repos/${repo}/git/refs`, {
           ref: `refs/heads/${branch}`,
           sha: fromSha,
+        }),
+      );
+    },
+    async resetBranch(repo, branch, toSha) {
+      must(
+        await call("PATCH", `/repos/${repo}/git/refs/heads/${enc(branch)}`, {
+          sha: toSha,
+          force: true,
         }),
       );
     },

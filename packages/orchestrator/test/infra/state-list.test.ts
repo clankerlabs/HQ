@@ -1,9 +1,9 @@
 import {
   cloudflareStateLister,
   listStages,
-  memoryStateLister,
   stageOfKey,
 } from "../../src/infra/state-list.js";
+import { memoryStateLister } from "../helpers/memory-stores.js";
 import { cloudflareFake } from "./cloudflare-fake.js";
 
 const A = "1234567890abcdef1234567890abcdef";

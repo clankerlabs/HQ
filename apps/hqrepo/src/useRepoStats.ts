@@ -18,7 +18,6 @@ interface RepoStats {
   openIssues: number;
   license: string | null;
   release: string | null;
-  releasedAt: string | null;
 }
 
 export type StatsState = { status: "loading" } | { status: "ready"; stats: RepoStats } | { status: "unavailable" };
@@ -34,7 +33,7 @@ async function getJson<T>(path: string, signal: AbortSignal): Promise<T | null> 
 async function readStats(signal: AbortSignal): Promise<RepoStats | null> {
   const [repo, latest] = await Promise.all([
     getJson<{ stargazers_count: number; forks_count: number; open_issues_count: number; license: { spdx_id: string } | null }>("", signal),
-    getJson<{ tag_name: string; published_at: string }>("/releases/latest", signal),
+    getJson<{ tag_name: string }>("/releases/latest", signal),
   ]);
   if (!repo) return null;
   // A version without a GitHub release is still a tag: the newest one names it.
@@ -45,7 +44,6 @@ async function readStats(signal: AbortSignal): Promise<RepoStats | null> {
     openIssues: repo.open_issues_count,
     license: repo.license?.spdx_id ?? null,
     release: latest?.tag_name ?? tag?.[0]?.name ?? null,
-    releasedAt: latest?.published_at ?? null,
   };
 }
 

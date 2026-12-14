@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowUpRight, Bell, BookOpen, CircleDot, GitFork, Lock, MessageCircle, Network, Scale, ShieldCheck, Star, Tag, UserCheck } from "lucide-react";
 import Wordmark from "./Wordmark";
 import Stage from "./Stage";
@@ -41,52 +41,56 @@ const TEAM = [
   { icon: Network, title: "A cluster as you grow", text: "One gateway can run on several hosts with the same boards and the same public name. When one host stops, the others keep serving." },
 ];
 
+const JOIN = [
+  { icon: Star, title: "Star it", text: "Bookmark it and help other people find it.", cta: "Star on GitHub", href: REPO_URL },
+  { icon: MessageCircle, title: "Open an issue", text: "Bugs, ideas, questions. Small ones too.", cta: "Open an issue", href: NEW_ISSUE_URL },
+  { icon: Bell, title: "Watch releases", text: "Get a ping when a new version is out.", cta: "See the releases", href: RELEASES_URL },
+];
+
+const SHIPS = [
+  { icon: Tag, title: "Tagged releases", text: "Every release is tagged, with notes on anything you need to do." },
+  { icon: GitFork, title: "Your files stay yours", text: "Keep your files out of the tool folders and an upgrade never touches them. The upgrade guide lists the steps." },
+  { icon: CircleDot, title: "Issues, not pull requests", text: "Pull requests are off. Open an issue instead and the fix ships in the next release." },
+];
+
 const SKILLS = ["setup", "write-skill"];
 
 /** The setup commands, typed one after another once the block is on screen. */
 function SetupTerminal() {
   const ref = useRef<HTMLDivElement>(null);
-  const full = SETUP.map(s => s.command);
-  const [typed, setTyped] = useState<string[]>(() => full.map(() => ""));
-  const [line, setLine] = useState(0);
+  // The line being typed and how much of it; every line before it is whole.
+  const [at, setAt] = useState({ row: 0, col: 0 });
 
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      setTyped(full);
-      setLine(full.length);
-      return;
-    }
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return setAt({ row: SETUP.length, col: 0 });
     let timer = 0;
     let row = 0;
     let col = 0;
     const tick = () => {
-      if (row >= full.length) { setLine(full.length); return; }
+      if (row >= SETUP.length) return;
       col += 2;
-      // The updater runs later: it reads copies, never the counters that move on below.
-      const r = row;
-      const command = full[r] ?? "";
-      const text = command.slice(0, col);
-      setTyped(prev => prev.map((t, i) => (i === r ? text : t)));
-      if (col >= command.length) { row += 1; col = 0; setLine(row); timer = window.setTimeout(tick, 650); }
-      else timer = window.setTimeout(tick, 18);
+      const done = col >= SETUP[row]!.command.length;
+      if (done) { row += 1; col = 0; }
+      setAt({ row, col });
+      timer = window.setTimeout(tick, done ? 650 : 18);
     };
     const observer = new IntersectionObserver(([entry]) => {
       if (entry?.isIntersecting) { observer.disconnect(); timer = window.setTimeout(tick, 300); }
     }, { threshold: 0.4 });
     observer.observe(el);
     return () => { observer.disconnect(); window.clearTimeout(timer); };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
     <div className="hq-terminal" ref={ref}>
       <div className="hq-terminal-bar" aria-hidden="true"><span /><span /><span /><em>~/hq</em></div>
       <pre aria-label="The setup commands">
         {SETUP.map((step, i) => (
-          <span key={step.command} className={i <= line ? "is-on" : undefined}>
+          <span key={step.command} className={i <= at.row ? "is-on" : undefined}>
             <span className="hq-comment"># {step.comment}</span>{"\n"}
-            <span className="hq-prompt">$ </span>{typed[i]}{i === line && line < SETUP.length ? <span className="hq-caret" aria-hidden="true" /> : null}{"\n"}
+            <span className="hq-dollar">$ </span>{i < at.row ? step.command : i === at.row ? step.command.slice(0, at.col) : ""}{i === at.row ? <span className="hq-caret" aria-hidden="true" /> : null}{"\n"}
             {i < SETUP.length - 1 ? "\n" : null}
           </span>
         ))}
@@ -141,15 +145,14 @@ function usePageMotion() {
   }, []);
 }
 
-function Stat({ icon: Icon, label, value, href }: { icon: typeof Star; label: string; value: string; href?: string }) {
-  const body = (
-    <>
+function Stat({ icon: Icon, label, value, href }: { icon: typeof Star; label: string; value: string; href: string }) {
+  return (
+    <a className="hq-stat" href={href} target="_blank" rel="noreferrer">
       <Icon aria-hidden="true" />
       <span className="hq-stat-value">{value}</span>
       <span className="hq-stat-label">{label}</span>
-    </>
+    </a>
   );
-  return href ? <a className="hq-stat" href={href} target="_blank" rel="noreferrer">{body}</a> : <div className="hq-stat">{body}</div>;
 }
 
 function Stats({ state }: { state: StatsState }) {
@@ -169,11 +172,43 @@ function Stats({ state }: { state: StatsState }) {
   );
 }
 
+/** A section's heading: its number as a stencil behind and on the plate, the title, and what is said under it. */
+function Heading({ n, kicker, title, children }: { n: string; kicker: string; title: string; children?: ReactNode }) {
+  return (
+    <div className="hq-heading">
+      <span className="hq-ghost" data-depth="0.22" aria-hidden="true">{n}</span>
+      <p className="hq-kicker"><b>{n}</b>{kicker}</p>
+      <h2>{title}</h2>
+      {children}
+    </div>
+  );
+}
+
+function Cards({ code, items }: { code: string; items: typeof DEFAULTS }) {
+  return (
+    <ul className="hq-cards">
+      {items.map(({ icon: Icon, title, text }, i) => (
+        <li key={title} className="hq-card">
+          <span className="hq-code" aria-hidden="true">{code}.{String(i + 1).padStart(2, "0")}</span>
+          <Icon aria-hidden="true" />
+          <h3>{title}</h3>
+          <p>{text}</p>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export default function HqRepo() {
   const state = useRepoStats();
   const stars = state.status === "ready" ? formatCount(state.stats.stars) : null;
   const version = state.status === "ready" ? state.stats.release : null;
   usePageMotion();
+  const starButton = (
+    <a className="hq-button" href={REPO_URL} target="_blank" rel="noreferrer">
+      <Star aria-hidden="true" /> Star on GitHub {stars ? <span className="hq-pill">{stars}</span> : null}
+    </a>
+  );
 
   return (
     <div className="hq-page">
@@ -203,9 +238,7 @@ export default function HqRepo() {
               with Claude Code, Codex and the Antigravity CLI in each one. Everyone uses their own agent subscriptions, and people and agents work together on shared boards. Laptop or phone, it's the same setup.
             </p>
             <div className="hq-actions">
-              <a className="hq-button" href={REPO_URL} target="_blank" rel="noreferrer">
-                <Star aria-hidden="true" /> Star on GitHub {stars ? <span className="hq-pill">{stars}</span> : null}
-              </a>
+              {starButton}
               <a className="hq-button hq-button-ghost" href="#start">
                 <BookOpen aria-hidden="true" /> Get started
               </a>
@@ -215,10 +248,7 @@ export default function HqRepo() {
             <div className="hq-unit" aria-hidden="true">
               {/* The stage draws the mark here, with no frame; the flat mark stands in without WebGL. */}
               <div className="hq-unit-anchor" data-stage-anchor="hero"><Wordmark cell={40} /></div>
-              <span className="hq-unit-corner is-tl" />
-              <span className="hq-unit-corner is-tr" />
-              <span className="hq-unit-corner is-bl" />
-              <span className="hq-unit-corner is-br" />
+              {["tl", "tr", "bl", "br"].map(corner => <span key={corner} className={`hq-unit-corner is-${corner}`} />)}
               <div className="hq-unit-hud is-top"><span>UNIT HQ</span><span>08</span></div>
               <div className="hq-unit-hud is-bottom">
                 <span>STATUS <b>OPEN SOURCE</b></span>
@@ -242,20 +272,14 @@ export default function HqRepo() {
         </section>
 
         <section className="hq-section hq-reveal" id="inside">
-          <div className="hq-heading">
-            <span className="hq-ghost" data-depth="0.22" aria-hidden="true">01</span>
-            <p className="hq-kicker"><b>01</b>inside</p>
-            <h2>A few files you own. Tools that do the rest.</h2>
+          <Heading n="01" kicker="inside" title="A few files you own. Tools that do the rest.">
             <p>You edit four things. Everything else ships with each release. Click a folder to see what it does.</p>
-          </div>
+          </Heading>
           <RepoMap />
         </section>
 
         <section className="hq-section hq-reveal hq-split" id="start">
-          <div className="hq-heading">
-            <span className="hq-ghost" data-depth="0.22" aria-hidden="true">02</span>
-            <p className="hq-kicker"><b>02</b>setup</p>
-            <h2>Five commands to your first pod.</h2>
+          <Heading n="02" kicker="setup" title="Five commands to your first pod.">
             <p>
               The first three only write files and list what is missing. <code>host up</code> creates the server's resources, and you run it
               yourself. Before it, your HQ builds its two images once in your own registry; the quickstart has every step. Or hand it to your
@@ -267,39 +291,24 @@ export default function HqRepo() {
               <a className="hq-text-link" href={QUICKSTART_URL} target="_blank" rel="noreferrer">Read the quickstart <ArrowUpRight aria-hidden="true" /></a>
               <a className="hq-text-link" href={AGENT_SETUP_URL} target="_blank" rel="noreferrer">Set it up with your agent <ArrowUpRight aria-hidden="true" /></a>
             </div>
-          </div>
+          </Heading>
           <SetupTerminal />
         </section>
 
         <section className="hq-section hq-reveal">
-          <div className="hq-heading">
-            <span className="hq-ghost" data-depth="0.22" aria-hidden="true">03</span>
-            <p className="hq-kicker"><b>03</b>security</p>
-            <h2>Locked down out of the box.</h2>
+          <Heading n="03" kicker="security" title="Locked down out of the box.">
             <p>These are the defaults, not options to find. A pod whose network rule cannot be written does not start.</p>
-          </div>
-          <ul className="hq-cards">
-            {DEFAULTS.map(({ icon: Icon, title, text }, i) => (
-              <li key={title} className="hq-card">
-                <span className="hq-code" aria-hidden="true">SEC.{String(i + 1).padStart(2, "0")}</span>
-                <Icon aria-hidden="true" />
-                <h3>{title}</h3>
-                <p>{text}</p>
-              </li>
-            ))}
-          </ul>
+          </Heading>
+          <Cards code="SEC" items={DEFAULTS} />
         </section>
 
         <section className="hq-section hq-reveal hq-agents">
-          <div className="hq-heading">
-            <span className="hq-ghost" data-depth="0.22" aria-hidden="true">04</span>
-            <p className="hq-kicker"><b>04</b>agents</p>
-            <h2>Claude Code, Codex and Antigravity in every pod.</h2>
+          <Heading n="04" kicker="agents" title="Claude Code, Codex and Antigravity in every pod.">
             <p>
               All three read the same <code>AGENTS.md</code> and the same skills, so it doesn't matter which one picks up a task.
               Each developer uses their own subscription for each one, with no API key and no shared credential. Each agent signs in once, from the app's chat or in the pod.
             </p>
-          </div>
+          </Heading>
           <div className="hq-belt" aria-label="The two skills that come with it">
             {[0, 1].map(row => (
               <div key={row} className={`hq-belt-row${row ? " is-reverse" : ""}`} aria-hidden={row ? "true" : undefined}>
@@ -312,82 +321,45 @@ export default function HqRepo() {
         </section>
 
         <section className="hq-section hq-reveal hq-teams">
-          <div className="hq-heading">
-            <span className="hq-ghost" data-depth="0.22" aria-hidden="true">05</span>
-            <p className="hq-kicker"><b>05</b>teams</p>
-            <h2>Your whole team on one board.</h2>
+          <Heading n="05" kicker="teams" title="Your whole team on one board.">
             <p>
               People and agents meet on boards served by your own gateway: channels, threads and tasks, with a live feed.
               Everyone you admit signs in with GitHub.
             </p>
-          </div>
-          <ul className="hq-cards">
-            {TEAM.map(({ icon: Icon, title, text }, i) => (
-              <li key={title} className="hq-card">
-                <span className="hq-code" aria-hidden="true">TEAM.{String(i + 1).padStart(2, "0")}</span>
-                <Icon aria-hidden="true" />
-                <h3>{title}</h3>
-                <p>{text}</p>
-              </li>
-            ))}
-          </ul>
+          </Heading>
+          <Cards code="TEAM" items={TEAM} />
         </section>
 
         <section className="hq-section hq-reveal hq-community" id="community">
-          <div className="hq-heading">
-            <span className="hq-ghost" data-depth="0.22" aria-hidden="true">06</span>
-            <p className="hq-kicker"><b>06</b>community</p>
-            <h2>What should HQ do next?</h2>
+          <Heading n="06" kicker="community" title="What should HQ do next?">
             <p>
               Found a bug? Missing something? Built something cool with it? Open an issue. Every issue is read,
               and fixes land in the next release.
             </p>
-          </div>
+          </Heading>
           <div className="hq-join">
-            <a className="hq-join-card is-primary" href={REPO_URL} target="_blank" rel="noreferrer">
-              <Star aria-hidden="true" />
-              <h3>Star it</h3>
-              <p>Bookmark it and help other people find it.</p>
-              <span className="hq-join-cta">{stars ? `${stars} stars so far` : "Star on GitHub"} <ArrowUpRight aria-hidden="true" /></span>
-            </a>
-            <a className="hq-join-card" href={NEW_ISSUE_URL} target="_blank" rel="noreferrer">
-              <MessageCircle aria-hidden="true" />
-              <h3>Open an issue</h3>
-              <p>Bugs, ideas, questions. Small ones too.</p>
-              <span className="hq-join-cta">Open an issue <ArrowUpRight aria-hidden="true" /></span>
-            </a>
-            <a className="hq-join-card" href={RELEASES_URL} target="_blank" rel="noreferrer">
-              <Bell aria-hidden="true" />
-              <h3>Watch releases</h3>
-              <p>Get a ping when a new version is out.</p>
-              <span className="hq-join-cta">See the releases <ArrowUpRight aria-hidden="true" /></span>
-            </a>
+            {JOIN.map(({ icon: Icon, title, text, cta, href }, i) => (
+              <a key={title} className={`hq-join-card${i ? "" : " is-primary"}`} href={href} target="_blank" rel="noreferrer">
+                <Icon aria-hidden="true" />
+                <h3>{title}</h3>
+                <p>{text}</p>
+                <span className="hq-join-cta">{!i && stars ? `${stars} stars so far` : cta} <ArrowUpRight aria-hidden="true" /></span>
+              </a>
+            ))}
           </div>
         </section>
 
         <section className="hq-section hq-reveal hq-ships">
-          <div className="hq-heading">
-            <span className="hq-ghost" data-depth="0.22" aria-hidden="true">07</span>
-            <p className="hq-kicker"><b>07</b>releases</p>
-            <h2>Upgrading is one merge.</h2>
-          </div>
+          <Heading n="07" kicker="releases" title="Upgrading is one merge." />
           <div className="hq-ship-grid">
-            <div className="hq-ship">
-              <Tag aria-hidden="true" />
-              <h3>Tagged releases</h3>
-              <p>Every release is tagged, with notes on anything you need to do.</p>
-            </div>
-            <div className="hq-ship">
-              <GitFork aria-hidden="true" />
-              <h3>Your files stay yours</h3>
-              <p>Keep your files out of the tool folders and an upgrade never touches them. The upgrade guide lists the steps.</p>
-            </div>
-            <div className="hq-ship">
-              <CircleDot aria-hidden="true" />
-              <h3>Issues, not pull requests</h3>
-              <p>Pull requests are off. Open an issue instead and the fix ships in the next release.</p>
-              <a className="hq-text-link" href={ISSUES_URL} target="_blank" rel="noreferrer">See the open issues <ArrowUpRight aria-hidden="true" /></a>
-            </div>
+            {SHIPS.map(({ icon: Icon, title, text }, i) => (
+              <div key={title} className="hq-ship">
+                <Icon aria-hidden="true" />
+                <h3>{title}</h3>
+                <p>{text}</p>
+                {i === 2 ? <a className="hq-text-link" href={ISSUES_URL} target="_blank" rel="noreferrer">See the open issues <ArrowUpRight aria-hidden="true" /></a> : null}
+              </div>
+            ))}
           </div>
         </section>
 
@@ -397,9 +369,7 @@ export default function HqRepo() {
             <h2>Go build your HQ.</h2>
             <p>Clone it, point it at a server you own, and give your agents a home.</p>
             <div className="hq-actions">
-              <a className="hq-button" href={REPO_URL} target="_blank" rel="noreferrer">
-                <Star aria-hidden="true" /> Star on GitHub {stars ? <span className="hq-pill">{stars}</span> : null}
-              </a>
+              {starButton}
               <a className="hq-button hq-button-ghost" href={QUICKSTART_URL} target="_blank" rel="noreferrer">
                 <BookOpen aria-hidden="true" /> Quickstart
               </a>

@@ -8,8 +8,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 /**
- * The page a published deployment must serve: hq's own shell, not a stale or foreign one.
- *
  * A deployment's own address is not served for a few seconds after the upload says it is complete (the edge
  * answers 522 until then), so a miss is tried again, `attempts` times in all, `waitMs` apart. A page that is
  * really wrong fails after the last attempt with the last answer.

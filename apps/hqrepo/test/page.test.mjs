@@ -7,6 +7,8 @@ import { readFile } from "node:fs/promises";
 
 import { read, visibleCopy } from "./copy.mjs";
 
+const [page, config, html] = await Promise.all(["src/HqRepo.tsx", "vite.config.ts", "index.html"].map(read));
+
 /** Every file of the page that a visitor or a browser reads: the sources, the document and the public files. */
 async function pageFiles() {
   const names = ["index.html", "src/HqRepo.tsx", "src/RepoMap.tsx", "src/Stage.tsx", "src/Wordmark.tsx", "src/useRepoStats.ts", "src/main.tsx", "src/hq.css", "src/base.css", "public/_headers", "public/icon.svg"];
@@ -19,7 +21,6 @@ test("the page is about the repository it is built in, and names no owner of its
   assert.match(stats, /https:\/\/api\.github\.com\/repos\/\$\{REPO\}/, "the numbers come from GitHub's public API");
   assert.match(stats, /sessionStorage/, "the numbers are cached between visits in one tab");
   // The build reads who the page is about from the repository's own replica.json, never from the page.
-  const config = await read("vite.config.ts");
   assert.match(config, /replica\.json/);
   assert.match(config, /__REPOSITORY__: JSON\.stringify\(repository\)/);
   assert.match(config, /__OWNER_NAME__: JSON\.stringify\(ownerName\)/);
@@ -29,7 +30,6 @@ test("the page is about the repository it is built in, and names no owner of its
     assert.ok(!text.toLowerCase().includes(owner.toLowerCase()), `${name} names the owner ${owner}: it is data of replica.json`);
     if (replica.ownerName) assert.ok(!text.includes(replica.ownerName), `${name} names the owner's display name: it is data of replica.json`);
   }
-  const page = await read("src/HqRepo.tsx");
   assert.match(page, /made by \{OWNER_NAME\}/);
   assert.match(page, /href=\{OWNER_URL\}/);
   for (const link of ["`${REPO_URL}/issues`", "`${REPO_URL}/issues/new`", "`${REPO_URL}/blob/main/docs/quickstart.md`", "`${REPO_URL}/blob/main/docs/agent-setup.md`", "`${REPO_URL}/releases`"]) assert.ok(page.includes(link), link);
@@ -37,11 +37,9 @@ test("the page is about the repository it is built in, and names no owner of its
 });
 
 test("the page's own address is the build's, and without one there is no canonical link", async () => {
-  const html = await read("index.html");
   assert.match(html, /<link rel="canonical" href="__SITE_URL__" \/>/);
   assert.match(html, /<meta property="og:url" content="__SITE_URL__" \/>/);
   assert.doesNotMatch(html, /https?:\/\/(?!fonts\.g)/, "no address of a site is written into the document");
-  const config = await read("vite.config.ts");
   assert.match(config, /process\.env\.STATIC_SITE_BASE_URL/);
   assert.match(config, /html\.replace\(\/\^\.\*__SITE_URL__\.\*\\n\/gm, ""\)/);
 });
@@ -90,7 +88,6 @@ test("the mark and the favicon are one drawing of squares", async () => {
 
 test("every animation stops for reduced motion and while it is not seen", async () => {
   const map = await read("src/RepoMap.tsx");
-  const page = await read("src/HqRepo.tsx");
   const stage = await read("src/Stage.tsx");
   const css = await read("src/hq.css");
   for (const [name, source] of [["RepoMap", map], ["HqRepo", page], ["Stage", stage]]) {
@@ -111,7 +108,7 @@ test("every animation stops for reduced motion and while it is not seen", async 
   assert.match(page, /IntersectionObserver/);
   assert.match(page, /data-depth/);
   assert.match(map, /IntersectionObserver/);
-  assert.match(map, /timer\?\.stop\(\)/);
+  assert.match(map, /pauseAnimations\(\)/, "the packets stop while the map is off screen");
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
 });
 
@@ -121,19 +118,17 @@ test("the page loads nothing its security headers refuse", async () => {
   assert.match(csp, /connect-src https:\/\/api\.github\.com;/);
   assert.match(csp, /script-src 'self';/);
   assert.match(csp, /frame-ancestors 'none'/);
-  const html = await read("index.html");
   assert.doesNotMatch(html, /<script>(?!<\/script>)/, "no inline script: the policy allows none");
 });
 
 test("the skills the page names are the default skills the copy ships", async () => {
   const hq = JSON.parse(await readFile(new URL("../../../packages/orchestrator/standards/hq/hq.json", import.meta.url), "utf8"));
-  const listed = (await read("src/HqRepo.tsx")).match(/const SKILLS = \[([^\]]*)\];/)?.[1];
+  const listed = page.match(/const SKILLS = \[([^\]]*)\];/)?.[1];
   assert.ok(listed, "the page holds one list of skills");
   assert.deepEqual([...listed.matchAll(/"([^"]+)"/g)].map(m => m[1]), hq.skills.defaults);
 });
 
 test("the claims are the ones the docs make: agent subscriptions are the developer's own, ports are the spec's, setup has five steps", async () => {
-  const page = await read("src/HqRepo.tsx");
   // Paragraphs wrap across lines in the source: read them as the one line a visitor sees.
   const copy = `${await visibleCopy()}\n${page.replace(/\s+/g, " ")}`;
   // A developer uses their own subscription for each agent; the page promises no model choice.
@@ -153,17 +148,14 @@ test("the claims are the ones the docs make: agent subscriptions are the develop
 });
 
 test("telling your agent to set it up is a feature of HQ, named on this page", async () => {
-  const page = await read("src/HqRepo.tsx");
   assert.match(page, /Set it up with your agent/);
   assert.match(page, /href=\{AGENT_SETUP_URL\}/);
   assert.match(page, /Set up HQ for my projects\. Fetch \$\{new URL\("\/setup\.md", window\.location\.href\)\.href\} and follow it step by step/, "the page shows the prompt, naming its own runbook");
-  const config = await read("vite.config.ts");
   assert.match(config, /fileName: "setup\.md"/, "the build serves the runbook as /setup.md");
   assert.match(config, /docs", "agent-setup\.md"/, "from the repository's own docs/agent-setup.md");
 });
 
 test("the head is built for search: HQ in capitals, one description, a preview card, the address only from the build", async () => {
-  const html = await read("index.html");
   const title = html.match(/<title>([^<]+)<\/title>/)[1];
   assert.match(title, /^HQ \| /, "the title starts with HQ in capitals");
   assert.ok(title.length <= 60, `the title is ${title.length} characters, 60 at most`);
@@ -180,11 +172,9 @@ test("the head is built for search: HQ in capitals, one description, a preview c
     /<noscript>[\s\S]*<h1>HQ: /,
   ]) assert.match(html, needle, String(needle));
   // HQ is written in capitals wherever the head or the footer names the project; `hq` stays for the command and the folder.
-  const page = await read("src/HqRepo.tsx");
   assert.match(page, /> HQ is Apache-2\.0, made by/);
   assert.doesNotMatch(html.replace(/<code>[^<]*<\/code>/g, ""), /\bhq\b(?! *[|/])(?![-.])/, "no lowercase hq in the head's words");
   assert.ok((await readFile(new URL("../public/og.png", import.meta.url))).subarray(1, 4).toString() === "PNG", "the preview card is a PNG");
-  const config = await read("vite.config.ts");
   assert.match(config, /application\/ld\+json/);
   assert.match(config, /fileName: "robots\.txt"/);
   assert.match(config, /Disallow: \/app\//);

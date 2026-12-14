@@ -34,11 +34,10 @@ function blocks(cell: number) {
   return { blocks: out, width: HQ_GRID[0]!.length * cell + depth, height: HQ_GRID.length * cell + depth };
 }
 
-export default function Wordmark({ cell = 7, label }: { cell?: number; label?: string }) {
+export default function Wordmark({ cell = 7 }: { cell?: number }) {
   const { blocks: list, width, height } = blocks(cell);
   return (
-    <svg className="hq-mark" width={width} height={height} viewBox={`0 0 ${width} ${height}`}
-      role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
+    <svg className="hq-mark" width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
       {list.map(b => (
         <g key={b.key} className={b.tail ? "is-tail" : undefined}>
           <path className="hq-mark-side" d={b.side} />

@@ -5,12 +5,10 @@
 // site this repository declares (docs/replicator.md). Without an address the page carries no canonical link.
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const replica = JSON.parse(readFileSync(path.join(here, "..", "..", "replica.json"), "utf8")) as {
+const replica = JSON.parse(readFileSync(path.join(import.meta.dirname, "..", "..", "replica.json"), "utf8")) as {
   engineRepository: string;
   ownerName?: string;
 };
@@ -33,7 +31,7 @@ function agentSetup(): Plugin {
   return {
     name: "agent-setup",
     generateBundle() {
-      const raw = readFileSync(path.join(here, "..", "..", "docs", "agent-setup.md"), "utf8");
+      const raw = readFileSync(path.join(import.meta.dirname, "..", "..", "docs", "agent-setup.md"), "utf8");
       const body = raw
         .replace(/^---\n[\s\S]*?\n---\n+/, "")
         .replace(/\]\(([a-z0-9-]+)\.md(#[^)]*)?\)/g, (_m, slug: string, hash?: string) => `](${blob}/${slug}.md${hash ?? ""})`);
@@ -42,38 +40,29 @@ function agentSetup(): Plugin {
   };
 }
 
-/** The page's own address, where the release knows it: the canonical link and the preview card. */
+/**
+ * What needs the page's own address: the canonical link and the preview card, and what a search engine reads
+ * beyond the words (JSON-LD, a data block the page's CSP does not run; a robots file; a sitemap). Without an
+ * address (a local build) the lines that carry one are dropped and none of the rest is written.
+ */
 function siteAddress(): Plugin {
   return {
     name: "site-address",
-    transformIndexHtml: html => (siteUrl ? html.replaceAll("__SITE_URL__", siteUrl) : html.replace(/^.*__SITE_URL__.*\n/gm, "")),
-  };
-}
-
-/**
- * What a search engine reads beyond the words: the structured description of the project (JSON-LD, a data block the
- * page's CSP does not run), a robots file and a sitemap. All three need the page's own address, so without one
- * (a local build) none is written; the repository and its owner come from the same data as the page.
- */
-function searchEngines(): Plugin {
-  const repoUrl = `https://github.com/${repository}`;
-  return {
-    name: "search-engines",
     transformIndexHtml: html => {
-      if (!siteUrl) return html;
+      if (!siteUrl) return html.replace(/^.*__SITE_URL__.*\n/gm, "");
       const data = {
         "@context": "https://schema.org",
         "@type": "SoftwareSourceCode",
         name: "HQ",
         description: "An open-source repository that sets up Claude Code, Codex and the Antigravity CLI for a team and runs every developer's environment on servers they own.",
         url: siteUrl,
-        codeRepository: repoUrl,
+        codeRepository: `https://github.com/${repository}`,
         license: "https://www.apache.org/licenses/LICENSE-2.0",
         programmingLanguage: "TypeScript",
         author: { "@type": "Organization", name: ownerName, url: `https://github.com/${owner}` },
       };
       const json = JSON.stringify(data).replaceAll("<", "\\u003c");
-      return html.replace("</head>", `    <script type="application/ld+json">${json}</script>\n  </head>`);
+      return html.replaceAll("__SITE_URL__", siteUrl).replace("</head>", `    <script type="application/ld+json">${json}</script>\n  </head>`);
     },
     generateBundle() {
       if (!siteUrl) return;
@@ -84,7 +73,6 @@ function searchEngines(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), siteAddress(), searchEngines(), agentSetup()],
+  plugins: [react(), siteAddress(), agentSetup()],
   define: { __REPOSITORY__: JSON.stringify(repository), __OWNER_NAME__: JSON.stringify(ownerName) },
-  build: { outDir: "dist", assetsDir: "assets", sourcemap: false },
 });

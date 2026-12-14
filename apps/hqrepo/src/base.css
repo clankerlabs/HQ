@@ -8,7 +8,6 @@
   /* hq's own palette: a pale pink ground, magenta and lime, a dark screen for the terminal. */
   --ink: #f7f1f3;
   --panel: #fffbfc;
-  --panel-hi: #f6e3ea;
   --line: #e8d3db;
   --border-strong: #c9a5b4;
   --border-signal: #eaa0bf;
@@ -22,14 +21,11 @@
   --accent: #a6e22e;
   --on-accent: #14210a;
   --on-signal: #ffffff;
-  --surface-inset: #f2e6eb;
   --term: #1a0d14;
-  --term-line: #3a1f2d;
   --term-text: #f6dde8;
   --term-quiet: #a7869a;
   --term-lime: #b6ef3c;
   --grid: rgb(34 17 26 / .045);
-  --screen-grid: rgb(224 40 122 / .14);
   --mark-front: #e0287a;
   --mark-top: #ff7fb4;
   --mark-side: #7a0f3b;

@@ -223,30 +223,21 @@ function fieldPlace(i: number): number[] {
 function buildMesh(): Float32Array {
   const rows = HQ_GRID.length;
   const cols = HQ_GRID[0]!.length;
-  const cubes: { cell: number[]; field: number[]; meta: number[] }[] = [];
-  let index = 0;
-  for (let row = 0; row < rows; row += 1) {
-    for (let col = 0; col < cols; col += 1) {
-      if (HQ_GRID[row]![col] !== "█") continue;
-      const tail = row === TAIL.row && col === TAIL.col;
-      cubes.push({
-        cell: [col - (cols - 1) / 2, (rows - 1) / 2 - row, 0],
-        field: fieldPlace(index),
-        meta: [0.2 + index * 0.05 + (tail ? 0.5 : 0), tail ? 1 : 0, random(index + 11), 0.9],
-      });
-      index += 1;
-    }
-  }
-  for (let i = 0; i < LOOSE; i += 1) {
-    const seed = 100 + i;
-    cubes.push({ cell: [0, 0, 0], field: fieldPlace(seed), meta: [0, 2, random(seed + 11), 0.3 + random(seed + 13) * 0.45] });
+  // One cube per lit square of the mark, then the loose ones: each is [cell, field, meta].
+  const cubes: number[][] = [];
+  HQ_GRID.forEach((line, row) => [...line].forEach((square, col) => {
+    if (square !== "█") return;
+    const index = cubes.length;
+    const tail = row === TAIL.row && col === TAIL.col;
+    cubes.push([col - (cols - 1) / 2, (rows - 1) / 2 - row, 0, ...fieldPlace(index), 0.2 + index * 0.05 + (tail ? 0.5 : 0), tail ? 1 : 0, random(index + 11), 0.9]);
+  }));
+  for (let seed = 100; seed < 100 + LOOSE; seed += 1) {
+    cubes.push([0, 0, 0, ...fieldPlace(seed), 0, 2, random(seed + 11), 0.3 + random(seed + 13) * 0.45]);
   }
   const data: number[] = [];
   for (const cube of cubes) {
     for (const [normal, quad] of FACES) {
-      for (const i of [0, 1, 2, 0, 2, 3]) {
-        data.push(...quad[i]!.map(v => v * 0.5), ...normal, ...cube.cell, ...cube.field, ...cube.meta);
-      }
+      for (const i of [0, 1, 2, 0, 2, 3]) data.push(...quad[i]!.map(v => v * 0.5), ...normal, ...cube);
     }
   }
   return new Float32Array(data);
@@ -309,7 +300,7 @@ export default function Stage() {
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const heroAnchor = document.querySelector<HTMLElement>('[data-stage-anchor="hero"]');
     const outroAnchor = document.querySelector<HTMLElement>('[data-stage-anchor="outro"]');
-    const hero = heroAnchor?.closest<HTMLElement>("section") ?? null;
+    const hero = heroAnchor?.closest<HTMLElement>("section");
     const pointer = { x: -1e4, y: -1e4, lx: 0, ly: 0, tx: 0, ty: 0 };
     let dpr = 1;
     let clock = reduced ? 30 : 0;

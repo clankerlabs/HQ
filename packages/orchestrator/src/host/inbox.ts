@@ -24,7 +24,7 @@ import type { HostSpec } from "../schema/host.js";
 import {
   hostSecretNames,
   openState,
-  optionalHostSecretNames,
+  storableOptionalSecretNames,
   secretsProvider,
   secretsSet,
   type HostEngineDeps,
@@ -79,8 +79,9 @@ type Deps = HostEngineDeps;
 
 /**
  * The names `accept` may store: the ones this host's spec reads (required and
- * optional, `hostSecretNames` and `optionalHostSecretNames`, so a spec that
- * points a field at another stored name is followed) plus the id and key of
+ * optional, `hostSecretNames` and `storableOptionalSecretNames`, so a spec that
+ * points a field at another stored name is followed; the values the engine alone writes, the broker
+ * secret's previous key, are not names a person pastes) plus the id and key of
  * each GitHub App the release workflows read from the store
  * (`githubAppSecretNames`: `releaseAppId`, `replicatorAppPrivateKey`, ...) plus the registry token of a
  * package's first publish (`npmToken`).
@@ -91,7 +92,7 @@ export function inboxAllowedNames(spec: HostSpec): string[] {
   return [
     ...new Set([
       ...hostSecretNames(spec),
-      ...optionalHostSecretNames(spec),
+      ...storableOptionalSecretNames(spec),
       ...githubAppSecretNames(),
       ...PUBLISH_SECRET_NAMES,
     ]),
@@ -136,7 +137,7 @@ export async function openInbox(
 ): Promise<{ publicKey: string }> {
   const seed = freshSeed();
   sharedMasker.add([seed]);
-  await secretsSet(spec, INBOX_SEED, seed, deps);
+  await secretsSet(spec, INBOX_SEED, seed, deps, "secrets inbox open");
   return { publicKey: (await keypairOf(seed)).publicKey };
 }
 
@@ -213,11 +214,11 @@ export async function inboxAccept(
   sharedMasker.add(entries.map(([, v]) => v as string));
   const stored: { name: string; bytes: number }[] = [];
   for (const [name, v] of entries) {
-    await provider.set!(name, v as string);
+    await provider.set!(name, v as string, "secrets inbox accept");
     deps.log(`secret ${name} set in ${provider.describe()}`);
     stored.push({ name, bytes: Buffer.byteLength(v as string, "utf8") });
   }
-  await burnInbox(provider);
+  await burnInbox(provider, "secrets inbox accept");
   return stored;
 }
 
@@ -267,8 +268,11 @@ export async function readSealed(
 }
 
 /** Replace the one-time key. The provider has no delete: a fresh random seed kills the ciphertext. */
-export async function burnInbox(provider: SecretsProvider): Promise<void> {
+export async function burnInbox(
+  provider: SecretsProvider,
+  source?: string,
+): Promise<void> {
   const next = freshSeed();
   sharedMasker.add([next]);
-  await provider.set!(INBOX_SEED, next);
+  await provider.set!(INBOX_SEED, next, source);
 }

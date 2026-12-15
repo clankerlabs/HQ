@@ -64,8 +64,8 @@ export function ownerDownRefusal(owner: HostSpec, up: HostSpec[]): string {
     `orchestrator host down refuses: host ${owner.id} owns the tunnel of the gateway ${owner.gateway!.host}, ` +
     `and ${ids.length === 1 ? "this host still runs" : `these ${ids.length} hosts still run`} a client of it: ${ids.join(", ")}. ` +
     `Taking ${owner.id} down would delete the tunnel and the gateway's name under ${ids.length === 1 ? "it" : "them"}.\n` +
-    `Run\n${ids.map((id) => `  orchestrator host down --host ${id}`).join("\n")}\n` +
-    `first, then \`orchestrator host down --host ${owner.id}\` again.`
+    `Run\n${ids.map((id) => `  orchestrator host down --host ${id} --yes`).join("\n")}\n` +
+    `first, then \`orchestrator host down --host ${owner.id} --yes\` again.`
   );
 }
 

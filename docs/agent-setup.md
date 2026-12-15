@@ -35,6 +35,22 @@ yourself, and each step is a command, so you can run any of them by hand.
 5. **Commit nothing to the default branch of the user's own repositories.** Put their new files on a branch
    and say which. The HQ is new: its files are committed on its own `main`.
 
+## What the model sees
+
+You are the model. A value never reaches you, by design, and no verb you run prints one.
+
+| You can learn                                                                                       | You cannot learn                                                    |
+| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| The names a host reads, and whether each is stored (`hq setup plan`, `hq secrets list`)             | A stored value, or any part, hash or length of one                  |
+| How old each stored value is, and which verb stored it (`hq secrets list --stale <days>`, `--json`) | The sealed text's contents: it is ciphertext only the host can open |
+| What the sealed text stored: names and byte counts (`stored <NAME> (<n> bytes)`)                    | A token another person created, after it was shown to them once     |
+
+A value is stored through a verb that reads it on standard input or from a private file, and the verb prints
+the name back. "Age" is the time the value was stored. A value stored before the engine kept that record
+reads `unknown age`, which is not the same as stale. `hq secrets list --stale 90 --strict` exits `1` when a
+value is older than 90 days, so a scheduled check can ask for a new one through the same link as step 5.
+Which verbs can touch a value, and in what way, is a table the maintainers' tests hold.
+
 ## With only a phone
 
 The steps below assume a terminal the user can reach. When the user has only a phone, or the agent runs in a

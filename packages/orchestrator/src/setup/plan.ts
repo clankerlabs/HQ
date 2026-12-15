@@ -1,6 +1,6 @@
 import {
   hostSecretNames,
-  optionalHostSecretNames,
+  storableOptionalSecretNames,
   secretsList,
   type HostEngineDeps,
 } from "../host/engine.js";
@@ -46,7 +46,7 @@ export async function setupPlan(
     storeError = e instanceof Error ? e.message.split("\n")[0]! : String(e);
   }
   const required = hostSecretNames(spec);
-  const optional = optionalHostSecretNames(spec).filter(
+  const optional = storableOptionalSecretNames(spec).filter(
     (n) => !required.includes(n),
   );
   const rows: PlanRow[] = [

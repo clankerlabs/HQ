@@ -48,6 +48,10 @@ each value into a page that seals it in their browser. The whole order is in
 4. `secrets-rotate` with `GATEWAY_BROKER_SECRET`, `host-plan` for the preview and the
    person's yes, then `host-up`.
 
+A run that shows "Waiting for review" (`host-down`, `resources-destroy`, `tailnet-cleanup`,
+`secrets-rotate`, when the repository has the `host-destructive` environment) is waiting for the
+person: tell them to approve it in GitHub, and do not dispatch it again.
+
 Start a run through GitHub's API when you can. When you cannot, give the person the link to
 the workflow's page and the values to choose under **Run workflow**.
 
@@ -150,4 +154,4 @@ pnpm hq host down --host <host id> --dry-run
 ```
 
 `host converge` applies a changed host file. `host trust` records the host's new ssh key
-after a rebuild. `host down` removes the host; read the dry run with the person first.
+after a rebuild. `host down` removes the host and refuses to run without `--yes`; read the dry run with the person first, and add `--yes` only when they agree.

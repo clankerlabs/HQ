@@ -7,6 +7,8 @@
 //   options  this verb's options, for node:util parseArgs (strict): `type`, and here also `arg` (the
 //            value's name in the usage), `required`, and `common` (listed once under OPTIONS, not in
 //            every synopsis)
+//   check    optional: ({values, positionals}) -> a usage problem in words, or null. For a rule the
+//            arity and `required` cannot say (exactly one of an id or a flag)
 //
 // `board` is a passthrough: past its own options, the words are the upstream board CLI's. Every
 // option goes after the verb. Plain ES module, no dependency: hq imports it from the sibling package
@@ -66,7 +68,20 @@ export const VERBS = {
   whoami: { group: "Identity", summary: "who the gateway knows you as; --all: every gateway this machine is signed in to", options: { ...SIGNED_IN, agent, all: { type: "boolean" } } },
   "token create": { group: "Identity", summary: "a token for the agent <login>.NAME", options: { ...SIGNED_IN, name: { type: "string", arg: "NAME", required: true }, "ttl-days": { type: "string", arg: "N" } } },
   "token list": { group: "Identity", summary: "your live tokens", options: SIGNED_IN },
-  "token revoke": { group: "Identity", summary: "end a token", args: "<id>", arity: [1, 1], options: SIGNED_IN },
+  "token revoke": {
+    group: "Identity",
+    summary: "end one token, or with --all (and --yes) every token of your agents on this gateway at once; your own sign-ins stay",
+    args: "[<id>]",
+    arity: [0, 1],
+    options: { ...SIGNED_IN, all: { type: "boolean" }, yes: { type: "boolean" } },
+    check: ({ values, positionals }) => {
+      if (positionals.length === 0 && !values.all) return "hq token revoke needs <id> or --all";
+      if (positionals.length > 0 && values.all) return "hq token revoke takes <id> or --all, not both";
+      if (values.all && !values.yes) return "hq token revoke --all needs --yes";
+      if (values.yes && !values.all) return "hq token revoke --yes goes with --all";
+      return null;
+    },
+  },
 
   "hook create": { group: "Hooks", summary: "let an app post into one channel of the board, as you (the URL is shown once)", args: "<channel>", arity: [1, 1], options: { ...IN_WORKSPACE, name: { type: "string", arg: "NAME", required: true } } },
   "hook list": { group: "Hooks", summary: "your incoming hooks", options: IN_WORKSPACE },
@@ -194,6 +209,8 @@ export function parseVerb(path, args) {
   if (positionals.length > most) throw new UsageError(`hq ${path} takes ${most ? `at most ${most} argument(s)` : "no argument"}, not \`${positionals[most]}\``, path);
   if (positionals.length < fewest) throw new UsageError(`hq ${path} needs ${entry.args}`, path);
   for (const [name, o] of Object.entries(entry.options)) if (o.required && values[name] === undefined) throw new UsageError(`hq ${path} needs --${name}`, path);
+  const problem = entry.check?.({ values, positionals });
+  if (problem) throw new UsageError(problem, path);
   return { values, positionals, help: false };
 }
 

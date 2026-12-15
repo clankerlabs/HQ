@@ -128,35 +128,6 @@ describe("orchestrator in the `.hq/` folder of a repository", () => {
     });
   };
 
-  it("plan host reads .hq/hosts/<id>.yml from the repository it runs in, and names the keys to store first", () => {
-    const hq = tmp();
-    const config = tmp();
-    fs.mkdirSync(path.join(hq, ".hq", "hosts"), { recursive: true });
-    fs.copyFileSync(EXAMPLE, path.join(hq, ".hq", "hosts", "mine.yml"));
-
-    const early = orchestrator(hq, ["plan", "host", "mine"], config);
-    expect(early.status).toBe(1);
-    expect(early.stderr).not.toMatch(/not found/);
-    expect(early.stderr).toMatch(/existing-host, so the root key/);
-    expect(early.stderr).toMatch(/orchestrator secrets set hostSshPrivateKey/);
-    // The state a person fixes is an error line, not a stack.
-    expect(early.stderr).not.toMatch(/\n\s+at /);
-
-    for (const name of ["hostSshPrivateKey", "hostSshPublicKey"]) {
-      const set = orchestrator(
-        hq,
-        ["secrets", "set", name, "--host", "mine"],
-        config,
-        `${name}-value\n`,
-      );
-      expect(set.status).toBe(0);
-    }
-    const plan = orchestrator(hq, ["plan", "host", "mine"], config);
-    expect(plan.stderr).toBe("");
-    expect(plan.stdout).toMatch(/planned step/);
-    expect(plan.status).toBe(0);
-  }, 240000);
-
   it("a host spec that is not there is an error line naming the file", () => {
     const hq = tmp();
     fs.mkdirSync(path.join(hq, ".hq", "hosts"), { recursive: true });

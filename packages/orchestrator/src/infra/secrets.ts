@@ -1,9 +1,11 @@
 import {
   MissingSecretsError,
+  type SecretMeta,
   type SecretsProvider,
 } from "../providers/secrets/types.js";
 import type { InfraDriver } from "./driver.js";
 import { decodeSecretName, encodeSecretName } from "./names.js";
+import { metasOf, recordStoredOrWarn } from "./secret-meta.js";
 
 /**
  * The store prints a stage's secrets as `NAME=value` lines, so a value that
@@ -37,6 +39,12 @@ export class OrchestratorSecrets implements SecretsProvider {
   constructor(
     private readonly driver: InfraDriver,
     private readonly where: string,
+    /** What the record of a write is made from: who runs the engine (the environment), the clock, where a warning goes. */
+    private readonly record: {
+      env?: NodeJS.ProcessEnv;
+      now?: () => Date;
+      log?: (line: string) => void;
+    } = {},
   ) {}
 
   private async all(): Promise<Record<string, string>> {
@@ -63,8 +71,26 @@ export class OrchestratorSecrets implements SecretsProvider {
     return out;
   }
 
-  async set(name: string, value: string): Promise<void> {
+  /**
+   * Store the value, then its record (infra/secret-meta.ts). A record that cannot be written does not undo the
+   * value: the write is reported, without the value, and the name reads as "unknown age" until it is stored again.
+   */
+  async set(name: string, value: string, source = "engine"): Promise<void> {
     await this.driver.setSecret(encodeSecretName(name), wrapValue(value));
+    await recordStoredOrWarn(
+      this.driver,
+      name,
+      {
+        source,
+        env: this.record.env ?? process.env,
+        now: (this.record.now ?? (() => new Date()))(),
+      },
+      this.record.log ?? (() => {}),
+    );
+  }
+
+  async meta(): Promise<Record<string, SecretMeta>> {
+    return metasOf(await this.driver.listSecrets());
   }
 
   async list(): Promise<string[]> {

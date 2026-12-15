@@ -31,6 +31,7 @@
 
 import { accessStillOk, authCall, githubSettings, sha256 } from "./auth.js";
 import { boardCall, boardOfWorkspace, boardsAvailable } from "./boards.js";
+import { verifyWithAny } from "./keys.js";
 
 export const HOOK_BODY_MAX_BYTES = 16 * 1024;
 const HOOK_TEXT_MAX = 4000;
@@ -100,18 +101,21 @@ async function hmacHex(keyText, data) {
 }
 // The hooks' own subkey of GATEWAY_BROKER_SECRET (domain separated from the pod
 // capability and the pod cookie, which derive theirs the same way).
-const hooksKey = (env) => hmacHex(env.GATEWAY_BROKER_SECRET, "gateway-incoming-hooks-v1");
-const macOf = async (env, id, rand) => hmacHex(await hooksKey(env), `hook-secret-v1\n${id}\n${rand}`);
-/** A new secret for a hook id: `<rand>.<mac>`. */
-async function mintHookSecret(env, id) {
+const hooksKey = (secret) => hmacHex(secret, "gateway-incoming-hooks-v1");
+const macOf = async (secret, id, rand) => hmacHex(await hooksKey(secret), `hook-secret-v1\n${id}\n${rand}`);
+/** A new secret for a hook id: `<rand>.<mac>`, under the current secret alone. */
+export async function mintHookSecret(env, id) {
   const rand = randomHex(16);
-  return `${rand}.${await macOf(env, id, rand)}`;
+  return `${rand}.${await macOf(env.GATEWAY_BROKER_SECRET, id, rand)}`;
 }
-/** True when the secret's MAC is right for the id (constant time). No key, no hook. */
+/**
+ * True when the secret's MAC is right for the id (constant time), under the secret or, during a rotation,
+ * the previous one (src/keys.js). No key, no hook.
+ */
 export async function hookMacOk(env, id, secret) {
   if (!env?.GATEWAY_BROKER_SECRET || !HOOK_SECRET_RE.test(secret)) return false;
   const [rand, mac] = secret.split(".");
-  return sameHash(await macOf(env, id, rand), mac);
+  return (await verifyWithAny(env, async (key) => sameHash(await macOf(key, id, rand), mac), "hook")) !== null;
 }
 
 function hookSummary(h) {

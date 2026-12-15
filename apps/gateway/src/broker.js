@@ -50,6 +50,7 @@ import { accessStillOk, githubSettings } from "./auth.js";
 import { GUEST_SCOPE } from "./board-guests.js";
 import { AGENT_LABEL_RE, agentIdFor, sameHex } from "./util.js";
 import { connectionsFor, waitForConnections } from "./connect.js";
+import { verifyWithAny } from "./keys.js";
 
 const SUBJECT_RE = /^[A-Za-z0-9_.-]{1,64}:[A-Za-z0-9_.-]{1,64}$/;
 const MAX_REPOS = 64;
@@ -163,11 +164,13 @@ async function caller(env, request) {
   const repos = raw.length <= MAX_REPOS_HEADER ? canonicalRepos(raw.split(",")) : null;
   const epoch = brokerEpoch(env);
   if (epoch === null) return deny(500, "GATEWAY_BROKER_EPOCH is not a non-negative integer", "authenticate");
-  const ok = SUBJECT_RE.test(subject) && repos && raw === repos.join(",") && sameHex(cap, await brokerCapability(secret, subject, repos, epoch));
-  if (!ok) return deny(401, "the broker capability does not match the subject or repository list", "authenticate", challenge);
+  // The capability may be under the secret or, during a rotation, the previous one (src/keys.js). The key it
+  // matched is the one its expiry proof is judged under: two keys never vouch for one request.
+  const signedWith = SUBJECT_RE.test(subject) && repos && raw === repos.join(",") ? await verifyWithAny(env, async (key) => sameHex(cap, await brokerCapability(key, subject, repos, epoch)), "capability") : null;
+  if (signedWith === null) return deny(401, "the broker capability does not match the subject or repository list", "authenticate", challenge);
   // The expiry proof: checked whenever a pod sends one; a pod without one (provisioned before there was
   // one) is refused only when the server requires it.
-  const verdict = await expiryVerdict(secret, subject, repos, epoch, request.headers.get("x-factory-expiry"), Math.floor(Date.now() / 1000));
+  const verdict = await expiryVerdict(signedWith, subject, repos, epoch, request.headers.get("x-factory-expiry"), Math.floor(Date.now() / 1000));
   if (verdict === "expired") return deny(401, "the pod's broker capability has expired: re-provision the pod to renew it", "expired", challenge);
   if (verdict === "forged" || verdict === "malformed") return deny(401, "the broker capability's expiry does not match it", "authenticate", challenge);
   if (verdict === "missing" && brokerRequiresExpiry(env)) return deny(401, "the broker capability carries no expiry: re-provision the pod", "expired", challenge);

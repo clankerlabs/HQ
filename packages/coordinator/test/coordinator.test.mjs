@@ -77,6 +77,32 @@ test("every verb reads its own options, strict, and the usage comes from the sam
   assert.equal(parseVerb("pod sync", ["-h"]).help, true);
 });
 
+test("token revoke takes exactly one of <id> or --all, and --all needs --yes", () => {
+  const id = "t0123456789ab";
+  assert.deepEqual(parseVerb("token revoke", [id]).positionals, [id]);
+  const all = parseVerb("token revoke", ["--all", "--yes"]);
+  assert.deepEqual({ ...all.values }, { all: true, yes: true });
+  assert.deepEqual(all.positionals, []);
+  for (const [args, why] of [
+    [[], /needs <id> or --all/],
+    [["--yes"], /needs <id> or --all/],
+    [[id, "--all", "--yes"], /<id> or --all, not both/],
+    [["--all"], /--all needs --yes/],
+    [[id, "--yes"], /--yes goes with --all/],
+    [[id, "other"], /at most 1 argument/],
+  ]) assert.throws(() => parseVerb("token revoke", args), (e) => e instanceof UsageError && e.path === "token revoke" && why.test(e.message), args.join(" "));
+  assert.equal(parseVerb("token revoke", ["-h"]).help, true, "help needs neither");
+  assert.match(usageOf("token revoke"), /^usage: hq token revoke \[<id>\] \[--all\] \[--yes\]/m);
+  // Other verbs keep their own arity: the rule is this row's.
+  assert.throws(() => parseVerb("hook revoke", []), /needs <id>/);
+});
+
+test("hq token revoke --all without --yes exits 2 and calls nothing", () => {
+  const r = run("token", "revoke", "--all");
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /^error: hq token revoke --all needs --yes\n\nusage: hq token revoke/);
+});
+
 test("the command line: an unknown verb or option exits 2 with the verb's usage, --help exits 0", () => {
   const login = run("login", "--force", "--since", "3");
   assert.equal(login.status, 2);

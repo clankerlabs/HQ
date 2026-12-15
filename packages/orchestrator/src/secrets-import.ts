@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import {
   hostSecretNames,
-  optionalHostSecretNames,
+  storableOptionalSecretNames,
   secretsList,
   secretsSet,
   type HostEngineDeps,
@@ -135,7 +135,7 @@ export async function importSecrets(
     (assertPrivateFile(opts.file!),
     parseEnvFile(fs.readFileSync(opts.file!, "utf8")));
   const required = hostSecretNames(spec);
-  const optional = optionalHostSecretNames(spec);
+  const optional = storableOptionalSecretNames(spec);
   const held = new Set(await secretsList(spec, deps));
   const result: ImportResult = {
     stored: [],
@@ -160,7 +160,13 @@ export async function importSecrets(
       continue;
     }
     if (!opts.dryRun)
-      await secretsSet(spec, secret, vars[from]!, { ...deps, log: () => {} });
+      await secretsSet(
+        spec,
+        secret,
+        vars[from]!,
+        { ...deps, log: () => {} },
+        "secrets import",
+      );
     result.stored.push([secret, from]);
   }
   // The environment holds everything else too (PATH, HOME…): only a file's

@@ -66,6 +66,12 @@ export interface GatewayConfigEntry {
   rotateImpact?: string;
   /** Where to rotate a secret the engine cannot mint. */
   rotateAt?: string;
+  /**
+   * The engine alone writes this value (`secrets rotate --overlap` / `--finish`): a person never stores it
+   * (the inbox, `secrets import`, the setup plan and the varlock schema leave it out), but the gateway
+   * reads it and the converge publishes it.
+   */
+  engineWritten?: true;
   /** A comment carried into the generated compose file. */
   note?: string;
   /**
@@ -412,6 +418,19 @@ export const GATEWAY_CONFIG: readonly GatewayConfigEntry[] = [
     mint: "hex32",
     rotateImpact:
       "invalidates every pod's broker capability (git credentials and its gateway token) until each pod is re-provisioned (`orchestrator container provision`)",
+  },
+  {
+    env: "GATEWAY_BROKER_SECRET_PREVIOUS",
+    source: "ref",
+    field: "brokerSecretPreviousFrom",
+    sensitive: true,
+    consumer: "service",
+    required: false,
+    engineWritten: true,
+    defaultRef: "secret:gatewayBridgeSecretPrevious",
+    why: "the broker secret before its last rotation, kept for the length of an overlap (`orchestrator secrets rotate GATEWAY_BROKER_SECRET --overlap`): gateway still VERIFIES pod cookies, hook URLs and broker capabilities signed under it, and signs nothing with it. Written and removed by that verb alone",
+    describe:
+      "The broker secret before its last rotation, written by `orchestrator secrets rotate GATEWAY_BROKER_SECRET --overlap` and removed by `--finish`: gateway accepts what was signed under it (a pod's capability, a pod cookie, a hook URL) next to the current secret, and signs only with the current one. Never stored by hand. Unset or empty = no overlap.",
   },
   {
     env: "GATEWAY_CONNECT_KEY",

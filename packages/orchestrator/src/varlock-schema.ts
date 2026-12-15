@@ -1,4 +1,4 @@
-import { hostSecretNames, optionalHostSecretNames } from "./host/engine.js";
+import { hostSecretNames, storableOptionalSecretNames } from "./host/engine.js";
 import { conventionalEnvName } from "./secrets-import.js";
 import type { HostSpec } from "./schema/host.js";
 
@@ -11,7 +11,7 @@ import type { HostSpec } from "./schema/host.js";
  */
 export function renderVarlockSchema(spec: HostSpec): string {
   const required = hostSecretNames(spec);
-  const optional = optionalHostSecretNames(spec).filter(
+  const optional = storableOptionalSecretNames(spec).filter(
     (n) => !required.includes(n),
   );
   const block = (name: string, isRequired: boolean) => {

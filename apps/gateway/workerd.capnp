@@ -49,6 +49,7 @@ const gateway :Workerd.Worker = (
     # (name = "GATEWAY_GITHUB_APP_ID", text = "<GitHub App id>"),
     # (name = "GATEWAY_GITHUB_APP_KEY", fromEnvironment = "GATEWAY_GITHUB_APP_KEY"),
     # (name = "GATEWAY_BROKER_SECRET", fromEnvironment = "GATEWAY_BROKER_SECRET"),
+    # (name = "GATEWAY_BROKER_SECRET_PREVIOUS", fromEnvironment = "GATEWAY_BROKER_SECRET_PREVIOUS"),
     # (name = "GATEWAY_CONNECT_SERVERS", text = "<JSON: the OAuth servers a person may connect, see src/connect.js>"),
     # (name = "GATEWAY_CONNECT_KEY", fromEnvironment = "GATEWAY_CONNECT_KEY"),
     # (name = "GATEWAY_IDENTITY_ID", text = "<this gateway's name for its peers>"),

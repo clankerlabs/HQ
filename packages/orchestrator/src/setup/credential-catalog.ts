@@ -110,6 +110,13 @@ function credentialRows(spec: HostSpec): Map<string, Credential> {
       what: "the key every pod's capability is signed with",
       how: `\`orchestrator secrets rotate GATEWAY_BROKER_SECRET --host ${id} --yes\` mints it; nothing is printed`,
     });
+    // Written by the engine alone, and only during an overlap: the setup plan never lists it (setup/plan.ts).
+    if (!spec.gateway.remote)
+      put(spec.gateway.brokerSecretPreviousFrom, {
+        method: "engine",
+        what: "the broker key before its last rotation, kept while an overlap is open (optional)",
+        how: `\`orchestrator secrets rotate GATEWAY_BROKER_SECRET --host ${id} --overlap\` writes it and \`--finish\` removes it; never stored by hand`,
+      });
     if (!spec.gateway.remote)
       put(spec.gateway.connectKeyFrom, {
         method: "engine",

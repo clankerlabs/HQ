@@ -103,6 +103,7 @@ describe("the schema of a set that renders files", () => {
       ".github/workflows/previews.yml",
       ".github/workflows/images.yml",
       ".github/workflows/replicas.yml",
+      ".github/workflows/npm.yml",
       "scripts/run.sh",
       "conf.json",
     ]);
@@ -143,7 +144,7 @@ describe("the schema of a set that renders files", () => {
       "mine/conf.json.tpl": '{ "mine": "%%stage%%" }\n',
     });
     const std = loadStandard("mine", standardSearchDirs([base]));
-    expect(std.rendered).toHaveLength(9);
+    expect(std.rendered).toHaveLength(10);
     expect(std.rendered.find((r) => r.path === "conf.json")?.why).toBe(
       "mine instead",
     );
@@ -991,6 +992,139 @@ describe("the engine's pipeline templates", () => {
     );
     expect(timed.doc.on.schedule).toEqual([{ cron: "17 4 * * *" }]);
     expect(timed.text).toContain("remove: ${{ inputs.remove || 'true' }}");
+  });
+
+  describe("npm.yml, the command on the registry", () => {
+    const published = {
+      engineRef: COMMIT,
+      publish: true,
+      publishPackage: "@acme/tool",
+      publishDir: "packages/cli",
+    };
+    const read = (declared: Record<string, string | boolean>) => {
+      const { dir, paths } = renderAll(declared);
+      const text = fs.readFileSync(
+        path.join(dir, ".github/workflows/npm.yml"),
+        "utf8",
+      );
+      return {
+        dir,
+        paths,
+        text,
+        doc: parseYaml(text) as {
+          on: { workflow_dispatch: { inputs: Record<string, unknown> } };
+          concurrency: { group: string };
+          jobs: Record<
+            string,
+            {
+              if: string;
+              environment: string;
+              permissions: Record<string, string>;
+              steps: {
+                uses?: string;
+                run?: string;
+                with?: Record<string, string>;
+              }[];
+            }
+          >;
+        },
+      };
+    };
+
+    it("renders only when `publish` is on", () => {
+      expect(renderAll({ engineRef: COMMIT }).paths).not.toContain(
+        ".github/workflows/npm.yml",
+      );
+      expect(renderAll(published).paths).toEqual([
+        ".github/workflows/ci.yml",
+        ".github/workflows/npm.yml",
+      ]);
+    });
+
+    it("a package of this tree is built by the root scripts named and published as the manifest says: no tag, no copy", () => {
+      const { doc, dir, text } = read({
+        ...published,
+        publishCommands: "cli:check",
+      });
+      expect(Object.keys(doc.on.workflow_dispatch.inputs)).toEqual(["dry_run"]);
+      expect(doc.concurrency.group).toBe("npm-${{ github.repository }}");
+      const job = doc.jobs.publish!;
+      expect(job.steps.map((x) => x.uses ?? "")).toEqual([
+        expect.stringContaining("actions/checkout@"),
+        expect.stringContaining("actions/checkout@"),
+        "./.factory/.github/actions/setup-orchestrator",
+        "./.factory/.github/actions/ci",
+        "./.factory/.github/actions/npm-publish",
+      ]);
+      expect(job.steps[3]!.with).toMatchObject({
+        standard: "false",
+        commands: "cli:check",
+      });
+      expect(job.steps.at(-1)!.with).toEqual({
+        dir: "packages/cli",
+        "dry-run": "${{ inputs.dry_run }}",
+      });
+      expect(text).not.toContain("path: copy");
+      expect(checkWorkflows(dir, repo.secretsAllowed)).toEqual([]);
+    });
+
+    it("a package released from the public copy takes a tag, checks the copy out and publishes from it", () => {
+      const { doc, dir } = read({
+        ...published,
+        publishCopy: "HQ",
+        publishCommands: "cli:check",
+      });
+      expect(Object.keys(doc.on.workflow_dispatch.inputs)).toEqual([
+        "tag",
+        "dry_run",
+      ]);
+      expect(doc.concurrency.group).toBe(
+        "npm-${{ github.repository }}-${{ inputs.tag }}",
+      );
+      const job = doc.jobs.publish!;
+      expect(job.steps[1]!.with).toMatchObject({
+        repository: "${{ github.repository_owner }}/HQ",
+        ref: "${{ inputs.tag }}",
+        path: "copy",
+      });
+      // the copy is not built here: no install step, whatever commands are named
+      expect(job.steps.map((x) => x.uses)).not.toContain(
+        "./.factory/.github/actions/ci",
+      );
+      expect(job.steps.at(-1)!.with).toMatchObject({
+        dir: "copy/packages/cli",
+        tag: "${{ inputs.tag }}",
+        repository: "${{ github.repository_owner }}/HQ",
+      });
+      expect(checkWorkflows(dir, repo.secretsAllowed)).toEqual([]);
+    });
+
+    it("trusts the workflow: one job from the default branch, the `npm` environment and an OIDC token, and no state token unless a first publish reads one", () => {
+      const bare = read(published);
+      const job = bare.doc.jobs.publish!;
+      expect(Object.keys(bare.doc.jobs)).toEqual(["publish"]);
+      expect(job.if).toBe(
+        "github.ref_name == github.event.repository.default_branch",
+      );
+      expect(job.environment).toBe("npm");
+      expect(job.permissions).toEqual({
+        contents: "read",
+        "id-token": "write",
+      });
+      expect(bare.text).not.toContain("secrets.REPLICATOR_STATE_TOKEN");
+      const stored = read({
+        ...published,
+        publishTokenApp: "acme-host",
+        publishTokenStage: "prod",
+      });
+      expect(stored.doc.jobs.publish!.steps.at(-1)!.with).toMatchObject({
+        "token-app": "acme-host",
+        "token-stage": "prod",
+        "state-token": "${{ secrets.REPLICATOR_STATE_TOKEN }}",
+      });
+      expect(checkWorkflows(stored.dir, repo.secretsAllowed)).toEqual([]);
+      expect(checkWorkflows(bare.dir, repo.secretsAllowed)).toEqual([]);
+    });
   });
 
   it("images.yml renders only when `images` is on, and beside any other file the repository asks for", () => {

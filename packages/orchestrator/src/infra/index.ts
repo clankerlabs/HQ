@@ -67,9 +67,12 @@ export function orchestratorSecretsFor(
   spec: HostSpec,
   state: StateBackend,
   o: InfraHandleOptions = {},
+  /** What the record of a write is made from (infra/secret-meta.ts). */
+  record: ConstructorParameters<typeof OrchestratorSecrets>[2] = {},
 ): OrchestratorSecrets {
   return new OrchestratorSecrets(
     infraForHost(spec, state, o),
     state.describe(),
+    record,
   );
 }

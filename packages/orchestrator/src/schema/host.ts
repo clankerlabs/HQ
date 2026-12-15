@@ -1411,6 +1411,7 @@ const Gateway = z
         "The GitHub App gateway acts as: its ONE GitHub credential. It answers the repository gate (`GET /repos/{repo}/collaborators/{login}/permission`) and mints the one-hour, one-repository installation tokens the broker hands pods. The App needs Contents: read and write on every repository a pod pushes, and must be installed on each. `privateKey` is the PEM GitHub issued, multi-line as it is.",
       ),
     brokerSecretFrom: gatewayRef("GATEWAY_BROKER_SECRET"),
+    brokerSecretPreviousFrom: gatewayRef("GATEWAY_BROKER_SECRET_PREVIOUS"),
     githubClientIdFrom: gatewayRef("GATEWAY_GITHUB_CLIENT_ID"),
     githubClientSecretFrom: gatewayRef("GATEWAY_GITHUB_CLIENT_SECRET"),
     connectKeyFrom: gatewayRef("GATEWAY_CONNECT_KEY"),

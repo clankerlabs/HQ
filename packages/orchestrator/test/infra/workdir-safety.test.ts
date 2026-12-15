@@ -10,7 +10,22 @@ import { workdirFor } from "../../src/infra/workdir.js";
  * every level below it is made 0700 or refused.
  */
 const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), "wd-safety-"));
-const isRoot = typeof process.getuid === "function" && process.getuid() === 0;
+// A folder owned by someone else can be made only by a process that may chown to another id: root,
+// and not root inside a user namespace that maps one id (scripts/loopback.sh), where the id is unmapped.
+function canChownToAnother(): boolean {
+  if (typeof process.getuid !== "function" || process.getuid() !== 0)
+    return false;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wd-chown-"));
+  try {
+    fs.chownSync(dir, 65534, 65534);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+const isRoot = canChownToAnother();
 
 describe("the work folder is private to the caller", () => {
   it("creates every level 0700 under a base the caller names", () => {

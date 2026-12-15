@@ -67,6 +67,12 @@ import {
   hostKeyStateOf,
   withRekeyIntent,
 } from "./host-key.machine.js";
+import {
+  brokerRotationEffects,
+  brokerRotationRefusal,
+  brokerRotationStateOf,
+  type BrokerRotationEvent,
+} from "./broker-rotation.machine.js";
 import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.js";
 import { ingressProvider } from "../providers/ingress/index.js";
 import { dnsProvider } from "../providers/dns/index.js";
@@ -116,6 +122,7 @@ import {
 } from "../providers/secrets/aws-secrets-manager.js";
 import {
   MissingSecretsError,
+  type SecretMeta,
   type SecretsProvider,
 } from "../providers/secrets/types.js";
 import { sharedMasker } from "../providers/secrets/mask.js";
@@ -301,14 +308,22 @@ export async function openState(
 
 export function secretsProvider(
   spec: HostSpec,
-  deps: Pick<HostEngineDeps, "env" | "infraRun" | "fetch">,
+  deps: Pick<HostEngineDeps, "env" | "infraRun" | "fetch"> &
+    Partial<Pick<HostEngineDeps, "now" | "log">>,
   state: StateBackend,
 ): SecretsProvider {
   switch (spec.secrets.provider) {
     case "orchestrator":
-      return orchestratorSecretsFor(spec, state, {
-        ...(deps.infraRun ? { run: deps.infraRun } : {}),
-      });
+      return orchestratorSecretsFor(
+        spec,
+        state,
+        { ...(deps.infraRun ? { run: deps.infraRun } : {}) },
+        {
+          env: deps.env,
+          ...(deps.now ? { now: deps.now } : {}),
+          ...(deps.log ? { log: deps.log } : {}),
+        },
+      );
     case "factory-secrets":
       return new FactorySecrets(deps.env);
     case "aws-secrets-manager": {
@@ -355,6 +370,24 @@ export function optionalHostSecretNames(spec: HostSpec): string[] {
   return requiredSecrets(spec)
     .filter((s) => s.optional)
     .map((s) => s.name);
+}
+
+/**
+ * `optionalHostSecretNames` without the values the engine alone writes (`GATEWAY_BROKER_SECRET_PREVIOUS`, set
+ * and cleared by `secrets rotate --overlap` / `--finish`): the names a PERSON may be asked for or may store,
+ * so the inbox, `secrets import`, the setup plan and the varlock schema never offer one.
+ */
+export function storableOptionalSecretNames(spec: HostSpec): string[] {
+  const block = spec.gateway;
+  const engineWritten = new Set<string>();
+  if (block)
+    for (const row of gatewayRefEntries()) {
+      if (!row.engineWritten) continue;
+      const v = gatewayFieldValue(block, row.field!);
+      const ref = typeof v === "string" ? v : row.defaultRef;
+      if (ref) engineWritten.add(secretName(ref));
+    }
+  return optionalHostSecretNames(spec).filter((n) => !engineWritten.has(n));
 }
 
 /** The OAuth client `resolveSshTarget` mints the runner's join key with — none for ssh-direct. */
@@ -2025,6 +2058,8 @@ export async function secretsSet(
   name: string,
   value: string,
   deps: HostEngineDeps,
+  /** The verb that stores it, for the record of when and by what (`infra/secret-meta.ts`). */
+  source = "secrets set",
 ): Promise<void> {
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))
     throw new Error(`secret name \`${name}\` is not an identifier`);
@@ -2034,7 +2069,7 @@ export async function secretsSet(
     throw new Error(
       `secrets.provider ${provider.kind} has no write path: ${provider.describe()} is edited where it lives`,
     );
-  await provider.set(name, value);
+  await provider.set(name, value, source);
   deps.log(`secret ${name} set in ${provider.describe()}`);
 }
 
@@ -2052,6 +2087,19 @@ export async function secretsList(
   return provider.list();
 }
 
+/**
+ * `secrets list --stale|--json`: the record of each stored value (infra/secret-meta.ts), by name. `undefined`
+ * where the provider keeps none (every name then reads as unknown age). Never a value.
+ */
+export async function secretsMeta(
+  spec: HostSpec,
+  deps: HostEngineDeps,
+): Promise<Record<string, SecretMeta> | undefined> {
+  const state = await openState(spec, deps);
+  const provider = secretsProvider(spec, deps, state);
+  return provider.meta ? provider.meta() : undefined;
+}
+
 /** What a rotation did: never the value, only where it went and what follows. */
 export interface RotateResult {
   /** The gateway env name the secret feeds (`GATEWAY_BROKER_SECRET`). */
@@ -2062,6 +2110,12 @@ export interface RotateResult {
   impact: string;
   /** The converge that publishes the new value. */
   converge: string;
+  /**
+   * What the rotation did to the previous key (broker secret only): `kept` (`--overlap`: the old value is now
+   * the previous key), `cleared` (`--finish`, or a plain rotation that ended an open overlap), `none` (no
+   * overlap was open, so there was nothing to clear). Absent for any other secret.
+   */
+  previous?: "kept" | "cleared" | "none";
 }
 
 /**
@@ -2075,14 +2129,32 @@ export interface RotateResult {
  * the host's secrets provider stores it under. A secret the factory cannot
  * mint — a value issued elsewhere (the GitHub App key) — is refused with the
  * place it is rotated. `GATEWAY_BROKER_SECRET` invalidates every pod's
- * capability, so it needs `yes`.
+ * capability, so it needs `yes`, unless it is rotated WITH an overlap:
+ *
+ *   `overlap`  the old value is stored as the previous key FIRST (`GATEWAY_BROKER_SECRET_PREVIOUS`), then the
+ *              new secret: gateway verifies under both until `finish`, so nothing is cut off
+ *   `finish`   clears the previous key; the secret is untouched
+ *
+ * A plain rotation clears an open overlap's previous key before it writes the new secret
+ * (host/broker-rotation.machine.ts decides every pair). The store cannot delete a value through the
+ * provider seam and takes no empty one, so a cleared previous key is set equal to the secret, which every
+ * reader treats as absent.
  */
 export async function secretsRotate(
   spec: HostSpec,
   name: string,
-  opts: { yes?: boolean },
+  opts: {
+    yes?: boolean;
+    source?: string;
+    overlap?: boolean;
+    finish?: boolean;
+  },
   deps: HostEngineDeps,
 ): Promise<RotateResult> {
+  if (opts.overlap && opts.finish)
+    throw new Error(
+      "secrets rotate: --overlap and --finish are separate steps, give one",
+    );
   if (!spec.gateway)
     throw new Error(
       `host ${spec.id}: no gateway block, so there is no gateway secret to rotate`,
@@ -2108,6 +2180,11 @@ export async function secretsRotate(
         .join(", ")})`,
     );
   }
+  if (row.engineWritten) {
+    throw new Error(
+      `secrets rotate: ${row.env} is written by \`secrets rotate GATEWAY_BROKER_SECRET --host ${spec.id} --overlap\` and removed by \`--finish\`; it is not rotated by name`,
+    );
+  }
   if (!row.mint) {
     throw new Error(
       `secrets rotate: ${row.env} is issued elsewhere, so the factory cannot mint it. Rotate it at ${row.rotateAt ?? "its issuer"}`,
@@ -2119,20 +2196,101 @@ export async function secretsRotate(
       `secrets rotate: host ${spec.id}'s gateway block does not declare ${row.field} (${row.env} is unset there); declare it first`,
     );
   }
-  if (row.rotateImpact && !opts.yes) {
+  const source = opts.source ?? "secrets rotate";
+  const converge = `orchestrator host converge --host ${spec.id} --fleet <${FLEET_FILE}>`;
+  if (row.env !== BROKER_SECRET_ENV) {
+    if (opts.overlap || opts.finish)
+      throw new Error(
+        `secrets rotate: --overlap and --finish are for ${BROKER_SECRET_ENV} only (the one secret gateway verifies under two keys); ${row.env} has no previous key`,
+      );
+    if (row.rotateImpact && !opts.yes) {
+      throw new Error(
+        `secrets rotate: rotating ${row.env} ${row.rotateImpact}. Re-run with --yes to do it`,
+      );
+    }
+    const value = mintValue(row.mint);
+    sharedMasker.add([value]);
+    await secretsSet(spec, provided, value, deps, source);
+    return {
+      env: row.env,
+      name: provided,
+      impact: row.rotateImpact ?? "",
+      converge,
+    };
+  }
+
+  // The broker secret: its state is what the store holds (a previous key that differs from the secret).
+  const event: BrokerRotationEvent = opts.overlap
+    ? "overlap"
+    : opts.finish
+      ? "finish"
+      : "plain";
+  // Asked before the store is read: a refusal touches nothing.
+  if (event === "plain" && row.rotateImpact && !opts.yes) {
     throw new Error(
-      `secrets rotate: rotating ${row.env} ${row.rotateImpact}. Re-run with --yes to do it`,
+      `secrets rotate: rotating ${row.env} ${row.rotateImpact}. Re-run with --yes to do it, or with --overlap to keep what is signed under the old value working until --finish`,
     );
   }
-  const value = mintValue(row.mint);
-  sharedMasker.add([value]);
-  await secretsSet(spec, provided, value, deps);
+  const previousName = secretName(
+    gatewayFieldValue(block, "brokerSecretPreviousFrom") as string,
+  );
+  const provider = secretsProvider(spec, deps, await openState(spec, deps));
+  const held = await readStoredValues(provider, [provided, previousName]);
+  const state = brokerRotationStateOf(held[previousName], held[provided]);
+  const refusal = brokerRotationRefusal(state, event);
+  if (refusal)
+    throw new Error(
+      `secrets rotate: ${row.env} on host ${spec.id}: ${refusal}`,
+    );
+  if (event === "overlap" && held[provided] === undefined)
+    throw new Error(
+      `secrets rotate: ${row.env} is not stored on host ${spec.id} yet, so there is no old value to keep: mint it without --overlap`,
+    );
+  sharedMasker.add(Object.values(held));
+  const effects = brokerRotationEffects(state, event);
+  let previous: RotateResult["previous"] = effects.includes("clear-previous")
+    ? "cleared"
+    : "none";
+  // Intent first: the old value is stored as the previous key before the secret is replaced. A previous key
+  // is ended by setting it EQUAL to the secret (no store takes an empty value: AWS refuses one), which every
+  // reader takes as no overlap; that is written after the secret, or the old previous key would stay.
+  if (effects.includes("write-previous"))
+    await secretsSet(spec, previousName, held[provided]!, deps, source);
+  let current = held[provided]!;
+  if (event !== "finish") {
+    current = mintValue(row.mint);
+    sharedMasker.add([current]);
+    await secretsSet(spec, provided, current, deps, source);
+  }
+  if (effects.includes("clear-previous"))
+    await secretsSet(spec, previousName, current, deps, source);
+  if (effects.includes("write-previous")) previous = "kept";
   return {
     env: row.env,
     name: provided,
-    impact: row.rotateImpact ?? "",
-    converge: `orchestrator host converge --host ${spec.id} --fleet <${FLEET_FILE}>`,
+    impact: event === "overlap" ? "" : (row.rotateImpact ?? ""),
+    converge,
+    previous,
   };
+}
+
+/** The gateway env name of the one secret that has a previous key. */
+const BROKER_SECRET_ENV = "GATEWAY_BROKER_SECRET";
+
+/** The stored values of these names that the provider holds and that are not empty (a missing name is absent from the answer). */
+async function readStoredValues(
+  provider: SecretsProvider,
+  names: readonly string[],
+): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const n of names) {
+    try {
+      Object.assign(out, await provider.resolve([n]));
+    } catch (e) {
+      if (!(e instanceof MissingSecretsError)) throw e;
+    }
+  }
+  return out;
 }
 
 /**
@@ -2168,7 +2326,12 @@ export async function mintMissingGatewaySecrets(
     if (typeof v !== "string") continue;
     const name = secretName(v);
     if (held.has(name)) continue;
-    await secretsRotate(spec, row.env, { yes: true }, deps);
+    await secretsRotate(
+      spec,
+      row.env,
+      { yes: true, source: "secrets import --mint" },
+      deps,
+    );
     minted.push(name);
   }
   return minted;

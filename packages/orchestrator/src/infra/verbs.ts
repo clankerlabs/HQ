@@ -11,6 +11,7 @@ import { commaList, flagString, type VerbContext } from "../verb-io.js";
 import { detectDrift, renderDrift, renderDriftSummary } from "./drift.js";
 import { writeEnvFile, writeSecretFile } from "./env-file.js";
 import { encodeSecretName } from "./names.js";
+import { planDigest, planStepLine } from "./plan-digest.js";
 import { assertNoSecretOutputs, renderViolations } from "./policy.js";
 import { listPreviews, renderPreviews } from "./previews.js";
 import {
@@ -22,6 +23,7 @@ import {
 import { ProtectedStageError, removeStage } from "./remove.js";
 import { preflightSecrets } from "./secrets-schema.js";
 import { wrapValue } from "./secrets.js";
+import { recordStoredOrWarn } from "./secret-meta.js";
 import { STATE_TOKEN_ENV, assertStateAccount } from "./state.js";
 import { cloudflareStateLister } from "./state-list.js";
 import { buildStaticContract } from "./static-contract.js";
@@ -398,6 +400,17 @@ export async function infraSecretsSetVerb(ctx: VerbContext): Promise<number> {
   await infra.driver.setSecret(encodeSecretName(name), wrapValue(value), {
     fallback: everyStage,
   });
+  await recordStoredOrWarn(
+    infra.driver,
+    name,
+    {
+      source: "infra secrets set",
+      env: io.env,
+      now: (io.now ?? (() => new Date()))(),
+      fallback: everyStage,
+    },
+    io.out,
+  );
   io.out(`secret ${name} set for ${where}`);
   return 0;
 }
@@ -416,6 +429,7 @@ async function infraPlan(ctx: VerbContext, key: PlanKey): Promise<number> {
     env: io.env,
     log: (l) => io.out(l),
     ...(io.infraRun ? { run: io.infraRun } : {}),
+    ...(io.fetch ? { fetch: io.fetch } : {}),
   });
   // The preflight: every secret the repository declares as required is held, or nothing is planned.
   if (key === "infra diff" || key === "infra deploy") {
@@ -489,6 +503,10 @@ async function infraPlan(ctx: VerbContext, key: PlanKey): Promise<number> {
     io.out(
       `${infra.definition.name}/${stage}: ${events.length} step(s), policy ok`,
     );
+    // What `infra deploy --approve` checks: the names and kinds of these steps, no value.
+    io.out(
+      `plan digest: ${planDigest(events, { stage, app: infra.definition.name })}`,
+    );
     return 0;
   }
   if (key === "infra deploy") {
@@ -497,6 +515,18 @@ async function infraPlan(ctx: VerbContext, key: PlanKey): Promise<number> {
         `policy: ${violations.length} violation(s), nothing applied\n${renderViolations(violations)}`,
       );
       return 1;
+    }
+    // `--approve <digest>`: apply only the plan a person reviewed (the digest `infra diff` printed).
+    const approved = flagString(flags, "approve");
+    if (approved !== undefined) {
+      const now = planDigest(events, { stage, app: infra.definition.name });
+      if (now !== approved.trim()) {
+        const first = events[0] ? planStepLine(events[0]) : "no steps";
+        io.err(
+          `error: the plan changed since it was approved (approved ${approved.trim()}, now ${now}); the plan now has ${events.length} step(s), first: ${first}\nnothing applied: run \`infra diff\` again and review it`,
+        );
+        return 1;
+      }
     }
     const envOut = flagString(flags, "env-out");
     if (envOut) infra.driver.clearEnv();

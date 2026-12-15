@@ -37,11 +37,20 @@ module.exports = {
   // its own lockfile, `node --test` — plan layout "never a root workspace")
   // and its CI lives in the `client` job of .github/workflows/ci.yml. `vendor/` is reserved for
   // another project's tree: never ours to run or scan.
-  testMatch: [
-    "<rootDir>/tests/**/*.test.ts",
-    "<rootDir>/packages/*/test/**/*.test.ts",
-  ],
+  // Two lanes. `pnpm test` runs with no network but loopback (scripts/loopback.sh) and skips the
+  // `*.net.test.ts` files; `pnpm run test:net` (JEST_NET=1) runs only those, the tests that
+  // reach a real host on purpose (a provider download).
+  testMatch: process.env.JEST_NET
+    ? [
+        "<rootDir>/tests/**/*.net.test.ts",
+        "<rootDir>/packages/*/test/**/*.net.test.ts",
+      ]
+    : [
+        "<rootDir>/tests/**/*.test.ts",
+        "<rootDir>/packages/*/test/**/*.test.ts",
+      ],
   testPathIgnorePatterns: [
+    ...(process.env.JEST_NET ? [] : ["\\.net\\.test\\.ts$"]),
     "/node_modules/",
     "<rootDir>/app/",
     "<rootDir>/vendor/",

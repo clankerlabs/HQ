@@ -174,6 +174,41 @@ test("whoami, agent tokens, listing and revoking", async () => {
   assert.equal((await get(srv.url, "/auth/whoami", person.token)).status, 200);
 });
 
+test("DELETE /auth/tokens ends every agent token of the person at once, and only theirs", async () => {
+  const person = await mint("ghp_octo");
+  const second = await mint("ghp_octo"); // the person signed in on another machine
+  const hubot = await mint("ghp_hubot");
+  const mk = async (token, agent) => (await post(srv.url, "/auth/agent-token", { agent }, token)).data;
+  const [a, b] = [await mk(person.token, "one"), await mk(person.token, "two")];
+  const theirs = await mk(hubot.token, "one");
+  const del = (token) => fetch(`${srv.url}/auth/tokens`, { method: "DELETE", headers: token ? { authorization: `Bearer ${token}` } : {} });
+  const who = async (token) => (await get(srv.url, "/auth/whoami", token)).status;
+
+  assert.equal((await del()).status, 401, "a token is needed");
+  const refused = await del(a.token);
+  assert.equal(refused.status, 403, "an agent's own token cannot end the others");
+  assert.equal((await refused.json()).code, "person_only");
+  assert.equal(await who(a.token), 200, "a refused call revokes nothing");
+  assert.equal(await who(b.token), 200);
+
+  // Earlier tests of this file left agent tokens of the same person: the count is of every one of them.
+  const live = (await get(srv.url, "/auth/tokens", person.token)).data.filter((t) => t.agent !== "octocat");
+  assert.ok(live.length >= 2 && [a, b].every((t) => live.some((l) => l.id === t.id)));
+  const r = await del(person.token);
+  assert.equal(r.status, 200);
+  assert.deepEqual(await r.json(), { ok: true, revoked: live.length });
+  assert.deepEqual((await get(srv.url, "/auth/tokens", person.token)).data.filter((t) => t.agent !== "octocat"), []);
+  assert.equal(await who(a.token), 401, "revoked at once");
+  assert.equal(await who(b.token), 401, "revoked at once");
+  assert.equal(await who(person.token), 200, "the person stays signed in");
+  assert.equal(await who(second.token), 200, "so does another sign-in of theirs");
+  assert.equal(await who(theirs.token), 200, "another person's agent is untouched");
+  assert.deepEqual(await (await del(person.token)).json(), { ok: true, revoked: 0 }, "nothing left to end");
+
+  assert.match(srv.log, /"auth":"tokens.revoke_all","login":"octocat","revoked":\d+/, "the audit line says who and how many");
+  assert.doesNotMatch(srv.log, new RegExp(a.token), "no token in the log");
+});
+
 test("workspace routes need a token and act only as the token's agent", async () => {
   const octo = await mint("ghp_octo", "claude");
   const hubot = await mint("ghp_hubot");
@@ -365,6 +400,26 @@ test("an agent token from `hq token create` identifies the agent everywhere", as
   const id = r.jsonLines().find((t) => t.agent === "octocat.ci-bot").id;
   assert.deepEqual(cli(["token", "revoke", id]).json, { ok: true });
   assert.equal(cli(["whoami"], { env }).code, 1, "a revoked agent token stops working");
+});
+
+test("`hq token revoke --all --yes` ends every agent token; an agent's tool refuses it", async () => {
+  const mk = (name) => cli(["token", "create", "--name", name]).json;
+  const [one, two] = [mk("sweep-1"), mk("sweep-2")];
+  const agentEnv = (t) => ({ GATEWAY_TOKEN: t.token, GATEWAY_ROLE: "agent", GATEWAY_CONFIG_DIR: path.join(dir, "no-config") });
+  let r = cli(["token", "revoke", "--all"]);
+  assert.equal(r.code, 2, "without --yes nothing is called");
+  assert.equal(cli(["whoami"], { env: agentEnv(one) }).code, 0, "and nothing was revoked");
+  r = cli(["token", "revoke", "--all", "--yes"], { env: agentEnv(one) });
+  assert.equal(r.code, 1, "an agent's tool refuses");
+  assert.match(r.stderr, /a person's/);
+  assert.equal(cli(["whoami"], { env: agentEnv(two) }).code, 0, "and revoked nothing");
+  r = cli(["token", "revoke", "--all", "--yes"]);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.json.ok, true);
+  assert.ok(r.json.revoked >= 2);
+  assert.equal(cli(["whoami"], { env: agentEnv(one) }).code, 1);
+  assert.equal(cli(["whoami"], { env: agentEnv(two) }).code, 1);
+  assert.equal(cli(["whoami"]).code, 0, "the person's own sign-in stays");
 });
 
 test("the MCP server takes its identity from the token", async () => {

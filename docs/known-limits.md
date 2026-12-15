@@ -525,6 +525,19 @@ record when a runner stops and before the pod restarts it.
   that is not a chat runner is left alone.
 - tmux 3.3 or later is needed for the passthrough setting. The image's CI job holds the image's tmux to that.
 
+## A rotated gateway secret takes effect at once, unless it overlaps
+
+`secrets rotate` replaces the value and the next converge publishes it. By default there is no window in which the
+old value still verifies: rotating `GATEWAY_BROKER_SECRET` signs every person's pod cookie and incoming hook URL out
+at the same moment, and each pod's broker capability must be minted again. Plan the converge for a quiet time, and use
+`--yes` only when that is acceptable.
+
+`secrets rotate GATEWAY_BROKER_SECRET --overlap` avoids it for the broker secret: the old value is kept as a previous
+key the gateway still verifies under, and `--finish` removes it once the pods hold new capabilities
+([Rotating without signing everyone out](hosts.md#rotating-without-signing-everyone-out)). Two things still end at once
+even with an overlap: a browser sign-in under way (it lasts at most ten minutes), and the connect key
+(`GATEWAY_CONNECT_KEY`), which has no overlap.
+
 ## What is experimental
 
 Experimental means built and tested under mocks, and not yet run on real infrastructure. It works the way the

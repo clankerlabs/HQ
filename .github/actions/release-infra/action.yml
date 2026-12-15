@@ -44,6 +44,10 @@ inputs:
     description: "diff | deploy: `name=id,name=id`, live resources this run adopts instead of creating."
     required: false
     default: ""
+  approve:
+    description: "deploy: the `plan digest:` an `infra diff` printed. When set, the deploy applies only a plan that still has it. Empty: no check."
+    required: false
+    default: ""
   write-outputs:
     description: "`true` (deploy): write the stage's outputs to a private file and export its path as ORCHESTRATOR_OUTPUTS_FILE for the later steps."
     required: false
@@ -69,6 +73,7 @@ runs:
         POLICY: ${{ inputs.policy }}
         ALLOW_DESTROY: ${{ inputs.allow-destroy }}
         IMPORTS: ${{ inputs.imports }}
+        APPROVE: ${{ inputs.approve }}
         WRITE_OUTPUTS: ${{ inputs.write-outputs }}
         REPLICATOR_STATE_TOKEN: ${{ inputs.state-token }}
         ORCHESTRATOR_STATE_ACCOUNT: ${{ inputs.state-account }}
@@ -87,6 +92,7 @@ runs:
             if [ -n "$POLICY" ]; then args+=(--policy "$POLICY"); fi
             if [ -n "$ALLOW_DESTROY" ]; then args+=(--allow-destroy "$ALLOW_DESTROY"); fi
             if [ -n "$IMPORTS" ]; then args+=(--import "$IMPORTS"); fi
+            if [ -n "$APPROVE" ]; then args+=(--approve "$APPROVE"); fi
             ;;
           remove)
             # remove of a protected stage is refused by the engine unless the

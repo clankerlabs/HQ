@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { encodeSecretName, decodeSecretName } from "./names.js";
 import { wrapValue } from "./secrets.js";
+import { recordStoredOrWarn } from "./secret-meta.js";
 import type { RepoInfra } from "./repo.js";
 
 /**
@@ -253,7 +254,16 @@ export interface EnsureResult {
 export async function ensureSecrets(
   infra: RepoInfra,
   schema: SecretsSchema,
-  o: { values?: Record<string, string>; allStages?: boolean },
+  o: {
+    values?: Record<string, string>;
+    allStages?: boolean;
+    /** What the record of each write is made from (infra/secret-meta.ts). */
+    record?: {
+      env: NodeJS.ProcessEnv;
+      now: Date;
+      warn: (line: string) => void;
+    };
+  },
 ): Promise<EnsureResult> {
   const held = o.allStages
     ? new Set(
@@ -288,6 +298,18 @@ export async function ensureSecrets(
     await infra.driver.setSecret(encodeSecretName(s.name), wrapValue(value), {
       fallback: o.allStages === true,
     });
+    if (o.record)
+      await recordStoredOrWarn(
+        infra.driver,
+        s.name,
+        {
+          source: "infra secrets ensure",
+          env: o.record.env,
+          now: o.record.now,
+          fallback: o.allStages === true,
+        },
+        o.record.warn,
+      );
     result.set.push({
       name: s.name,
       from: given !== undefined ? "values file" : "generated",

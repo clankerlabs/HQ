@@ -5,6 +5,11 @@ What stays the same between releases, and how a removal is announced, is in
 [docs/stability.md](docs/stability.md). To take a release into a copy you run, see
 [UPGRADING.md](UPGRADING.md).
 
+## v2.1.5 (2026-12-15)
+
+- feat(orchestrator): approve a reviewed plan, rotate the key softly
+- feat(orchestrator): host down needs --yes; --dry-run lists the steps
+
 ## v2.1.4 (2026-12-14)
 
 - refactor(orchestrator): one verb table; machines; drop unused code

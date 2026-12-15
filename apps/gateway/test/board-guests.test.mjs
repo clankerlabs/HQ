@@ -420,6 +420,7 @@ describe("a guest", () => {
       const person = await tokenOf(url, "ghost");
       assert.equal(codeOf(await call(url, person, "POST", "/auth/agent-token", { agent: "x" })), GUEST_SCOPE);
       assert.equal(codeOf(await call(url, person, "GET", "/auth/tokens")), GUEST_SCOPE);
+      assert.equal(codeOf(await call(url, person, "DELETE", "/auth/tokens")), GUEST_SCOPE, "a guest ends no tokens, its own agents' included");
     } finally {
       await g.stop();
     }

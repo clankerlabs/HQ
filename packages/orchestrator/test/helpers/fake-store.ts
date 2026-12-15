@@ -14,6 +14,10 @@ import { unwrapValue, wrapValue } from "../../src/infra/secrets.js";
  * keypair reads it back through the same provider. Every `secret` call is
  * recorded in `calls` (the binary's own argv, `--stage …` included) for the
  * pins that a value must never be in argv.
+ *
+ * The record of when a value was stored (infra/secret-meta.ts) is a second
+ * entry of the same store under a `Meta…` name; the fake keeps those in `meta`
+ * (stored name → the record's JSON), so `store` holds values only.
  */
 export function fakeSecretStore(
   store: Record<string, string>,
@@ -21,12 +25,18 @@ export function fakeSecretStore(
 ): {
   calls: string[][];
   run: SstRunner;
+  meta: Record<string, string>;
 } {
   const calls: string[][] = [];
+  const meta: Record<string, string> = {};
   const run: SstRunner = async (args, opts) => {
     if (args[0] === "install") return { code: 0, stdout: "", stderr: "" };
     calls.push([...args]);
     if (args[0] === "secret" && args[1] === "set") {
+      if (args[2]!.startsWith("Meta")) {
+        meta[args[2]!] = opts.input ?? "";
+        return { code: 0, stdout: "", stderr: "" };
+      }
       store[decodeSecretName(args[2]!)!] = unwrapValue(opts.input ?? "");
       return { code: 0, stdout: "", stderr: "" };
     }
@@ -43,9 +53,10 @@ export function fakeSecretStore(
         stdout:
           Object.entries(store)
             .map(([k, v]) => `${encodeSecretName(k)}=${wrapValue(v)}`)
+            .concat(Object.entries(meta).map(([k, v]) => `${k}=${v}`))
             .join("\n") + "\n",
       };
     throw new Error(`fakeSecretStore: unexpected argv ${args.join(" ")}`);
   };
-  return { calls, run };
+  return { calls, run, meta };
 }

@@ -24,7 +24,10 @@ const ACCOUNT = "1234567890abcdef1234567890abcdef";
 interface Store {
   stage: Record<string, string>;
   fallback: Record<string, string>;
+  /** The values stored. */
   sets: { stored: string; fallback: boolean; input: string }[];
+  /** The records of when each was stored (a `Meta…` entry, infra/secret-meta.ts): no value in them. */
+  records: { stored: string; fallback: boolean; input: string }[];
 }
 
 function fakeStore(initial: Record<string, string> = {}) {
@@ -34,6 +37,7 @@ function fakeStore(initial: Record<string, string> = {}) {
     ),
     fallback: {},
     sets: [],
+    records: [],
   };
   const runner: SstRunner = async (args, o) => {
     if (args[0] === "secret" && args[1] === "list") {
@@ -53,7 +57,7 @@ function fakeStore(initial: Record<string, string> = {}) {
     }
     if (args[0] === "secret" && args[1] === "set") {
       const fb = args.includes("--fallback");
-      store.sets.push({
+      (args[2]!.startsWith("Meta") ? store.records : store.sets).push({
         stored: args[2]!,
         fallback: fb,
         input: o.input ?? "",

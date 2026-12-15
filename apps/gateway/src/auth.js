@@ -65,6 +65,7 @@ import { githubApp, gateRepos, gateMode, gateProblem, repoGate } from "./github-
 import { gateOrgs, parseBoardTeams } from "../lib/gate.mjs";
 import { guestAccessFor, guestBoardsOf, guestWhoami, peerGuests } from "./board-guests.js";
 import { AGENT_LABEL_RE, agentIdFor, sameHex } from "./util.js";
+import { verifyWithAny } from "./keys.js";
 import { FRONTENDS_SCHEMA, frontendStoreOp } from "./frontends.js";
 import { WEB_FORWARDED, WEB_PROVIDER, WEB_SESSION_SECONDS, buildWebAuth, refusal, webFlowSettings } from "./web-auth.js";
 import { admission, admissionState } from "./admission.machine.js";
@@ -376,19 +377,23 @@ function podHost(pod, raw) {
 
 // The cookie's key: derived from the broker secret with its own domain, so a
 // cookie can never pass as a broker capability or the reverse.
-const podKey = (env) => hmacHex(env.GATEWAY_BROKER_SECRET, "factory-pod-auth");
+const podKey = (secret) => hmacHex(secret, "factory-pod-auth");
 
-/** `v1.<base64url {host, login, id, exp}>.<hmac hex>` -- the `__Host-cn_pod` value. */
+/** `v1.<base64url {host, login, id, exp}>.<hmac hex>` -- the `__Host-cn_pod` value. Signed under the current secret alone. */
 export async function mintPodCookie(env, { host, login, github_id, exp }) {
   const payload = b64u(enc.encode(JSON.stringify({ host, login, id: github_id, exp })));
-  return `v1.${payload}.${await hmacHex(await podKey(env), `pod-cookie-v1\n${payload}`)}`;
+  return `v1.${payload}.${await hmacHex(await podKey(env.GATEWAY_BROKER_SECRET), `pod-cookie-v1\n${payload}`)}`;
 }
 
-/** The person a cookie admits on `host` right now, or null (bad signature, another host, expired). */
-async function readPodCookie(env, value, host, now = Date.now()) {
+/**
+ * The person a cookie admits on `host` right now, or null (bad signature, another host, expired). The
+ * signature may be under the secret or, during a rotation, the previous one (src/keys.js).
+ */
+export async function readPodCookie(env, value, host, now = Date.now()) {
   const m = /^v1\.([A-Za-z0-9_-]+)\.([0-9a-f]{64})$/.exec(String(value ?? ""));
   if (!m || !env.GATEWAY_BROKER_SECRET) return null;
-  if (!sameHex(m[2], await hmacHex(await podKey(env), `pod-cookie-v1\n${m[1]}`))) return null;
+  const signed = await verifyWithAny(env, async (secret) => sameHex(m[2], await hmacHex(await podKey(secret), `pod-cookie-v1\n${m[1]}`)), "pod-cookie");
+  if (signed === null) return null;
   let claims;
   try {
     claims = JSON.parse(unb64u(m[1]));
@@ -1105,6 +1110,17 @@ export class Auth {
           now,
         ),
       );
+    }
+    if (op === "revoke_agents") {
+      // Every live token of the person's agents (`<login>.<name>`). The person's own tokens stay: they are how
+      // the person says this, and `logout` ends each of them.
+      const done = this.rows(
+        "UPDATE tokens SET revoked_at = ? WHERE login = ? AND agent != login AND revoked_at IS NULL AND expires_at > ? RETURNING id",
+        now,
+        a.login,
+        now,
+      );
+      return Response.json({ revoked: done.length });
     }
     if (op === "revoke") {
       const done = this.rows(
@@ -1831,6 +1847,14 @@ export async function authRoutes(env, request, url) {
     if (path === "/auth/tokens" && m === "GET") {
       if (p.agent !== p.login) return fail(403, "person_only", "only a person's own token lists tokens");
       return json(await authCall(env, { op: "list", login: p.login }));
+    }
+    // The kill switch: every token of the person's agents, ended at once. A person's call only (an agent
+    // that could end its siblings could end the one that is watching it), and one audit line, never a token.
+    if (path === "/auth/tokens" && m === "DELETE") {
+      if (p.agent !== p.login) return fail(403, "person_only", "only a person's own token ends every agent token");
+      const r = await authCall(env, { op: "revoke_agents", login: p.login });
+      console.log(JSON.stringify({ auth: "tokens.revoke_all", login: p.login, revoked: r.revoked, by: p.token_id }));
+      return json({ ok: true, revoked: r.revoked });
     }
     const rm = path.match(/^\/auth\/tokens\/(t[0-9a-f]{12})$/);
     if (rm && m === "DELETE") {

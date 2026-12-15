@@ -232,6 +232,16 @@ on:
         required: false
         type: string
         default: ""
+      plan_digest:
+        description: >-
+          `infra-deploy` only, OPTIONAL: the 16-character `plan digest:` line an
+          `infra-diff` printed. When set, the deploy applies only a plan that
+          still has that digest and refuses (applies nothing) when it changed
+          since it was reviewed. The digest covers the names and kinds of the
+          steps, never a value. Empty: the deploy applies its own plan.
+        required: false
+        type: string
+        default: ""
       confirm:
         description: "`infra-remove` and `infra-unlock` only: the exact text `remove <stage>` or `unlock <stage>`."
         required: false
@@ -376,6 +386,7 @@ env:
   STAGE: ${{ inputs.stage }}
   ALLOW_DESTROY: ${{ inputs.allow_destroy }}
   IMPORTS: ${{ inputs.imports }}
+  PLAN_DIGEST: ${{ inputs.plan_digest }}
   CONFIRM: ${{ inputs.confirm }}
   INSTALL_SYSBOX: ${{ inputs.install_sysbox }}
   STATE_ACCOUNT: ${{ inputs.state_account }}
@@ -583,6 +594,15 @@ jobs:
                 *[!A-Za-z0-9_,.:/=@-]*) echo "::error::imports is name=id pairs separated by commas (got '$IMPORTS')"; exit 1 ;;
               esac
             fi
+            if [ -n "$PLAN_DIGEST" ]; then
+              if [ "$ACTION" != infra-deploy ]; then
+                echo "::error::plan_digest is only accepted with infra-deploy"; exit 1
+              fi
+              case "$PLAN_DIGEST" in
+                *[!0-9a-f]*) echo "::error::plan_digest is the 16 hex characters an infra-diff printed (got '$PLAN_DIGEST')"; exit 1 ;;
+              esac
+              [ "${#PLAN_DIGEST}" -eq 16 ] || { echo "::error::plan_digest is the 16 hex characters an infra-diff printed (got '$PLAN_DIGEST')"; exit 1; }
+            fi
             if [ "$ACTION" = infra-remove ]; then
               if [ "$CONFIRM" != "remove $STAGE" ]; then
                 echo "::error::infra-remove needs the \`confirm\` input to be exactly: remove $STAGE"; exit 1
@@ -594,8 +614,8 @@ jobs:
             elif [ -n "$CONFIRM" ]; then
               echo "::error::confirm is only accepted with infra-remove or infra-unlock"; exit 1
             fi
-          elif [ -n "$STAGE" ] || [ -n "$ALLOW_DESTROY" ] || [ -n "$CONFIRM" ] || [ -n "$IMPORTS" ]; then
-            echo "::error::stage, allow_destroy, imports and confirm are only accepted with the infra-* actions"; exit 1
+          elif [ -n "$STAGE" ] || [ -n "$ALLOW_DESTROY" ] || [ -n "$CONFIRM" ] || [ -n "$IMPORTS" ] || [ -n "$PLAN_DIGEST" ]; then
+            echo "::error::stage, allow_destroy, imports, plan_digest and confirm are only accepted with the infra-* actions"; exit 1
           fi
           {
             echo "kind=$kind"
@@ -859,6 +879,8 @@ jobs:
           case "$ACTION" in
             host-plan)          args+=(--json) ;;
             secrets-rotate)     args+=("$SECRET_NAME" --yes) ;;
+            # Dispatching host-down IS the confirmation the verb asks for.
+            host-down)          args+=(--yes) ;;
             secrets-set-public) args+=("$SECRET_NAME") ;;
             secrets-inbox-open)
               if [ -n "$SECRET_NAME" ]; then args+=(--name "$SECRET_NAME"); else args+=(--missing); fi ;;
@@ -1049,6 +1071,7 @@ jobs:
           state-account: ${{ inputs.state_account }}
           allow-destroy: ${{ inputs.allow_destroy }}
           imports: ${{ inputs.imports }}
+          approve: ${{ inputs.plan_digest }}
 
       - name: no-secret-outputs gate
         # A second reader of the stack the verb just touched: the engine's

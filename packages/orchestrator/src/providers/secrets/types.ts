@@ -19,6 +19,20 @@
  * the owner's AWS account, read with the runner's own AWS credentials).
  */
 import { MASK_MIN, sharedMasker } from "./mask.js";
+/**
+ * When a stored value was stored, by what and through which verb (infra/secret-meta.ts). Non-secret:
+ * never the value, a hash of it or its length. A provider that cannot keep it has no `meta`.
+ */
+export interface SecretMeta {
+  name: string;
+  /** ISO 8601 time of the write. */
+  storedAt: string;
+  /** `workflow:<run id>` when the engine ran in a workflow, else `local`. */
+  by: string;
+  /** The verb that stored it (`secrets set`, `secrets inbox accept`, …), `engine` for the engine's own writes. */
+  source: string;
+}
+
 export interface SecretsProvider {
   readonly kind: "orchestrator" | "factory-secrets" | "aws-secrets-manager";
   /** Resolve every name; MISSING names are an error listing all of them at once (never one per round trip). */
@@ -26,9 +40,16 @@ export interface SecretsProvider {
   /**
    * Write one secret, for `orchestrator secrets set NAME`. Absent where the
    * provider has no write path the engine should own (factory-secrets is a
-   * GitHub secret the owner edits).
+   * GitHub secret the owner edits). `source` is the verb that stores it, for the record
+   * of when and by what a value was stored (`meta`); absent, the engine's own write.
    */
-  set?(name: string, value: string): Promise<void>;
+  set?(name: string, value: string, source?: string): Promise<void>;
+  /**
+   * The record of each stored value that has one, by name: when, by what, through which
+   * verb (never the value). A value stored before records existed is absent. Absent where
+   * the provider keeps nothing beside a value.
+   */
+  meta?(): Promise<Record<string, SecretMeta>>;
   /**
    * Every NAME the provider holds, for `orchestrator secrets list` — names only,
    * never a value: an operator checks which developers' secrets are seeded

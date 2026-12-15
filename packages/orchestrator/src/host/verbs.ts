@@ -111,6 +111,10 @@ export const hostConvergeVerb = (ctx: VerbContext): Promise<number> =>
 export async function hostDownVerb(ctx: VerbContext): Promise<number> {
   const { deps, spec } = hostVerb(ctx, "host down needs --host <id>");
   const dryRun = ctx.flags["dry-run"] === true;
+  if (!dryRun && ctx.flags.yes !== true)
+    throw new UsageError(
+      `host down destroys host ${spec.id}: add --yes to do it, or --dry-run to list the steps`,
+    );
   const steps = await hostDown(spec, deps, { dryRun });
   ctx.io.out(
     dryRun

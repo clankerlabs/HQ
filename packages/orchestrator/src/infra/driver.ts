@@ -237,6 +237,24 @@ function resourceErrors(r: RunResult): string {
   return out.slice(0, 20).map(presentLine).join("\n");
 }
 
+/**
+ * The binary's own log lines of a failed plain diff (it prints them with `--print-logs`): the ones that say
+ * what went wrong, last first-hand. A stack-level failure such as a dropped connection is a bare `Error EOF`
+ * with no resource beside it, and these lines name the call that was in flight. Masked like every other line.
+ */
+function failureLog(r: RunResult): string {
+  return `${r.stdout}\n${r.stderr}`
+    .split(/\r?\n/)
+    .filter((l) =>
+      /\b(?:EOF|error|failed|refused|reset|timeout|timed out|status)\b/i.test(
+        l,
+      ),
+    )
+    .slice(-15)
+    .map((l) => presentLine(l.trim()))
+    .join("\n");
+}
+
 export class InfraDriver {
   private readonly run: SstRunner;
   private installed = false;
@@ -336,17 +354,21 @@ export class InfraDriver {
       if (!(e instanceof InfraCommandError)) throw e;
       // The JSON form lists steps but not the reason a resource errored.
       // The plain form prints it, so ask once more for that and nothing else.
-      const plain = await this.run(["diff", "--stage", this.o.stage], {
-        cwd: this.o.cwd,
-        env: this.childEnv(env),
-      }).catch(() => undefined);
+      const plain = await this.run(
+        ["diff", "--stage", this.o.stage, "--print-logs"],
+        { cwd: this.o.cwd, env: this.childEnv(env) },
+      ).catch(() => undefined);
       const why = plain ? resourceErrors(plain) : "";
       if (!why) throw e;
+      const log = plain ? failureLog(plain) : "";
+      const hint = /state file might be corrupted/i.test(log)
+        ? "\nthe stage's state object is empty or cut short: put the newest snapshot/<app>/<stage>/ object back over app/<app>/<stage>, then run the diff again"
+        : "";
       throw new InfraCommandError(
         "the diff",
         { ...e.result, stderr: `${e.result.stderr}\n${why}` },
         "",
-        why,
+        `${why}${log ? `\nthe binary's log:\n${log}` : ""}${hint}`,
         e.advice,
       );
     }

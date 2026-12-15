@@ -1121,6 +1121,12 @@
                   "type": "string",
                   "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
                 },
+                "brokerSecretPreviousFrom": {
+                  "default": "secret:gatewayBridgeSecretPrevious",
+                  "description": "The broker secret before its last rotation, written by `orchestrator secrets rotate GATEWAY_BROKER_SECRET --overlap` and removed by `--finish`: gateway accepts what was signed under it (a pod's capability, a pod cookie, a hook URL) next to the current secret, and signs only with the current one. Never stored by hand. Unset or empty = no overlap.",
+                  "type": "string",
+                  "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
+                },
                 "githubClientIdFrom": {
                   "default": "secret:gatewayGithubClientId",
                   "description": "The client id of a GitHub OAuth app with device flow enabled, for `coordinator login`. Not a secret (a device-flow client has none). The gateway's own pre-existing OAuth app is reused: enable Device Flow on its settings page.",
@@ -2432,6 +2438,12 @@
                   "brokerSecretFrom": {
                     "default": "secret:gatewayBridgeSecret",
                     "description": "The broker key: each pod's capability is an HMAC under a key derived from it, minted by the engine at provision and recomputed by gateway on every request. The SAME seeded secret the gateway signed capabilities with, so a pod provisioned before the switch keeps working.",
+                    "type": "string",
+                    "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
+                  },
+                  "brokerSecretPreviousFrom": {
+                    "default": "secret:gatewayBridgeSecretPrevious",
+                    "description": "The broker secret before its last rotation, written by `orchestrator secrets rotate GATEWAY_BROKER_SECRET --overlap` and removed by `--finish`: gateway accepts what was signed under it (a pod's capability, a pod cookie, a hook URL) next to the current secret, and signs only with the current one. Never stored by hand. Unset or empty = no overlap.",
                     "type": "string",
                     "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
                   },

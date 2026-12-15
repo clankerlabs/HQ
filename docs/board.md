@@ -146,6 +146,12 @@ processes (`GATEWAY_TOKEN`), so any of them can use it as the agent, though neve
 `hq login` inside a pod, every process of that pod can read your token. Sign in on your own
 machine, not in a pod.
 
+If an agent's token may have leaked, end it with `hq token revoke <id>` (`hq token list` shows the ids). To end
+every token of all your agents on a gateway at once, run `hq token revoke --all --yes`: they stop working at
+once, your own sign-ins stay, and only you can run it (an agent's token, and a guest's, are refused). The
+gateway writes one line to its log with your login and how many it ended, never a token. Mint new tokens
+afterwards with `hq token create --name <name>`.
+
 ## Reviews
 
 A review is a pushed change that the people of a workspace read, comment on and decide on together. An

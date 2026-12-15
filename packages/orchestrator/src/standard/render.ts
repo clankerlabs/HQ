@@ -154,6 +154,15 @@ export function resolveValues(
   values.ciGitTokenExpr = values.ciHostApp
     ? "steps.engine_app.outputs.token || secrets.FACTORY_GITHUB_TOKEN"
     : "secrets.FACTORY_GITHUB_TOKEN";
+  // The publish pipeline: a package released from a public copy is checked out under `copy/` and published from
+  // there; one released from this repository's own tree is built here (`publishOwn`), by the root scripts named.
+  values.publishOwn = values.publishCopy ? "" : "true";
+  values.publishPath = values.publishCopy
+    ? `copy/${values.publishDir ?? ""}`
+    : (values.publishDir ?? "");
+  values.engineGitTokenExpr = values.hostApp
+    ? "steps.engine_app.outputs.token || secrets.FACTORY_GITHUB_TOKEN"
+    : "secrets.FACTORY_GITHUB_TOKEN";
   // The replicas pipeline, last: its jobs read the values above. Its switch and its jobs come from the config's
   // `replicas`, never from a declared value (a `standard.values.replicas` is refused above as a name the set does not declare).
   // `replicasOnTag` is a boolean value, and a template condition reads a non-empty string: false is emptied here.

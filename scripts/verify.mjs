@@ -164,7 +164,10 @@ export function plan(files, all, root = ROOT) {
     },
     {
       name: "tests (root workspaces)",
-      cmds: [["pnpm", ["test", "--ci"]]],
+      cmds: [
+        ["pnpm", ["test", "--ci"]],
+        ["pnpm", ["run", "test:net", "--ci"]],
+      ],
       run: true,
     },
     {

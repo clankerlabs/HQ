@@ -31,7 +31,9 @@ function harness(store: Record<string, string>) {
   const deps = fakeDeps();
   const fake = fakeSecretStore(store);
   deps.infraRun = async (args, opts) => {
-    if (args[1] === "set") inputs.push(opts.input);
+    // The values sent; the record of when each was stored (a `Meta…` entry, infra/secret-meta.ts) holds no value.
+    if (args[1] === "set" && !args[2]!.startsWith("Meta"))
+      inputs.push(opts.input);
     return fake.run(args, opts);
   };
   deps.log = (l) => logs.push(l);

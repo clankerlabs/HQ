@@ -105,6 +105,8 @@ export const GITHUB_SETTINGS = [
 export const SECRET_SETTINGS = [
   "GATEWAY_GITHUB_APP_KEY",
   "GATEWAY_BROKER_SECRET",
+  // The broker secret before its last rotation, for the length of an overlap (src/keys.js): verified under, never signed with.
+  "GATEWAY_BROKER_SECRET_PREVIOUS",
   "GATEWAY_GITHUB_CLIENT_SECRET",
   "GATEWAY_CONNECT_KEY",
   // This gateway's identity: the PKCS#8 private key its peers pin the public half of (lib/peers/token.mjs).

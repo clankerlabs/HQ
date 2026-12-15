@@ -412,6 +412,29 @@ addresses. `hq infra secrets get <NAME> --out <file>` writes that one value to a
 (mode 0600, masked in CI logs, never printed), and `hq infra deploy --outputs-out <file>`
 writes the stage's plain outputs as JSON; a deploy with nothing to change is a safe way to read them.
 
+## Apply what was reviewed
+
+`infra deploy` plans again when it runs, so the plan it applies can differ from the one a person
+read in `infra diff`. To apply exactly what was reviewed, run the diff, read the steps, and pass
+the digest it printed on its last line to the deploy:
+
+```bash
+hq infra diff   --config orchestrator.config.ts --stage production
+# ...
+# plan digest: 3f9a1c20b7d4e862
+hq infra deploy --config orchestrator.config.ts --stage production --approve 3f9a1c20b7d4e862
+```
+
+If the plan is not the one with that digest (a step was added, removed or reordered, or an
+update now changes a different property), the deploy prints the old and the new digest, applies
+nothing and exits `1`. Run the diff again and review it. Without `--approve` a deploy behaves as
+before.
+
+The digest covers the stage, the app and, for every step in order, its operation, its resource
+type, its name and the names of the properties it changes. It never covers a value: a changed
+secret or setting that leaves the steps alone does not change it, and the digest reveals no value. A workflow that calls `orchestrator-deploy.yml` can pass it as the optional input
+`plan_digest` of `infra-deploy`.
+
 ## Declaring the secrets
 
 A repository that reads secrets lists them in the `secrets` block of `orchestrator.app`, so a missing

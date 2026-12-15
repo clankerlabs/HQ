@@ -852,6 +852,8 @@ export function createClient(options, { log = () => {} } = {}) {
     agentToken: (agent, ttlDays) => authCall("POST", "/auth/agent-token", { agent, ttl_days: ttlDays || undefined }),
     listTokens: () => authCall("GET", "/auth/tokens"),
     revokeToken: (id) => authCall("DELETE", `/auth/tokens/${seg(id)}`),
+    // The kill switch: every token of the person's agents on this gateway. A person's call; the gateway refuses an agent's.
+    revokeAgentTokens: () => authCall("DELETE", "/auth/tokens"),
     heartbeat,
     syncOnce,
     // Every workspace repo checked out under DIR, read only (readRepoStatus).

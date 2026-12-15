@@ -78,7 +78,7 @@ const HOST_DIAGNOSTICS = `  host diagnostics --host <id>                  read-o
 const HOST_TRUST = `  host trust --host <id> [--fingerprint SHA256:…]
                                                    record the host's ssh host key in place of the recorded one
                                                    (after a rebuild; a changed key is refused until then)`;
-const HOST_DOWN = `  host down --host <id> [--dry-run]`;
+const HOST_DOWN = `  host down --host <id> (--yes | --dry-run)  destroys the host; --dry-run lists the steps`;
 const TAILNET_CLEANUP = `  tailnet cleanup --host <id> --names <name,...>  exact operator-selected registrations only`;
 const C_PROVISION = `  container provision --host <id> --user <login> [--repo ${FLEET_FILE}] [--entry <owner/name>]`;
 const C_ACCESS_CHECK = `  container access-check --host <id> --user <login> [--repo ${FLEET_FILE}] [--entry <owner/name>]
@@ -213,13 +213,19 @@ const SETUP_PLAN = `  setup plan --host <id> [--json]                  which cre
 const S_IMPORT = `  secrets import --host <id> --env-file <file> [--map <secret>=<VARIABLE>,…] [--dry-run] [--overwrite]
                                                    store every secret the host asks for that a private NAME=value file
                                                    holds (mode 600); prints names only; exit 1 if one is still missing`;
-const S_LIST = `  secrets list --host <id>                         the names the provider holds (never a value)`;
+const S_LIST = `  secrets list --host <id> [--stale <days> [--strict]] [--json]
+                                                   the names the provider holds (never a value); --stale: only the values
+                                                   stored longer ago than that, with their ages, and the ones of unknown age
+                                                   (stored before records existed: never counted as stale); --strict: exit 1
+                                                   when any is stale; --json: storedAt and ageDays for each`;
 const S_SCHEMA = `  secrets schema --host <id>                       the host's credential names as a varlock .env.schema (names only)`;
-const INFRA_DIFF = `  infra diff|deploy|remove --config <orchestrator.config.ts> --stage <stage> [--allow-destroy <name,…>] [--policy <${FLEET_FILE}>] [--import <name=id,…>] [--env-out <file> [--env-format shell|docker]] [--outputs-out <file>]
-                                                   a repository's own environments: diff prints the steps and any
-                                                   policy violation (it never applies); deploy applies only a diff
-                                                   that passes the policy; remove tears the stage down;
-                                                   --policy adds the organisation's rules from a fleet file`;
+const INFRA_DIFF = `  infra diff|deploy|remove --config <orchestrator.config.ts> --stage <stage> [--allow-destroy <name,…>] [--policy <${FLEET_FILE}>] [--import <name=id,…>] [--approve <digest>] [--env-out <file> [--env-format shell|docker]] [--outputs-out <file>]
+                                                   a repository's own environments: diff prints the steps, any
+                                                   policy violation and a plan digest (it never applies); deploy
+                                                   applies only a diff that passes the policy, and with --approve
+                                                   (deploy only) only the plan that has that digest; remove tears
+                                                   the stage down; --policy adds the organisation's rules from a
+                                                   fleet file`;
 const INFRA_UNLOCK = `  infra unlock --config <orchestrator.config.ts> --stage <stage> (--yes | --confirm "unlock <stage>")
                                                    clear the stage's state lock, which a killed run leaves behind and
                                                    every later command then fails on; confirm that no run is using the stage`;
@@ -253,7 +259,14 @@ const IS_ENSURE = `  infra secrets ensure [--values-file <0600 file>] [--all-sta
                                                    infra diff and deploy run the same check before planning`;
 const S_ROTATE = `  secrets rotate <NAME> --host <id> [--yes]        mint a fresh GATEWAY_BROKER_SECRET and write it to the provider
                                                    (never printed); it invalidates every pod's broker capability
-                                                   and needs --yes`;
+                                                   and needs --yes
+  secrets rotate GATEWAY_BROKER_SECRET --host <id> --overlap
+                                                   rotate without signing everyone out: the old value is kept as
+                                                   GATEWAY_BROKER_SECRET_PREVIOUS, which gateway still verifies
+                                                   under (it signs under the new one only); no --yes needed
+  secrets rotate GATEWAY_BROKER_SECRET --host <id> --finish
+                                                   end the overlap: remove the previous key, once every pod has
+                                                   been provisioned again (--overlap and --finish: one at a time)`;
 const INIT = `  init [--dir <repo>] [--name <app>] [--zone <dns zone>] [--profile static-site|worker|site-and-worker|<standard>] [--account <id>] [--ref <sha>] [--release <tag>] [--standards <dir>]
                                                    scaffold a repository's files: a dev-container file, orchestrator.config.ts
                                                    and the profile's files (a static contract, a Worker script);
@@ -481,9 +494,9 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
         .hostTrustVerb,
   },
   "host down": {
-    summary: "destroy the host (--dry-run lists the steps)",
+    summary: "destroy the host (--yes), or list the steps (--dry-run)",
     usage: [HOST_DOWN],
-    options: { ...HOST, "dry-run": bool },
+    options: { ...HOST, "dry-run": bool, yes: bool },
     load: async () =>
       (require("./host/verbs.js") as typeof import("./host/verbs.js"))
         .hostDownVerb,
@@ -861,9 +874,10 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
         .secretsImportVerb,
   },
   "secrets list": {
-    summary: "the secret names the host's provider holds",
+    summary:
+      "the secret names the host's provider holds, and how old each value is",
     usage: [S_LIST],
-    options: { ...HOST },
+    options: { ...HOST, ...JSON_FLAG, stale: str, strict: bool },
     load: async () =>
       (require("./secrets-verbs.js") as typeof import("./secrets-verbs.js"))
         .secretsListVerb,
@@ -890,6 +904,7 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
     usage: [INFRA_DIFF],
     options: {
       ...INFRA_PLAN_OPTIONS,
+      approve: str,
       "env-out": str,
       "env-format": str,
       "outputs-out": str,
@@ -1019,7 +1034,7 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
   "secrets rotate": {
     summary: "mint a fresh gateway secret into the provider",
     usage: [S_ROTATE],
-    options: { ...HOST, yes: bool },
+    options: { ...HOST, yes: bool, overlap: bool, finish: bool },
     load: async () =>
       (require("./secrets-verbs.js") as typeof import("./secrets-verbs.js"))
         .secretsRotateVerb,

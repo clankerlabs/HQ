@@ -114,6 +114,11 @@ async function secretsSchemaVerb(
   const r = await ensureSecrets(infra, schema, {
     ...(values ? { values } : {}),
     allStages: a.flags["all-stages"] === true,
+    record: {
+      env: io.env,
+      now: (io.now ?? (() => new Date()))(),
+      warn: io.out,
+    },
   });
   for (const s of r.set) io.out(`set      ${s.name} (${s.from})`);
   for (const n of r.alreadySet) io.out(`kept     ${n} (already set)`);

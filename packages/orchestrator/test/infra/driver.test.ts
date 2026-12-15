@@ -294,6 +294,42 @@ describe("InfraDriver", () => {
     expect(calls.filter((c) => c[0] === "diff")).toHaveLength(2);
   });
 
+  it("a stack-level failure with no resource names the call in the binary's log", async () => {
+    const run: SstRunner = async (args) => {
+      if (args.includes("--json"))
+        return { code: 1, stdout: "[]", stderr: "stack run had errors" };
+      expect(args).toContain("--print-logs");
+      return {
+        code: 1,
+        stdout: "|  Error       EOF\n",
+        stderr:
+          "INFO refreshing cloudflare:index/zone:Zone clanker\nERROR GET https://api.example.test/zones: EOF\nINFO done\n",
+      };
+    };
+    const { d } = driver(run);
+    const err = await d.diff().catch((e) => e);
+    const msg = String(err.message);
+    expect(msg).toContain("the binary's log:");
+    expect(msg).toContain("GET https://api.example.test/zones: EOF");
+    expect(msg).not.toContain("INFO done");
+  });
+
+  it("an empty state object points at the stage's snapshots", async () => {
+    const run: SstRunner = async (args) => {
+      if (args.includes("--json"))
+        return { code: 1, stdout: "[]", stderr: "stack run had errors" };
+      return {
+        code: 1,
+        stdout: "|  Error       EOF\n",
+        stderr:
+          "ERROR state file might be corrupted service=project.run err=EOF\n",
+      };
+    };
+    const { d } = driver(run);
+    const err = await d.diff().catch((e) => e);
+    expect(String(err.message)).toContain("newest snapshot/<app>/<stage>/");
+  });
+
   it("firstJson refuses output with no JSON", () => {
     expect(() => firstJson("nothing", "[")).toThrow(/no JSON/);
   });

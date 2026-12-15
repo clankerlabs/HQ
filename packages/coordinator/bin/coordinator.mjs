@@ -256,6 +256,7 @@ function count(name, fallback, min = 0) {
 }
 
 async function main() {
+  if (opts.role === "agent" && cmd === "token revoke" && flags.all) die("hq token revoke --all is a person's: an agent's tool does not end its siblings' tokens");
   if (opts.role === "agent" && PERSON_ONLY.has(cmd)) die(`hq ${cmd} is a person's: an agent's tool does not sign anyone in or out`);
   if (opts.role === "agent" && !NEEDS_NO_IDENTITY.has(cmd)) await client.requireAgent();
   switch (cmd) {
@@ -279,7 +280,7 @@ async function main() {
       for (const t of await client.listTokens()) out(t);
       return;
     case "token revoke":
-      return out(await client.revokeToken(args[0]));
+      return out(flags.all ? await client.revokeAgentTokens() : await client.revokeToken(args[0]));
     case "mcp":
       await runMcp({ client, version: VERSION, log });
       process.exit(0);

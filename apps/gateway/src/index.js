@@ -1107,7 +1107,7 @@ const ROUTES = [
   "POST   /auth/device/token            {device_code, agent?}  202 while pending; 201 with a gateway token once approved",
   "POST   /auth/logout                  revoke the bearer token",
   "POST   /auth/agent-token             {agent, ttl_days?}  mint a token for <login>.<agent>",
-  "GET    /auth/tokens                  your live tokens;  DELETE /auth/tokens/:id revokes one",
+  "GET    /auth/tokens                  your live tokens;  DELETE /auth/tokens/:id revokes one;  DELETE /auth/tokens revokes every token of your agents (a person's token only; yours stay)",
   "GET    /auth/verify                  Traefik's forwardAuth for every pod hostname: 200 + X-Forwarded-User with a valid __Host-cn_pod cookie, else 302 to the app's /auth/pod",
   "POST   /auth/pod-ticket              {host}  a single-use 60 s ticket for a pod host (the signed-in app's call)",
   "POST   /auth/ws-ticket               {workspace}  a single-use 60 s ticket for ONE socket of that workspace: the upgrade takes it as `?ticket=` (a token in a URL is refused)",

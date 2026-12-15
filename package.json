@@ -9,7 +9,7 @@
     "pnpm": ">=10"
   },
   "scripts": {
-    "test": "jest",
+    "test": "sh scripts/loopback.sh jest",
     "typecheck": "tsc --noEmit -p tests/tsconfig.json && pnpm -r --if-present run check:types",
     "schema:check": "pnpm --filter @clankerlabs/orchestrator run schema:check",
     "lint": "oxlint --deny-warnings",
@@ -22,7 +22,8 @@
     "orchestrator": "node packages/orchestrator/bin/orchestrator.js",
     "knip": "knip",
     "scan:secrets": "DO_NOT_TRACK=1 varlock scan",
-    "hq": "node packages/hq/bin/hq.mjs"
+    "hq": "node packages/hq/bin/hq.mjs",
+    "test:net": "JEST_NET=1 jest --passWithNoTests"
   },
   "devDependencies": {
     "@clankerlabs/common": "workspace:*",

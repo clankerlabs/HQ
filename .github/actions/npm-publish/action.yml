@@ -1,0 +1,136 @@
+name: npm-publish
+description: >-
+  Publish one command-line package to the npm registry (docs/releasing.md, "The command on the
+  registry"): the version the package's manifest names, or the version of a release tag, once, and
+  never a version the registry already holds. Used by a repository's own rendered `npm.yml`, from
+  the engine checkout it makes at `.factory/`.
+
+# WHAT THE CALLER HAS DONE. The caller's tree is checked out (and, for a package that is released
+# from a public copy, the copy at the tag, in a folder of the tree), `setup-orchestrator` has run
+# (FACTORY_ROOT is exported), and the job holds `id-token: write` and runs in the `npm`
+# environment: the registry trusts the caller's workflow file in that environment (trusted
+# publishing). This action checks out nothing and sets no permission.
+#
+# THE CREDENTIAL. No registry token is kept in GitHub. The script exchanges the run's own OIDC
+# token at the registry for a token that can publish this one package for a few minutes. A package
+# that is not on the registry yet cannot name a trusted publisher unless it was created on
+# npmjs.com with this workflow as one; its FIRST publish then reads a token from the host's store
+# (`token-app`, `token-stage`, the stored name `npmToken`), where the state token opens it. With no
+# `token-app` the stored token is never read, and the state token is not an input at all. Every
+# input reaches the shell as an environment variable, never spliced into a script, and the state
+# token is gone from the environment before the publish runs.
+
+inputs:
+  dir:
+    description: "The package's folder, relative to the caller's checkout."
+    required: true
+  tag:
+    description: "The release tag the manifest must be at (v1.2.3), or empty to publish the version the manifest names."
+    required: false
+    default: ""
+  repository:
+    description: "<owner>/<name> where the package's source can be read (written into the manifest it packs), or empty."
+    required: false
+    default: ""
+  dry-run:
+    description: "`true` packs the package and shows what would be published, and publishes nothing."
+    required: false
+    default: "false"
+  token-app:
+    description: "The host whose store holds the first publish's token (`npmToken`), or empty: trusted publishing only."
+    required: false
+    default: ""
+  token-stage:
+    description: "The stage of that host, with token-app."
+    required: false
+    default: ""
+  state-token:
+    description: "The credential that opens the host's store (REPLICATOR_STATE_TOKEN); read only with token-app."
+    required: false
+    default: ""
+  state-account:
+    description: "The 32-character id of the account that holds the state. An identifier, not a secret."
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Check the inputs
+      shell: bash
+      env:
+        DIR: ${{ inputs.dir }}
+        TAG: ${{ inputs.tag }}
+        REPOSITORY: ${{ inputs.repository }}
+        DRY_RUN: ${{ inputs.dry-run }}
+        TOKEN_APP: ${{ inputs.token-app }}
+        TOKEN_STAGE: ${{ inputs.token-stage }}
+        STATE_ACCOUNT: ${{ inputs.state-account }}
+      run: |
+        set -euo pipefail
+        # A pull request holds no OIDC token and no secret: a publish is a dispatch.
+        case "${GITHUB_EVENT_NAME:-}" in
+          pull_request|pull_request_target)
+            echo "::error::a publish is not run for a pull request (event ${GITHUB_EVENT_NAME})"; exit 1 ;;
+        esac
+        case "$DIR" in
+          ""|/*|*..*|*[!A-Za-z0-9._/@-]*) echo "::error::dir is a folder inside the checkout (got '$DIR')"; exit 1 ;;
+        esac
+        [ -f "$DIR/package.json" ] || { echo "::error::$DIR holds no package.json"; exit 1; }
+        if [ -n "$TAG" ]; then
+          printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' \
+            || { echo "::error::tag is a release tag (vX.Y.Z or vX.Y.Z-pre)"; exit 1; }
+        fi
+        if [ -n "$REPOSITORY" ]; then
+          printf '%s' "$REPOSITORY" | grep -Eq '^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$' \
+            || { echo "::error::repository is <owner>/<name>"; exit 1; }
+        fi
+        case "$DRY_RUN" in
+          true|false) ;;
+          *) echo "::error::dry-run is true or false (got '$DRY_RUN')"; exit 1 ;;
+        esac
+        for v in "$TOKEN_APP" "$TOKEN_STAGE"; do
+          case "$v" in
+            *[!A-Za-z0-9._-]*) echo "::error::token-app and token-stage are plain names"; exit 1 ;;
+          esac
+        done
+        if [ -n "$TOKEN_APP" ] && [ -z "$TOKEN_STAGE" ]; then
+          echo "::error::token-app needs token-stage"; exit 1
+        fi
+        if [ -n "$STATE_ACCOUNT" ]; then
+          case "$STATE_ACCOUNT" in
+            *[!A-Fa-f0-9]*) echo "::error::state-account is a 32-character account id"; exit 1 ;;
+          esac
+          [ "${#STATE_ACCOUNT}" -eq 32 ] || { echo "::error::state-account is a 32-character account id"; exit 1; }
+        fi
+
+    - name: Publish the command
+      shell: bash
+      env:
+        DIR: ${{ inputs.dir }}
+        TAG: ${{ inputs.tag }}
+        REPOSITORY: ${{ inputs.repository }}
+        DRY_RUN: ${{ inputs.dry-run }}
+        TOKEN_APP: ${{ inputs.token-app }}
+        TOKEN_STAGE: ${{ inputs.token-stage }}
+        REPLICATOR_STATE_TOKEN: ${{ inputs.state-token }}
+        ORCHESTRATOR_STATE_ACCOUNT: ${{ inputs.state-account }}
+      run: |
+        set -euo pipefail
+        dir="$(mktemp -d "$RUNNER_TEMP/npm.XXXXXX")"
+        chmod 700 "$dir"
+        # The first publish's token, when the store holds one. Absent is the normal case.
+        if [ -n "$TOKEN_APP" ] && [ -n "${REPLICATOR_STATE_TOKEN:-}" ]; then
+          node .github/scripts/read-orchestrator-secret.mjs "$TOKEN_APP" "$TOKEN_STAGE" npmToken --out "$dir" --optional
+        fi
+        # The store is read; nothing after this line holds the state token.
+        unset REPLICATOR_STATE_TOKEN
+        corepack enable
+        args=(--dir "$DIR" --token-file "$dir/npmToken")
+        if [ -n "$TAG" ]; then args+=(--tag "$TAG"); fi
+        if [ -n "$REPOSITORY" ]; then args+=(--repository "$REPOSITORY"); fi
+        if [ "$DRY_RUN" = true ]; then args+=(--dry-run); fi
+        status=0
+        node "${FACTORY_ROOT:-.factory}/scripts/publish-cli.mjs" "${args[@]}" || status=$?
+        rm -rf "$dir"
+        exit "$status"

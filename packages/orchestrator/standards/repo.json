@@ -1,6 +1,6 @@
 {
   "id": "repo",
-  "version": 4,
+  "version": 5,
   "summary": "Deployable programs under apps/, shared libraries under packages/, one root that holds the workspace, the base configs and the pipeline.",
   "root": {
     "required": [
@@ -285,6 +285,41 @@
       "type": "boolean",
       "default": true,
       "why": "whether replicas.yml starts by itself on a release tag pushed to this repository; false: only by a dispatch (a release workflow of this repository that cuts its own tags and starts replicas.yml once the release is verified)"
+    },
+    "publish": {
+      "type": "boolean",
+      "default": false,
+      "why": "whether this repository publishes a command-line package to the npm registry: renders npm.yml, the one workflow the registry's trusted publisher names"
+    },
+    "publishPackage": {
+      "type": "string",
+      "default": "",
+      "why": "the package's name on the registry (`@acme/tool`), with publish"
+    },
+    "publishDir": {
+      "type": "string",
+      "default": "",
+      "why": "the package's folder, relative to the tree it is published from (`tools/cli`), with publish"
+    },
+    "publishCopy": {
+      "type": "string",
+      "default": "",
+      "why": "the name, under the owner of this repository, of the public copy a release is published from at its tag (`HQ`): npm.yml then takes a `tag` input and publishes what anyone can read there; empty: this repository's own tree, at the version its manifest names"
+    },
+    "publishCommands": {
+      "type": "string",
+      "default": "",
+      "why": "the root package scripts that install the workspace and build and test the package before it is published, comma-separated, as `ciCommands`; empty: none (a package published from a copy is not built here)"
+    },
+    "publishTokenApp": {
+      "type": "string",
+      "default": "",
+      "why": "the host whose store holds the token of a package's FIRST publish (stored name `npmToken`), for a package that was not created on npmjs.com with this workflow as its trusted publisher; empty: trusted publishing only, and the state token is not read. The state token must be a repository secret (not kept in an `environment`)"
+    },
+    "publishTokenStage": {
+      "type": "string",
+      "default": "",
+      "why": "the stage of that host, with publishTokenApp"
     }
   },
   "rendered": [
@@ -328,6 +363,12 @@
       "template": "repo/pipelines/replicas.yml.tpl",
       "why": "the replicas: on a release tag, one job per replica the config declares exports the tag, checks the copy and publishes it to the replica's repository",
       "when": "replicas"
+    },
+    {
+      "path": ".github/workflows/npm.yml",
+      "template": "repo/pipelines/npm.yml.tpl",
+      "why": "the command on the registry: one package published by trusted publishing, from this tree or from the public copy at a release tag",
+      "when": "publish"
     }
   ]
 }

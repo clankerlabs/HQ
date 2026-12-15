@@ -6,6 +6,7 @@ import {
   loadHostSpec,
   mintMissingGatewaySecrets,
   secretsList,
+  secretsMeta,
   secretsRotate,
   secretsSet,
 } from "./host/engine.js";
@@ -15,6 +16,7 @@ import {
   SEAL_PAGE_DEFAULT,
   sealLink,
 } from "./host/inbox.js";
+import { ageDays } from "./infra/secret-meta.js";
 import { importSecrets, renderImport } from "./secrets-import.js";
 import { setupPlan } from "./setup/plan.js";
 import { renderVarlockSchema } from "./varlock-schema.js";
@@ -174,38 +176,153 @@ export async function hostSecretsSchemaVerb(ctx: VerbContext): Promise<number> {
   return 0;
 }
 
-/** `secrets list`: the names the provider holds (never a value); NAME__LOGIN rows shown as "NAME (developer LOGIN)". */
+/**
+ * `secrets list`: the names the provider holds (never a value); NAME__LOGIN rows shown as "NAME (developer LOGIN)".
+ *
+ * `--stale <days>`: only the values stored longer ago than that, with their ages, and the names of unknown age
+ * (a value stored before records existed, or in a provider that keeps none) apart: unknown is never stale.
+ * `--json`: every entry with `storedAt` and `ageDays` (null when unknown). `--strict` (with `--stale`): exit 1
+ * when any is stale. Names, times and ages: the record holds nothing derived from a value (infra/secret-meta.ts).
+ */
 export async function secretsListVerb(ctx: VerbContext): Promise<number> {
   const { deps, spec } = hostVerb(ctx, "secrets list needs --host <id>");
+  const staleFlag = ctx.flags.stale;
+  const json = ctx.flags.json === true;
+  const strict = ctx.flags.strict === true;
+  if (strict && staleFlag === undefined)
+    throw new UsageError("secrets list --strict needs --stale <days>");
+  const days = staleFlag === undefined ? undefined : parseDays(staleFlag);
   const names = await secretsList(spec, deps);
-  for (const stored of names) {
+  if (days === undefined && !json) {
+    for (const stored of names) {
+      const dev = parsePerDeveloperSecretName(stored);
+      ctx.io.out(
+        dev ? `${dev.name} (developer ${dev.developer})\n` : `${stored}\n`,
+      );
+    }
+    return 0;
+  }
+  const metas = await secretsMeta(spec, deps);
+  const now = deps.now();
+  const rows = names.map((stored) => {
     const dev = parsePerDeveloperSecretName(stored);
+    const m = metas?.[stored];
+    const age = m ? ageDays(m.storedAt, now) : null;
+    return {
+      name: dev ? dev.name : stored,
+      ...(dev ? { developer: dev.developer } : {}),
+      storedAt: m?.storedAt ?? null,
+      ageDays: age,
+      by: m?.by ?? null,
+      source: m?.source ?? null,
+      stale: days !== undefined && age !== null && age > days,
+    };
+  });
+  const shown =
+    days === undefined
+      ? rows
+      : rows.filter((r) => r.stale || r.ageDays === null);
+  const stale = rows.filter((r) => r.stale).length;
+  if (json) {
     ctx.io.out(
-      dev ? `${dev.name} (developer ${dev.developer})\n` : `${stored}\n`,
+      JSON.stringify(
+        {
+          staleAfterDays: days ?? null,
+          ageKept: metas !== undefined,
+          secrets: shown,
+        },
+        null,
+        2,
+      ),
+    );
+  } else {
+    for (const r of shown) {
+      const who = r.developer ? `${r.name} (developer ${r.developer})` : r.name;
+      ctx.io.out(
+        r.ageDays === null
+          ? `${who}: unknown age\n`
+          : `${who}: ${r.ageDays} days old (stored ${r.storedAt!.slice(0, 10)})\n`,
+      );
+    }
+    ctx.io.out(
+      `${stale} stale (stored more than ${days} days ago), ${rows.filter((r) => r.ageDays === null).length} of unknown age${metas === undefined ? `: ${spec.secrets.provider} keeps no record of when a value was stored` : ""}\n`,
     );
   }
-  return 0;
+  return strict && stale > 0 ? 1 : 0;
 }
 
-/** `secrets rotate`: mints a gateway secret, writes it via the provider's set; prints the converge to run. */
+/** `--stale <days>`: a whole number of days. */
+function parseDays(flag: unknown): number {
+  const raw = Array.isArray(flag) ? flag[flag.length - 1] : flag;
+  if (typeof raw !== "string" || !/^\d{1,5}$/.test(raw))
+    throw new UsageError("--stale takes a whole number of days");
+  return Number(raw);
+}
+
+/**
+ * `secrets rotate`: mints a gateway secret, writes it via the provider's set; prints the converge to run.
+ * `GATEWAY_BROKER_SECRET --overlap` keeps the old value as the previous key (gateway verifies under both)
+ * and `--finish` removes it once every pod has been provisioned again.
+ */
 export async function secretsRotateVerb(ctx: VerbContext): Promise<number> {
   const { io } = ctx;
   const name = ctx.args[0];
   const id = flagString(ctx.flags, "host");
   if (!name || !id) {
-    io.err("error: secrets rotate needs <NAME> --host <id> [--yes]");
+    io.err(
+      "error: secrets rotate needs <NAME> --host <id> [--yes] [--overlap | --finish]",
+    );
     return 2;
   }
+  const overlap = ctx.flags.overlap === true;
+  const finish = ctx.flags.finish === true;
+  if (overlap && finish)
+    throw new UsageError(
+      "secrets rotate: --overlap and --finish are separate steps, give one",
+    );
   const deps = engineDeps(io);
   const r = await secretsRotate(
     loadHostSpec(id, deps.root),
     name,
-    { yes: ctx.flags.yes === true },
+    { yes: ctx.flags.yes === true, overlap, finish },
     deps,
   );
+  if (r.previous === "kept") {
+    io.out(
+      `rotated ${r.env} (${r.name}) with an overlap; the new value and the old one (kept as the previous key) are in the secrets provider and were not printed\n`,
+    );
+    io.out(
+      `effect: pod cookies, hook URLs and pod capabilities signed under the old value are still accepted; new ones are signed under the new value. Provision the pods again (\`orchestrator container provision\`) to hand them new capabilities\n`,
+    );
+    io.out(`publish it: ${r.converge}\n`);
+    io.out(
+      `then, once every pod holds a new capability and the audit lines \`broker-key\` have stopped: orchestrator secrets rotate ${r.env} --host ${id} --finish, and converge again\n`,
+    );
+    return 0;
+  }
+  if (finish) {
+    if (r.previous === "none") {
+      io.out(
+        `no overlap is open for ${r.env}: there is no previous key to remove, nothing was written\n`,
+      );
+      return 0;
+    }
+    io.out(
+      `finished the overlap of ${r.env}: the previous key is ended (it now equals the current value, which is unchanged)\n`,
+    );
+    io.out(
+      `effect: anything still signed under the old value stops working once gateway has restarted on this\n`,
+    );
+    io.out(`publish it: ${r.converge}\n`);
+    return 0;
+  }
   io.out(
     `rotated ${r.env} (${r.name}); the new value is in the secrets provider and was not printed\n`,
   );
+  if (r.previous === "cleared")
+    io.out(
+      `the open overlap was ended too: the old value is no longer accepted\n`,
+    );
   if (r.impact) io.out(`effect: ${r.impact}\n`);
   io.out(`publish it: ${r.converge}\n`);
   return 0;

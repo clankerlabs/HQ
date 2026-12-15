@@ -154,6 +154,16 @@ describe("the seal page", () => {
     );
   });
 
+  it("shows only the sealed text once it has sealed: the form, the intro and how it works are hidden", () => {
+    // How it works is an explanation, not a list of steps still to do: after sealing, it would read as work left.
+    expect(page).toContain("<h2>How it works</h2>");
+    expect(page).not.toMatch(/<h2>(?:Next steps|What happens)<\/h2>/);
+    expect(inline("script")).toContain(
+      'for (const id of ["form", "intro", "how"]) $(id).hidden = true;',
+    );
+    for (const id of ["intro", "how"]) expect(page).toContain(`id="${id}"`);
+  });
+
   it("holds a content security policy that names exactly its inline script and style", () => {
     const want = `default-src 'none'; script-src '${hashOf(inline("bootstrap"))}' '${hashOf(inline("script"))}'; style-src '${hashOf(inline("style"))}'; connect-src 'none'; img-src 'none'; form-action 'none'; base-uri 'none'`;
     const meta = page.match(

@@ -44,4 +44,4 @@
   Cache-Control: no-store
   Referrer-Policy: no-referrer
   X-Content-Type-Options: nosniff
-  Content-Security-Policy: default-src 'none'; script-src 'sha256-6D1NfMZ/NToTuwoYaqjpn7LbFK6uBL3l4nPvHJgwLp8=' 'sha256-sVgh9UdYt83cU5JHwCBXjGreu8z9eiEV5nk1Fj317Mc='; style-src 'sha256-qhmZdqR+TF4HwqP976WOUtKNRjuwLHUz//6IKnhq01M='; connect-src 'none'; img-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'sha256-6D1NfMZ/NToTuwoYaqjpn7LbFK6uBL3l4nPvHJgwLp8=' 'sha256-8Cgvv/QACLwpa6wToIn79lug9tNyMS05JZENrrqi1qU='; style-src 'sha256-qhmZdqR+TF4HwqP976WOUtKNRjuwLHUz//6IKnhq01M='; connect-src 'none'; img-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'

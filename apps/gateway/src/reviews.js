@@ -24,7 +24,7 @@
 // mentions the people it is for, so the inbox shows it like any mention.
 //
 // "Send to agent" goes the way the app sends anything to an agent: a new message in the agent's own
-// channel (`agents/<login>/<profile>`, apps/client/src/chat-store.js `agentChannel`), posted on the
+// channel (`agents/<login>/<profile>`, apps/client/src/chat-store.ts `agentChannel`), posted on the
 // workspace's board as the person who sent it, so the board judges it as theirs. Each comment is in it
 // with its file and line; the comments are marked sent.
 //
@@ -139,7 +139,7 @@ function whoIs(id) {
   return { id, login, label, person: label === null };
 }
 
-/** The board channel an agent is written to in: `agents/<login>/<profile>` (apps/client/src/chat-store.js). */
+/** The board channel an agent is written to in: `agents/<login>/<profile>` (apps/client/src/chat-store.ts). */
 const agentChannel = (agent) => `agents/${agent.login.toLowerCase()}/${profileOf(agent.label).toLowerCase()}`;
 
 // ---- a patch's lines --------------------------------------------------------------------------

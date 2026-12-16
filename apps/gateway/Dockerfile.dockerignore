@@ -15,12 +15,14 @@
 
 # ── stage 1: the web app ──────────────────────────────────────────────────────
 !replica.json
+!tsconfig.base.json
 !apps/client/package.json
 !apps/client/pnpm-lock.yaml
 !apps/client/pnpm-workspace.yaml
 !apps/client/index.html
-!apps/client/vite.config.js
-!apps/client/public
+!apps/client/vite.config.ts
+!apps/client/tsconfig.json
+!apps/client/brands
 !apps/client/src
 !apps/client/pages/_worker.js
 !apps/client/pages/_headers

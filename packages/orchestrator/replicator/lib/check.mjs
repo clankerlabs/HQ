@@ -531,6 +531,7 @@ export function runSteps(root) {
     ],
     pnpm("client install", ["install", "--frozen-lockfile"], "apps/client"),
     pnpm("client knip", ["run", "knip"], "apps/client"),
+    pnpm("client types", ["run", "check:types"], "apps/client"),
     pnpm("client tests", ["test"], "apps/client"),
     pnpm("client build", ["run", "build"], "apps/client"),
     pnpm(

@@ -36,8 +36,9 @@ COPY apps/client/package.json apps/client/pnpm-lock.yaml apps/client/pnpm-worksp
 # apps/client/package.json pins in `packageManager`.
 RUN export COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
  && corepack enable pnpm && cd apps/client && pnpm install --frozen-lockfile
-COPY apps/client/index.html apps/client/vite.config.js ./apps/client/
-COPY apps/client/public ./apps/client/public
+COPY tsconfig.base.json ./
+COPY apps/client/index.html apps/client/vite.config.ts apps/client/tsconfig.json ./apps/client/
+COPY apps/client/brands ./apps/client/brands
 COPY apps/client/src ./apps/client/src
 COPY apps/client/pages/_worker.js apps/client/pages/_headers ./apps/client/pages/
 RUN cd apps/client \

@@ -11,6 +11,10 @@ What the repositories built on this engine share, as one package with one entry 
 | `./auth/adapters/do-sqlite` | Better Auth's storage on a Durable Object's SQLite: a Kysely dialect over `ctx.storage.sql` (`doSqliteDialect`) and the core tables' DDL (`ensureBetterAuthTables`), pinned equal to Better Auth's own migration by a test                                                             | a Worker (the gateway's `Auth` object)  |
 
 Brand data (names, domains, palettes, copy) is never in here: a consumer passes it in.
+The web kit (`./ui`: the shadcn-style React components) holds no look of its own: its colours are the theme's
+CSS variables, and a label's font, case and tracking are `--font-label`, `--label-case` and `--label-tracking`. A
+consumer's theme sets them (the contract is listed in `apps/client/brands/README.md`), and
+`test/ui-tokens.test.ts` fails on a literal colour, case or tracking class in `src/ui`.
 The owner-literals test scans this package like the engine.
 
 Installed by another repository as a git dependency pinned by commit:

@@ -1,0 +1,5 @@
+{
+  "name": "HQ",
+  "description": "Chat with your team and the agents in your pods.",
+  "themeColor": { "dark": "#1a0d14", "light": "#f7f1f3" }
+}

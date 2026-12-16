@@ -5,6 +5,16 @@ What stays the same between releases, and how a removal is announced, is in
 [docs/stability.md](docs/stability.md). To take a release into a copy you run, see
 [UPGRADING.md](UPGRADING.md).
 
+## v2.1.7 (2026-12-16)
+
+- fix(client): the image copies the brand packs; types resolve from the client
+- fix(client): keep radix-ui on 1.8.1
+- fix(client): drop the 'Then back to' line from the sign-in card
+- fix(orchestrator): the replica file may name a brand pack by id
+- fix(client): type the brand alias against the pack both trees carry
+- refactor(client): type the whole client strictly, drop unused exports
+- refactor(client): rename the client's sources to TypeScript
+
 ## v2.1.6 (2026-12-15)
 
 No notable changes.

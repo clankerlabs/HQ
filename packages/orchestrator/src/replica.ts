@@ -36,17 +36,26 @@ const Replica = z
      */
     ownerName: z.string().min(1).optional(),
     /**
-     * The names the project goes by in what a person reads: the product name every page and the
-     * app's title use, the npm name of the root package, the repository's own name and the line the
-     * app's manifest carries. One name per thing; a page that spells one differently is a bug
-     * (the brand test holds it). The source declares it; a copy's own file carries none.
+     * What the web app is called and how it looks. `id` names the brand pack (a folder of
+     * `apps/client/brands/`: name, theme, icons) a build wears, and every copy declares it. The rest is
+     * the SOURCE's own: the names the project goes by in what a person reads (the product name every
+     * page uses, the npm name of the root package, the repository's own name and the line the app's
+     * manifest carries). One name per thing; a page that spells one differently is a bug (the brand
+     * test holds it). A copy's own file carries the id alone.
      */
     brand: z
       .object({
-        name: z.string().min(1),
-        package: z.string().regex(/^[a-z0-9][a-z0-9._-]*$/),
-        repository: z.string().regex(/^[\w.-]+$/),
-        appDescription: z.string().min(1),
+        id: z.string().regex(/^[a-z0-9][a-z0-9-]*$/),
+        name: z.string().min(1).optional(),
+        package: z
+          .string()
+          .regex(/^[a-z0-9][a-z0-9._-]*$/)
+          .optional(),
+        repository: z
+          .string()
+          .regex(/^[\w.-]+$/)
+          .optional(),
+        appDescription: z.string().min(1).optional(),
       })
       .strict()
       .optional(),

@@ -4,84 +4,10 @@
 /* The shared kit's classes (@clankerlabs/common/ui) live outside this folder: scan them too. */
 @source "../../../packages/common/src/ui";
 
+/* The brand pack (vite.config.ts picks it from replica.json): colours, fonts, radii, label tokens. */
+@import "@brand/theme.css";
+
 @custom-variant dark (&:is(.dark *));
-
-/* The wordmark's face (bundled, never fetched). */
-@font-face {
-  font-family: "Tiny5";
-  src: url("/fonts/Tiny5-Regular.ttf") format("truetype");
-  font-display: swap;
-}
-
-/*
- * The NERV design system on CLANKER.NET's
- * own palette: every value is a token of the site (apps/site/src/html/home.html,
- * `:root` and `:root[data-theme="light"]`), named beside it. Dense,
- * geometric, monospace for everything tactical, square chrome, colour only
- * as signal: pink = action, green = online / positive, amber = working,
- * red = failure, purple = the rule under the header. Dark first.
- */
-:root {
-  --radius: 0rem;
-  --background: #f7f7f8; /* --bg-app */
-  --foreground: #0a0a0a; /* --text-primary */
-  --body: #3f3f46; /* --text-body */
-  --card: #ffffff; /* --bg-card */
-  --card-foreground: #0a0a0a;
-  --popover: #ffffff;
-  --popover-foreground: #0a0a0a;
-  --primary: #d6006e; /* --accent-pink */
-  --primary-foreground: #ffffff;
-  --secondary: #f4f4f5; /* --bg-card-alt */
-  --secondary-foreground: #0a0a0a;
-  --muted: #f4f4f5;
-  /* The greys are the site's, one step darker in the app: every text colour
-     reads at 4.5:1 or better on every surface it sits on (WCAG AA). */
-  --muted-foreground: #5f5f68; /* site --text-muted #71717a */
-  --subtle-foreground: #52525b; /* --text-secondary */
-  --dim: #6b6b74; /* site --text-dim #a1a1aa */
-  --accent: #f4f4f5;
-  --accent-foreground: #0a0a0a;
-  --destructive: #dc2626;
-  --success: #00a82d; /* --accent-green */
-  --warning: #b45309;
-  --rule: #7c3aed; /* --accent-purple */
-  --border: #e4e4e7; /* --border */
-  --input: #e4e4e7;
-  --ring: #d6006e;
-  --code: #f4f4f5; /* --bg-code */
-  --sidebar: #ffffff;
-}
-
-.dark {
-  --background: #0a0a0f; /* --bg-app */
-  --foreground: #ffffff; /* --text-primary */
-  --body: #d4d4d8; /* --text-body */
-  --card: #0a0a0a; /* --bg-card */
-  --card-foreground: #ffffff;
-  --popover: #0a0a0a;
-  --popover-foreground: #ffffff;
-  --primary: #ff1493; /* --accent-pink */
-  --primary-foreground: #ffffff;
-  --secondary: #18181b; /* --bg-card-alt */
-  --secondary-foreground: #ffffff;
-  --muted: #18181b;
-  /* One step lighter than the site's, for the same 4.5:1 floor. */
-  --muted-foreground: #a1a1aa; /* site --text-muted #71717a */
-  --subtle-foreground: #c4c4cc; /* site --text-secondary #a1a1aa */
-  --dim: #8a8a94; /* site --text-dim #52525b */
-  --accent: #18181b;
-  --accent-foreground: #ffffff;
-  --destructive: #ef4444;
-  --success: #00ff41; /* --accent-green */
-  --warning: #fbbf24;
-  --rule: #a855f7; /* --accent-purple */
-  --border: #27272a; /* --border */
-  --input: #27272a;
-  --ring: #ff1493;
-  --code: #050505; /* --bg-code */
-  --sidebar: #0a0a0f;
-}
 
 /* Reading sizes: what a person reads is 16px, what sits beside it 14px; only a
    LABEL (the uppercase mono ones) and a time are smaller. `text-sm` is the body,
@@ -94,18 +20,6 @@
 }
 
 @theme inline {
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-  --font-brand: "Tiny5", ui-monospace, monospace;
-  /* Chrome is square. `xs` is the one radius the language keeps (tiny badges). */
-  --radius-xs: 2px;
-  --radius-sm: 0px;
-  --radius-md: 0px;
-  --radius-lg: 0px;
-  --radius-xl: 0px;
-  --radius-2xl: 0px;
-  --radius-3xl: 0px;
-  --radius-4xl: 0px;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-body: var(--body);
@@ -165,11 +79,11 @@
    * normal case, 12px or larger, never letter-spaced. Nothing is under 11px.
    */
   .label {
-    @apply font-mono text-[11px] font-semibold tracking-[0.08em] uppercase;
+    @apply font-label text-[11px] font-semibold tracking-[0.08em] [text-transform:var(--label-case)];
   }
   /* A section's eyebrow: `// MY POD`. */
   .eyebrow {
-    @apply font-mono text-[11px] font-semibold tracking-[0.1em] text-muted-foreground uppercase;
+    @apply font-label text-[11px] font-semibold tracking-[0.1em] text-muted-foreground [text-transform:var(--label-case)];
   }
   /* Data beside the words: a time, a count, a sha, a file's language. */
   .meta {

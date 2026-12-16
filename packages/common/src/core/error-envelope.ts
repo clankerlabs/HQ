@@ -186,13 +186,19 @@ export function readErrorEnvelope(
 /** What a client throws for a refused request: the status, the code to branch on, the prose. */
 export class ApiError extends Error {
   override readonly name = "ApiError";
+  readonly status: number;
+  readonly code: string;
+  readonly details?: Record<string, unknown>;
   constructor(
-    readonly status: number,
-    readonly code: string,
+    status: number,
+    code: string,
     message: string,
-    readonly details?: Record<string, unknown>,
+    details?: Record<string, unknown>,
   ) {
     super(message);
+    this.status = status;
+    this.code = code;
+    this.details = details;
   }
 
   /** From a parsed response body of either shape; a body that is neither gets the status's code. */

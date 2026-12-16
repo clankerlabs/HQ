@@ -2,8 +2,9 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": [
     "pages/_worker.js",
-    "e2e/*.mjs",
-    "src/*.test.js",
+    "brands/*/theme.css",
+    "e2e/*.ts",
+    "src/*.test.ts",
     "test-support/*.mjs"
   ]
 }

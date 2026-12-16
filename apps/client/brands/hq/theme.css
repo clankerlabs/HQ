@@ -1,0 +1,87 @@
+/*
+ * HQ's look: the palette of hqrepo.com (apps/hqrepo/src/base.css) on the client's token names. A pale
+ * pink ground and magenta as the signal by day; the terminal's dark plum and light pink by night.
+ * Every text colour reads at 4.5:1 or better on every surface it sits on (brands.test.ts checks it).
+ * The fonts are the page's: named, not bundled (the app's content security policy allows no font host),
+ * so a device that has none of them falls back to its own.
+ */
+:root {
+  --radius: 0rem;
+  --background: #f7f1f3; /* hqrepo --ink */
+  --foreground: #22111a; /* --chalk */
+  --body: #3d2630; /* --text-soft */
+  --card: #fffbfc; /* --panel */
+  --card-foreground: #22111a;
+  --popover: #fffbfc;
+  --popover-foreground: #22111a;
+  --primary: #c2185b; /* --signal */
+  --primary-foreground: #ffffff;
+  --secondary: #f1e6ea;
+  --secondary-foreground: #22111a;
+  --muted: #f1e6ea;
+  --muted-foreground: #5c4450; /* --muted */
+  --subtle-foreground: #3d2630;
+  --dim: #6f5664; /* --quiet */
+  --accent: #f1e6ea;
+  --accent-foreground: #22111a;
+  --destructive: #c62828;
+  --success: #386d0a;
+  --warning: #9a4a07;
+  --rule: #c2185b;
+  --border: #e8d3db; /* --line */
+  --input: #e8d3db;
+  --ring: #c2185b;
+  --code: #f1e6ea;
+  --sidebar: #fffbfc;
+}
+
+.dark {
+  --background: #1a0d14; /* hqrepo --term */
+  --foreground: #f6dde8; /* --term-text */
+  --body: #e3c7d4;
+  --card: #24121b;
+  --card-foreground: #f6dde8;
+  --popover: #24121b;
+  --popover-foreground: #f6dde8;
+  --primary: #ff7fb4; /* --mark-top */
+  --primary-foreground: #1a0d14;
+  --secondary: #2c1822;
+  --secondary-foreground: #f6dde8;
+  --muted: #2c1822;
+  --muted-foreground: #c9a5b4; /* --border-strong */
+  --subtle-foreground: #e3c7d4;
+  --dim: #a7869a; /* --term-quiet */
+  --accent: #2c1822;
+  --accent-foreground: #f6dde8;
+  --destructive: #ff6b6b;
+  --success: #b6ef3c; /* --term-lime */
+  --warning: #fbbf24;
+  --rule: #ff7fb4;
+  --border: #3d2530;
+  --input: #3d2530;
+  --ring: #ff7fb4;
+  --code: #120a0f;
+  --sidebar: #1a0d14;
+}
+
+/* How a label (a button, a badge, a heading's eyebrow) is set: hqrepo's mono, upper case, spaced. */
+:root {
+  --label-case: uppercase;
+  --label-tracking: 0.1em;
+}
+
+@theme inline {
+  --font-sans: "Inter", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --font-brand: "Barlow Condensed", "Inter", sans-serif;
+  --font-label: var(--font-mono);
+  /* Square, as hqrepo's chrome is; `xs` stays for tiny badges. */
+  --radius-xs: 2px;
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-xl: 0px;
+  --radius-2xl: 0px;
+  --radius-3xl: 0px;
+  --radius-4xl: 0px;
+}

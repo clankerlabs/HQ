@@ -224,12 +224,13 @@ export function plan(files, all, root = ROOT) {
       run: need((f) => under(f, "packages/orchestrator/deploy/")),
     },
     {
-      name: "client unit tests and build",
+      name: "client types, unit tests and build",
       cmds: withInstall("apps/client", [
         "pnpm",
         ["run", "knip"],
         "apps/client",
       ]).concat([
+        ["pnpm", ["run", "check:types"], "apps/client"],
         ["pnpm", ["test"], "apps/client"],
         ["pnpm", ["run", "build"], "apps/client"],
       ]),

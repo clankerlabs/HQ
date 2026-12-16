@@ -29,11 +29,15 @@ export type SignInRefusalReason =
 
 export class SignInRefusedError extends Error {
   override readonly name = "SignInRefusedError";
+  readonly code: SignInRefusalCode;
+  readonly reason: SignInRefusalReason | null;
   constructor(
-    readonly code: SignInRefusalCode,
-    readonly reason: SignInRefusalReason | null = null,
+    code: SignInRefusalCode,
+    reason: SignInRefusalReason | null = null,
   ) {
     super(`Sign-in refused (${code})`);
+    this.code = code;
+    this.reason = reason;
   }
 }
 

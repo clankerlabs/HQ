@@ -8,5 +8,6 @@
   "docsUrl": "https://github.com/clankerlabs/HQ/blob/main/docs/",
   "schemaBase": "https://raw.githubusercontent.com/clankerlabs/HQ/main/schema",
   "defaultApiOrigin": "https://api.example.com",
+  "brand": { "id": "hq" },
   "standardSets": ["packages/common/standards"]
 }

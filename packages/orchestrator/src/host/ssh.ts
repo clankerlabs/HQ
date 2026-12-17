@@ -37,6 +37,12 @@ export interface SshTarget {
   user: string;
   privateKey: string;
   hostKey: HostKeyPolicy;
+  /**
+   * `local`: the host is the machine this process runs on (compute `local`), and a script runs in
+   * a shell here (host/local-runner.ts). There is no key and no host key to check: `privateKey` is
+   * empty and `hostKey` is never consulted. Absent: ssh.
+   */
+  transport?: "local" | undefined;
 }
 
 export interface SshRunner {
@@ -183,20 +189,38 @@ function sshExec(
   stdin: string | undefined,
   log?: (line: string) => void,
 ): Promise<{ code: number; output: string }> {
+  return spawnScript(
+    "ssh",
+    [
+      ...SSH_BASE_ARGS,
+      ...hostKeyArgs(target, files.knownHosts),
+      "-i",
+      files.keyFile,
+      sshDestination(target),
+      ...remote,
+    ],
+    stdin,
+    log,
+  );
+}
+
+/**
+ * Run a command with `stdin` on its standard input; resolves with its exit code and its stdout and
+ * stderr together. Shared by the ssh transport and the local one (host/local-runner.ts), so a script's
+ * output is logged the same way wherever it runs.
+ */
+export function spawnScript(
+  command: string,
+  args: string[],
+  stdin: string | undefined,
+  log?: (line: string) => void,
+): Promise<{ code: number; output: string }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(
-      "ssh",
-      [
-        ...SSH_BASE_ARGS,
-        ...hostKeyArgs(target, files.knownHosts),
-        "-i",
-        files.keyFile,
-        sshDestination(target),
-        ...remote,
-      ],
-      { stdio: ["pipe", "pipe", "pipe"], env: process.env },
-    );
-    // REMOTE OUTPUT IS MASKED WHERE IT IS LOGGED. Every streamed line passes the
+    const child = spawn(command, args, {
+      stdio: ["pipe", "pipe", "pipe"],
+      env: process.env,
+    });
+    // OUTPUT IS MASKED WHERE IT IS LOGGED. Every streamed line passes the
     // process-wide masker holding every resolved secret value. A chunk boundary
     // can fall inside a value, so each stream is buffered to whole lines first.
     // The returned text is the caller's DATA (a file read back, a probe's
@@ -240,7 +264,7 @@ function sshExec(
       err.end();
       resolve({ code: code ?? 1, output });
     });
-    // A remote that exits before reading the script closes the pipe: the exit
+    // A command that exits before reading the script closes the pipe: the exit
     // code is the verdict, not the write error.
     child.stdin.on("error", () => {});
     if (stdin !== undefined) child.stdin.end(stdin);

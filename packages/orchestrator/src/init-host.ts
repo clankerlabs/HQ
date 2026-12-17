@@ -1,3 +1,5 @@
+import { LOOPBACK_ZONE } from "./schema/refs.js";
+import { webOrigin } from "./schema/origin.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as yaml from "yaml";
@@ -15,6 +17,7 @@ import { FLEET_FILE } from "./fleet/fleet-file.js";
  * name, read from the spec itself rather than a list kept beside it.
  *
  * The profiles are DATA (`templates/hosts/*.yml.tpl`):
+ *   this-machine  the machine hq runs on: no server, no zone, no key, names under localhost
  *   own-server  a server you already run, on any cloud: ssh, its own TLS, DNS by hand
  *   aws         one AWS account: instance, firewall, address, wildcard record, state
  *   hetzner     the reference host: no public port, tunnel, tailnet
@@ -22,7 +25,12 @@ import { FLEET_FILE } from "./fleet/fleet-file.js";
 /** Beside the repository templates, not among them: a host spec names its vendors by key. */
 const HOST_TEMPLATE_DIR = path.resolve(__dirname, "..", "templates", "hosts");
 
-export const HOST_PROFILES = ["own-server", "aws", "hetzner"] as const;
+export const HOST_PROFILES = [
+  "this-machine",
+  "own-server",
+  "aws",
+  "hetzner",
+] as const;
 type HostProfile = (typeof HOST_PROFILES)[number];
 
 const STATE_HOMES = ["local", "aws", "cloudflare"] as const;
@@ -45,6 +53,8 @@ export interface InitHostOptions {
   sshUser?: string | undefined;
   /** `own-server`: where the state lives. Default `local`. */
   state?: string | undefined;
+  /** `this-machine`: the loopback port the names answer on, when 80 is taken. */
+  port?: string | undefined;
   /** `aws`, or `--state aws`. */
   region?: string | undefined;
   instanceType?: string | undefined;
@@ -76,6 +86,7 @@ export interface InitHostResult {
 
 /** What each profile cannot be written without. */
 const REQUIRED: Record<HostProfile, (keyof InitHostOptions)[]> = {
+  "this-machine": [],
   "own-server": ["address", "email"],
   aws: ["region", "hostedZone", "email"],
   hetzner: ["account"],
@@ -109,11 +120,42 @@ export function initHost(opts: InitHostOptions): InitHostResult {
     errors.push(
       "--id is required: lowercase letters, digits and dashes (at most 32), starting with a letter",
     );
-  const zone = opts.zone ?? "";
-  if (!ZONE.test(zone))
-    errors.push(
-      "--zone is required: the DNS zone the names live in (`dev.example.com`)",
-    );
+  const machine = profile === "this-machine";
+  const zone = machine ? "localhost" : (opts.zone ?? "");
+  if (machine) {
+    // Everything that names a server, a zone or an account belongs to the other profiles.
+    for (const k of [
+      "zone",
+      "email",
+      "address",
+      "sshUser",
+      "region",
+      "instanceType",
+      "hostedZone",
+      "account",
+      "serverType",
+      "location",
+      "tag",
+      "imageNamespace",
+      "privateImages",
+    ] as const)
+      if (opts[k] !== undefined && opts[k] !== false)
+        errors.push(
+          `${flag(k)} belongs to the profiles with a server: this-machine serves names under localhost and builds its images here`,
+        );
+    if (
+      opts.port !== undefined &&
+      !(/^\d{1,5}$/.test(opts.port) && +opts.port >= 1 && +opts.port <= 65535)
+    )
+      errors.push(`--port \`${opts.port}\` is not a port (1 to 65535)`);
+  } else {
+    if (opts.port !== undefined)
+      errors.push("--port belongs to --profile this-machine");
+    if (!ZONE.test(zone))
+      errors.push(
+        "--zone is required: the DNS zone the names live in (`dev.example.com`)",
+      );
+  }
   for (const k of REQUIRED[profile])
     if (!opts[k])
       errors.push(`${flag(k)} is required for --profile ${profile}`);
@@ -135,7 +177,7 @@ export function initHost(opts: InitHostOptions): InitHostResult {
     errors.push(
       `--account \`${opts.account}\` is not an account id (32 hex characters)`,
     );
-  if (opts.gatewayTag !== undefined && !opts.gateway)
+  if (opts.gatewayTag !== undefined && !opts.gateway && !machine)
     errors.push("--gateway-tag belongs to --gateway");
   if (
     opts.gatewayTag !== undefined &&
@@ -184,6 +226,8 @@ export function initHost(opts: InitHostOptions): InitHostResult {
       imageNamespace: opts.imageNamespace ?? REPLICA.imageNamespace,
       privateImages: opts.privateImages ? "1" : undefined,
       gatewayTag: opts.gatewayTag ?? `v${ENGINE_VERSION}`,
+      port:
+        opts.port !== undefined && opts.port !== "80" ? opts.port : undefined,
       // A host that terminates its own TLS has no edge account to publish the
       // app to, so it serves the app itself; the reference host keeps its own.
       gatewayAppOnHost: opts.gateway && profile !== "hetzner" ? "1" : undefined,
@@ -215,6 +259,7 @@ function nextSteps(
   profile: HostProfile,
   defaultNamespace: boolean,
 ): string[] {
+  if (profile === "this-machine") return machineSteps(spec);
   const next: string[] = [];
   const home = spec.state.orchestrator?.backend ?? "cloudflare";
   if (home === "cloudflare")
@@ -248,6 +293,19 @@ function nextSteps(
   return next;
 }
 
+/** The steps of a host that is this machine: no account, no record, no server to wait for. */
+function machineSteps(spec: HostSpec): string[] {
+  const id = spec.id;
+  return [
+    `see the two things still needed (the GitHub App and the broker secret): \`orchestrator setup plan --host ${id}\``,
+    `create the GitHub App, one approval in the browser: \`orchestrator setup github-app --host ${id}\``,
+    `build the images on this machine (a few minutes, once per release): \`orchestrator host images --host ${id}\``,
+    `write the fleet file if there is none (\`orchestrator init fleet\`), then start the host: \`orchestrator host up --host ${id} --fleet ${FLEET_FILE}\``,
+    `start your pod: \`orchestrator container provision --host ${id} --user <your GitHub login> --repo ${FLEET_FILE}\`, then \`orchestrator container shell\` with the same flags`,
+    `open ${webOrigin(spec, "app.localhost")} and sign in with GitHub`,
+  ];
+}
+
 export function renderInitHost(r: InitHostResult): string {
   if (!r.ok) return r.errors.map((e) => `error: ${e}`).join("\n");
   return [
@@ -265,5 +323,8 @@ export function renderInitHost(r: InitHostResult): string {
 export function manualDnsRecords(spec: HostSpec, address: string): string[] {
   if (spec.dns.provider !== "manual") return [];
   const type = address.includes(":") ? "AAAA" : "A";
-  return spec.dns.zones.map((z) => `*.${z}  ${type}  ${address}`);
+  // Every name under `localhost` already is the loopback: there is nothing to create.
+  return spec.dns.zones
+    .filter((z) => z !== LOOPBACK_ZONE)
+    .map((z) => `*.${z}  ${type}  ${address}`);
 }

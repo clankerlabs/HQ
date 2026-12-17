@@ -8,6 +8,7 @@ import { createHmac, generateKeyPairSync } from "node:crypto";
 import { readFileSync, readdirSync, statSync, writeFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { testServer, client, fakeGithub, tmp, sleep } from "./helpers.mjs";
+import { agentBase } from "../src/broker.js";
 
 const BROKER_SECRET = "a-broker-secret-of-at-least-32-characters!";
 const { privateKey, publicKey } = generateKeyPairSync("rsa", {
@@ -292,6 +293,14 @@ test("broker: no token a pod can ask for may write a workflow file", async () =>
   // The workflows scope does not exist.
   const w = await broker("/broker/github-token?repo=clankerlabs/web&scope=workflows", h);
   assert.equal(w.status, 400);
+});
+
+test("broker: an agent token's server is the public origin, unless that is the loopback", () => {
+  const at = new URL("http://traefik/broker/agent-token");
+  assert.equal(agentBase({ GATEWAY_PUBLIC_ORIGIN: "https://gateway.example.com" }, at), "https://gateway.example.com");
+  assert.equal(agentBase({ GATEWAY_PUBLIC_ORIGIN: "http://gateway.localhost" }, at), "http://traefik", "a pod cannot open a localhost name");
+  assert.equal(agentBase({ GATEWAY_PUBLIC_ORIGIN: "http://gateway.localhost:8080/" }, at), "http://traefik");
+  assert.equal(agentBase({}, at), "http://traefik", "no public origin: the address asked at");
 });
 
 test("broker: agent tokens for pods, under both paths", async () => {

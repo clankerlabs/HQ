@@ -253,7 +253,7 @@ describe("schema/fleet.ts", () => {
     expect(
       issues(BASELINE.replace("./hosts/acme-hel1.yml", "{ id: bad_id }")),
     ).toContain(
-      "host: as an inline host spec — access: Invalid input: expected object, received undefined; compute: Invalid input: expected object, received undefined; dns: Invalid input: expected object, received undefined; id: lower-case letters, digits and single hyphens;",
+      "host: as an inline host spec — access: Invalid input: expected object, received undefined; compute: Invalid input: expected object, received undefined; id: lower-case letters, digits and single hyphens;",
     );
     // One bad field in an otherwise complete inline spec: zod forwards that
     // arm's issue with its full path.

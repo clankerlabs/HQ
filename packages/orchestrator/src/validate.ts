@@ -72,6 +72,8 @@ import {
   podWorkspacePath,
 } from "./plan.js";
 import { FLEET_FILE } from "./fleet/fleet-file.js";
+import { isLoopbackName } from "./schema/origin.js";
+import { isMachineImage } from "./schema/safe.js";
 
 /**
  * `orchestrator validate` — the whole thing, in one call, so the CLI, the reusable
@@ -152,7 +154,8 @@ export function crossCheck(
   // ingress: none + public ports → warning. Legal (Tailscale-only hosts
   // still run the services), but every `public: true` is a hostname nobody
   // can reach.
-  if (host.ingress.provider === "none") {
+  // A loopback zone is served on this machine by design: nobody else is meant to reach it.
+  if (host.ingress.provider === "none" && !isLoopbackName(zone)) {
     const pub = manifest.ports.filter((p) => p.public).map((p) => p.name);
     if (pub.length)
       warnings.push(
@@ -207,7 +210,13 @@ export function crossCheck(
         `resources.upstash[${r.name}]: host \`${host.id}\` provides no upstash database named \`${r.name}\` — \`container provision\` will refuse this manifest against it`,
       );
 
-  if (manifest.image.ref && !manifest.image.pull && !host.image?.pull) {
+  // An image under `localhost/` is built on the machine and never pulled: no token to ask for.
+  if (
+    manifest.image.ref &&
+    !isMachineImage(manifest.image.ref) &&
+    !manifest.image.pull &&
+    !host.image?.pull
+  ) {
     warnings.push(
       `image.ref \`${manifest.image.ref}\` has no pull token (manifest \`image.pull\` or host \`image.pull\`) — fine only if the image is public`,
     );
@@ -829,7 +838,8 @@ function podCrossCheck(
     // pod's routes are rendered ungated there (routes.ts `gated`), because
     // the sign-in gate is the gateway's. Refused, naming the explicit way
     // out (`auth: none`). A single container needs no rule: its routes are
-    // always gated, so without a gateway Traefik drops them (fail closed).
+    // gated, so without a gateway Traefik drops them (fail closed), except
+    // under the loopback zone, which nobody but the machine reaches.
     const ungated = ungatedPorts(m, host);
     if (ungated.length)
       errors.push(`${r.slug}: ${ungatedPortsMessage(host.id, ungated)}`);

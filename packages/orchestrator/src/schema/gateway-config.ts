@@ -25,6 +25,8 @@
  * names a `gateway:` field the schema does not have.
  */
 
+import { webOrigin } from "./origin.js";
+
 /** Where the value comes from. */
 type GatewaySource =
   /** A `secret:NAME` reference into the host's secrets provider (`<field>`). */
@@ -515,17 +517,21 @@ export const GATEWAY_CONFIG: readonly GatewayConfigEntry[] = [
  * The pod gate's two computed values for a host: the zone pod hostnames
  * live under (the host's FIRST `dns.zones` entry — the one `planContainer`
  * renders hostnames in by default) and the app's origin, `https://app.<zone>`
+ * (`webOrigin`: `http://app.localhost[:port]` on a host that is this machine)
  * — the same one `deploy.yml` attaches to the Pages project. Shared by
  * `gatewayEnv` (what the server is configured with) and `container/verify.ts`
  * (what a gated route's 302 must point at).
  */
-export function podGateDefaults(spec: { dns: { zones: readonly string[] } }): {
+export function podGateDefaults(spec: {
+  dns: { zones: readonly string[] };
+  compute: { local?: { port?: number | undefined } | undefined };
+}): {
   zone: string;
   appOrigin: string;
 } {
   const zone = spec.dns.zones[0];
   if (!zone) throw new Error("the host spec lists no `dns.zones` entry");
-  return { zone, appOrigin: `https://app.${zone}` };
+  return { zone, appOrigin: webOrigin(spec, `app.${zone}`) };
 }
 
 /** Does this host serve the web app itself (`gateway.app.serve: host`)? Absent or `external`: someone else does. */
@@ -543,6 +549,7 @@ export function hostServesApp(spec: {
  */
 export function appHostname(spec: {
   dns: { zones: readonly string[] };
+  compute: { local?: { port?: number | undefined } | undefined };
 }): string {
   return new URL(podGateDefaults(spec).appOrigin).hostname;
 }

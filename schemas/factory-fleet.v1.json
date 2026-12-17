@@ -53,9 +53,10 @@
                     "hetzner",
                     "aws",
                     "existing-host",
-                    "custom"
+                    "custom",
+                    "local"
                   ],
-                  "description": "Compute provider. `hetzner` and `aws` create the VM; `existing-host` converges a VM you already run (any cloud); `custom` runs a module of your own that creates it on any cloud with an infrastructure provider package. `existing-host` is experimental: built and tested under mocks only, not yet run on real infrastructure."
+                  "description": "Compute provider. `hetzner` and `aws` create the VM; `existing-host` converges a VM you already run (any cloud); `custom` runs a module of your own that creates it on any cloud with an infrastructure provider package; `local` is the machine the engine runs on, reached with no ssh and changed only inside the host's own folder and its containers. `existing-host` is experimental: built and tested under mocks only, not yet run on real infrastructure. `local` is experimental: built and tested under mocks only, not yet run on real infrastructure."
                 },
                 "custom": {
                   "type": "object",
@@ -188,6 +189,28 @@
                       "type": "string",
                       "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
                       "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "local": {
+                  "description": "`local` only. Absent: the defaults. Nothing here names an address or a key: there is no network between the engine and this host.",
+                  "type": "object",
+                  "properties": {
+                    "runAs": {
+                      "default": "self",
+                      "description": "Who the host's scripts run as. `self` (default): the user who runs the verbs, who must be able to use the container engine (a member of the `docker` group). `root`: through `sudo -n`, so sudo must not ask for a password.",
+                      "type": "string",
+                      "enum": [
+                        "self",
+                        "root"
+                      ]
+                    },
+                    "port": {
+                      "description": "The port on `127.0.0.1` the host's web answers on (`http://<pod>.localhost:<port>`). Default 80. Only on this machine's loopback, never on another address. Set it when 80 is taken; `ingress.provider: cloudflare-tunnel` dials 80 and keeps it.",
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 65535
                     }
                   },
                   "additionalProperties": false
@@ -353,6 +376,10 @@
               "additionalProperties": false
             },
             "dns": {
+              "description": "Where the host's names are written. Absent: `manual` with no zone, which only a host whose ingress publishes no name (`none`) can be.",
+              "default": {
+                "provider": "manual"
+              },
               "type": "object",
               "properties": {
                 "provider": {
@@ -367,13 +394,13 @@
                   ]
                 },
                 "zones": {
-                  "minItems": 1,
+                  "default": [],
+                  "description": "Zones the factory may write records into. Only records tagged `managed-by=factory/<host>` are ever touched. At least one unless `ingress.provider` is `none`, which publishes no name.",
                   "type": "array",
                   "items": {
                     "type": "string",
-                    "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+)+$"
-                  },
-                  "description": "Zones the factory may write records into. Only records tagged `managed-by=factory/<host>` are ever touched."
+                    "pattern": "^(?:localhost|[a-z0-9-]+(\\.[a-z0-9-]+)+)$"
+                  }
                 },
                 "tokenFrom": {
                   "default": "secret:cloudflareApiKey",
@@ -452,9 +479,6 @@
                   "additionalProperties": false
                 }
               },
-              "required": [
-                "zones"
-              ],
               "additionalProperties": false
             },
             "access": {
@@ -464,9 +488,10 @@
                   "type": "string",
                   "enum": [
                     "tailscale",
-                    "ssh-direct"
+                    "ssh-direct",
+                    "local"
                   ],
-                  "description": "How developers reach their containers. `tailscale` joins each container to a tailnet; `ssh-direct` exposes sshd on the host's public address."
+                  "description": "How developers reach their containers. `tailscale` joins each container to a tailnet; `ssh-direct` exposes sshd on the host's public address; `local` is the owner at the machine itself (`compute.provider: local`), who opens a pod's shell through the engine, with no network path at all. `local` is experimental: built and tested under mocks only, not yet run on real infrastructure."
                 },
                 "tailscale": {
                   "type": "object",
@@ -672,7 +697,7 @@
               "type": "object",
               "properties": {
                 "namespace": {
-                  "description": "The registry namespace this host's images come from: the one your own image pipeline pushes to (`ghcr.io/acme`). `gateway.image` defaults to `<namespace>/factory-gateway` and `image.netImage` to `<namespace>/factory-base:<float>`. Absent: this replica's own namespace (`replica.json`), kept as the default for one release; `orchestrator doctor` warns while a host relies on it.",
+                  "description": "The registry namespace this host's images come from: the one your own image pipeline pushes to (`ghcr.io/acme`). `gateway.image` defaults to `<namespace>/factory-gateway` and `image.netImage` to `<namespace>/factory-base:<float>`. Absent: this replica's own namespace (`replica.json`), kept as the default for one release; `orchestrator doctor` warns while a host relies on it. `localhost/hq` (for a host that is this machine, `compute.provider: local`): the images are built on the machine with `hq host images` and never pulled.",
                   "type": "string",
                   "pattern": "^[a-z0-9.-]+(:\\d+)?(\\/[a-z0-9._-]+)+$"
                 },
@@ -1315,7 +1340,6 @@
             "namePrefix",
             "compute",
             "ingress",
-            "dns",
             "access",
             "secrets",
             "state"
@@ -1373,9 +1397,10 @@
                       "hetzner",
                       "aws",
                       "existing-host",
-                      "custom"
+                      "custom",
+                      "local"
                     ],
-                    "description": "Compute provider. `hetzner` and `aws` create the VM; `existing-host` converges a VM you already run (any cloud); `custom` runs a module of your own that creates it on any cloud with an infrastructure provider package. `existing-host` is experimental: built and tested under mocks only, not yet run on real infrastructure."
+                    "description": "Compute provider. `hetzner` and `aws` create the VM; `existing-host` converges a VM you already run (any cloud); `custom` runs a module of your own that creates it on any cloud with an infrastructure provider package; `local` is the machine the engine runs on, reached with no ssh and changed only inside the host's own folder and its containers. `existing-host` is experimental: built and tested under mocks only, not yet run on real infrastructure. `local` is experimental: built and tested under mocks only, not yet run on real infrastructure."
                   },
                   "custom": {
                     "type": "object",
@@ -1508,6 +1533,28 @@
                         "type": "string",
                         "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
                         "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "local": {
+                    "description": "`local` only. Absent: the defaults. Nothing here names an address or a key: there is no network between the engine and this host.",
+                    "type": "object",
+                    "properties": {
+                      "runAs": {
+                        "default": "self",
+                        "description": "Who the host's scripts run as. `self` (default): the user who runs the verbs, who must be able to use the container engine (a member of the `docker` group). `root`: through `sudo -n`, so sudo must not ask for a password.",
+                        "type": "string",
+                        "enum": [
+                          "self",
+                          "root"
+                        ]
+                      },
+                      "port": {
+                        "description": "The port on `127.0.0.1` the host's web answers on (`http://<pod>.localhost:<port>`). Default 80. Only on this machine's loopback, never on another address. Set it when 80 is taken; `ingress.provider: cloudflare-tunnel` dials 80 and keeps it.",
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 65535
                       }
                     },
                     "additionalProperties": false
@@ -1673,6 +1720,10 @@
                 "additionalProperties": false
               },
               "dns": {
+                "description": "Where the host's names are written. Absent: `manual` with no zone, which only a host whose ingress publishes no name (`none`) can be.",
+                "default": {
+                  "provider": "manual"
+                },
                 "type": "object",
                 "properties": {
                   "provider": {
@@ -1687,13 +1738,13 @@
                     ]
                   },
                   "zones": {
-                    "minItems": 1,
+                    "default": [],
+                    "description": "Zones the factory may write records into. Only records tagged `managed-by=factory/<host>` are ever touched. At least one unless `ingress.provider` is `none`, which publishes no name.",
                     "type": "array",
                     "items": {
                       "type": "string",
-                      "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+)+$"
-                    },
-                    "description": "Zones the factory may write records into. Only records tagged `managed-by=factory/<host>` are ever touched."
+                      "pattern": "^(?:localhost|[a-z0-9-]+(\\.[a-z0-9-]+)+)$"
+                    }
                   },
                   "tokenFrom": {
                     "default": "secret:cloudflareApiKey",
@@ -1772,9 +1823,6 @@
                     "additionalProperties": false
                   }
                 },
-                "required": [
-                  "zones"
-                ],
                 "additionalProperties": false
               },
               "access": {
@@ -1784,9 +1832,10 @@
                     "type": "string",
                     "enum": [
                       "tailscale",
-                      "ssh-direct"
+                      "ssh-direct",
+                      "local"
                     ],
-                    "description": "How developers reach their containers. `tailscale` joins each container to a tailnet; `ssh-direct` exposes sshd on the host's public address."
+                    "description": "How developers reach their containers. `tailscale` joins each container to a tailnet; `ssh-direct` exposes sshd on the host's public address; `local` is the owner at the machine itself (`compute.provider: local`), who opens a pod's shell through the engine, with no network path at all. `local` is experimental: built and tested under mocks only, not yet run on real infrastructure."
                   },
                   "tailscale": {
                     "type": "object",
@@ -1992,7 +2041,7 @@
                 "type": "object",
                 "properties": {
                   "namespace": {
-                    "description": "The registry namespace this host's images come from: the one your own image pipeline pushes to (`ghcr.io/acme`). `gateway.image` defaults to `<namespace>/factory-gateway` and `image.netImage` to `<namespace>/factory-base:<float>`. Absent: this replica's own namespace (`replica.json`), kept as the default for one release; `orchestrator doctor` warns while a host relies on it.",
+                    "description": "The registry namespace this host's images come from: the one your own image pipeline pushes to (`ghcr.io/acme`). `gateway.image` defaults to `<namespace>/factory-gateway` and `image.netImage` to `<namespace>/factory-base:<float>`. Absent: this replica's own namespace (`replica.json`), kept as the default for one release; `orchestrator doctor` warns while a host relies on it. `localhost/hq` (for a host that is this machine, `compute.provider: local`): the images are built on the machine with `hq host images` and never pulled.",
                     "type": "string",
                     "pattern": "^[a-z0-9.-]+(:\\d+)?(\\/[a-z0-9._-]+)+$"
                   },
@@ -2635,7 +2684,6 @@
               "namePrefix",
               "compute",
               "ingress",
-              "dns",
               "access",
               "secrets",
               "state"

@@ -5,6 +5,24 @@ What stays the same between releases, and how a removal is announced, is in
 [docs/stability.md](docs/stability.md). To take a release into a copy you run, see
 [UPGRADING.md](UPGRADING.md).
 
+## v2.2.0 (2026-12-17)
+
+- test(images): list the machine proxy's sudoers drop-in with its reason
+- fix(host): host down on this machine stops what host up started
+- fix(container): print a loopback origin as http after provision
+- fix(host): say this machine, not ssh, for a local transport
+- fix(images): read the machine's proxy from the member env file
+- fix(container): open a container's routes under the loopback zone
+- feat(images): trust the machine's proxy named by the standard env
+- fix(container): pull, then up, so each service's pull policy holds
+- feat(container): a shell and loopback cards for a pod on this machine
+- feat(host): origins on the loopback, and a pod's way to the gateway
+- feat(host): a local host on the loopback, under localhost
+- feat(host): build a host's images on the machine itself
+- feat(host): a converge that leaves its owner's machine alone
+- feat(schema): compute local, access local and a host with no zone
+- feat(host): a local runner behind the host transport
+
 ## v2.1.7 (2026-12-16)
 
 - fix(client): the image copies the brand packs; types resolve from the client

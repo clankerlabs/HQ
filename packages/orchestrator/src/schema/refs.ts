@@ -72,10 +72,21 @@ export const HostnameTemplate = z
   );
 
 /** A DNS zone name: at least two labels, lower-case, no trailing dot. */
-const ZONE_PATTERN = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
+/**
+ * The zone of a host that is this machine: every name under it is the loopback (RFC 6761), so it needs no
+ * record and no account. Inside a container it is that container's own loopback, so a pod reaches the
+ * gateway by another name (`podGatewayOrigin`), and Node's resolver knows `localhost` alone, so the engine
+ * sends such a name to 127.0.0.1 itself (`engineFetch`).
+ */
+export const LOOPBACK_ZONE = "localhost";
+
+const ZONE_PATTERN = /^(?:localhost|[a-z0-9-]+(\.[a-z0-9-]+)+)$/;
 export const Zone = z
   .string()
-  .regex(ZONE_PATTERN, "a DNS zone such as `example.com`");
+  .regex(
+    ZONE_PATTERN,
+    "a DNS zone such as `example.com`, or `localhost` on a host that is this machine",
+  );
 
 /** A GitHub login: 1–39 alphanumerics/hyphens, no leading/trailing hyphen. */
 export const GITHUB_LOGIN_PATTERN =

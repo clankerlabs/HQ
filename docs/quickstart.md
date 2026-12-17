@@ -244,10 +244,10 @@ The project publishes no image. A host runs two, `factory-base` (the developer c
 (the sign-in and coordination server), and your own HQ builds both from the engine, in your own account, and keeps
 them in your own registry. A host that comes up before they exist has nothing to pull, so this comes first:
 
-1. The repository that holds your HQ needs the `images.yml` workflow: `hq standard sync --write` renders it
-   once `standard.values.images` is `true`. The file holds
-   the placeholder `REPLACE_WITH_RELEASE_SHA` where the engine commit goes: put the 40-character commit of the
-   release you run there, commit and push.
+1. The repository that holds your HQ needs the `images.yml` workflow. A copy of `hq` carries it, and builds from
+   the commit it is on. A repository of your own gets it from `hq standard sync --write` once
+   `standard.values.images` is `true`, and builds the engine at `standard.values.engineRef`, which `hq init` writes
+   as the release your engine checkout runs. Commit and push it.
 2. Run the **Images** workflow once, from the default branch. It checks the engine out at that commit, builds both
    images and pushes them to `ghcr.io/<owner of the HQ>` with the workflow's own token, so there is no secret to
    add. Each image gets the exact tag of the release (`v1.45.0`), and `factory-base` also the float `1`.
@@ -264,9 +264,11 @@ new exact tag, and the host spec's `gateway.imageTag` moves to it.
 
 ## 3. The workflow — one job that calls the reusable workflow
 
-In the repository that holds your HQ. **Pin the 40-character SHA** on the `uses:`
-line and in `orchestrator_ref`, and let your dependency bot move both. The SHA shown is a placeholder: use the
-commit of the release you run.
+In the repository that holds your HQ. `hq init workflow --host acme` writes this file as
+`orchestrator.yml` in `.github/workflows`, with both pins filled from the release your engine checkout runs
+([`init workflow`](cli.md#init-workflow)); it writes it once, and from then on it is yours. **Pin the 40-character
+SHA** on the `uses:` line and in `orchestrator_ref`, and let your dependency bot move both. The SHA shown is a
+placeholder: use the commit of the release you run.
 
 ```yaml
 name: Orchestrator

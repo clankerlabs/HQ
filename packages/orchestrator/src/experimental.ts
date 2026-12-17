@@ -20,7 +20,12 @@ const SAYS = `is experimental: ${EXPERIMENTAL_BASIS} (docs/known-limits.md)`;
 export function experimentalHostNotes(host: HostSpec, where = ""): string[] {
   const at = where ? ` of host \`${where}\`` : "";
   const out: string[] = [];
-  for (const capability of ["compute", "ingress", "secrets"] as const) {
+  for (const capability of [
+    "compute",
+    "ingress",
+    "access",
+    "secrets",
+  ] as const) {
     const provider: string = host[capability].provider;
     if (EXPERIMENTAL_PROVIDERS[capability].has(provider))
       out.push(`\`${capability}.provider: ${provider}\`${at} ${SAYS}`);

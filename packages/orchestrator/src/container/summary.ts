@@ -14,21 +14,45 @@ import {
  * goes to the job summary (`GITHUB_STEP_SUMMARY`) and stdout ONLY. The
  * commands it names are the orchestrator's own.
  */
+/**
+ * How a person reaches what a card names. `origin` is the host's rule for a name (`webOrigin`:
+ * `https://<name>`, or `http://<name>[:port]` on a host that is this machine). `shell`, set only on
+ * a host that is this machine, is the command that opens a member: there is no tailnet and no ssh.
+ */
+export interface Reach {
+  origin: (hostname: string) => string;
+  shell?: ((entry: string) => string) | undefined;
+}
+
+const OVER_TLS: Reach = { origin: (h) => `https://${h}` };
+
 export function renderOnboarding(c: {
   manifest: ResolvedManifest;
   plan: ContainerPlan;
   verify: VerifyResult;
+  reach?: Reach | undefined;
 }): string {
   const { manifest, plan } = c;
+  const reach = c.reach ?? OVER_TLS;
   const lines: string[] = [];
   lines.push("## Dev environment ready");
   lines.push("");
   lines.push(`**Developer:** ${plan.user}`);
-  lines.push(`**Web preview:** https://${plan.hostname}`);
+  lines.push(`**Web preview:** ${reach.origin(plan.hostname)}`);
   const extra = plan.routes.filter((r) => r.kind === "subdomain" && r.public);
-  for (const r of extra) lines.push(`**${r.name}:** https://${r.hostname}`);
+  for (const r of extra)
+    lines.push(`**${r.name}:** ${reach.origin(r.hostname)}`);
   lines.push("");
-  if (plan.tailscaleHostname) {
+  if (reach.shell) {
+    lines.push(
+      "### Shell",
+      "",
+      "```bash",
+      reach.shell(manifest.repo.name),
+      "```",
+      "",
+    );
+  } else if (plan.tailscaleHostname) {
     lines.push("### SSH access");
     lines.push("");
     lines.push("```bash");
@@ -286,16 +310,18 @@ export function switchLines(pod: PodPlan, member: PodMemberPlan): string[] {
 function memberTable(
   pod: PodPlan,
   members: readonly PodSummaryMember[],
+  reach: Reach = OVER_TLS,
 ): string[] {
+  const way = reach.shell ? "shell" : "ssh";
   const lines = [
-    "| Repo | Service | ssh | Preview when selected | Selected |",
+    `| Repo | Service | ${way} | Preview when selected | Selected |`,
     "|---|---|---|---|---|",
   ];
   for (const m of members)
     lines.push(
-      `| ${m.plan.slug} | \`${m.plan.service}\` | \`${m.plan.netns === "isolated" ? isolatedSsh(pod, members, m) : `ssh -p ${m.plan.sshPort} ${m.manifest.repo.user}@${pod.tailscaleHostname}`}\` | ${m.plan.hostnames
+      `| ${m.plan.slug} | \`${m.plan.service}\` | \`${reach.shell ? reach.shell(m.plan.slug) : m.plan.netns === "isolated" ? isolatedSsh(pod, members, m) : `ssh -p ${m.plan.sshPort} ${m.manifest.repo.user}@${pod.tailscaleHostname}`}\` | ${m.plan.hostnames
         .filter((h) => publicHostnames(m.plan.plan).includes(h))
-        .map((h) => `https://${h}`)
+        .map((h) => reach.origin(h))
         .join(", ")} | ${m.plan.slug === pod.selected ? "**yes**" : ""} |`,
     );
   for (const w of pod.workspaces)
@@ -314,8 +340,10 @@ export function renderPodOnboarding(c: {
   pod: PodPlan;
   members: readonly PodSummaryMember[];
   verify: PodVerifyResult;
+  reach?: Reach | undefined;
 }): string {
   const { pod, members } = c;
+  const reach = c.reach ?? OVER_TLS;
   const selected =
     members.find((m) => m.plan.slug === pod.selected) ?? members[0]!;
   const lines: string[] = [];
@@ -323,13 +351,29 @@ export function renderPodOnboarding(c: {
   lines.push("");
   lines.push(`**Developer:** ${pod.user}`);
   lines.push(
-    `**Web preview:** https://${pod.apex} → ${selected.plan.slug} (selected)`,
+    `**Web preview:** ${reach.origin(pod.apex)} → ${selected.plan.slug} (selected)`,
   );
+  if (reach.shell) {
+    lines.push("");
+    lines.push(...memberTable(pod, members, reach));
+    lines.push("");
+    lines.push("### Shell");
+    lines.push("");
+    lines.push(
+      "This host is this machine: a member opens with `docker exec`, with no tailnet and no ssh.",
+    );
+    lines.push("");
+    lines.push("```bash");
+    for (const m of members) lines.push(reach.shell(m.plan.slug));
+    lines.push("```");
+    lines.push(...podInside(pod, members, selected, c.verify.warnings));
+    return `${lines.join("\n")}\n`;
+  }
   lines.push(
     `**Tailnet device:** \`${pod.tailscaleHostname}\` (one for every repo)`,
   );
   lines.push("");
-  lines.push(...memberTable(pod, members));
+  lines.push(...memberTable(pod, members, reach));
   lines.push("");
   lines.push("### SSH access");
   lines.push("");
@@ -376,6 +420,18 @@ export function renderPodOnboarding(c: {
     if (m.plan.slug !== pod.selected) lines.push(...switchLines(pod, m.plan));
   if (members.length === 1) lines.push(...switchLines(pod, selected.plan));
   lines.push("```");
+  lines.push(...podInside(pod, members, selected, c.verify.warnings));
+  return `${lines.join("\n")}\n`;
+}
+
+/** The end of a pod's card: what runs inside a member, and the warnings. */
+function podInside(
+  _pod: PodPlan,
+  _members: readonly PodSummaryMember[],
+  selected: PodSummaryMember,
+  warnings: readonly string[],
+): string[] {
+  const lines: string[] = [];
   lines.push("");
   lines.push("### Inside a member");
   lines.push("");
@@ -389,13 +445,13 @@ export function renderPodOnboarding(c: {
   );
   lines.push(`tmux attach -t ${selected.manifest.services.tmuxSession}`);
   lines.push("```");
-  if (c.verify.warnings.length) {
+  if (warnings.length) {
     lines.push("");
     lines.push("### Warnings");
     lines.push("");
-    for (const w of c.verify.warnings) lines.push(`- ${w}`);
+    for (const w of warnings) lines.push(`- ${w}`);
   }
-  return `${lines.join("\n")}\n`;
+  return lines;
 }
 
 /** The card after a switch: what the apex and `:22` now reach, and how to switch back. */
@@ -403,16 +459,20 @@ export function renderSelection(c: {
   pod: PodPlan;
   member: PodSummaryMember;
   verify: SelectVerifyResult;
+  reach?: Reach | undefined;
 }): string {
   const { pod, member } = c;
+  const reach = c.reach ?? OVER_TLS;
   const lines = [
     `## Dev pod switched — ${pod.user}`,
     "",
     "| | |",
     "|---|---|",
     `| **Selected** | ${member.plan.slug} (\`${member.plan.service}\`) |`,
-    `| **Preview** | https://${pod.apex}${member.plan.health} → HTTP ${c.verify.publicStatus ?? "not probed"} |`,
-    `| **ssh** | \`ssh ${member.manifest.repo.user}@${pod.tailscaleHostname}\` → :${c.verify.frontDoor} (\`${member.plan.service}\`) |`,
+    `| **Preview** | ${reach.origin(pod.apex)}${member.plan.health} → HTTP ${c.verify.publicStatus ?? "not probed"} |`,
+    reach.shell
+      ? `| **shell** | \`${reach.shell(member.plan.slug)}\` |`
+      : `| **ssh** | \`ssh ${member.manifest.repo.user}@${pod.tailscaleHostname}\` → :${c.verify.frontDoor} (\`${member.plan.service}\`) |`,
     "",
     "Every other member keeps running on its own port; only the route moved. To switch again:",
     "",
@@ -432,19 +492,21 @@ export function renderSelection(c: {
 export function renderPodSyncSummary(c: {
   pod: PodPlan;
   members: readonly (PodSummaryMember & { branch: string })[];
+  reach?: Reach | undefined;
 }): string {
   const { pod } = c;
+  const reach = c.reach ?? OVER_TLS;
   return [
     `## Dev pod sync — ${pod.user}`,
     "",
-    "| Member | Branch synced | ssh |",
+    `| Member | Branch synced | ${reach.shell ? "shell" : "ssh"} |`,
     "|---|---|---|",
     ...c.members.map(
       (m) =>
-        `| ${m.plan.slug} (\`${m.plan.service}\`) | ${m.branch} | \`ssh -p ${m.plan.sshPort} ${m.manifest.repo.user}@${pod.tailscaleHostname}\` |`,
+        `| ${m.plan.slug} (\`${m.plan.service}\`) | ${m.branch} | \`${reach.shell ? reach.shell(m.plan.slug) : `ssh -p ${m.plan.sshPort} ${m.manifest.repo.user}@${pod.tailscaleHostname}`}\` |`,
     ),
     "",
-    `**Preview:** https://${pod.apex} (${pod.selected})`,
+    `**Preview:** ${reach.origin(pod.apex)} (${pod.selected})`,
     "",
   ].join("\n");
 }

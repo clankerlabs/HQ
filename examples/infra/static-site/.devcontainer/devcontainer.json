@@ -8,7 +8,7 @@
   "customizations": {
     "orchestrator": {
       "$schema": "https://raw.githubusercontent.com/clankerlabs/HQ/main/schema/devcontainer-customizations.v1.json",
-      "engine": ">=2.1.0 <3.0.0",
+      "engine": ">=2.2.0 <3.0.0",
       "repo": { "name": "acme-site" },
       "ports": { "web": { "public": true, "health": "/" } }
     }

@@ -41,6 +41,12 @@ const ALLOWED: Allowed[] = [
   },
   {
     file: "entrypoint.sh",
+    line: 'mv -f "$FACTORY_UPSTREAM_SUDOERS.tmp" "$FACTORY_UPSTREAM_SUDOERS"',
+    reason:
+      "install_upstream_trust: the sudoers drop-in that keeps the machine's proxy for the repo user is configuration written once per boot (atomic replace), not a state word",
+  },
+  {
+    file: "entrypoint.sh",
     line: 'mv -f "$tmp" "$FACTORY_SUDOERS_NARROW"',
     reason:
       "apply_sudo_policy: the narrow sudoers list is configuration rendered from the environment on every start (visudo-checked, then replaced whole so sudo never reads half of it), not a state word",

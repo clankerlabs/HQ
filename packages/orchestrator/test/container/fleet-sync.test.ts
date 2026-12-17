@@ -108,7 +108,10 @@ const GITHUB = {
 
 describe("discovery", () => {
   it("the script reads each container.json and nothing else; the parser keeps records and drops any other line", () => {
-    const script = discoverScript({ id: "h" } as never);
+    const script = discoverScript({
+      id: "h",
+      compute: { provider: "hetzner" },
+    } as never);
     expect(script).toContain("container.json");
     expect(script).not.toContain("manifest.json");
     expect(script).not.toContain("FACTORY_USER=");

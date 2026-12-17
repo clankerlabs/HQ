@@ -78,6 +78,8 @@ const HOST_DIAGNOSTICS = `  host diagnostics --host <id>                  read-o
 const HOST_TRUST = `  host trust --host <id> [--fingerprint SHA256:…]
                                                    record the host's ssh host key in place of the recorded one
                                                    (after a rebuild; a changed key is refused until then)`;
+const HOST_IMAGES = `  host images --host <id>                       build the host's images on this machine, when it names them
+                                                   under localhost/ (image.namespace: localhost/hq)`;
 const HOST_DOWN = `  host down --host <id> (--yes | --dry-run)  destroys the host; --dry-run lists the steps`;
 const TAILNET_CLEANUP = `  tailnet cleanup --host <id> --names <name,...>  exact operator-selected registrations only`;
 const C_PROVISION = `  container provision --host <id> --user <login> [--repo ${FLEET_FILE}] [--entry <owner/name>]`;
@@ -86,6 +88,10 @@ const C_ACCESS_CHECK = `  container access-check --host <id> --user <login> [--r
 const C_SYNC = `  container sync --host <id> --user <login> [--repo ${FLEET_FILE}] [--entry <owner/name>] [--branch <name>]`;
 const C_TEARDOWN = `  container teardown|purge --host <id> --user <login> [--repo ${FLEET_FILE}] [--entry <owner/name>] [--by <admin>]`;
 const C_SELECT = `  container select --host <id> --user <login> --repo ${FLEET_FILE} --entry <owner/name>`;
+const C_SHELL = `  container shell --host <id> --user <login> --repo ${FLEET_FILE} [--entry <owner/name>] [-- <command…>]
+                                                   a login shell in the container, on a host that is this machine
+                                                   (docker exec as the repo's user, in the clone; the pod's selected
+                                                   member without --entry)`;
 const C_NOTE = `                                             (--repo: a devcontainer.json or a fleet file — then
                                               --entry names the fleet entry; --by: offboarding, as an org admin)`;
 const POD_HEADER = `  On a fleet with a \`pod:\` block (the developer's POD), the container verbs act on the WHOLE pod:`;
@@ -272,9 +278,13 @@ const INIT = `  init [--dir <repo>] [--name <app>] [--zone <dns zone>] [--profil
                                                    and the profile's files (a static contract, a Worker script);
                                                    --static is --profile static-site; a standard's name (repo, or one
                                                    of a set replica.json names, or --standards <dir>) adds the
-                                                   standard's files, its rendered pipelines pinned to --ref and a
+                                                   standard's files, its rendered pipelines pinned to --ref (default:
+                                                   the release this engine checkout runs) and a
                                                    config declaring it; refuses to overwrite and lists what exists`;
-const INIT_HOST = `  init host --profile own-server|aws|hetzner --id <id> --zone <dns zone> [--dir <repo>] [--email <contact>]
+const INIT_HOST = `  init host --profile this-machine --id <id> [--port <loopback port>] [--dir <HQ folder, default .hq>]
+                                                   the machine hq runs on: no server, no zone, no key; names under
+                                                   localhost, images built here (experimental)
+  init host --profile own-server|aws|hetzner --id <id> --zone <dns zone> [--dir <HQ folder, default .hq>] [--email <contact>]
             [--address <ip> --ssh-user <login> --state local|aws|cloudflare] [--region <r> --hosted-zone <id> --instance-type <t>]
             [--account <id> --server-type <t> --location <l> --tag <tag>]
             [--gateway [--gateway-tag <release tag>]] [--image-namespace <registry/namespace>] [--private-images]
@@ -292,6 +302,12 @@ const INIT_FLEET = `  init fleet --host <id> --repo <owner/name>[@<ref>] [--repo
                                                    pod's first repository (default: the first --repo); both repeat or take
                                                    a comma list; --users or --org says who may hold a pod (one is
                                                    required). Checked against the schema, never overwrites`;
+const INIT_WORKFLOW = `  init workflow --host <id> [--dir <repo>] [--ref <sha>] [--release <tag>]
+                                                   write .github/workflows/orchestrator.yml, the host's workflow (every
+                                                   host and pod action from the Actions tab): one job that calls the
+                                                   engine's reusable workflow, both pins the one commit --ref names
+                                                   (default: the release this engine checkout runs); written once and
+                                                   yours from then on, never overwritten`;
 const INIT_DEVCONTAINER = `  init devcontainer [--dir <repo>] [--name <repo name>] [--image <image> | --image-namespace <registry/namespace>]
                     [--port <label>=<number>[:public][:<health path>] …] [--postgres] [--engine <range>]
                                                    write .devcontainer/devcontainer.json: the standard file with the engine's
@@ -305,7 +321,8 @@ const REPO_NEW = `  repo new <name> [--profile static-site|worker|site-and-worke
                                                    next to the HQ (../<name>) and an entry in the fleet file:
                                                    the standard's layout, the dev-container file, the environments config
                                                    (--profile: a static site, a Worker or both; none: the bare stages), the
-                                                   CI and release callers pinned to --ref, its own AGENTS.md pointing back
+                                                   CI and release callers pinned to --ref (default: the release this engine
+                                                   checkout runs), its own AGENTS.md pointing back
                                                    at the HQ, and CLAUDE.md importing it. The entry copies the HQ's
                                                    access block and has no allow: it grants nothing. --owner is the GitHub
                                                    owner of the new repository (default: the owner of the HQ's origin
@@ -327,7 +344,8 @@ const STD_SYNC = `  standard sync [--dir <repo>] [--profile <name>] [--standards
 const STD_NEW = `  standard new <app|package> <name> [--dir <repo>] [--profile <name>] [--standards <dir>] [--ref <sha>] [--release <tag>]
                                                    a new unit that already follows the contract (package.json, tsconfig.json, src/);
                                                    --ref is the release commit a set's unit template pins (a dependency on the
-                                                   engine repository), a placeholder doctor refuses without it`;
+                                                   engine repository); default: the release this engine checkout runs,
+                                                   else a placeholder doctor refuses`;
 const STD_ADOPT = `  standard adopt [--dir <repo>] [--profile <name>] [--standards <dir>] [--json]
                                                    the plan for an existing tree: files to add, folders to move (with the number of
                                                    files that mention each), edits; changes nothing`;
@@ -378,6 +396,7 @@ const INIT_HOST_OPTIONS = {
   "gateway-tag": str,
   "image-namespace": str,
   "private-images": bool,
+  port: str,
 } as const;
 
 /** What `init fleet` reads (and `bootstrap`). */
@@ -493,6 +512,14 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
       (require("./host/verbs.js") as typeof import("./host/verbs.js"))
         .hostTrustVerb,
   },
+  "host images": {
+    summary: "build a host's images on this machine",
+    usage: [HOST_IMAGES],
+    options: { ...HOST },
+    load: async () =>
+      (require("./host/verbs.js") as typeof import("./host/verbs.js"))
+        .hostImagesVerb,
+  },
   "host down": {
     summary: "destroy the host (--yes), or list the steps (--dry-run)",
     usage: [HOST_DOWN],
@@ -548,6 +575,14 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
     load: async () =>
       (require("./container/verbs.js") as typeof import("./container/verbs.js"))
         .containerPurgeVerb,
+  },
+  "container shell": {
+    summary: "a shell in a container on a host that is this machine",
+    usage: [C_SHELL],
+    options: { host: str, user: str, repo: str, entry: str },
+    load: async () =>
+      (require("./container/verbs.js") as typeof import("./container/verbs.js"))
+        .containerShellVerb,
   },
   "container select": {
     summary: "point the pod's apex and :22 at one member",
@@ -1071,6 +1106,14 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
     load: async () =>
       (require("./init-verbs.js") as typeof import("./init-verbs.js"))
         .initFleetVerb,
+  },
+  "init workflow": {
+    summary: "write the host's workflow, pinned to this engine's release",
+    usage: [INIT_WORKFLOW],
+    options: { dir: str, host: str, ref: str, release: str },
+    load: async () =>
+      (require("./init-verbs.js") as typeof import("./init-verbs.js"))
+        .initWorkflowVerb,
   },
   "init devcontainer": {
     summary: "write .devcontainer/devcontainer.json",

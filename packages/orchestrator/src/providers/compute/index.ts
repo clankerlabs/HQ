@@ -16,6 +16,17 @@ import {
   declareExistingHost,
   EXISTING_HOST_BOOTSTRAP,
 } from "./existing-host.js";
+import {
+  declareLocalHost,
+  LOCAL_ADDRESS,
+  LOCAL_HOST_CHECK,
+  localCapacity,
+  localHostDir,
+  localUser,
+} from "./local.js";
+
+/** The host folder on a server the engine owns. */
+const SERVER_HOST_DIR = "/opt/factory";
 
 /**
  * THE COMPUTE SEAM. Everything the engine needs from "where the host's VM
@@ -37,6 +48,24 @@ export interface ComputeProvider {
   ): Record<string, string | undefined>;
   /** The login the runner uses for ssh and the converge. */
   sshUser(spec: HostSpec): string;
+  /**
+   * How the engine reaches the host: `ssh` to a server, or `local` when the host is the machine the
+   * engine runs on (host/local-runner.ts: no key pair, no host key, no network).
+   */
+  readonly transport: "ssh" | "local";
+  /**
+   * The engine owns the machine: it may install packages, write the container engine's settings and
+   * restart it, set kernel settings, and prune every unused image. False for a machine someone uses
+   * for other things too (`local`): the converge checks instead, and touches only what it made.
+   */
+  readonly ownsMachine: boolean;
+  /** The folder on the host that holds Traefik's config, the route files and the compose files. */
+  hostDir(spec: HostSpec): string;
+  /**
+   * Where Traefik's port 80 is published, when the machine decides it (`127.0.0.1:<port>` on someone's own
+   * machine, so nothing answers on its other addresses); undefined: the ingress's own line stands.
+   */
+  webBind(spec: HostSpec): string | undefined;
   /** A script to run ahead of the converge body when no cloud-init ran on the host (the owner's own VM), else undefined. */
   readonly firstBootScript: string | undefined;
   /** The engine creates this VM, so it mints the root keypair for it; false: the owner supplies the key already on their VM. */
@@ -62,6 +91,10 @@ const hetzner: ComputeProvider = {
       ? { HCLOUD_TOKEN: get(spec.compute.hetzner.tokenFrom) }
       : {},
   sshUser: () => "root",
+  transport: "ssh",
+  ownsMachine: true,
+  hostDir: () => SERVER_HOST_DIR,
+  webBind: () => undefined,
   providerKeys: () => ["hcloud"],
   capacity: (spec) => {
     const type = spec.compute.hetzner?.serverType;
@@ -104,6 +137,10 @@ const aws: ComputeProvider = {
     };
   },
   sshUser: () => AWS_SSH_USER,
+  transport: "ssh",
+  ownsMachine: true,
+  hostDir: () => SERVER_HOST_DIR,
+  webBind: () => undefined,
   providerKeys: () => [AWS_PROVIDER_KEY],
   capacity: () => undefined,
   capacityHint: () => undefined,
@@ -133,6 +170,10 @@ const existingHost: ComputeProvider = {
   staticAddress: (spec) => spec.compute.existingHost!.address,
   credentialEnv: () => ({}),
   sshUser: (spec) => spec.compute.existingHost!.sshUser,
+  transport: "ssh",
+  ownsMachine: true,
+  hostDir: () => SERVER_HOST_DIR,
+  webBind: () => undefined,
   providerKeys: () => [],
   capacity: () => undefined,
   capacityHint: () => undefined,
@@ -149,6 +190,10 @@ const custom: ComputeProvider = {
   staticAddress: () => undefined,
   credentialEnv: (spec, get) => customEnv(spec.compute.custom?.env ?? {}, get),
   sshUser: (spec) => spec.compute.custom?.sshUser ?? "root",
+  transport: "ssh",
+  ownsMachine: true,
+  hostDir: () => SERVER_HOST_DIR,
+  webBind: () => undefined,
   providerKeys: (spec) => Object.keys(spec.providers),
   firstBootScript: undefined,
   capacity: () => undefined,
@@ -162,11 +207,32 @@ const custom: ComputeProvider = {
     ),
 };
 
+/** `compute.provider: local` — the machine the engine runs on (providers/compute/local.ts). */
+const local: ComputeProvider = {
+  id: "local",
+  declare: (ctx) => declareLocalHost(ctx),
+  staticAddress: () => LOCAL_ADDRESS,
+  credentialEnv: () => ({}),
+  sshUser: (spec) => localUser(spec),
+  transport: "local",
+  ownsMachine: false,
+  hostDir: (spec) => localHostDir(spec),
+  webBind: (spec) => `${LOCAL_ADDRESS}:${spec.compute.local?.port ?? 80}`,
+  providerKeys: () => [],
+  capacity: () => localCapacity(),
+  capacityHint: () => undefined,
+  firstBootScript: LOCAL_HOST_CHECK,
+  createsServer: false,
+  ownsFirewall: false,
+  preflightSecrets: () => [],
+};
+
 const PROVIDERS: Record<HostSpec["compute"]["provider"], ComputeProvider> = {
   hetzner,
   aws,
   "existing-host": existingHost,
   custom,
+  local,
 };
 
 export function computeProvider(spec: HostSpec): ComputeProvider {

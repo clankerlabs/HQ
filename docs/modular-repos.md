@@ -42,16 +42,16 @@ hq init --name shop --zone shop.example --profile static-site \
   --account <state account id> --ref <40-character release commit> --release vX.Y.Z
 ```
 
-| Flag               | Meaning                                                                                                         |
-| ------------------ | --------------------------------------------------------------------------------------------------------------- |
-| `--dir <repo>`     | The repository's root. Default: the current folder.                                                             |
-| `--name <app>`     | The app's name; the state is kept under it. Default: the folder's name, made lowercase and dashed.              |
-| `--zone <zone>`    | The DNS zone the stages' names live in. Default: a placeholder you must replace.                                |
-| `--profile <name>` | What kind of repository: `static-site`, `worker` or `site-and-worker` (below). Without it, the bare config.     |
-| `--static`         | The same as `--profile static-site`.                                                                            |
-| `--account <id>`   | The account that holds the state: 32 hex characters. Without it the files carry a placeholder `doctor` refuses. |
-| `--ref <sha>`      | The release commit the caller pins. Without it the caller carries a placeholder `doctor` refuses.               |
-| `--release <tag>`  | The release's name, written as a comment beside each pin.                                                       |
+| Flag               | Meaning                                                                                                                                          |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--dir <repo>`     | The repository's root. Default: the current folder.                                                                                              |
+| `--name <app>`     | The app's name; the state is kept under it. Default: the folder's name, made lowercase and dashed.                                               |
+| `--zone <zone>`    | The DNS zone the stages' names live in. Default: a placeholder you must replace.                                                                 |
+| `--profile <name>` | What kind of repository: `static-site`, `worker` or `site-and-worker` (below). Without it, the bare config.                                      |
+| `--static`         | The same as `--profile static-site`.                                                                                                             |
+| `--account <id>`   | The account that holds the state: 32 hex characters. Without it the files carry a placeholder `doctor` refuses.                                  |
+| `--ref <sha>`      | The release commit the caller pins. Without it, the release the engine checkout runs; with no release tag there, a placeholder `doctor` refuses. |
+| `--release <tag>`  | The release's name, written as a comment beside each pin.                                                                                        |
 
 A profile adds what a kind of repository needs, and every profile declares its secrets in the config:
 

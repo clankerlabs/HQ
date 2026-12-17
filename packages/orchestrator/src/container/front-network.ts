@@ -11,6 +11,8 @@
  * a recreated Traefik to every one).
  */
 
+import { isLoopbackName, webOrigin } from "../schema/origin.js";
+
 /** The compose key of the container's own network. */
 export const FRONT_NETWORK = "front";
 /**
@@ -23,3 +25,21 @@ export const FRONT_LABEL = "replicator.front";
 export const frontNetwork = (project: string): string => `${project}-front`;
 /** The host's Traefik container (`packages/orchestrator/host/docker-compose.traefik*.yml`). */
 export const TRAEFIK_CONTAINER = "traefik";
+
+/**
+ * The origin a container reaches its host's gateway at. A gateway under the `localhost` zone is the
+ * loopback of the machine, and a container's loopback is its own (curl and git send `*.localhost`
+ * to 127.0.0.1 without asking DNS), so there it is Traefik by its container name, which resolves on
+ * every front network Traefik joins, and Traefik routes that name to the gateway
+ * (`renderGatewayRoute`). Every other gateway: its own public origin, as a browser opens it.
+ */
+export function podGatewayOrigin(spec: {
+  compute: { local?: { port?: number | undefined } | undefined };
+  gateway?: { host: string } | undefined;
+}): string {
+  const host = spec.gateway?.host;
+  if (!host) throw new Error("the host spec has no `gateway:` block");
+  return isLoopbackName(host)
+    ? `http://${TRAEFIK_CONTAINER}`
+    : webOrigin(spec, host);
+}

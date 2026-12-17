@@ -1,3 +1,4 @@
+import { enginePin, renderPinNote } from "./engine-pin.js";
 import { FLEET_DIR } from "./fleet/fleet-file.js";
 import {
   renderInitDevcontainer,
@@ -10,6 +11,7 @@ import {
 } from "./init-fleet.js";
 import { initHost, renderInitHost, type InitHostOptions } from "./init-host.js";
 import { initRepo, PROFILES, renderInit } from "./init.js";
+import { initWorkflow, renderInitWorkflow } from "./init-workflow.js";
 import { edgeAccountFromEnv } from "./providers/edge-account.js";
 import type { FetchLike } from "./providers/ingress/cloudflare-tunnel.js";
 import { renderRepoNew, repoNew } from "./repo-new.js";
@@ -26,7 +28,7 @@ import {
 
 /**
  * The verbs that write a repository's or an HQ's first files: `init`,
- * `init host`, `init fleet`, `init devcontainer`, `repo new`.
+ * `init host`, `init fleet`, `init workflow`, `init devcontainer`, `repo new`.
  */
 
 export async function initVerb(ctx: VerbContext): Promise<number> {
@@ -43,6 +45,10 @@ export async function initVerb(ctx: VerbContext): Promise<number> {
     listStandards(dirs).includes(profile);
   const init = (o: Parameters<typeof initRepo>[0]) =>
     isStandard ? initStandard(o, profile, dirs) : initRepo(o);
+  // Only a standard's config carries the engine pin: a bare or profile config has none to fill.
+  const pin = isStandard
+    ? enginePin({ ref: str("ref"), release: str("release") })
+    : { ref: str("ref"), release: str("release") };
   const r = init({
     dir: str("dir") ?? ".",
     name: str("name"),
@@ -50,9 +56,11 @@ export async function initVerb(ctx: VerbContext): Promise<number> {
     static: flags.static === true,
     profile: str("profile"),
     account: str("account"),
-    ref: str("ref"),
-    release: str("release"),
+    ref: pin.ref,
+    release: pin.release,
   });
+  const note = r.ok ? renderPinNote(pin) : undefined;
+  if (note) io.out(note);
   (r.ok ? io.out : io.err)(renderInit(r));
   return r.ok ? 0 : 1;
 }
@@ -61,7 +69,7 @@ export async function initHostVerb(ctx: VerbContext): Promise<number> {
   const { io } = ctx;
   const r = initHost(
     await withAccountFromToken(
-      hostInitOptions(ctx.flags),
+      hostInitOptions(ctx.flags, engineDeps(io).root),
       io,
       engineDeps(io).fetch,
     ),
@@ -73,6 +81,23 @@ export async function initHostVerb(ctx: VerbContext): Promise<number> {
 export async function initFleetVerb(ctx: VerbContext): Promise<number> {
   const r = initFleet(fleetInitOptions(ctx.flags));
   (r.ok ? ctx.io.out : ctx.io.err)(renderInitFleet(r));
+  return r.ok ? 0 : 1;
+}
+
+/** `init workflow --host <id>`: the host's caller workflow, written once with the engine pinned (init-workflow.ts). */
+export async function initWorkflowVerb(ctx: VerbContext): Promise<number> {
+  const { flags, io } = ctx;
+  const str = (n: string) => flagString(flags, n);
+  const pin = enginePin({ ref: str("ref"), release: str("release") });
+  const r = initWorkflow({
+    dir: str("dir") ?? ".",
+    host: str("host"),
+    ref: pin.ref,
+    release: pin.release,
+  });
+  const note = r.ok ? renderPinNote(pin) : undefined;
+  if (note) io.out(note);
+  (r.ok ? io.out : io.err)(renderInitWorkflow(r));
   return r.ok ? 0 : 1;
 }
 
@@ -109,13 +134,14 @@ export async function repoNewVerb(ctx: VerbContext): Promise<number> {
     return 2;
   }
   const standards = str("standards") ?? io.env.ORCHESTRATOR_STANDARDS_DIR;
+  const pin = enginePin({ ref: str("ref"), release: str("release") });
   const r = repoNew({
     name: name!,
     profile: str("profile"),
     fleet: str("fleet"),
     owner: str("owner"),
-    ref: str("ref"),
-    release: str("release"),
+    ref: pin.ref,
+    release: pin.release,
     standard: str("standard"),
     standards: standards ? [standards] : [],
     write: flags.write === true,
@@ -123,7 +149,11 @@ export async function repoNewVerb(ctx: VerbContext): Promise<number> {
     env: io.env,
   });
   if (flags.json === true) io.out(JSON.stringify(r, null, 2));
-  else (r.ok ? io.out : io.err)(renderRepoNew(r));
+  else {
+    const note = r.ok ? renderPinNote(pin) : undefined;
+    if (note) io.out(note);
+    (r.ok ? io.out : io.err)(renderRepoNew(r));
+  }
   return r.status === "usage" ? 2 : r.ok ? 0 : 1;
 }
 
@@ -147,10 +177,14 @@ export async function withAccountFromToken(
 }
 
 /** The `init host` flags, read once for `init host` and for `bootstrap`. */
-export function hostInitOptions(flags: VerbContext["flags"]): InitHostOptions {
+export function hostInitOptions(
+  flags: VerbContext["flags"],
+  root: string,
+): InitHostOptions {
   const str = (n: string) => flagString(flags, n);
   return {
-    dir: str("dir") ?? ".",
+    // The HQ folder (`root`): every host verb reads `hosts/<id>.yml` there.
+    dir: str("dir") ?? root,
     profile: str("profile"),
     id: str("id"),
     zone: str("zone"),
@@ -169,6 +203,7 @@ export function hostInitOptions(flags: VerbContext["flags"]): InitHostOptions {
     gatewayTag: str("gateway-tag"),
     imageNamespace: str("image-namespace"),
     privateImages: flags["private-images"] === true,
+    port: str("port"),
   };
 }
 

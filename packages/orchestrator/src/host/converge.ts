@@ -2,6 +2,7 @@ import { FRONT_LABEL, TRAEFIK_CONTAINER } from "../container/front-network.js";
 import { usesPrivateNetwork } from "../providers/access/index.js";
 import type { HostSpec } from "../schema/host.js";
 import { hostGatewayImage } from "../replica.js";
+import { isMachineImage } from "../schema/safe.js";
 import {
   GATEWAY_CLUSTER_BIND_VAR,
   GATEWAY_COMPOSE_PROJECT,
@@ -28,7 +29,9 @@ import {
 } from "./apt-sources.js";
 import { renderHostFirewallSection } from "./host-firewall.js";
 import { ingressProvider } from "../providers/ingress/index.js";
+import { computeProvider } from "../providers/compute/index.js";
 import {
+  ENGINE_IMAGE_LABEL,
   SYSBOX_SHA256,
   SYSBOX_VERSION,
   hostDir,
@@ -159,6 +162,138 @@ export const DOCKER_DAEMON_SETTINGS = {
 export const USERNS_INFO_PROBE = `docker info --format '{{.SecurityOptions}}' 2>/dev/null | grep -q 'name=userns' && echo remap || echo off`;
 
 /**
+ * Traefik's one published port, where the machine says (`webBind`): on someone's own machine it answers on
+ * the loopback alone, whatever the ingress's file says.
+ */
+function bindWeb<T extends { compose: string }>(spec: HostSpec, traefik: T): T {
+  const bind = computeProvider(spec).webBind(spec);
+  if (bind === undefined) return traefik;
+  const line = /- "(?:127\.0\.0\.1:)?80:80"/;
+  if (!line.test(traefik.compose))
+    throw new Error(
+      `host ${spec.id}: the Traefik compose file has no \`- "80:80"\` line to publish on ${bind}`,
+    );
+  return {
+    ...traefik,
+    compose: traefik.compose.replace(line, `- "${bind}:80"`),
+  };
+}
+
+/** A server the engine owns: wait for its first boot, then hold the container engine's settings. */
+function renderServerPreflight(spec: HostSpec): string {
+  return `# ── Preflight: cloud-init must have finished ──────────────────────────────────
+# SSH is up seconds after boot; Docker lands 60-120 s later. A converge that
+# raced it would fail on the first \`docker\` call with an error naming nothing.
+if command -v cloud-init >/dev/null 2>&1; then
+  cloud-init status --wait >/dev/null 2>&1 || true
+  if cloud-init status 2>/dev/null | grep -q error; then
+    echo "::error::cloud-init finished with errors — see /var/log/factory-init.log" >&2
+    tail -n 40 /var/log/factory-init.log 2>/dev/null || true
+    exit 1
+  fi
+fi
+if ! docker version >/dev/null 2>&1; then
+  echo "::error::Docker is not usable on this host — cloud-init did not finish, or this is not an orchestrator host" >&2
+  exit 1
+fi
+${renderDockerDaemon(hostUserns(spec)).replace(/^\n/, "").replace(/\n$/, "")}
+`;
+}
+
+/** A server the engine owns: the kernel settings every host carries. */
+function renderServerKernel(): string {
+  return `
+# ── Kernel: the attack surface a stock Ubuntu exposes on every socket ─────────
+# MPTCP (multipath TCP) is on by default in Ubuntu's kernel and has carried
+# remotely reachable bugs on any listening TCP port; nothing on this host uses
+# it. Pinned in sysctl.d so a kernel update or a reboot keeps it off, and
+# applied now so the running kernel has it. Lives in the converge, not in
+# cloud-init: \`userData\` is ForceNew, so an edit there replaces the host, and
+# \`host up\` runs this script minutes after first boot anyway.
+cat > /etc/sysctl.d/90-factory.conf <<'${EOF_MARK}'
+${SYSCTL_CONF.replace(/\n$/, "")}
+${EOF_MARK}
+sysctl -q -p /etc/sysctl.d/90-factory.conf
+if [ "$(sysctl -n net.mptcp.enabled 2>/dev/null || echo 0)" != "0" ]; then
+  echo "::error::net.mptcp.enabled is still on after sysctl -p" >&2
+  exit 1
+fi
+# Every other line is read back: a limit that did not take is a host that
+# fails later, under load, for every pod at once.
+while IFS='=' read -r SYSCTL_KEY SYSCTL_WANT; do
+  SYSCTL_KEY=$(printf '%s' "$SYSCTL_KEY" | tr -d '[:space:]')
+  SYSCTL_WANT=$(printf '%s' "$SYSCTL_WANT" | tr -d '[:space:]')
+  case "$SYSCTL_KEY" in ''|'#'*|net.mptcp.enabled) continue ;; esac
+  SYSCTL_HAVE=$(sysctl -n "$SYSCTL_KEY" 2>/dev/null | tr -d '[:space:]' || true)
+  if [ "$SYSCTL_HAVE" != "$SYSCTL_WANT" ]; then
+    echo "::error::$SYSCTL_KEY is '\${SYSCTL_HAVE:-unset}' after sysctl -p, not '$SYSCTL_WANT'" >&2
+    exit 1
+  fi
+done < /etc/sysctl.d/90-factory.conf
+`;
+}
+
+/** A server the engine owns: every image nothing uses goes. */
+function renderServerDisk(): string {
+  return `
+# ── Disk: images nothing uses go; the root filesystem's headroom is logged ──
+# A full root disk takes the gateway's SQLite down first (SQLITE_IOERR_SHMSIZE,
+# every request a 500): each provision pulls a fresh pod image
+# and the one it replaced stays behind as a dangling layer set, and every
+# release leaves the previous base image tagged and unused. Dangling images
+# older than an hour (a provision running right now keeps what it just
+# pulled) and unused images older than a week; an image a container uses is
+# never pruned.
+docker image prune -f --filter "until=1h" >/dev/null 2>&1 || true
+docker image prune -a -f --filter "until=168h" >/dev/null 2>&1 || true
+DISK_FREE_MB=$(df -Pm / 2>/dev/null | awk 'NR==2{print $4}')
+echo "disk: / has \${DISK_FREE_MB:-?} MB free"
+if [ "\${DISK_FREE_MB:-0}" -lt 4096 ]; then
+  echo "::warning::the root filesystem has under 4 GB free (\${DISK_FREE_MB:-?} MB) — the gateway's state and every pod image live there" >&2
+fi
+`;
+}
+
+/**
+ * A machine someone also uses for other things (`compute.provider: local`): the engine checks the
+ * container engine and changes none of its settings. A daemon that remaps user ids is refused,
+ * since the engine's file ownership assumes it does not (`security.userns` is `off` there).
+ */
+function renderOwnersPreflight(): string {
+  return `# ── Preflight: this machine is its owner's; the engine checks and installs nothing ──
+if ! docker version >/dev/null 2>&1; then
+  echo "::error::Docker is not usable by $(id -un) on this machine: start it, and make this user able to use it (the docker group), or set compute.local.runAs: root" >&2
+  exit 1
+fi
+USERNS_NOW=$(${USERNS_INFO_PROBE})
+if [ "$USERNS_NOW" != off ]; then
+  echo "::error::this machine's Docker remaps user ids (userns-remap in its settings); the engine runs its containers without it and does not change the setting: take it out, or use a server" >&2
+  exit 1
+fi
+USERNS_BASE=""
+`;
+}
+
+/**
+ * A machine someone also uses: only images the engine ships go (they carry the engine's image
+ * label, host/layout.ts), never one the owner made or pulled. Headroom is read where the host's
+ * folder is.
+ */
+function renderOwnersDisk(): string {
+  return `
+# ── Disk: only the engine's own images that nothing uses go ──────────────────
+# An image without the engine's label is the owner's and is never pruned here.
+docker image prune -f --filter "until=1h" --filter "label=${ENGINE_IMAGE_LABEL}" >/dev/null 2>&1 || true
+docker image prune -a -f --filter "until=168h" --filter "label=${ENGINE_IMAGE_LABEL}" >/dev/null 2>&1 || true
+DISK_FREE_MB=$(df -Pm "$DIR" 2>/dev/null | awk 'NR==2{print $4}')
+echo "disk: $DIR has \${DISK_FREE_MB:-?} MB free"
+if [ "\${DISK_FREE_MB:-0}" -lt 4096 ]; then
+  echo "::warning::the filesystem of $DIR has under 4 GB free (\${DISK_FREE_MB:-?} MB) — the gateway's state and every pod image need room" >&2
+fi
+`;
+}
+
+/**
  * The daemon section: merge, check, install, restart ONCE. The address pools
  * and the log defaults are read at daemon start only, so a changed file is a
  * restart (containers come back through their restart policy; from then on
@@ -258,7 +393,7 @@ export { shellQuote };
 export function renderConverge(input: ConvergeInput): string {
   const { spec } = input;
   const dir = hostDir(spec);
-  const traefik = ingressProvider(spec).traefik(spec, input);
+  const traefik = bindWeb(spec, ingressProvider(spec).traefik(spec, input));
   assertNoDelimiter("traefik.yml", traefik.yml);
   assertNoDelimiter("docker-compose.traefik.yml", traefik.compose);
   assertNoDelimiter("docker-compose.gateway.yml", input.gatewayCompose);
@@ -293,75 +428,26 @@ export function renderConverge(input: ConvergeInput): string {
     );
   }
 
+  const owns = computeProvider(spec).ownsMachine;
+  if (!owns && usesPrivateNetwork(spec)) {
+    throw new Error(
+      `host ${spec.id}: the engine does not join a machine it does not own to a tailnet (it would take over the tailnet identity the machine has)`,
+    );
+  }
+  if (!owns && input.sysbox) {
+    throw new Error(
+      `host ${spec.id}: \`--sysbox\` installs a container runtime, and the engine installs nothing on a machine it does not own: install Sysbox yourself`,
+    );
+  }
   const parts: string[] = [];
   parts.push(`#!/bin/bash
 # Host converge (orchestrator host ${spec.id}) — idempotent; re-run freely.
 set -euo pipefail
 DIR=${shellQuote(dir)}
 
-# ── Preflight: cloud-init must have finished ──────────────────────────────────
-# SSH is up seconds after boot; Docker lands 60-120 s later. A converge that
-# raced it would fail on the first \`docker\` call with an error naming nothing.
-if command -v cloud-init >/dev/null 2>&1; then
-  cloud-init status --wait >/dev/null 2>&1 || true
-  if cloud-init status 2>/dev/null | grep -q error; then
-    echo "::error::cloud-init finished with errors — see /var/log/factory-init.log" >&2
-    tail -n 40 /var/log/factory-init.log 2>/dev/null || true
-    exit 1
-  fi
-fi
-if ! docker version >/dev/null 2>&1; then
-  echo "::error::Docker is not usable on this host — cloud-init did not finish, or this is not an orchestrator host" >&2
-  exit 1
-fi
-${renderDockerDaemon(hostUserns(spec)).replace(/^\n/, "").replace(/\n$/, "")}
-mkdir -p "$DIR/dynamic"
+${owns ? renderServerPreflight(spec) : renderOwnersPreflight()}mkdir -p "$DIR/dynamic"
 docker network inspect traefik-public >/dev/null 2>&1 || docker network create traefik-public
-
-# ── Kernel: the attack surface a stock Ubuntu exposes on every socket ─────────
-# MPTCP (multipath TCP) is on by default in Ubuntu's kernel and has carried
-# remotely reachable bugs on any listening TCP port; nothing on this host uses
-# it. Pinned in sysctl.d so a kernel update or a reboot keeps it off, and
-# applied now so the running kernel has it. Lives in the converge, not in
-# cloud-init: \`userData\` is ForceNew, so an edit there replaces the host, and
-# \`host up\` runs this script minutes after first boot anyway.
-cat > /etc/sysctl.d/90-factory.conf <<'${EOF_MARK}'
-${SYSCTL_CONF.replace(/\n$/, "")}
-${EOF_MARK}
-sysctl -q -p /etc/sysctl.d/90-factory.conf
-if [ "$(sysctl -n net.mptcp.enabled 2>/dev/null || echo 0)" != "0" ]; then
-  echo "::error::net.mptcp.enabled is still on after sysctl -p" >&2
-  exit 1
-fi
-# Every other line is read back: a limit that did not take is a host that
-# fails later, under load, for every pod at once.
-while IFS='=' read -r SYSCTL_KEY SYSCTL_WANT; do
-  SYSCTL_KEY=$(printf '%s' "$SYSCTL_KEY" | tr -d '[:space:]')
-  SYSCTL_WANT=$(printf '%s' "$SYSCTL_WANT" | tr -d '[:space:]')
-  case "$SYSCTL_KEY" in ''|'#'*|net.mptcp.enabled) continue ;; esac
-  SYSCTL_HAVE=$(sysctl -n "$SYSCTL_KEY" 2>/dev/null | tr -d '[:space:]' || true)
-  if [ "$SYSCTL_HAVE" != "$SYSCTL_WANT" ]; then
-    echo "::error::$SYSCTL_KEY is '\${SYSCTL_HAVE:-unset}' after sysctl -p, not '$SYSCTL_WANT'" >&2
-    exit 1
-  fi
-done < /etc/sysctl.d/90-factory.conf
-
-# ── Disk: images nothing uses go; the root filesystem's headroom is logged ──
-# A full root disk takes the gateway's SQLite down first (SQLITE_IOERR_SHMSIZE,
-# every request a 500): each provision pulls a fresh pod image
-# and the one it replaced stays behind as a dangling layer set, and every
-# release leaves the previous base image tagged and unused. Dangling images
-# older than an hour (a provision running right now keeps what it just
-# pulled) and unused images older than a week; an image a container uses is
-# never pruned.
-docker image prune -f --filter "until=1h" >/dev/null 2>&1 || true
-docker image prune -a -f --filter "until=168h" >/dev/null 2>&1 || true
-DISK_FREE_MB=$(df -Pm / 2>/dev/null | awk 'NR==2{print $4}')
-echo "disk: / has \${DISK_FREE_MB:-?} MB free"
-if [ "\${DISK_FREE_MB:-0}" -lt 4096 ]; then
-  echo "::warning::the root filesystem has under 4 GB free (\${DISK_FREE_MB:-?} MB) — the gateway's state and every pod image live there" >&2
-fi
-
+${owns ? renderServerKernel() : ""}${owns ? renderServerDisk() : renderOwnersDisk()}
 # ── Traefik: the ONE definition, file provider ────────────────────────────────
 # Behind a tunnel TLS terminates at the edge and plain HTTP arrives on :80; a
 # host serving the web itself runs the variant with its own certificates.
@@ -576,8 +662,15 @@ export function renderGatewaySection(input: {
   const compose = `docker compose -p ${GATEWAY_COMPOSE_PROJECT} --env-file gateway.env -f docker-compose.gateway.yml`;
   // The pull runs against the STAGED files (the new tag), from the staging folder, and a refusal
   // is a result, not an exit: the staged copy is dropped and the running release is never touched.
-  const pull = input.pullToken
-    ? `# A private image: log in inside a throwaway config dir, so no GHCR credential
+  // An image built on this machine is never pulled: it is there, or the verb says how to make it.
+  const machineImage = isMachineImage(hostGatewayImage(input.spec));
+  const pull = machineImage
+    ? `if ! ( cd "$GW_NEXT" && docker image inspect "$(${compose} config --images | head -n 1)" >/dev/null 2>&1 ); then
+  GW_PULLED=no
+fi
+`
+    : input.pullToken
+      ? `# A private image: log in inside a throwaway config dir, so no GHCR credential
 # is left on the box for the life of the host.
 DOCKER_CONFIG=$(mktemp -d)
 export DOCKER_CONFIG
@@ -587,7 +680,7 @@ fi
 rm -rf "$DOCKER_CONFIG"
 unset DOCKER_CONFIG
 `
-    : `if ! ( cd "$GW_NEXT" && ${compose} pull --quiet ); then
+      : `if ! ( cd "$GW_NEXT" && ${compose} pull --quiet ); then
   GW_PULLED=no
 fi
 `;
@@ -659,7 +752,7 @@ GW_PULLED=yes
 ${pull}if [ "$GW_PULLED" != yes ]; then
   rm -rf "$GW_NEXT"
   echo "gateway-rollout: current"
-  echo "::error::gateway: pulling the image failed; nothing was changed and the running release keeps serving" >&2
+  echo "::error::gateway: ${machineImage ? `the image is not on this machine (build it with hq host images --host ${input.spec.id})` : "pulling the image failed"}; nothing was changed and the running release keeps serving" >&2
   exit 1
 fi
 ${renderClusterGuard(input.spec)}GW_IMAGE_REF=$(cd "$GW_NEXT" && ${compose} config --images | head -n 1)

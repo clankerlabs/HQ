@@ -1,7 +1,7 @@
 # Traefik on an orchestrator host. Delivered by `orchestrator host converge` beside
 # host/traefik.yml and started with
 #   FACTORY_HOST_DIR=<dir> docker compose -f docker-compose.traefik.yml up -d
-# where <dir> is the host directory (`/opt/factory`; layout.ts HOST_DIR) —
+# where <dir> is the host directory (`/opt/factory` on a server; layout.ts hostDir) —
 # the one interpolation, so a host with a different layout needs no edit
 # here.
 #

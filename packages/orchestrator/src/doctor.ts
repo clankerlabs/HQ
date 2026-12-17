@@ -110,7 +110,10 @@ export function callerPins(dir: string): { uses: string[]; refs: string[] } {
       ),
     ))
       out.uses.push(m[1]!);
-    for (const m of text.matchAll(/^\s*orchestrator_ref:\s*(\S+)\s*$/gm))
+    // The release comment beside the pin (`<sha> # v1.2.3`, as quickstart.md and `init workflow` write it) is not the pin.
+    for (const m of text.matchAll(
+      /^\s*orchestrator_ref:\s*([^\s#]+)[ \t]*(?:#.*)?$/gm,
+    ))
       out.refs.push(m[1]!.replace(/^["']|["']$/g, ""));
   }
   return out;

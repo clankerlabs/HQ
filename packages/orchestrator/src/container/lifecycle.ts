@@ -114,6 +114,7 @@ import {
 import { frontNetwork, TRAEFIK_CONTAINER } from "./front-network.js";
 import { usernsHelper, usernsOwnCall } from "./userns.js";
 import {
+  containerRoutesGated,
   podPublicHostnames,
   renderMemberRoutes,
   renderRoutes,
@@ -173,6 +174,7 @@ import {
   renderSyncSummary,
   renderTeardownSummary,
 } from "./summary.js";
+import { reachFor } from "./shell.js";
 
 /**
  * The four container verbs: `provision`, `sync`, `teardown`, `purge`.
@@ -661,7 +663,10 @@ fi
   parts.push(`# --force-recreate: the env file changed (tokens are fresh on every provision);
 # over a project the legacy compose created this prints Recreating, not Creating,
 # and the named volumes are untouched.
-${composeCmd(paths, c.project)} up -d --pull always --force-recreate --remove-orphans
+# Pull first, then up: \`compose pull\` honours each service's pull_policy (an image built on this
+# machine is \`never\`), which a pull flag on \`up\` would override.
+${composeCmd(paths, c.project)} pull --quiet
+${composeCmd(paths, c.project)} up -d --force-recreate --remove-orphans
 ${composeCmd(paths, c.project)} ps
 `);
   parts.push(traefikJoinScript(c.project));
@@ -790,6 +795,7 @@ export async function provision(
     }),
     routes: renderRoutes(manifest, plan, {
       ingress: ingressProvider(spec).routers(spec),
+      gated: containerRoutesGated(spec, plan.zone),
     }),
     manifest: resolvedManifestText(resolvedManifest),
     envFile: renderEnvFile(fileEnv),
@@ -878,7 +884,12 @@ export async function provision(
     throw error;
   }
 
-  const summary = renderOnboarding({ manifest, plan, verify });
+  const summary = renderOnboarding({
+    manifest,
+    plan,
+    verify,
+    reach: reachFor(input),
+  });
   return {
     plan,
     env: { file: fileEnv, reserved },
@@ -2391,7 +2402,7 @@ function v1RecordRefusal(project: string, fleetPath: string): string {
  *      record's `selected`, `pod.default`, the first member) and stamped
  *      into the new one; that member's pre-rendered routes become the ONE
  *      loaded Traefik file by atomic rename;
- *   5. `compose up -d --pull always --remove-orphans` (no `--env-file`),
+ *   5. `compose pull`, then `compose up -d --remove-orphans` (no `--env-file`),
  *      then `up -d --force-recreate --no-deps <still-unchanged…>` — or,
  *      UNATTENDED (fleet-sync, the cron: nobody consented to a restart),
  *      `compose pull` (images refresh, nothing restarts) then `up -d
@@ -2740,7 +2751,8 @@ fi
 `);
   } else {
     parts.push(`# net first (members wait for it healthy), every member; --remove-orphans drops a departed member's container (volumes stay).
-${compose} up -d --pull always --remove-orphans
+${compose} pull --quiet
+${compose} up -d --remove-orphans
 # The image this pull replaced is dangling now; it stays on the root disk
 # otherwise (a full disk breaks the host's gateway).
 docker image prune -f >/dev/null 2>&1 || true
@@ -3431,6 +3443,7 @@ export async function provisionPod(
     await checkAppSignIn(spec, { fetch: deps.fetch, log: deps.log });
 
   const summary = renderPodOnboarding({
+    reach: reachFor(input),
     pod,
     members: members.map((m) => ({
       plan: m.plan,
@@ -3764,6 +3777,7 @@ export async function selectPod(
         member: now,
         verify,
         summary: renderSelection({
+          reach: reachFor(input),
           pod: startedPod,
           member: { plan: now.plan, manifest: now.manifest },
           verify,
@@ -3831,6 +3845,7 @@ export async function selectPod(
     member,
     verify,
     summary: renderSelection({
+      reach: reachFor(input),
       pod,
       member: { plan: member.plan, manifest: member.manifest },
       verify,
@@ -4029,6 +4044,7 @@ export async function syncPod(
     pod,
     members,
     summary: renderPodSyncSummary({
+      reach: reachFor(input),
       pod,
       members: members.map((m) => ({
         plan: m.member.plan,

@@ -353,7 +353,9 @@ describe("fleet status", () => {
   });
 
   it("statusScript only reads (stat, jq); applyRecords is pure and leaves pending/disabled rows alone", () => {
-    expect(statusScript({ id: "h" } as never)).toMatch(/stat -c %Y/);
+    expect(
+      statusScript({ id: "h", compute: { provider: "hetzner" } } as never),
+    ).toMatch(/stat -c %Y/);
     const rows: FleetStatusRow[] = [
       {
         slug: "a/p",

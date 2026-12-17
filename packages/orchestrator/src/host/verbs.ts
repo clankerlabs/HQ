@@ -13,6 +13,7 @@ import {
   type VerbContext,
 } from "../verb-io.js";
 import { readGatewayConnect } from "./connect.js";
+import { hostImages } from "./images.js";
 import {
   hostConverge,
   hostDiagnostics,
@@ -27,7 +28,7 @@ import {
 } from "./engine.js";
 
 /**
- * The host verbs (`host up|converge|down|outputs|diagnostics|trust`,
+ * The host verbs (`host up|converge|down|outputs|diagnostics|trust|images`,
  * `resources destroy`, `tailnet cleanup`): each reads `--host <id>` and runs
  * the host engine (host/engine.ts).
  */
@@ -157,6 +158,14 @@ export async function hostTrustVerb(ctx: VerbContext): Promise<number> {
   ctx.io.out(
     `host ${id}: trusted host key ${r.fingerprint} (reached ${r.via})`,
   );
+  return 0;
+}
+
+/** `host images`: build the images of a host that is this machine (host/images.ts). */
+export async function hostImagesVerb(ctx: VerbContext): Promise<number> {
+  const { id, deps, spec } = hostVerb(ctx, "host images needs --host <id>");
+  const built = await hostImages(spec, deps);
+  ctx.io.out(`host ${id}: built ${built.join(", ")}`);
   return 0;
 }
 

@@ -44,6 +44,7 @@ const ITEMS: { name: string; tokens: string[] }[] = [
   { name: "aws-secrets-manager", tokens: ["aws-secrets-manager"] },
   { name: "caddy-direct", tokens: ["caddy-direct"] },
   { name: "existing-host", tokens: ["existing-host"] },
+  { name: "local compute and access", tokens: ["local"] },
   { name: "replicas", tokens: ["replicas", "hq replicator"] },
 ];
 
@@ -65,6 +66,7 @@ describe("the experimental list", () => {
       ({
         compute: { provider: "hetzner" },
         ingress: { provider: "cloudflare-tunnel" },
+        access: { provider: "tailscale" },
         secrets: { provider: "orchestrator" },
         state: { orchestrator: oidc ? { ...aws, oidc: {} } : aws },
       }) as never;

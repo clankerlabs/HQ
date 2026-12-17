@@ -76,8 +76,11 @@ RUN pnpm run build && test -f dist/gateway.js
 FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
 
 # `org.opencontainers.image.source` is set by the release, to the repository it was built from.
+# `replicator.image` marks an image the engine ships: on a machine the engine does not own,
+# only images with it are ever pruned.
 LABEL org.opencontainers.image.description="factory-gateway: the host's gateway server, with the web app it can serve" \
-      org.opencontainers.image.licenses="Apache-2.0"
+      org.opencontainers.image.licenses="Apache-2.0" \
+      replicator.image="1"
 
 # workerd verifies GitHub's TLS against the system CA store.
 RUN apt-get update \

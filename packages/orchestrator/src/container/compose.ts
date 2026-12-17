@@ -1,4 +1,5 @@
 import * as yaml from "yaml";
+import { isMachineImage } from "../schema/safe.js";
 import type { ResolvedManifest } from "../schema/resolved.js";
 import { RESERVED_ENV } from "../schema/container-config.js";
 import {
@@ -46,6 +47,11 @@ import {
   podEgress,
 } from "./egress.js";
 import { FRONT_LABEL, FRONT_NETWORK, frontNetwork } from "./front-network.js";
+
+/** A registry image is pulled on every provision; one built on this machine is never pulled (`hq host images`). */
+function pullPolicy(image: string): "always" | "never" {
+  return isMachineImage(image) ? "never" : "always";
+}
 
 /**
  * The generated `docker-compose.<project>.yml` — one per container, written
@@ -133,7 +139,7 @@ export function wantsRedisRest(manifest: ResolvedManifest): boolean {
  * THE STORE IS versitygw. MinIO's images (`quay.io/minio/minio`, `minio/minio`
  * and `minio/mc` on Docker Hub, `ghcr.io/minio/minio`, `public.ecr.aws/minio/minio`)
  * all refuse an anonymous pull, so a `provision` — which runs
- * `compose up -d --pull always` — could not use them, and an image nobody can
+ * `compose pull` before every `up` — could not use them, and an image nobody can
  * pull cannot be mirrored either. The store has to be one we can pull, keep
  * pulling, and ship:
  *
@@ -334,7 +340,7 @@ export function composeDocument(input: ComposeInput): Record<string, unknown> {
 
   const service: Record<string, unknown> = {
     image: manifest.image.ref ?? manifest.image.base,
-    pull_policy: "always",
+    pull_policy: pullPolicy(manifest.image.ref ?? manifest.image.base),
     restart: "unless-stopped",
     ...(input.runtime ? { runtime: input.runtime } : {}),
     environment,
@@ -712,7 +718,7 @@ export function podComposeDocument(
   const services: Record<string, unknown> = {
     [POD_NET_SERVICE]: {
       image: input.netImage ?? POD_NET_IMAGE,
-      pull_policy: "always",
+      pull_policy: pullPolicy(input.netImage ?? POD_NET_IMAGE),
       restart: "unless-stopped",
       environment: {
         FACTORY_POD_ROLE: POD_ROLE_NET,
@@ -789,7 +795,7 @@ export function podComposeDocument(
       ownIp !== undefined ? byService.get(svc)!.runtime : undefined;
     services[svc] = {
       image: manifest.image.ref ?? manifest.image.base,
-      pull_policy: "always",
+      pull_policy: pullPolicy(manifest.image.ref ?? manifest.image.base),
       restart: "unless-stopped",
       ...(runtime ? { runtime } : {}),
       ...(ownIp !== undefined

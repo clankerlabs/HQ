@@ -81,16 +81,16 @@ hq init [--dir <repo>] [--name <app>] [--zone <dns zone>]
 Writes the files a repository owns and prints what to do next. It never overwrites: if any file it
 would write exists, it writes nothing, lists them and exits 1.
 
-| Option             | Meaning                                                                                                                                                                                                                                     |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--dir <repo>`     | The repository's root. Default: the current folder.                                                                                                                                                                                         |
-| `--name <app>`     | The app's name; the state is kept under it. Default: the folder's name, made lowercase and dashed.                                                                                                                                          |
-| `--zone <zone>`    | The DNS zone the stages' names live in. Default: a placeholder `doctor` refuses.                                                                                                                                                            |
-| `--profile <name>` | What kind of repository: `static-site` (a site and its publishing contract), `worker` (an edge Worker) `site-and-worker` (both) or a standard's name such as `repo` (the repository standard's layout, below). Without it, the bare config. |
-| `--static`         | The same as `--profile static-site`. Refused beside a different profile.                                                                                                                                                                    |
-| `--account <id>`   | The account that holds the state, 32 hex characters. Default: the one account the shell's `CLOUDFLARE_API_TOKEN` sees, else a placeholder `doctor` refuses.                                                                                 |
-| `--ref <sha>`      | The engine commit a standard's pipelines pin (`standard.values.engineRef`), 40 hex characters. Default: a placeholder `doctor` refuses.                                                                                                     |
-| `--release <tag>`  | The release's name, written as a comment beside each pin.                                                                                                                                                                                   |
+| Option             | Meaning                                                                                                                                                                                                                                         |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--dir <repo>`     | The repository's root. Default: the current folder.                                                                                                                                                                                             |
+| `--name <app>`     | The app's name; the state is kept under it. Default: the folder's name, made lowercase and dashed.                                                                                                                                              |
+| `--zone <zone>`    | The DNS zone the stages' names live in. Default: a placeholder `doctor` refuses.                                                                                                                                                                |
+| `--profile <name>` | What kind of repository: `static-site` (a site and its publishing contract), `worker` (an edge Worker) `site-and-worker` (both) or a standard's name such as `repo` (the repository standard's layout, below). Without it, the bare config.     |
+| `--static`         | The same as `--profile static-site`. Refused beside a different profile.                                                                                                                                                                        |
+| `--account <id>`   | The account that holds the state, 32 hex characters. Default: the one account the shell's `CLOUDFLARE_API_TOKEN` sees, else a placeholder `doctor` refuses.                                                                                     |
+| `--ref <sha>`      | The engine commit a standard's pipelines pin (`standard.values.engineRef`), 40 hex characters. Default: the release the engine checkout runs (its newest release tag under `HEAD`, and that tag's commit), else a placeholder `doctor` refuses. |
+| `--release <tag>`  | The release's name, written as a comment beside each pin.                                                                                                                                                                                       |
 
 Every profile writes the dev-container file and `orchestrator.config.ts` (with its `secrets` block), and no
 workflow: a repository gets its pipelines by declaring a standard, and `--profile repo` writes them rendered with
@@ -176,8 +176,8 @@ hq standard sync [--dir <repo>] [--profile <name>] [--standards <dir>] [--name <
 Creates the files a standard starts a repository with: the workspace `package.json`,
 `tsconfig.base.json`, `.gitignore`, `README.md`, `CLAUDE.md` and the CI caller
 `.github/workflows/ci.yml`. It is a dry run until `--write`, creates only what is missing, and never
-overwrites a file. `--ref` is the 40-character release commit the caller pins (without it the
-caller carries a placeholder that `hq doctor` refuses). Exit `0`, or `2` for a bad option.
+overwrites a file. `--ref` is the 40-character release commit the caller pins (without it, the
+release the engine checkout runs, else a placeholder that `hq doctor` refuses). Exit `0`, or `2` for a bad option.
 
 ### `standard new`
 
@@ -188,8 +188,8 @@ hq standard new <app|package> <name> [--dir <repo>] [--profile <name>] [--standa
 Writes a unit that already follows the contract: `apps/<name>` or `packages/<name>` with a
 `package.json`, a `tsconfig.json` extending the root base, and `src/index.ts`. It refuses a name
 that is taken or not lowercase words joined by dashes. A set's unit template may pin a dependency
-on the engine repository: `--ref` is the 40-character release commit it pins (without it the unit
-carries a placeholder that `hq doctor` refuses).
+on the engine repository: `--ref` is the 40-character release commit it pins (without it, the
+release the engine checkout runs, else a placeholder that `hq doctor` refuses).
 
 ### `standard adopt`
 
@@ -426,7 +426,7 @@ the repository that holds the HQ, and lists it in the fleet file. It composes th
 standard's layout and files, the dev-container file, the environments config (`--profile` picks a
 static site, a Worker or both, as in [`init`](modular-repos.md#start-a-repository-hq-init);
 without it the bare stages), and the CI and environments callers pinned to `--ref` (without it
-the placeholder `doctor` refuses). It adds the repository's own `AGENTS.md`, which points back at
+the release the engine checkout runs, else the placeholder `doctor` refuses). It adds the repository's own `AGENTS.md`, which points back at
 the HQ by a relative path and carries the standard's rules, and a `CLAUDE.md` that
 imports it. The standard is `repo` unless `--standard` names another one of the search.
 
@@ -639,6 +639,23 @@ from what was written: a dev-container file for each container repository
 has a `gateway:` block, installing the host's GitHub App on the repositories. The first step says to add the image
 pipeline (`images.yml`, [the pipeline](standard.md#the-pipeline)) to the repository that holds the HQ and run it
 before the first host: a host that comes up first has no image to pull. Exit `0` written, `1` refused.
+
+### `init workflow`
+
+```sh
+hq init workflow --host <id> [--dir <repo>] [--ref <sha>] [--release <tag>]
+```
+
+Writes `orchestrator.yml` in `.github/workflows` of the repository that holds the HQ: the host's workflow, the one job
+that calls the engine's reusable workflow with every host and pod action
+([the quickstart, step 3](quickstart.md#3-the-workflow--one-job-that-calls-the-reusable-workflow)). Both pins, the
+`uses:` line and `orchestrator_ref`, are one commit: `--ref`, else the release this engine checkout runs (the release
+tag is written beside each), else the placeholder `REPLACE_WITH_RELEASE_SHA`, which [`doctor`](#doctor) reports.
+`host:` is `./hosts/<id>.yml`, read beside the fleet file `.hq/factory.yml`.
+
+The file is written once and is the host owner's from then on: no standard renders it and nothing rewrites it. It
+never overwrites. The steps that follow name the host spec and the fleet file when they are missing, and the
+Actions secret the workflow reads, `REPLICATOR_STATE_TOKEN`. Exit `0` written, `1` refused.
 
 ### `init devcontainer`
 
@@ -866,10 +883,12 @@ These verbs act on the host owner's files: a host spec (`.hq/hosts/<id>.yml`) an
 | `host down --host <id> (--yes \| --dry-run)`                                                                                          | Removes the host, and refuses to run without `--yes`. `--dry-run` lists the steps and changes nothing.                                                                                                                                                                                                                                                                                                                                                                                        |
 | `host diagnostics --host <id>`                                                                                                        | Read-only logs of the tunnel, the proxy and the gateway.                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `host trust --host <id> [--fingerprint SHA256:…]`                                                                                     | Records the host's ssh host key in the store in place of the recorded one. The first connection to a host records its key and every later one is checked against it; a changed key is refused until you run this (after a rebuild outside `host up`). `--fingerprint` takes what `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` prints on the host and records nothing when the host answers with another key.                                                                            |
+| `host images --host <id>`                                                                                                             | Builds the host's images on this machine, from the engine's own sources, for a host that is this machine and names its images under `localhost/` (`image.namespace: localhost/hq`). Such images are never pulled: the pods and the gateway run what this verb built. A host whose images come from a registry is refused; its images are built by your image pipeline.                                                                                                                        |
 | `host outputs --host <id>`                                                                                                            | Prints the stack's outputs as JSON, never decrypted — what the outputs gate reads.                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `container provision\|sync\|teardown\|purge --host <id> --user <login> [--repo <file>] [--entry <owner/name>]`                        | A developer's container or, with a `pod:` block, their whole pod. `purge` alone removes volumes. `sync` takes `--branch`; `teardown` and `purge` take `--by <admin>`.                                                                                                                                                                                                                                                                                                                         |
 | `container access-check --host <id> --user <login> [--repo <file>] [--entry <owner/name>]`                                            | A read-only preflight of the pod's access to its repositories.                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `container select --host <id> --user <login> --repo <file> --entry <owner/name>`                                                      | Moves the pod's public name and port 22 to one member. Restarts nothing.                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `container shell --host <id> --user <login> --repo <file> [--entry <owner/name>] [-- <command…>]`                                     | On a host that is this machine (`compute.provider: local`), opens a login shell in the container with `docker exec`, as the repository's user, in the clone. Without `--entry`, the pod's selected member. Refused on any other host: reach those over ssh.                                                                                                                                                                                                                                   |
 | `fleet sync --host <id> [--fleet <file>]`                                                                                             | Converges every container on the host from the fleet file. Never restarts a running container. In a fleet of several hosts it converges the pods placed on that host and leaves a pod found on another owner's host as it is.                                                                                                                                                                                                                                                                 |
 | `fleet status [--host <id>] [--fleet <file>] [--offline] [--no-records] [--drift-dir <dir>] [--json]`                                 | Every entry's owner, kind, commit, and how many pods hold it; `--drift-dir` adds each repository's last drift result per stage. Reads only.                                                                                                                                                                                                                                                                                                                                                   |
 | `resources destroy --host <id> --name <resource>`                                                                                     | The only verb that empties and deletes a bucket.                                                                                                                                                                                                                                                                                                                                                                                                                                              |

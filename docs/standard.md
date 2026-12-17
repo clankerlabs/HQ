@@ -238,7 +238,7 @@ was killed (it needs the typed text `unlock <stage>`).
 
 A host and its pods are the one thing a set does not render: the host owner's workflow calls the engine's reusable
 workflow `orchestrator-deploy.yml` at a pinned commit ([the quickstart](quickstart.md#3-the-workflow--one-job-that-calls-the-reusable-workflow),
-[Hosts and pods](release-pipeline.md#hosts-and-pods)). It never releases a repository, so there is no second way to
+[Hosts and pods](release-pipeline.md#hosts-and-pods)). `hq init workflow` writes it once, pinned; it is the owner's after that. It never releases a repository, so there is no second way to
 run a repository's pipelines.
 
 The CI is one job named `CI passed`: the single status a branch rule or a deploy waits for. The production

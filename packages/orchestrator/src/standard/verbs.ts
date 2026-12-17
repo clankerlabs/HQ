@@ -1,4 +1,5 @@
 import { emit, flagString, type VerbContext } from "../verb-io.js";
+import { enginePin } from "../engine-pin.js";
 import { applyStandardStrict, renderStandard } from "./check.js";
 import { standardContext, standardRun } from "./run.js";
 import {
@@ -53,12 +54,16 @@ export const standardSyncVerb = (ctx: VerbContext): Promise<number> =>
     const { flags } = ctx;
     const c = await standardContext(where(ctx));
     const write = flags.write === true;
+    const pin = enginePin({
+      ref: flagString(flags, "ref"),
+      release: flagString(flags, "release"),
+    });
     const result = standardSync({
       dir: c.dir,
       standard: c.standard,
       name: flagString(flags, "name"),
-      ref: flagString(flags, "ref"),
-      release: flagString(flags, "release"),
+      ref: pin.ref,
+      release: pin.release,
       values: c.decl?.values,
       own: c.decl?.own,
       replicas: c.replicas,
@@ -80,13 +85,17 @@ export const standardNewVerb = (ctx: VerbContext): Promise<number> =>
       );
       return 2;
     }
+    const pin = enginePin({
+      ref: flagString(flags, "ref"),
+      release: flagString(flags, "release"),
+    });
     const written = standardNewUnit({
       dir: c.dir,
       standard: c.standard,
       kind,
       name,
-      ref: flagString(flags, "ref"),
-      release: flagString(flags, "release"),
+      ref: pin.ref,
+      release: pin.release,
     });
     io.out(
       [

@@ -54,16 +54,19 @@ export function requiredSecrets(
 
   for (const s of computeProvider(host).preflightSecrets(host))
     add(s.ref, s.why, "host");
-  add(
-    host.compute.sshKeyFrom.privateKey,
-    "root SSH to the host for converge; never a stack output",
-    "host",
-  );
-  add(
-    host.compute.sshKeyFrom.publicKey,
-    "the hcloud SshKey / authorized_keys entry for the root key",
-    "host",
-  );
+  // A host that is this machine is reached with no ssh, so it has no key pair (host/local-runner.ts).
+  if (computeProvider(host).transport !== "local") {
+    add(
+      host.compute.sshKeyFrom.privateKey,
+      "root SSH to the host for converge; never a stack output",
+      "host",
+    );
+    add(
+      host.compute.sshKeyFrom.publicKey,
+      "the hcloud SshKey / authorized_keys entry for the root key",
+      "host",
+    );
+  }
   for (const { ref, why } of ingressProvider(host).preflightSecrets(host))
     add(ref, why, "host");
   for (const { ref, why } of dnsProvider(host).preflightSecrets(host))

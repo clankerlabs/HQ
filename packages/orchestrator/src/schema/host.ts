@@ -13,7 +13,9 @@ import {
 } from "./gateway-config.js";
 import { TailnetGroup } from "./access.js";
 import { experimental } from "./experimental.js";
+import { isMachineImage } from "./safe.js";
 import {
+  LOOPBACK_ZONE,
   SECRET_REF_PATTERN,
   SSH_ADDRESS_PATTERN,
   SSH_LOGIN_PATTERN,
@@ -105,11 +107,14 @@ const CustomProvider = z
 const Compute = z
   .object({
     provider: z
-      .enum(["hetzner", "aws", "existing-host", "custom"])
+      .enum(["hetzner", "aws", "existing-host", "custom", "local"])
       .describe(
         experimental(
-          "Compute provider. `hetzner` and `aws` create the VM; `existing-host` converges a VM you already run (any cloud); `custom` runs a module of your own that creates it on any cloud with an infrastructure provider package.",
-          "`existing-host`",
+          experimental(
+            "Compute provider. `hetzner` and `aws` create the VM; `existing-host` converges a VM you already run (any cloud); `custom` runs a module of your own that creates it on any cloud with an infrastructure provider package; `local` is the machine the engine runs on, reached with no ssh and changed only inside the host's own folder and its containers.",
+            "`existing-host`",
+          ),
+          "`local`",
         ),
       ),
     custom: CustomProvider.extend({
@@ -192,6 +197,28 @@ const Compute = z
       })
       .strict()
       .optional(),
+    local: z
+      .object({
+        runAs: z
+          .enum(["self", "root"])
+          .default("self")
+          .describe(
+            "Who the host's scripts run as. `self` (default): the user who runs the verbs, who must be able to use the container engine (a member of the `docker` group). `root`: through `sudo -n`, so sudo must not ask for a password.",
+          ),
+        port: z
+          .int()
+          .min(1)
+          .max(65535)
+          .optional()
+          .describe(
+            "The port on `127.0.0.1` the host's web answers on (`http://<pod>.localhost:<port>`). Default 80. Only on this machine's loopback, never on another address. Set it when 80 is taken; `ingress.provider: cloudflare-tunnel` dials 80 and keeps it.",
+          ),
+      })
+      .strict()
+      .optional()
+      .describe(
+        "`local` only. Absent: the defaults. Nothing here names an address or a key: there is no network between the engine and this host.",
+      ),
     existingHost: z
       .object({
         address: z
@@ -301,6 +328,12 @@ const Compute = z
         message: "`compute.custom` belongs to `compute.provider: custom`",
       });
     }
+    if (c.provider !== "local" && c.local)
+      ctx.addIssue({
+        code: "custom",
+        path: ["local"],
+        message: "`compute.local` belongs to `compute.provider: local`",
+      });
     if (c.provider === "existing-host" && !c.existingHost) {
       ctx.addIssue({
         code: "custom",
@@ -394,9 +427,9 @@ const Dns = z
       ),
     zones: z
       .array(Zone)
-      .min(1)
+      .default([])
       .describe(
-        "Zones the factory may write records into. Only records tagged `managed-by=factory/<host>` are ever touched.",
+        "Zones the factory may write records into. Only records tagged `managed-by=factory/<host>` are ever touched. At least one unless `ingress.provider` is `none`, which publishes no name.",
       ),
     tokenFrom: SecretRef.default(
       DEFAULT_SECRET_NAMES.cloudflareApiKey,
@@ -507,9 +540,12 @@ export function registrationWaits(r: {
 const Access = z
   .object({
     provider: z
-      .enum(["tailscale", "ssh-direct"])
+      .enum(["tailscale", "ssh-direct", "local"])
       .describe(
-        "How developers reach their containers. `tailscale` joins each container to a tailnet; `ssh-direct` exposes sshd on the host's public address.",
+        experimental(
+          "How developers reach their containers. `tailscale` joins each container to a tailnet; `ssh-direct` exposes sshd on the host's public address; `local` is the owner at the machine itself (`compute.provider: local`), who opens a pod's shell through the engine, with no network path at all.",
+          "`local`",
+        ),
       ),
     tailscale: z
       .object({
@@ -1418,6 +1454,161 @@ const Gateway = z
   })
   .strict();
 
+/**
+ * The rules of a host that is the machine the engine runs on (`compute.provider: local`), and of
+ * `access.provider: local`, which only such a host can have. The engine changes nothing on that
+ * machine outside the host's own folder and its containers: it owns no firewall, opens no port and
+ * leaves the container engine's settings as the owner has them. So every key that would do one of
+ * those is refused here, with the rule in the message, rather than ignored.
+ */
+type LocalHostProblem = { path: (string | number)[]; message: string };
+
+/**
+ * The `localhost` zone names this machine's loopback to whoever resolves it, so it belongs to a host that is
+ * this machine, alone among its zones, with nothing to write (`manual`) and no ingress that would publish
+ * those names to anyone else.
+ */
+function loopbackZoneProblems(h: {
+  compute: { provider: string };
+  ingress: { provider: string };
+  dns: { provider: string; zones: readonly string[] };
+}): LocalHostProblem[] {
+  if (!h.dns.zones.includes(LOOPBACK_ZONE)) return [];
+  const why = `\`${LOOPBACK_ZONE}\` is the loopback of whoever resolves it`;
+  const out: LocalHostProblem[] = [];
+  if (h.compute.provider !== "local")
+    out.push({
+      path: ["dns", "zones"],
+      message: `${why}, so only a host that is this machine (\`compute.provider: local\`) can use it`,
+    });
+  if (h.ingress.provider !== "none")
+    out.push({
+      path: ["ingress", "provider"],
+      message: `${why}, and \`${h.ingress.provider}\` would publish its names to other people: use \`none\`, or a zone of your own`,
+    });
+  if (h.dns.provider !== "manual")
+    out.push({
+      path: ["dns", "provider"],
+      message: `${why}, so there is no record to write: use \`dns.provider: manual\``,
+    });
+  if (h.dns.zones.length > 1)
+    out.push({
+      path: ["dns", "zones"],
+      message: `${why}, so it is the host's only zone`,
+    });
+  return out;
+}
+
+/**
+ * An image under `localhost/` exists only on the machine that built it (`hq host images`): a host
+ * that names one must be that machine, and there is no registry to hold a pull token for.
+ */
+function machineImageProblems(h: {
+  compute: { provider: string };
+  image?:
+    | {
+        namespace?: string | undefined;
+        netImage?: string | undefined;
+        pull?: unknown;
+      }
+    | undefined;
+  gateway?: { image?: string | undefined } | undefined;
+}): LocalHostProblem[] {
+  const named: [(string | number)[], string | undefined][] = [
+    [["image", "namespace"], h.image?.namespace],
+    [["image", "netImage"], h.image?.netImage],
+    [["gateway", "image"], h.gateway?.image],
+  ];
+  const out: LocalHostProblem[] = [];
+  let any = false;
+  for (const [path, ref] of named) {
+    if (ref === undefined || !isMachineImage(ref)) continue;
+    any = true;
+    if (h.compute.provider !== "local")
+      out.push({
+        path,
+        message: `\`${ref}\` is an image built on one machine (\`localhost/…\`), and only a host that is that machine can run it: use \`compute.provider: local\`, or a registry your image pipeline pushes to`,
+      });
+  }
+  if (any && h.image?.pull !== undefined)
+    out.push({
+      path: ["image", "pull"],
+      message:
+        "images under `localhost/` are built on this machine and never pulled, so there is no registry to hold a pull token for: remove `image.pull`",
+    });
+  return out;
+}
+
+function localHostProblems(h: {
+  compute: {
+    provider: string;
+    local?: { port?: number | undefined } | undefined;
+    firewall: {
+      ssh?: boolean | undefined;
+      sshFrom?: readonly string[] | undefined;
+      mosh: boolean;
+      web?: boolean | undefined;
+      host?: boolean | undefined;
+    };
+  };
+  ingress: { provider: string };
+  access: { provider: string };
+  security?: { userns: string } | undefined;
+}): LocalHostProblem[] {
+  const out: LocalHostProblem[] = [];
+  const local = h.compute.provider === "local";
+  if (h.access.provider === "local" && !local)
+    out.push({
+      path: ["access", "provider"],
+      message:
+        "`access.provider: local` is the owner at the machine itself, so it needs `compute.provider: local`",
+    });
+  if (!local) return out;
+  if (h.access.provider === "ssh-direct")
+    out.push({
+      path: ["access", "provider"],
+      message:
+        "`compute.provider: local` opens no port, and `ssh-direct` needs a public one: use `local` (the owner, at the machine) or `tailscale` (people on other devices)",
+    });
+  const port = h.compute.local?.port;
+  if (port !== undefined && port !== 80 && h.ingress.provider !== "none")
+    out.push({
+      path: ["compute", "local", "port"],
+      message: `\`compute.local.port\` sets where the web answers with \`ingress.provider: none\`; \`${h.ingress.provider}\` reaches this machine on port 80: remove the port, or use \`none\``,
+    });
+  if (h.access.provider === "tailscale")
+    out.push({
+      path: ["access", "provider"],
+      message:
+        "`compute.provider: local` is someone's own machine, and the engine does not join it to a tailnet (that would replace the tailnet identity the machine has): use `access.provider: local`",
+    });
+  if (h.ingress.provider === "direct" || h.ingress.provider === "caddy-direct")
+    out.push({
+      path: ["ingress", "provider"],
+      message: `\`compute.provider: local\` opens no port, and \`${h.ingress.provider}\` serves the web on this machine's TCP/80 and TCP/443: use \`none\`, or \`cloudflare-tunnel\`, which needs no open port`,
+    });
+  const fw = h.compute.firewall;
+  const opened = [
+    fw.ssh === true && "ssh",
+    fw.sshFrom && "sshFrom",
+    fw.web === true && "web",
+    fw.host === true && "host",
+    fw.mosh && "mosh",
+  ].filter((k): k is string => typeof k === "string");
+  for (const key of opened)
+    out.push({
+      path: ["compute", "firewall", key],
+      message: `\`compute.firewall.${key}\` changes a firewall, and on \`compute.provider: local\` the engine owns none and leaves this machine's own alone: drop it`,
+    });
+  if (h.security?.userns === "remap")
+    out.push({
+      path: ["security", "userns"],
+      message:
+        "`security.userns: remap` rewrites the container engine's settings, and on `compute.provider: local` they are the machine owner's: drop it, or set it in the engine yourself",
+    });
+  return out;
+}
+
 export const HostSpecSchema = z
   .object({
     id: Slug.describe(
@@ -1442,7 +1633,9 @@ export const HostSpecSchema = z
       ),
     compute: Compute,
     ingress: Ingress,
-    dns: Dns,
+    dns: Dns.prefault({ provider: "manual" }).describe(
+      "Where the host's names are written. Absent: `manual` with no zone, which only a host whose ingress publishes no name (`none`) can be.",
+    ),
     access: Access,
     secrets: Secrets,
     state: State,
@@ -1456,7 +1649,7 @@ export const HostSpecSchema = z
           )
           .optional()
           .describe(
-            "The registry namespace this host's images come from: the one your own image pipeline pushes to (`ghcr.io/acme`). `gateway.image` defaults to `<namespace>/factory-gateway` and `image.netImage` to `<namespace>/factory-base:<float>`. Absent: this replica's own namespace (`replica.json`), kept as the default for one release; `orchestrator doctor` warns while a host relies on it.",
+            "The registry namespace this host's images come from: the one your own image pipeline pushes to (`ghcr.io/acme`). `gateway.image` defaults to `<namespace>/factory-gateway` and `image.netImage` to `<namespace>/factory-base:<float>`. Absent: this replica's own namespace (`replica.json`), kept as the default for one release; `orchestrator doctor` warns while a host relies on it. `localhost/hq` (for a host that is this machine, `compute.provider: local`): the images are built on the machine with `hq host images` and never pulled.",
           ),
         netImage: z
           .string()
@@ -1547,6 +1740,19 @@ export const HostSpecSchema = z
         path: ["compute", "firewall", "web"],
         message: `\`ingress.provider: ${h.ingress.provider}\` serves the web on TCP/80 and TCP/443 — set \`compute.firewall.web: true\` explicitly to open them`,
       });
+    // An ingress that publishes names writes them into a zone of the host's.
+    if (h.ingress.provider !== "none" && h.dns.zones.length === 0)
+      ctx.addIssue({
+        code: "custom",
+        path: ["dns", "zones"],
+        message: `\`ingress.provider: ${h.ingress.provider}\` publishes names, so \`dns.zones\` needs at least one zone`,
+      });
+    for (const p of localHostProblems(h))
+      ctx.addIssue({ code: "custom", path: p.path, message: p.message });
+    for (const p of loopbackZoneProblems(h))
+      ctx.addIssue({ code: "custom", path: p.path, message: p.message });
+    for (const p of machineImageProblems(h))
+      ctx.addIssue({ code: "custom", path: p.path, message: p.message });
     const usesCustom =
       h.compute.provider === "custom" || h.dns.provider === "custom";
     if (!usesCustom && Object.keys(h.providers).length)

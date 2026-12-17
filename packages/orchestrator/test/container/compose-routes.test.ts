@@ -460,6 +460,16 @@ describe("the pod compose", () => {
     expect(yaml.parse(text)).toEqual(podComposeDocument(input));
   });
 
+  it("never pulls an image built on the host's machine (localhost/), and pulls every other one", () => {
+    const { input } = alicePod();
+    const doc = podComposeDocument({
+      ...input,
+      netImage: "localhost/hq/factory-base:1",
+    }) as { services: Record<string, Service> };
+    expect(doc.services.net!.pull_policy).toBe("never");
+    expect(doc.services.hello!.pull_policy).toBe("always");
+  });
+
   it("net owns the namespace: base image, NET_ADMIN + tun, traefik-public, the healthcheck on the shared host keys + front door, net.env, and the rw pod/dynamic/LOCK mounts", () => {
     const { input, pod } = alicePod();
     const doc = podComposeDocument(input) as {

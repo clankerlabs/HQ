@@ -1,5 +1,6 @@
 import * as path from "node:path";
 import { resolveFleetFile } from "../fleet/fleet-file.js";
+import { webOrigin } from "../schema/origin.js";
 import { GITHUB_LOGIN_PATTERN } from "../schema/refs.js";
 import { appendSummary, containerDeps, hostOption } from "../verb-deps.js";
 import { emit, flagString, type VerbContext } from "../verb-io.js";
@@ -16,6 +17,7 @@ import {
   type FleetSyncResult,
 } from "./fleet-sync.js";
 import { loadContainerInput, type ContainerVerb } from "./input.js";
+import { runShell, shellArgv, shellTarget } from "./shell.js";
 import {
   checkPodBrokerAccess,
   isPodInput,
@@ -96,13 +98,13 @@ async function containerLifecycle(
       const r = await provisionPod(podInput, deps);
       podSummary = r.summary;
       io.out(
-        `pod ${r.pod.project} provisioned for ${r.pod.user}: https://${r.pod.apex} → ${r.pod.selected} (ssh ${r.pod.tailscaleHostname}; ${r.members.map((m) => `${m.plan.service} :${m.plan.sshPort}`).join(", ")})`,
+        `pod ${r.pod.project} provisioned for ${r.pod.user}: ${webOrigin(podInput.spec, r.pod.apex)} → ${r.pod.selected} (ssh ${r.pod.tailscaleHostname}; ${r.members.map((m) => `${m.plan.service} :${m.plan.sshPort}`).join(", ")})`,
       );
     } else if (key === "container select") {
       const r = await selectPod(podInput, deps);
       podSummary = r.summary;
       io.out(
-        `pod ${r.pod.project} now shows ${r.member.plan.slug}: https://${r.pod.apex} (ssh ${r.pod.tailscaleHostname} → :${r.member.plan.sshPort})`,
+        `pod ${r.pod.project} now shows ${r.member.plan.slug}: ${webOrigin(podInput.spec, r.pod.apex)} (ssh ${r.pod.tailscaleHostname} → :${r.member.plan.sshPort})`,
       );
     } else if (key === "container sync") {
       const r = await syncPod(podInput, deps, {
@@ -142,7 +144,7 @@ async function containerLifecycle(
     const r = await provision(input, deps);
     summary = r.summary;
     io.out(
-      `container ${r.plan.project} provisioned for ${r.plan.user}: https://${r.plan.hostname}${r.plan.tailscaleHostname ? ` (ssh ${input.manifest.repo.user}@${r.plan.tailscaleHostname})` : ""}`,
+      `container ${r.plan.project} provisioned for ${r.plan.user}: ${webOrigin(input.spec, r.plan.hostname)}${r.plan.tailscaleHostname ? ` (ssh ${input.manifest.repo.user}@${r.plan.tailscaleHostname})` : ""}`,
     );
   } else if (key === "container sync") {
     const r = await sync(input, deps, {
@@ -162,6 +164,40 @@ async function containerLifecycle(
   appendSummary(io, summary);
   io.out(summary.replace(/\n$/, ""));
   return 0;
+}
+
+/**
+ * `container shell`: a login shell in a developer's container on a host that is this machine
+ * (container/shell.ts). Words after `--` run in place of the shell.
+ */
+export async function containerShellVerb(ctx: VerbContext): Promise<number> {
+  const { flags, io } = ctx;
+  const deps = containerDeps(io);
+  const loaded = await loadContainerInput({
+    manifestPath: flagString(flags, "repo"),
+    host: flagString(flags, "host"),
+    user: flagString(flags, "user"),
+    entry: flagString(flags, "entry"),
+    verb: "sync",
+    env: io.env,
+    root: deps.root,
+    resolvers: { fetchText: fetchTextVia(deps.fetch) },
+    deps,
+  });
+  for (const w of loaded.warnings) io.err(`warning: ${w}`);
+  if (!loaded.ok) {
+    for (const e of loaded.errors) io.err(`error: ${e}`);
+    return 2;
+  }
+  const target = shellTarget(loaded.input, flagString(flags, "entry"));
+  const dash = ctx.argv.indexOf("--");
+  const command = dash >= 0 ? ctx.argv.slice(dash + 1) : [];
+  const argv = shellArgv(loaded.input.spec, target, {
+    command,
+    tty: process.stdin.isTTY === true && process.stdout.isTTY === true,
+  });
+  io.err(`${target.label}: ${target.user}@${target.container}:${target.dir}`);
+  return runShell(argv);
 }
 
 export const containerProvisionVerb = (ctx: VerbContext): Promise<number> =>

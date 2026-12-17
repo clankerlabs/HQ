@@ -22,6 +22,8 @@ import { podEgress, podWantsEgress } from "./egress.js";
 import { POD_FRONT_DOOR_PORT } from "../schema/fleet.js";
 import { portAuth } from "./routes.js";
 import { podGateDefaults } from "../schema/gateway-config.js";
+import { isLoopbackName, webOrigin } from "../schema/origin.js";
+import { computeProvider } from "../providers/compute/index.js";
 import { URL_PATH_MESSAGE, URL_PATH_PATTERN } from "../schema/safe.js";
 
 /**
@@ -263,8 +265,13 @@ for i in $(seq 1 ${BOOTSTRAP_PROBE_ATTEMPTS}); do
   STILL=""
   for C in $PENDING; do
     STATE=$(docker inspect -f '{{.State.Running}}' "$C" 2>/dev/null || echo false)
+    # A provision recreates the container, so a restart during the boot is the entrypoint
+    # exiting: it will not become ready by waiting.
+    RESTARTS=$(docker inspect -f '{{.RestartCount}}' "$C" 2>/dev/null || echo 0)
     if [ "$STATE" != "true" ]; then
       echo "factory-bootstrap $C ready=false running=false"
+    elif [ "$RESTARTS" -gt 0 ] 2>/dev/null; then
+      echo "factory-bootstrap $C ready=false running=true exited=true"
     else
       MARK=$(docker exec "$C" sh -c "if test -r ${shellQuote(BOOTSTRAP_HEALTHY_PATH)}; then echo healthy; elif test -r ${shellQuote(BOOTSTRAP_BOOTED_PATH)}; then echo booted; fi" 2>/dev/null || true)
       case "$MARK" in
@@ -288,18 +295,21 @@ export interface BootstrapProbe {
   running: boolean;
   /** The boot finished but the member is not healthy (factory-start failed). Absent when not said. */
   booted?: boolean;
+  /** The entrypoint exited and the container is restarting: waiting longer changes nothing. */
+  exited?: boolean;
 }
 
 export function parseBootstrapProbe(output: string): BootstrapProbe[] {
   const out: BootstrapProbe[] = [];
   for (const m of output.matchAll(
-    /^factory-bootstrap (\S+) ready=(\S+) running=(\S+)(?: booted=(\S+))?$/gm,
+    /^factory-bootstrap (\S+) ready=(\S+) running=(\S+)(?: booted=(\S+))?(?: exited=(\S+))?$/gm,
   )) {
     out.push({
       container: m[1]!,
       ready: m[2] === "true",
       running: m[3] === "true",
       ...(m[4] !== undefined ? { booted: m[4] === "true" } : {}),
+      ...(m[5] !== undefined ? { exited: m[5] === "true" } : {}),
     });
   }
   return out;
@@ -348,8 +358,17 @@ async function awaitBootstrap(c: {
   const unhealthy = missing.filter(
     (n) => probes.find((p) => p.container === n)?.booted,
   );
-  const stuck = missing.filter((n) => !unhealthy.includes(n));
+  const exited = missing.filter(
+    (n) => probes.find((p) => p.container === n)?.exited,
+  );
+  const stuck = missing.filter(
+    (n) => !unhealthy.includes(n) && !exited.includes(n),
+  );
   const reasons: string[] = [];
+  if (exited.length)
+    reasons.push(
+      `${exited.join(", ")}: the entrypoint exited during the boot and the container is restarting; its last lines are in the diagnostics above`,
+    );
   if (unhealthy.length)
     reasons.push(
       `${unhealthy.join(", ")} finished its boot but is not healthy: factory-start did not bring every window up (its output is in ${FACTORY_START_STATUS_PATH} inside the container)`,
@@ -1913,6 +1932,14 @@ export type PublicRouteArgs = {
   | { pod: PodPlan; member: PodVerifyMember }
 );
 
+/** Is this name answered on this machine's loopback (a `*.localhost` name of a host that is this machine)? */
+function servedOnLoopback(spec: HostSpec, hostname: string): boolean {
+  return (
+    isLoopbackName(hostname) &&
+    computeProvider(spec).webBind(spec) !== undefined
+  );
+}
+
 export async function verifyPublicRoute<R extends PublicRouteArgs["result"]>(
   c: PublicRouteArgs & { result: R },
 ): Promise<R & { publicStatus?: number | undefined }> {
@@ -1925,7 +1952,10 @@ export async function verifyPublicRoute<R extends PublicRouteArgs["result"]>(
     result.warnings.push(w);
     deps.log(`::warning::${w}`);
   };
-  if (!ingressProvider(spec).publishesNames) {
+  // A host that is this machine answers its `*.localhost` names on its own loopback: probed there,
+  // the way a browser on the machine opens them (the engine's fetch, host/loopback-fetch.ts).
+  const onLoopback = servedOnLoopback(spec, hostname);
+  if (!ingressProvider(spec).publishesNames && !onLoopback) {
     warn(
       `host ${spec.id} has no public ingress — public probe of ${hostname} skipped`,
     );
@@ -1937,7 +1967,7 @@ export async function verifyPublicRoute<R extends PublicRouteArgs["result"]>(
     );
     return result;
   }
-  const url = `https://${hostname}${def.health ?? "/"}`;
+  const url = `${webOrigin(spec, hostname)}${def.health ?? "/"}`;
   const manifest = "pod" in c ? c.member.manifest : c.manifest;
   try {
     result.publicStatus = await publicProbe(url, deps, {
@@ -1947,7 +1977,11 @@ export async function verifyPublicRoute<R extends PublicRouteArgs["result"]>(
           : undefined,
     });
   } catch (error) {
-    if (!(error instanceof VerifyError) || spec.dns.provider !== "manual") {
+    if (
+      !(error instanceof VerifyError) ||
+      spec.dns.provider !== "manual" ||
+      onLoopback
+    ) {
       throw error;
     }
     // Nobody publishes the names on a `manual` host: the commonest cause of a silent probe is that the record is not there yet.
@@ -1968,10 +2002,15 @@ export async function verifyPublicRoute<R extends PublicRouteArgs["result"]>(
  * itself is up, and the app is a separate deployment.
  */
 export async function checkAppSignIn(
-  spec: Pick<HostSpec, "dns" | "ingress">,
+  spec: Pick<HostSpec, "dns" | "ingress" | "compute">,
   deps: Pick<VerifyDeps, "fetch" | "log">,
 ): Promise<boolean> {
-  if (spec.ingress.provider === "none") return true;
+  // Nothing public answers on a host with no ingress, unless its names are this machine's loopback.
+  if (
+    spec.ingress.provider === "none" &&
+    !(spec.dns.zones[0] && isLoopbackName(spec.dns.zones[0]))
+  )
+    return true;
   const { appOrigin } = podGateDefaults(spec);
   const url = `${appOrigin}/login`;
   let answer: string;

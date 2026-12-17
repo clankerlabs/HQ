@@ -9,6 +9,7 @@ import { ENGINE_VERSION } from "../src/engine-range.js";
 import { hostProviderKeys } from "../src/providers/packages.js";
 import { HostSpecSchema } from "../src/schema/host.js";
 import { stateFor } from "../src/infra/state.js";
+import { loadHostSpec } from "../src/host/engine.js";
 import { fakeDeps } from "./helpers/fake-engine.js";
 import { REPO_ROOT } from "./helpers/specs.js";
 
@@ -220,6 +221,67 @@ describe("orchestrator init host", () => {
       fs.readFileSync(path.join(dir, "hosts", `${id}.yml`), "utf8");
     expect(example("aws.yml")).toBe(written("acme-aws"));
     expect(example("own-server.yml")).toBe(written("acme-own"));
+    initHost({
+      dir,
+      profile: "this-machine",
+      id: "here",
+      gatewayTag: "v2.0.0",
+    });
+    expect(example("this-machine.yml")).toBe(written("here"));
+  });
+
+  it("this-machine: no zone, no server, no key, no registry; names under localhost and the next steps on this machine", () => {
+    const dir = tmp();
+    const r = initHost({ dir, profile: "this-machine", id: "here" });
+    expect(r.ok).toBe(true);
+    const spec = r.spec!;
+    expect(spec.compute.provider).toBe("local");
+    expect(spec.ingress.provider).toBe("none");
+    expect(spec.access.provider).toBe("local");
+    expect(spec.dns.zones).toEqual(["localhost"]);
+    expect(spec.gateway?.host).toBe("gateway.localhost");
+    expect(spec.image?.namespace).toBe("localhost/hq");
+    expect(spec.state.orchestrator?.backend).toBe("local");
+    expect(manualDnsRecords(spec, "127.0.0.1")).toEqual([]);
+    const steps = r.next.join("\n");
+    expect(steps).toContain("orchestrator host images --host here");
+    expect(steps).toContain("open http://app.localhost");
+    expect(steps).not.toMatch(/record|REPLICATOR_STATE_TOKEN|ssh-keygen/);
+
+    const ported = initHost({
+      dir: tmp(),
+      profile: "this-machine",
+      id: "here",
+      port: "8080",
+    });
+    expect(ported.spec!.compute.local?.port).toBe(8080);
+    expect(ported.next.join("\n")).toContain("open http://app.localhost:8080");
+
+    const refused = initHost({
+      dir: tmp(),
+      profile: "this-machine",
+      id: "here",
+      zone: "dev.example.com",
+      address: "203.0.113.10",
+      port: "http",
+    });
+    expect(refused.ok).toBe(false);
+    expect(refused.errors.join("\n")).toMatch(
+      /--zone belongs to the profiles with a server/,
+    );
+    expect(refused.errors.join("\n")).toMatch(/--address belongs/);
+    expect(refused.errors.join("\n")).toMatch(/--port `http` is not a port/);
+    expect(
+      initHost({
+        dir: tmp(),
+        profile: "own-server",
+        id: "x",
+        zone: "dev.example.com",
+        address: "203.0.113.10",
+        email: "a@b.example",
+        port: "8080",
+      }).errors,
+    ).toContain("--port belongs to --profile this-machine");
   });
 
   it("manualDnsRecords: the record `host up` prints, per zone, for a host whose names you write", () => {
@@ -281,6 +343,29 @@ describe("orchestrator init host", () => {
       await run(["init", "host", "--profile", "aws", "--dir", dir], io),
     ).toBe(1);
     expect(err.join("\n")).toContain("--region is required");
+  });
+});
+
+describe("init host writes where the host verbs read", () => {
+  it("without --dir, the host file goes to the HQ folder (`.hq/hosts`), not the repository's root", async () => {
+    const repo = tmp();
+    const out: string[] = [];
+    const io: Io = {
+      out: (s) => out.push(s),
+      err: (s) => out.push(s),
+      env: { FACTORY_ROOT: repo } as NodeJS.ProcessEnv,
+    };
+    expect(
+      await run(
+        ["init", "host", "--profile", "this-machine", "--id", "here"],
+        io,
+      ),
+    ).toBe(0);
+    expect(fs.existsSync(path.join(repo, ".hq", "hosts", "here.yml"))).toBe(
+      true,
+    );
+    expect(fs.existsSync(path.join(repo, "hosts"))).toBe(false);
+    expect(loadHostSpec("here", path.join(repo, ".hq")).id).toBe("here");
   });
 });
 

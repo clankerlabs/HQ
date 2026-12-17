@@ -1149,6 +1149,37 @@ install_egress_ca() {
   log "egress proxy CA installed into the trust store"
 }
 
+# The machine's own proxy (an agent's sandbox, a company network), named by the
+# standard variables in the member's env (containerEnv lands in the env FILES, read
+# with factory_env_value, never sourced): HTTPS_PROXY / NO_PROXY and one CA file,
+# SSL_CERT_FILE. The CA joins the system store, so every tool trusts it with no
+# per-tool setting (git reads the store, not SSL_CERT_FILE). The proxy variables
+# are exported here and survive sudo, so this boot's own fetches, the clone and
+# the hooks reach out the same way.
+FACTORY_UPSTREAM_SUDOERS="/etc/sudoers.d/factory-upstream-proxy"
+FACTORY_PROXY_VARS="HTTPS_PROXY https_proxy HTTP_PROXY http_proxy NO_PROXY no_proxy"
+install_upstream_trust() {
+  local ca name v
+  for name in $FACTORY_PROXY_VARS SSL_CERT_FILE; do
+    v="$(factory_env_value "$name")" || continue
+    export "$name=$v"
+  done
+  ca="${SSL_CERT_FILE:-}"
+  if [ -n "$ca" ] && [ "$ca" != /etc/ssl/certs/ca-certificates.crt ]; then
+    [ -f "$ca" ] || fatal "SSL_CERT_FILE names $ca, which is not in the image"
+    install -m 0644 "$ca" /usr/local/share/ca-certificates/factory-upstream.crt \
+      && update-ca-certificates >/dev/null 2>&1 \
+      || fatal "the CA in SSL_CERT_FILE ($ca) could not be installed into the trust store"
+    log "the machine's proxy CA installed into the trust store"
+  fi
+  [ -n "${HTTPS_PROXY:-}${https_proxy:-}${HTTP_PROXY:-}${http_proxy:-}" ] || return 0
+  printf 'Defaults env_keep += "%s SSL_CERT_FILE"\n' "$FACTORY_PROXY_VARS" > "$FACTORY_UPSTREAM_SUDOERS.tmp" \
+    && chmod 0440 "$FACTORY_UPSTREAM_SUDOERS.tmp" \
+    && mv -f "$FACTORY_UPSTREAM_SUDOERS.tmp" "$FACTORY_UPSTREAM_SUDOERS" \
+    || fatal "sudoers env_keep for the machine's proxy could not be written"
+  log "the machine's proxy is kept for the repo user"
+}
+
 write_git_credentials() {
   [ -n "${FACTORY_BROKER_URL:-}" ] &&
     [ -n "${FACTORY_BROKER_REPOS:-}" ] &&
@@ -2807,6 +2838,7 @@ main() {
   fi
 
   install_egress_ca
+  install_upstream_trust
 
   start_tailscale
   if [ "$CFG_POD_ROLE" != "repo" ] && [ -n "${TAILSCALE_AUTH_KEY:-}" ] && [ -n "${CFG_TS_HOSTNAME:-}" ]; then
@@ -2853,7 +2885,12 @@ main() {
   echo " orchestrator container ready"
   echo "======================================================"
   echo " user       : $CFG_USER"
-  [ -z "$CFG_HOSTNAME" ] || echo " hostname   : https://$CFG_HOSTNAME"
+  # A name under `localhost` is this machine's loopback, served over plain HTTP (the engine's webOrigin).
+  case "$CFG_HOSTNAME" in
+    "") ;;
+    localhost|*.localhost) echo " hostname   : http://$CFG_HOSTNAME" ;;
+    *) echo " hostname   : https://$CFG_HOSTNAME" ;;
+  esac
   if [ "$CFG_POD_ROLE" = "repo" ]; then
     echo " ssh        : ssh -p $CFG_SSH_PORT $CFG_REPO_USER@${CFG_TS_HOSTNAME:-<pod>}   (this member; :22 is the pod's selected repo)"
     echo " select     : factory-select <repo>   (moves the pod's public name and :22 here)"

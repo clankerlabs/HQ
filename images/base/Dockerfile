@@ -23,8 +23,11 @@ FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48
 # `org.opencontainers.image.source` is NOT set here: the HQ image pipeline
 # (`.github/actions/build-images`) passes the repository it runs in as a label, so
 # an HQ's image links to that HQ and takes its visibility.
+# `replicator.image` marks an image the engine ships: on a machine the engine does not own,
+# only images with it are ever pruned.
 LABEL org.opencontainers.image.description="factory-base: the generic developer-container image, with Claude Code, Codex and the Antigravity CLI" \
-      org.opencontainers.image.licenses="Apache-2.0"
+      org.opencontainers.image.licenses="Apache-2.0" \
+      replicator.image="1"
 
 # Every apt install in ONE place. jq is load-bearing: the entrypoint reads
 # the resolved manifest with it. mosh is installed here, and

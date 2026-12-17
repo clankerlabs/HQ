@@ -1,3 +1,4 @@
+import { isLoopbackName } from "../schema/origin.js";
 import * as yaml from "yaml";
 import type { ResolvedManifest, ResolvedPort } from "../schema/resolved.js";
 import type { ContainerPlan, PodMemberPlan, PodPlan } from "../plan.js";
@@ -85,8 +86,21 @@ export function portAuth(
  * with a `gateway:` block, and on one with `ingress.provider: none` (no
  * public hostname exists to open). A POD's `validate` and `provisionPod`
  * refuse a non-empty answer: an open route on a host without a gateway is
- * not rendered with a warning. A single container's routes are always gated, so it fails closed.
+ * not rendered with a warning. A single container's routes are gated, so it fails closed (open only under
+ * the loopback zone, which nobody but the machine reaches).
  */
+/**
+ * Whether a single container's routes carry the sign-in gate: always with a gateway, and without one
+ * too (Traefik then drops them: fail closed), except under the loopback zone, which nobody but the
+ * machine reaches, where a gate nothing declares would only hide the app from its own developer.
+ */
+export function containerRoutesGated(
+  host: { gateway?: unknown },
+  zone: string,
+): boolean {
+  return Boolean(host.gateway) || !isLoopbackName(zone);
+}
+
 export function ungatedPorts(
   manifest: Pick<ResolvedManifest, "services" | "ports">,
   host: { gateway?: unknown; ingress: { provider: string } },

@@ -26,7 +26,8 @@ export function experimental(description: string, subject?: string): string {
  * same words, and `orchestrator validate` tests membership here instead of comparing a provider with a name.
  */
 export const EXPERIMENTAL_PROVIDERS = {
-  compute: new Set<string>(["existing-host"]),
+  compute: new Set<string>(["existing-host", "local"]),
+  access: new Set<string>(["local"]),
   ingress: new Set<string>(["caddy-direct"]),
   secrets: new Set<string>(["aws-secrets-manager"]),
 } as const;

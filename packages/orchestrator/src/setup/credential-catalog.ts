@@ -62,7 +62,9 @@ function credentialRows(spec: HostSpec): Map<string, Credential> {
     spec.compute.sshKeyFrom.privateKey,
     spec.compute.sshKeyFrom.publicKey,
   ];
-  if (computeProvider(spec).createsServer) {
+  if (computeProvider(spec).transport === "local") {
+    // This machine: no login, so no key pair (host/local-runner.ts).
+  } else if (computeProvider(spec).createsServer) {
     for (const ref of keys)
       put(ref, {
         method: "engine",

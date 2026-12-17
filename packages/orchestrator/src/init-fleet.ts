@@ -13,7 +13,9 @@ import {
 } from "./schema/fleet.js";
 import { GITHUB_LOGIN_PATTERN, GITHUB_REPO_PATTERN } from "./schema/refs.js";
 import { syncHq } from "./standard/hq.js";
+import { WORKFLOW_FILE } from "./init-workflow.js";
 import {
+  FLEET_DIR,
   FLEET_FILE,
   FLEET_FILE_TEMPLATE,
   FLEET_SCHEMA_FILE,
@@ -317,6 +319,14 @@ function nextSteps(
   next.push(
     `check it: \`orchestrator validate ${path.join(dirArg, FLEET_FILE)}\` (add \`--offline\` when there is no network: it then reads no repository)`,
   );
+  // The host's workflow sits in the repository that holds the HQ (the folder above `.hq`).
+  if (
+    path.basename(dir) === FLEET_DIR &&
+    !fs.existsSync(path.join(path.dirname(dir), WORKFLOW_FILE))
+  )
+    next.push(
+      `write the host's workflow, which runs every host and pod action from the Actions tab: \`hq init workflow --host ${host} --dir ${path.join(dirArg, "..")}\` (both pins the release this engine checkout runs)`,
+    );
   if (hostHasGateway(specFile)) {
     const byOrg = fleet.repos[0]?.access.github?.org !== undefined;
     next.push(

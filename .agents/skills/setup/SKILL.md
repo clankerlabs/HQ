@@ -38,8 +38,8 @@ The engine then runs in this HQ's workflow, never where the agent is, and the pe
 each value into a page that seals it in their browser. The whole order is in
 [docs/agent-setup.md](../../../docs/agent-setup.md#with-only-a-phone); in short:
 
-1. Push this HQ to GitHub with the host file and the workflow of the quickstart's step 3, and
-   have the person add the one Actions secret, `REPLICATOR_STATE_TOKEN`, in GitHub's own form.
+1. Push this HQ to GitHub with the host file and its workflow (`pnpm hq init workflow --host <id>`
+   writes it, pinned), and have the person add the one Actions secret, `REPLICATOR_STATE_TOKEN`.
 2. Run the workflow with `secrets-inbox-open`. Its summary has one link with a field for each
    missing credential. The person fills them in, taps Seal and Copy, and pastes the sealed text
    to you; run `secrets-inbox-accept` with it as `sealed`.
@@ -124,7 +124,9 @@ the workflow's page and the values to choose under **Run workflow**.
    pnpm hq plan host <host id>
    ```
 
-9. Bring the host up, then read its logs and report anything they flag.
+9. Bring the host up, then read its logs and report anything they flag. The images come first: the HQ
+   needs its repository on GitHub (step 12 of [docs/agent-setup.md](../../../docs/agent-setup.md#9-bring-the-host-up))
+   and one run of its `Images` workflow.
 
    ```sh
    pnpm hq host up --host <host id> --fleet .hq/factory.yml
@@ -134,6 +136,7 @@ the workflow's page and the values to choose under **Run workflow**.
 
    `host outputs` prints the host's recorded outputs as JSON (never decrypted), which is what to read
    when a later step needs the host's address.
+
 10. Give the first person their pod. The first command prints the pod's card: its public
     name, its address and how to connect.
 

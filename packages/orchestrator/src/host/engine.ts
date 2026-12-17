@@ -55,6 +55,8 @@ import {
   type SshRunner,
   type SshTarget,
 } from "./ssh.js";
+import { hostRunner } from "./local-runner.js";
+import { machineDown } from "./machine-down.js";
 import {
   HOST_KEY_SECRET,
   HostKeyError,
@@ -137,6 +139,7 @@ import {
 } from "../schema/gateway-config.js";
 import { defaultKeygen, type Keygen } from "./keygen.js";
 import { FLEET_FILE } from "../fleet/fleet-file.js";
+import { engineFetch } from "./loopback-fetch.js";
 
 /**
  * The HOST ENGINE — `orchestrator host up|down|converge`, `orchestrator resources
@@ -407,6 +410,8 @@ function tailnetClientSecretNames(spec: HostSpec): string[] {
  * closed (host-diagnostics).
  */
 function sshAccessSecretNames(spec: HostSpec): string[] {
+  // A host that is this machine is reached with no key (host/local-runner.ts).
+  if (computeProvider(spec).transport === "local") return [];
   return [
     secretName(spec.compute.sshKeyFrom.privateKey),
     ...tailnetClientSecretNames(spec),
@@ -735,9 +740,18 @@ function hostSshTarget(
   target: ConvergeTarget,
   hostKey: HostKeyPolicy,
 ): SshTarget {
+  const compute = computeProvider(spec);
+  if (compute.transport === "local")
+    return {
+      host: "localhost",
+      user: compute.sshUser(spec),
+      privateKey: "",
+      hostKey,
+      transport: "local",
+    };
   return {
     host: target.serverIp,
-    user: computeProvider(spec).sshUser(spec),
+    user: compute.sshUser(spec),
     privateKey: secrets[secretName(spec.compute.sshKeyFrom.privateKey)]!,
     hostKey,
   };
@@ -766,6 +780,8 @@ async function hostKeyPolicy(
   deps: HostEngineDeps,
   opts: { rekey?: boolean; expect?: string; strictRecord?: boolean } = {},
 ): Promise<HostKeyPolicy> {
+  // A host that is this machine has no ssh server to check: nothing is read or recorded.
+  if (computeProvider(spec).transport === "local") return { alias: spec.id };
   const provider = secretsProvider(spec, deps, await openState(spec, deps));
   let recorded: string | undefined;
   if (!opts.rekey) {
@@ -863,8 +879,8 @@ export const TAILNET_SSH_DELAY_MS = 5_000;
 
 export interface ResolvedSshTarget {
   target: SshTarget;
-  /** `tailnet` when the host is reached on its tailnet address, `public` otherwise. */
-  via: "tailnet" | "public";
+  /** `tailnet` when the host is reached on its tailnet address, `local` when it is this machine, `public` otherwise. */
+  via: "tailnet" | "public" | "local";
   /** Leave the tailnet if this call joined it (a no-op otherwise). Every verb calls it when done. */
   leave(): Promise<void>;
 }
@@ -895,6 +911,8 @@ export async function resolveSshTarget(
     target,
     await hostKeyPolicy(spec, deps, hostKeyOpts),
   );
+  if (base.transport === "local")
+    return { target: base, via: "local", leave: async () => {} };
   if (!usesPrivateNetwork(spec))
     return { target: base, via: "public", leave: async () => {} };
   const ts = spec.access.tailscale!;
@@ -1042,7 +1060,9 @@ export async function convergeHost(
   });
   try {
     deps.log(
-      `ssh: ${resolved.target.user}@${resolved.target.host} (${resolved.via})`,
+      resolved.via === "local"
+        ? "this machine: no ssh"
+        : `ssh: ${resolved.target.user}@${resolved.target.host} (${resolved.via})`,
     );
     await convergeOver(
       spec,
@@ -1366,7 +1386,9 @@ export async function ensureHostKeypair(
   spec: HostSpec,
   deps: Pick<HostEngineDeps, "keygen" | "log">,
   provider: SecretsProvider,
-): Promise<"present" | "minted"> {
+): Promise<"present" | "minted" | "none"> {
+  // A host on this machine is reached with no ssh, so it has no key pair to hold.
+  if (computeProvider(spec).transport === "local") return "none";
   const priv = secretName(spec.compute.sshKeyFrom.privateKey);
   const pub = secretName(spec.compute.sshKeyFrom.publicKey);
   let missing: readonly string[];
@@ -1788,15 +1810,19 @@ export async function hostDiagnostics(
   // client. Resolving the key alone sent `client_id=undefined` to Tailscale
   // (HTTP 401) and the verb fell back to a public 22 that is closed.
   const secrets = await provider.resolve(sshAccessSecretNames(spec));
-  const privateKey = secrets[sshKeyName];
-  if (!privateKey)
-    throw new Error(`host ${spec.id}: SSH key ${sshKeyName} is empty`);
-  sharedMasker.add([privateKey]);
+  if (computeProvider(spec).transport !== "local") {
+    const privateKey = secrets[sshKeyName];
+    if (!privateKey)
+      throw new Error(`host ${spec.id}: SSH key ${sshKeyName} is empty`);
+    sharedMasker.add([privateKey]);
+  }
 
   const resolved = await resolveSshTarget(spec, deps, secrets, target);
   try {
     deps.log(
-      `ssh: ${resolved.target.user}@${resolved.target.host} (${resolved.via})`,
+      resolved.via === "local"
+        ? "this machine: no ssh"
+        : `ssh: ${resolved.target.user}@${resolved.target.host} (${resolved.via})`,
     );
     await deps.ssh.waitReady(resolved.target, {
       attempts: 3,
@@ -1832,6 +1858,10 @@ export async function hostTrust(
   if (opts.fingerprint && !/^SHA256:[A-Za-z0-9+/]{43}$/.test(opts.fingerprint))
     throw new Error(
       `--fingerprint takes the OpenSSH form \`SHA256:<43 characters>\` (\`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub\` on the host), not \`${opts.fingerprint}\``,
+    );
+  if (computeProvider(spec).transport === "local")
+    throw new ActionNeededError(
+      `host ${spec.id}: this host is the machine the engine runs on, reached with no ssh, so it has no host key to trust`,
     );
   const state = await openState(spec, deps);
   const driver = infraForHost(spec, state, {
@@ -1955,6 +1985,9 @@ export async function hostDown(
       .map((d) => d.name),
   ];
   if (names.length) throw new ProtectedResourcesError(spec, names);
+  // A host that is this machine holds no server in its stack: its removal is the services `host up` started.
+  if (computeProvider(spec).transport === "local")
+    return machineDown(spec, deps, opts);
   await assertNoReplicasUp(spec, deps);
   if (opts.dryRun !== true) assertStateOutlivesRun(spec, deps.env);
   // The host's own protected records (the gateway's name) must be deletable
@@ -2355,7 +2388,7 @@ export function defaultDeps(
 ): HostEngineDeps {
   return {
     env,
-    fetch: (url, init) => fetch(url, init),
+    fetch: engineFetch(),
     // Lazy: `ssh.ts` spawns a binary — it is not needed by `validate`/`plan`.
     ssh: lazySsh(),
     automation: orchestratorAutomation(),
@@ -2367,9 +2400,10 @@ export function defaultDeps(
   };
 }
 
+/** The host transport: a target on this machine runs in a local shell, any other over ssh. */
 function lazySsh(): SshRunner {
   let real: SshRunner | undefined;
-  const load = async () => (real ??= defaultSshRunner);
+  const load = async () => (real ??= hostRunner(defaultSshRunner));
   return {
     run: async (t, s, o) => (await load()).run(t, s, o),
     waitReady: async (t, o) => (await load()).waitReady(t, o),

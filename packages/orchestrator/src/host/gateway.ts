@@ -6,6 +6,9 @@ import {
   normaliseRepoUrl,
 } from "../schema/fleet.js";
 import { secretName } from "../schema/refs.js";
+import { isMachineImage } from "../schema/safe.js";
+import { isLoopbackName, webOrigin } from "../schema/origin.js";
+import { TRAEFIK_CONTAINER } from "../container/front-network.js";
 import { GATEWAY_IMAGE_REPOSITORY } from "../replica.js";
 import type { ResolvedManifest } from "../schema/resolved.js";
 import { tailscaleHostname } from "./layout.js";
@@ -277,7 +280,7 @@ export function gatewayEnv(
   const gate = podGateDefaults(spec);
   const computed: Record<string, string> = {
     GATEWAY_GITHUB_REPOS: repos.join(","),
-    GATEWAY_PUBLIC_ORIGIN: `https://${block.host}`,
+    GATEWAY_PUBLIC_ORIGIN: webOrigin(spec, block.host),
     // `coordinationRepo`'s choice (listed first): the pod's workspace.
     GATEWAY_DEFAULT_WORKSPACE: memberName(workspaceRepo ?? repos[0]!),
     // The pod gate: the zone the pods' hostnames are rendered in, and the app
@@ -492,6 +495,19 @@ export function renderGatewayRoute(spec: HostSpec, template: string): string {
     template.split("GATEWAY_HOST").join(spec.gateway.host),
     "packages/orchestrator/host/traefik.gateway.yml",
   );
+  if (isLoopbackName(spec.gateway.host)) {
+    // A container cannot open a `*.localhost` name (its loopback is its own), so it asks Traefik
+    // by its container name (`podGatewayOrigin`), and that name is the gateway's too.
+    const rule = `      rule: "Host(\`${spec.gateway.host}\`)"\n`;
+    if (!out.includes(rule))
+      throw new Error(
+        "packages/orchestrator/host/traefik.gateway.yml has no gateway rule line",
+      );
+    out = out.replace(
+      rule,
+      `      rule: "Host(\`${spec.gateway.host}\`) || Host(\`${TRAEFIK_CONTAINER}\`)"\n`,
+    );
+  }
   const r = ingressProvider(spec).routers(spec);
   if (!r.trustForwardedHeaders) {
     // The key line, not the comment above it that quotes it.
@@ -613,7 +629,19 @@ export function renderGatewayCompose(
     "secrets:",
     ...files.map((f) => `  ${f}:\n    file: ./gateway-secrets/${f}`),
   ];
-  let out = template
+  const imageLine = `    image: ${IMAGE_MARKER}:`;
+  if (isMachineImage(image) && !template.includes(imageLine))
+    throw new Error(
+      `packages/orchestrator/host/docker-compose.gateway.yml has no \`${imageLine.trim()}\` line to add the pull policy to`,
+    );
+  let out = (
+    isMachineImage(image)
+      ? template.replace(
+          imageLine,
+          `    # Built on this machine (\`hq host images\`), so never pulled.\n    pull_policy: never\n${imageLine}`,
+        )
+      : template
+  )
     .split(IMAGE_MARKER)
     .join(image)
     .replace(

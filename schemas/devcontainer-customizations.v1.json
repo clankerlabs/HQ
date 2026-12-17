@@ -70,7 +70,7 @@
         "zone": {
           "description": "Zone under the host's `dns.zones[]`. Defaults to the host's first zone.",
           "type": "string",
-          "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+)+$"
+          "pattern": "^(?:localhost|[a-z0-9-]+(\\.[a-z0-9-]+)+)$"
         },
         "default": {
           "type": "string",

@@ -1,4 +1,5 @@
 import type { HostSpec } from "../schema/host.js";
+import { computeProvider } from "../providers/compute/index.js";
 
 /**
  * Names and paths the host engine derives from a host spec. ONE place, so
@@ -204,15 +205,20 @@ export function gatewayTunnelName(gatewayHost: string): string {
 }
 
 /**
+ * The label every image the engine ships carries (images/base/Dockerfile, apps/gateway/Dockerfile).
+ * On a machine the engine does not own, only images with it are pruned.
+ */
+export const ENGINE_IMAGE_LABEL = "replicator.image";
+
+/**
  * The on-host directory Traefik's static config, the dynamic route directory
- * and the compose files live in. One value for every host: the container
+ * and the compose files live in: `/opt/factory` on a server, a folder of the
+ * user's on their own machine (the compute provider says which). The container
  * engine writes each container's route file into `${hostDir}/dynamic/`
  * and Traefik's bind mounts point there.
  */
-const HOST_DIR = "/opt/factory";
-
-export function hostDir(_spec: HostSpec): string {
-  return HOST_DIR;
+export function hostDir(spec: HostSpec): string {
+  return computeProvider(spec).hostDir(spec);
 }
 
 /**

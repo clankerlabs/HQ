@@ -171,10 +171,26 @@ export const EgressDomain = z
     "a domain (`api.example.com`) or a subdomain glob (`*.example.com`)",
   );
 
+/**
+ * The registry name of an image that exists only on the machine that built it (`localhost/…`, with no
+ * port: `localhost:5000` is a registry like any other). Docker reads a first component of `localhost`
+ * as a registry, so a pull of such an image never leaves the machine.
+ */
+const MACHINE_REGISTRY = "localhost";
+
 /** The registry host an image reference is pulled from (`docker.io` when it names none). */
 export function registryHost(imageRef: string): string {
   const first = imageRef.split("/")[0]!;
-  return first.includes(".") || first.includes(":") ? first : "docker.io";
+  return first.includes(".") ||
+    first.includes(":") ||
+    first === MACHINE_REGISTRY
+    ? first
+    : "docker.io";
+}
+
+/** An image built on this machine (`hq host images`): never pulled, only run. */
+export function isMachineImage(imageRef: string): boolean {
+  return registryHost(imageRef) === MACHINE_REGISTRY;
 }
 
 // ── a worker command (the fleet file's `agents.workers`) ────────────────────

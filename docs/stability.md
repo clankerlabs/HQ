@@ -43,6 +43,7 @@ the real service is still to come. Where the record does not say which, the tabl
 |                         | `aws`                                                     | covered by tests                   |
 |                         | `existing-host`                                           | covered by tests, **experimental** |
 |                         | `custom` (a module of your own)                           | covered by tests                   |
+|                         | `local` (the machine `hq` runs on)                        | covered by tests, **experimental** |
 | Ingress (`ingress`)     | `cloudflare-tunnel`                                       | run live                           |
 |                         | `direct`                                                  | covered by tests                   |
 |                         | `caddy-direct`                                            | covered by tests, **experimental** |
@@ -51,6 +52,7 @@ the real service is still to come. Where the record does not say which, the tabl
 |                         | `route53`, `manual`, `custom`                             | covered by tests                   |
 | Access (`access`)       | `tailscale`                                               | run live                           |
 |                         | `ssh-direct`                                              | covered by tests                   |
+|                         | `local` (the owner, at the machine itself)                | covered by tests, **experimental** |
 | Secrets (`secrets`)     | `orchestrator` (the store beside the state)               | run live                           |
 |                         | `factory-secrets`                                         | covered by tests                   |
 |                         | `aws-secrets-manager`                                     | covered by tests, **experimental** |
@@ -88,6 +90,7 @@ has, and they may change or be removed in any minor release. The list is:
   `aws-secrets-manager` secrets provider;
 - the `caddy-direct` ingress provider;
 - the `existing-host` compute provider;
+- the `local` compute provider and `local` access: a host that is the machine `hq` runs on;
 - `replicas`: the `replicas` block of `orchestrator.config.ts`, the rendered `replicas.yml` and the
   `hq replicator` verbs ([Replicas](replicas.md)). The label comes off after a chain of three repositories has
   published in turn on real accounts.

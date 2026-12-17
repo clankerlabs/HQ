@@ -63,10 +63,10 @@ repository cannot go further: say so, and ask the user to give the agent access 
 
 **The engine runs in the HQ's workflow, not in the sandbox.** The sandbox holds no credential and keeps no
 state. So the host's state is a bucket, never a folder (offer `hetzner` or `aws` in step 3, or name a bucket
-under `state:` for a server the user already runs: [host specs](hosts.md)), and after step 4 the agent adds
+under `state:` for a server the user already runs: [host specs](hosts.md)), and after step 4 the agent writes
 the workflow of [the quickstart, step 3](quickstart.md#3-the-workflow--one-job-that-calls-the-reusable-workflow)
-as a workflow file in `.github/workflows` named `orchestrator.yml`: `host:` is `./hosts/<host id>.yml`, and both SHAs are
-`git rev-parse upstream/main`. Push it with the host file. Then the user adds ONE secret to the repository,
+with `pnpm hq init workflow --host <host id>` in the HQ's repository: it lands as `orchestrator.yml` in `.github/workflows`,
+both pins the release the engine checkout runs. Push it with the host file. Then the user adds ONE secret to the repository,
 at `https://github.com/<owner>/<hq>/settings/secrets/actions/new`: `REPLICATOR_STATE_TOKEN`, the API token of
 the account that holds the state. It is typed into GitHub's own form and nowhere else.
 
@@ -142,13 +142,15 @@ port), whether it needs a database, and which other repositories belong to the s
 
 ## 4. Write the host file
 
-There is one command that does steps 4 to 8 in order and remembers where it stopped, so a new session
-or another agent carries on from the same place: `hq bootstrap --host <host id>`, with the flags
-of `init host` and `init fleet` the first time. It writes the missing files, checks them, lists the
-credentials only a person can give (names and who acts, never a value), shows the host's plan with a
-digest, and waits for `hq bootstrap --host <host id> --approve <digest>` from the person who read
-exactly that plan. It never creates the host: step 9 is the owner's own run. The steps below are the same
-work one command at a time, and either way the rules above hold.
+There is one command that does the file work of steps 4 to 8 in order and remembers where it stopped, so a
+new session or another agent carries on from the same place: `hq bootstrap --host <host id>`, with the flags
+of `init host` and `init fleet` the first time. It writes the host file (step 4), lists the credentials of
+steps 5 and 6 that only a person can give (names and who acts, never a value), writes and checks the fleet
+file (step 7; each repository's dev-container file is still written on its own branch), shows the host's plan
+with a digest, and waits for `hq bootstrap --host <host id> --approve <digest>` from the person who read
+exactly that plan (step 8). It stores no credential and creates no App: steps 5 and 6 are still done by hand,
+and it never creates the host: step 9 is the owner's own run. The steps below are the same work one command
+at a time, and either way the rules above hold.
 
 ```sh
 hq init host --profile own-server --id <host id> --zone <zone> --address <address> --email <email> --gateway
@@ -268,10 +270,15 @@ which public names it would answer on. **Approval for the user:** do not continu
 ## 9. Bring the host up
 
 The host pulls two images, `factory-base` and `factory-gateway`, which nobody publishes: the HQ builds them with
-its own `Images` workflow ([build your images first](quickstart.md#build-your-images-first)). Before the first
-`host up`, check that the workflow has run on the pinned engine commit and that the host spec's `image.namespace`
-names the registry it pushed to. If the images are not there, ask the user to run the workflow once (it needs no
-secret of its own) and wait for it.
+its own `Images` workflow, which a copy of hq carries ready to run
+([build your images first](quickstart.md#build-your-images-first)). The workflow runs in the HQ's repository on
+GitHub, so before the first `host up`:
+
+1. If the HQ has no repository on GitHub yet, do [step 12](#12-give-the-hq-a-home-of-its-own) now.
+2. Ask the user to run the **Images** workflow once from the default branch, at
+   `https://github.com/<owner>/<hq>/actions/workflows/images.yml` (it needs no secret of its own), and wait for it
+   to finish.
+3. Check that the host spec's `image.namespace` names the registry it pushed to, `ghcr.io/<owner>`.
 
 ```sh
 hq host up --host <host id> --fleet .hq/factory.yml
@@ -309,8 +316,8 @@ the commands above.
 
 ## 12. Give the HQ a home of its own
 
-The host's workflow lives in the HQ's repository, so that needs a remote on GitHub. Ask the user to create an
-empty one (no README), then:
+Skip this if step 9 already did it. The images and the host's workflow live in the HQ's repository, so that
+needs a remote on GitHub. Ask the user to create an empty one (no README), then:
 
 ```sh
 git remote add origin <the new repository's address>

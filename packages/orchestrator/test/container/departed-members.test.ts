@@ -14,7 +14,7 @@ import type { HostSpec } from "../../src/schema/host.js";
  * member's directory behind, and the next sync finishes it from what the host holds, with the policy the
  * member's own manifest recorded.
  */
-const SPEC = {} as HostSpec;
+const SPEC = { compute: { provider: "hetzner" } } as HostSpec;
 
 function runOnFakeHost(
   members: Record<string, { preserveVolumes: boolean }>,

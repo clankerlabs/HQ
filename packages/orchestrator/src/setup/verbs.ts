@@ -239,8 +239,12 @@ export async function bootstrapVerb(ctx: VerbContext): Promise<number> {
     );
   const deps = engineDeps(io);
   const hostFlags = flagString(flags, "profile")
-    ? await withAccountFromToken(hostInitOptions(flags), io, deps.fetch)
-    : hostInitOptions(flags);
+    ? await withAccountFromToken(
+        hostInitOptions(flags, deps.root),
+        io,
+        deps.fetch,
+      )
+    : hostInitOptions(flags, deps.root);
   const fleetFlags = fleetInitOptions(flags, id);
   const summary = (r: {
     ok: boolean;

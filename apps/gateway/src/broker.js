@@ -66,6 +66,22 @@ const deny = (status, detail, stage, headers = {}) =>
     headers: { "content-type": "text/plain", "cache-control": "no-store", "x-factory-broker-stage": stage, ...headers },
   });
 
+// The server address an agent token is for: this gateway's public origin. A public origin under
+// the `localhost` zone is the loopback of the machine it runs on, which no container can open (its
+// loopback is its own), so there the token is for the address the pod asked at (Traefik's
+// container name on a host that is one machine; the pod only names where its own token goes).
+export function agentBase(env, url) {
+  const pub = String(env.GATEWAY_PUBLIC_ORIGIN || "").replace(/\/+$/, "");
+  if (!pub) return url.origin;
+  let host = "";
+  try {
+    host = new URL(pub).hostname.toLowerCase();
+  } catch {
+    return pub;
+  }
+  return host === "localhost" || host.endsWith(".localhost") ? url.origin : pub;
+}
+
 function canonicalRepos(values) {
   if (!values.length || values.length > MAX_REPOS) return null;
   if (values.some((r) => !isRepo(r))) return null;
@@ -299,7 +315,7 @@ export async function brokerRoutes(env, request, url) {
       return deny(502, "the sign-in store could not issue a token", "mint");
     }
     audit({ kind: "agent-token", subject: c.subject, outcome: "granted" });
-    const base = env.GATEWAY_PUBLIC_ORIGIN || url.origin;
+    const base = agentBase(env, url);
     return Response.json({ ok: true, token: t.token, base, agent: t.agent, expires_at: t.expires_at }, { headers: { "cache-control": "no-store" } });
   }
 

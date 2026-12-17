@@ -40,7 +40,7 @@ import {
  * log.
  *
  * The STORE behind that contract is versitygw, not MinIO: MinIO's images
- * refuse an anonymous pull (so `provision`'s `--pull always` could not use
+ * refuse an anonymous pull (so `provision`'s `compose pull` could not use
  * them) and it is AGPL-3.0 inside a product that ships a container per
  * developer. versitygw is Apache-2.0, one
  * listener, S3 over the POSIX tree on the `s3-data` volume — with the AWS CLI

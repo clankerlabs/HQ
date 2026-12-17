@@ -3,6 +3,8 @@ import type { HostSpec } from "../schema/host.js";
 import { secretName } from "../schema/refs.js";
 import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.js";
 import { GITHUB_API } from "./identity.js";
+import { podGatewayOrigin } from "./front-network.js";
+import { webOrigin } from "../schema/origin.js";
 
 /** Where gateway answers a container's git credential helper with a GitHub App installation token. */
 const BROKER_PATH = "/broker/git-credential";
@@ -258,7 +260,7 @@ export async function brokerFor(
   const subject = await person.subject();
   const epoch = block.brokerEpoch ?? 0;
   const env: BrokerEnv = {
-    url: `https://${block.host}${BROKER_PATH}`,
+    url: `${podGatewayOrigin(spec)}${BROKER_PATH}`,
     subject,
     secret: brokerSecret(authSecret, subject, repos, epoch),
     repos: repos.join(","),
@@ -271,18 +273,26 @@ export async function brokerFor(
     ),
     ...access,
   };
-  await probeRepos(env, person.login, fetchFn);
+  // The engine asks the gateway as a browser would, at its own origin: on a host that is this
+  // machine that is not the address a container uses (`podGatewayOrigin`).
+  await probeRepos(
+    env,
+    `${webOrigin(spec, block.host)}${BROKER_PATH}`,
+    person.login,
+    fetchFn,
+  );
   return env;
 }
 
 async function probeRepos(
   env: BrokerEnv,
+  brokerUrl: string,
   login: string,
   fetchFn: FetchLike,
 ): Promise<void> {
-  const origin = new URL(env.url).origin;
+  const origin = new URL(brokerUrl).origin;
   for (const repo of env.repos.split(",")) {
-    const url = `${env.url}?probe=1&repo=${encodeURIComponent(repo)}`;
+    const url = `${brokerUrl}?probe=1&repo=${encodeURIComponent(repo)}`;
     const init = { method: "POST", headers: brokerHeaders(env) };
     let res: Awaited<ReturnType<FetchLike>> | undefined;
     for (let retries = 0; ; retries++) {

@@ -21,6 +21,9 @@ export default orchestrator.app({
     profile: "hq-repo",
     values: {
       engineSelf: true,
+      // The images a host runs, built by this repository's own `Images` workflow from the commit it is on and
+      // pushed to its own registry (docs/quickstart.md, "Build your images first"). Nobody publishes them.
+      images: true,
       // What the rendered CI runs for the root workspace; `pnpm run verify` also covers the gateway,
       // the app and the coordinator, each with its own install.
       ciCommands:

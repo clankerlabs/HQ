@@ -1,0 +1,160 @@
+{
+  "profiles": [
+    {
+      "id": "docker",
+      "summary": "Docker on the machine hq runs on",
+      "machine": [
+        "existing"
+      ],
+      "runtime": "compose",
+      "transport": "local",
+      "features": {
+        "gateway": "yes",
+        "tailnet": "no",
+        "podRun": "yes",
+        "gpu": "no",
+        "arch": [
+          "amd64",
+          "arm64"
+        ]
+      },
+      "checks": [
+        "engine",
+        "arch",
+        "tailscale",
+        "secrets"
+      ],
+      "built": true
+    },
+    {
+      "id": "kind",
+      "summary": "a kind cluster HQ makes on the machine hq runs on",
+      "machine": [
+        "kind"
+      ],
+      "runtime": "kubernetes",
+      "transport": "kube",
+      "features": {
+        "gateway": "optional",
+        "tailnet": "no",
+        "podRun": "no",
+        "gpu": "no",
+        "arch": [
+          "amd64",
+          "arm64"
+        ]
+      },
+      "checks": [
+        "engine",
+        "kube",
+        "arch",
+        "tailscale",
+        "secrets"
+      ],
+      "built": false
+    },
+    {
+      "id": "ssh",
+      "summary": "a server you already have, reached over ssh (or one a program of yours hands over, `machine.provider: exec`)",
+      "machine": [
+        "existing",
+        "exec"
+      ],
+      "runtime": "compose",
+      "transport": "ssh",
+      "features": {
+        "gateway": "optional",
+        "tailnet": "optional",
+        "podRun": "yes",
+        "gpu": "no",
+        "arch": [
+          "amd64",
+          "arm64"
+        ]
+      },
+      "checks": [
+        "ssh",
+        "tailscale",
+        "secrets"
+      ],
+      "built": true
+    },
+    {
+      "id": "kubernetes",
+      "summary": "a cluster from your kubeconfig",
+      "machine": [
+        "existing"
+      ],
+      "runtime": "kubernetes",
+      "transport": "kube",
+      "features": {
+        "gateway": "optional",
+        "tailnet": "no",
+        "podRun": "no",
+        "gpu": "no",
+        "arch": [
+          "amd64",
+          "arm64"
+        ]
+      },
+      "checks": [
+        "kube",
+        "tailscale",
+        "secrets"
+      ],
+      "built": false
+    },
+    {
+      "id": "hetzner",
+      "summary": "a Hetzner server HQ creates and pays for",
+      "machine": [
+        "hetzner"
+      ],
+      "runtime": "compose",
+      "transport": "ssh",
+      "features": {
+        "gateway": "optional",
+        "tailnet": "yes",
+        "podRun": "yes",
+        "gpu": "no",
+        "arch": [
+          "amd64",
+          "arm64"
+        ]
+      },
+      "checks": [
+        "ssh",
+        "tailscale",
+        "secrets",
+        "provider"
+      ],
+      "built": true
+    },
+    {
+      "id": "aws",
+      "summary": "an AWS instance HQ creates and pays for",
+      "machine": [
+        "aws"
+      ],
+      "runtime": "compose",
+      "transport": "ssh",
+      "features": {
+        "gateway": "optional",
+        "tailnet": "optional",
+        "podRun": "yes",
+        "gpu": "no",
+        "arch": [
+          "amd64",
+          "arm64"
+        ]
+      },
+      "checks": [
+        "ssh",
+        "tailscale",
+        "secrets",
+        "provider"
+      ],
+      "built": true
+    }
+  ]
+}

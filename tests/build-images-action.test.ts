@@ -6,10 +6,11 @@ import { loadAction } from "./helpers/run-workflow-step";
 
 /**
  * The `build-images` action a repository's rendered `images.yml` calls:
- * it builds the two images from the engine checkout and pushes them to the repository's own registry.
+ * it builds the two images from the engine checkout for ONE platform and pushes each by digest to the
+ * repository's own registry (`publish-images` names, signs and floats them: tests/publish-images-action.test.ts).
  * Its shape is pinned against the YAML (a composite action, no `secrets` context, no permission of its
  * own, nothing but SHA-pinned actions, no expression in a run body), and the steps that decide
- * something (the input checks, the exact-tag check, the float) are EXECUTED, with a stand-in `docker`.
+ * something (the input checks, the exact-tag check) are EXECUTED, with a stand-in `docker`.
  */
 const { raw, doc, steps, named } = loadAction("build-images");
 const code = raw
@@ -98,6 +99,7 @@ const CALLER = {
   VERSION: "",
   PUSH: "true",
   REBUILD: "false",
+  PLATFORM: "linux/arm64",
 };
 
 describe("the build-images action is a composite with one credential", () => {
@@ -148,7 +150,7 @@ describe("the build-images action is a composite with one credential", () => {
     ]);
   });
 
-  it("builds both Dockerfiles with provenance and a bill of materials, and links the image to the calling repository", () => {
+  it("builds both Dockerfiles for the one platform, by digest, with provenance and a bill of materials, and links the image to the calling repository", () => {
     const builds = steps.filter((s) => s.uses?.startsWith("docker/build-push"));
     expect(builds.map((s) => s.with!.file)).toEqual([
       "${{ inputs.engine }}/images/base/Dockerfile",
@@ -157,7 +159,19 @@ describe("the build-images action is a composite with one credential", () => {
     for (const b of builds) {
       expect(b.with!.provenance).toBe("mode=max");
       expect(b.with!.sbom).toBe(true);
-      expect(b.with!.push).toBe("${{ inputs.push }}");
+      expect(b.with!.platforms).toBe("${{ inputs.platform }}");
+      // no tag: each platform's image is pushed by its digest, and publish-images names the index
+      expect(b.with!.push).toBeUndefined();
+      expect(b.with!.outputs).toBe(
+        "type=image,push-by-digest=true,name-canonical=true,push=${{ inputs.push }}",
+      );
+      expect(b.with!.tags).toMatch(
+        /^\$\{\{ steps\.resolve\.outputs\.(base|gateway) \}\}$/,
+      );
+      // one build cache per platform: an arm64 layer never answers an amd64 build
+      expect(String(b.with!["cache-to"])).toContain(
+        "${{ steps.resolve.outputs.arch }}",
+      );
       expect(String(b.with!.labels)).toContain(
         "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}",
       );
@@ -166,11 +180,16 @@ describe("the build-images action is a composite with one credential", () => {
     }
   });
 
-  it("only the base image has a float", () => {
-    const floats = steps.filter((s) => /float/i.test(s.name ?? ""));
-    expect(floats).toHaveLength(1);
-    expect(floats[0]!.run).toContain('"$BASE:$MAJOR"');
-    expect(floats[0]!.run).not.toContain("GATEWAY");
+  it("names no tag and signs nothing: both are publish-images' work, once every platform is there", () => {
+    expect(steps.filter((s) => /float/i.test(s.name ?? ""))).toEqual([]);
+    expect(code).not.toMatch(/cosign|imagetools create/);
+    expect(doc.inputs.platform!.required).toBe(true);
+    expect(Object.keys(doc.outputs!)).toEqual(
+      expect.arrayContaining(["base-digest", "gateway-digest", "tag"]),
+    );
+    expect(doc.outputs!["base-digest"]!.value).toBe(
+      "${{ steps.base.outputs.digest }}",
+    );
   });
 });
 
@@ -189,6 +208,7 @@ describe("the build-images action, executed", () => {
       major: "1",
       base: "ghcr.io/acme-labs/factory-base",
       gateway: "ghcr.io/acme-labs/factory-gateway",
+      arch: "arm64",
     });
   });
 
@@ -223,6 +243,17 @@ describe("the build-images action, executed", () => {
     ["a version that is a float", { VERSION: "1" }, /not a release version/],
     ["push that is not a boolean", { PUSH: "yes" }, /true or false/],
     ["rebuild that is not a boolean", { REBUILD: "1" }, /true or false/],
+    ["no platform", { PLATFORM: "" }, /linux\/amd64 or linux\/arm64/],
+    [
+      "two platforms in one run",
+      { PLATFORM: "linux/amd64,linux/arm64" },
+      /one per run/,
+    ],
+    [
+      "a platform it does not build",
+      { PLATFORM: "linux/s390x" },
+      /linux\/amd64 or linux\/arm64/,
+    ],
     [
       "an engine outside the workspace",
       { ENGINE: "../engine" },
@@ -304,73 +335,6 @@ describe("the build-images action, executed", () => {
       expect(r.out).toContain(
         "could not read ghcr.io/acme/factory-base:v1.45.0",
       );
-    });
-  });
-
-  describe("the float", () => {
-    const step = named("Move the base image's float").step;
-    const inspect = (version?: string) =>
-      JSON.stringify({
-        config: {
-          Labels: version
-            ? { "org.opencontainers.image.version": version }
-            : {},
-        },
-      });
-    const run = (
-      table: Record<string, string>,
-      extra: Record<string, string> = {},
-    ) => {
-      const { dir } = sandbox();
-      const docker = fakeDocker(dir, table);
-      const r = exec(step, dir, {
-        PATH: docker.PATH,
-        BASE: "ghcr.io/acme/factory-base",
-        TAG: "v1.45.0",
-        VERSION: "1.45.0",
-        MAJOR: "1",
-        ...extra,
-      });
-      const log = fs.existsSync(docker.log)
-        ? fs.readFileSync(docker.log, "utf8")
-        : "";
-      return { ...r, moved: /imagetools create/.test(log), log };
-    };
-    const FLOAT = "ghcr.io/acme/factory-base:1";
-
-    it("is made when there is none", () => {
-      const r = run({});
-      expect(r.status).toBe(0);
-      expect(r.moved).toBe(true);
-      expect(r.log).toContain(
-        `buildx imagetools create --tag ${FLOAT} ghcr.io/acme/factory-base:v1.45.0`,
-      );
-    });
-
-    it("moves forward, and stays on the same version", () => {
-      expect(run({ [FLOAT]: inspect("v1.44.0") }).moved).toBe(true);
-      expect(run({ [FLOAT]: inspect("v1.45.0") }).moved).toBe(true);
-      expect(run({ [FLOAT]: inspect("v1.9.0") }).moved).toBe(true);
-    });
-
-    it("never moves backward", () => {
-      const r = run({ [FLOAT]: inspect("v1.46.0") });
-      expect(r.status).toBe(0);
-      expect(r.moved).toBe(false);
-      expect(r.out).toContain("newer than 1.45.0");
-    });
-
-    it("leaves a float that does not say its version, and one it cannot read", () => {
-      expect(run({ [FLOAT]: inspect() }).moved).toBe(false);
-      const denied = run({ [FLOAT]: "denied" });
-      expect(denied.status).not.toBe(0);
-      expect(denied.moved).toBe(false);
-    });
-
-    it("is never moved by a pre-release", () => {
-      const r = run({}, { VERSION: "1.46.0-rc.1", TAG: "v1.46.0-rc.1" });
-      expect(r.status).toBe(0);
-      expect(r.moved).toBe(false);
     });
   });
 });

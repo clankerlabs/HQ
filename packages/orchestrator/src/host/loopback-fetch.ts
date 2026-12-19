@@ -1,20 +1,24 @@
 import { request as httpRequest } from "node:http";
 import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.js";
 import { isLoopbackName } from "../schema/origin.js";
+import { TRAEFIK_CONTAINER } from "../container/front-network.js";
 
 /**
  * The engine's fetch. A URL under the `localhost` zone (`http://gateway.localhost`, a pod's
  * `http://dev-alice.localhost:8080`) names this machine's loopback, as browsers and curl read it,
  * but Node's resolver asks the system's, which knows `localhost` alone. So such a request is sent
  * to 127.0.0.1 itself, with its name kept as the Host header Traefik routes on. Nothing else
- * changes: every other URL goes to `fetch` as it is.
+ * changes: every other URL goes to `fetch` as it is. The one other name sent there is Traefik's own
+ * (`http://traefik`), which is how a pod reaches the gateway on this machine and how the engine does when
+ * the gateway's name is a device of the tailnet (`engineGatewayOrigin`).
  */
 export function engineFetch(
   fetchFn: FetchLike = (u, i) => fetch(u, i),
 ): FetchLike {
   return (url, init) => {
     const u = new URL(url);
-    if (!isLoopbackName(u.hostname)) return fetchFn(url, init);
+    if (!isLoopbackName(u.hostname) && u.hostname !== TRAEFIK_CONTAINER)
+      return fetchFn(url, init);
     if (u.protocol !== "http:")
       return Promise.reject(
         new Error(

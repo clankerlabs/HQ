@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { spawnSync } from "node:child_process";
-import { defaultSshRunner, type SshTarget } from "../src/host/ssh.js";
+import { defaultSshRunner, type SshTarget } from "../src/transport/ssh.js";
 import {
   HostKeyError,
   firstHostKeyLine,
@@ -208,5 +208,45 @@ describe("the ssh runner's host key handling", () => {
       .split("\n")
       .filter((l) => l.startsWith("ARGV"));
     expect(argvLines).toHaveLength(1);
+  });
+
+  it("waitReady asks again while the host does not answer, and gives up after the last attempt", async () => {
+    const { log } = standIn();
+    // Not a key refusal: a host that is still booting.
+    process.env.FAKE_SSH_FAIL = "ssh: connect to host: Connection refused";
+    const lines: string[] = [];
+    await expect(
+      defaultSshRunner.waitReady(target({ alias: "dev-host", line: LINE_A }), {
+        attempts: 3,
+        delayMs: 1,
+        log: (l) => lines.push(l),
+      }),
+    ).rejects.toThrow(/not reachable after 3 attempts/);
+    const argvLines = fs
+      .readFileSync(log, "utf8")
+      .split("\n")
+      .filter((l) => l.startsWith("ARGV"));
+    expect(argvLines).toHaveLength(3);
+    expect(lines).toEqual([
+      "ssh 203.0.113.10: not ready (attempt 1/3)",
+      "ssh 203.0.113.10: not ready (attempt 2/3)",
+      "ssh 203.0.113.10: not ready (attempt 3/3)",
+    ]);
+  });
+
+  it("waitReady stops at the first answer", async () => {
+    const { log } = standIn();
+    const lines: string[] = [];
+    await defaultSshRunner.waitReady(
+      target({ alias: "dev-host", line: LINE_A }),
+      { attempts: 5, delayMs: 1, log: (l) => lines.push(l) },
+    );
+    expect(lines).toEqual(["ssh 203.0.113.10: ready (attempt 1)"]);
+    expect(
+      fs
+        .readFileSync(log, "utf8")
+        .split("\n")
+        .filter((l) => l.startsWith("ARGV")),
+    ).toHaveLength(1);
   });
 });

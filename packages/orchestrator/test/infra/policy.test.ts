@@ -4,6 +4,7 @@ import {
   checkStageCount,
   policyEnv,
   renderViolations,
+  type PolicyViolation,
 } from "../../src/infra/policy.js";
 import type { DiffEvent } from "../../src/infra/driver.js";
 
@@ -225,5 +226,42 @@ describe("the organisation's policy block", () => {
         }).ORCHESTRATOR_POLICY as string,
       ),
     ).toEqual({ allowedRegions: ["hel1"], requiredLabels: { team: "" } });
+  });
+});
+
+describe("renderViolations: a note for every rule", () => {
+  // One row per rule: a rule added to the policy fails the type here until it is decided.
+  const notes: Record<PolicyViolation["rule"], string> = {
+    "data-loss": "",
+    "durable-object":
+      " (a Worker with Durable Objects: their storage goes with it)",
+    dns: "",
+    "protected-stage": " (this stage is protected)",
+    "protected-kind": "",
+    "stage-count": "",
+  };
+
+  it.each(Object.entries(notes) as [PolicyViolation["rule"], string][])(
+    "%s",
+    (rule, note) => {
+      const line = renderViolations([
+        { rule, op: "delete", type: "t", name: "n" },
+      ]);
+      expect(line).toBe(`  ${rule}: delete t \`n\`${note}`);
+    },
+  );
+
+  it("a detail of its own replaces the note", () => {
+    expect(
+      renderViolations([
+        {
+          rule: "protected-stage",
+          op: "delete",
+          type: "t",
+          name: "n",
+          detail: "why",
+        },
+      ]),
+    ).toBe("  protected-stage: delete t `n` (why)");
   });
 });

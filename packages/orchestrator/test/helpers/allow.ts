@@ -29,6 +29,7 @@ export function grantFor(text: string): FleetAllow {
     ...m.resources.upstash.map((x) => x.name),
   ];
   if (resources.length) allow.resources = resources;
+  if (m.cache?.length) allow.cache = true;
   return allow;
 }
 

@@ -1,0 +1,120 @@
+{
+  "machine": {
+    "os": "linux",
+    "arch": "x64",
+    "imageArch": "amd64",
+    "distribution": {
+      "id": "ubuntu",
+      "version": "24.04",
+      "debianLike": true
+    },
+    "unprivilegedPortStart": null
+  },
+  "engines": [
+    {
+      "engine": "docker",
+      "status": "answers",
+      "version": "29.10.0",
+      "rootless": false,
+      "cgroup": "2",
+      "compose": "2.40.3",
+      "run": {
+        "state": "ran",
+        "image": "busybox:1.37"
+      }
+    },
+    {
+      "engine": "podman",
+      "status": "absent"
+    }
+  ],
+  "kubernetes": {
+    "status": "none",
+    "reason": "no kubeconfig: /home/dev/.kube/config does not exist"
+  },
+  "egress": {
+    "status": "ok",
+    "proxy": null,
+    "noProxy": false,
+    "ca": null
+  },
+  "hosts": {
+    "status": "probed",
+    "of": "local",
+    "from": "profile-default",
+    "asked": 2,
+    "answering": 2,
+    "results": [
+      {
+        "host": "registry-1.docker.io",
+        "why": [
+          "the base image's registry"
+        ],
+        "answer": {
+          "state": "answers",
+          "via": "direct"
+        }
+      },
+      {
+        "host": "cdn.playwright.dev",
+        "why": [
+          "a download of the image"
+        ],
+        "answer": {
+          "state": "answers",
+          "via": "direct"
+        }
+      },
+      {
+        "host": "*.github.com",
+        "why": [
+          "a pod's egress baseline"
+        ],
+        "answer": {
+          "state": "unprobed",
+          "reason": "a wildcard line: ask a name under it"
+        }
+      }
+    ]
+  },
+  "home": {
+    "survives": "yes",
+    "marker": null
+  },
+  "browser": {
+    "status": "here",
+    "why": "DISPLAY or WAYLAND_DISPLAY is set"
+  },
+  "recommendation": {
+    "place": "docker",
+    "profile": "docker",
+    "why": "Docker 29.10.0 with compose 2.40.3 started a container (busybox:1.37)",
+    "next": [
+      "`hq init host --profile docker` writes .hq/hosts/local.yml",
+      "`hq doctor --host local` checks this machine against it"
+    ],
+    "notes": [],
+    "options": [
+      {
+        "place": "docker",
+        "status": "recommended",
+        "reason": "Docker 29.10.0 with compose 2.40.3 started a container (busybox:1.37)"
+      },
+      {
+        "place": "kind",
+        "status": "not-built",
+        "reason": "Docker is on cgroup v2, so kind could run; pods on a cluster (`runtime: kubernetes`) are not built in this release: a pod's objects are declared as its stage and the `kube` transport (exec, logs, attach and waits over the cluster's API) is built, but no verb provisions a pod on a cluster yet; use `runtime: compose` on a machine with Docker"
+      },
+      {
+        "place": "kubernetes",
+        "status": "not-here",
+        "reason": "no kubeconfig: /home/dev/.kube/config does not exist"
+      },
+      {
+        "place": "in-place",
+        "status": "fits",
+        "reason": "ubuntu 24.04 has apt: the sandbox itself can be the environment, with no isolation between repositories"
+      }
+    ]
+  }
+}

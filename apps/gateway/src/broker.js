@@ -66,20 +66,14 @@ const deny = (status, detail, stage, headers = {}) =>
     headers: { "content-type": "text/plain", "cache-control": "no-store", "x-factory-broker-stage": stage, ...headers },
   });
 
-// The server address an agent token is for: this gateway's public origin. A public origin under
-// the `localhost` zone is the loopback of the machine it runs on, which no container can open (its
-// loopback is its own), so there the token is for the address the pod asked at (Traefik's
-// container name on a host that is one machine; the pod only names where its own token goes).
+// The server address an agent token is for: the address a pod reaches this gateway at
+// (GATEWAY_POD_ORIGIN: Traefik's container name on a host that is one machine, whose public origin is
+// a `localhost` name or a device of the tailnet that no container can open), else the public origin.
 export function agentBase(env, url) {
+  const pod = String(env.GATEWAY_POD_ORIGIN || "").replace(/\/+$/, "");
+  if (pod) return pod;
   const pub = String(env.GATEWAY_PUBLIC_ORIGIN || "").replace(/\/+$/, "");
-  if (!pub) return url.origin;
-  let host = "";
-  try {
-    host = new URL(pub).hostname.toLowerCase();
-  } catch {
-    return pub;
-  }
-  return host === "localhost" || host.endsWith(".localhost") ? url.origin : pub;
+  return pub || url.origin;
 }
 
 function canonicalRepos(values) {

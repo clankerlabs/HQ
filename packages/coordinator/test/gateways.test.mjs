@@ -4,7 +4,7 @@
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -285,3 +285,50 @@ test("board list --gateway: this gateway's boards and its peers', a peer that di
     await new Promise((r) => server.close(r));
   }
 });
+
+test("MCP: a cancelled pod_run stops the engine it started (the engine then stops the run in the pod)", async () => {
+  const client = createClient({ server: A.url, workspace: "acme", token: AGENT_B, agent: "ada.pod", root: home });
+  // A stand-in engine: it says it started, then waits; on SIGTERM it notes the signal and exits.
+  const fake = path.join(home, "fake-engine.mjs");
+  const mark = path.join(home, "fake-engine.signal");
+  writeFileSync(
+    fake,
+    `import { writeFileSync } from "node:fs";
+process.on("SIGTERM", () => { writeFileSync(${JSON.stringify(mark)}, "SIGTERM"); process.exit(143); });
+writeFileSync(${JSON.stringify(mark)}, "started");
+setInterval(() => {}, 1000);
+`,
+  );
+  const before = process.env.HQ_ORCHESTRATOR;
+  process.env.HQ_ORCHESTRATOR = fake;
+  try {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const done = runMcp({ client, version: "test", input, output, heartbeatMs: 3_600_000 });
+    const lines = [];
+    output.on("data", (d) => lines.push(...String(d).split("\n").filter(Boolean)));
+    const send = (m) => input.write(`${JSON.stringify({ jsonrpc: "2.0", ...m })}\n`);
+    send({ id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "t", version: "0" } } });
+    send({ id: 2, method: "tools/call", params: { name: "pod_run", arguments: { host: "h", user: "ada", command: ["sleep", "60"], dir: home } } });
+    for (let i = 0; i < 300 && readMark(mark) !== "started"; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(readMark(mark), "started");
+    send({ method: "notifications/cancelled", params: { requestId: 2, reason: "the person gave up" } });
+    for (let i = 0; i < 300 && readMark(mark) !== "SIGTERM"; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(readMark(mark), "SIGTERM");
+    input.end();
+    await done;
+    // A cancelled request is not answered.
+    assert.ok(lines.every((l) => JSON.parse(l).id !== 2), lines.join("\n"));
+  } finally {
+    if (before === undefined) delete process.env.HQ_ORCHESTRATOR;
+    else process.env.HQ_ORCHESTRATOR = before;
+  }
+});
+
+function readMark(file) {
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return "";
+  }
+}

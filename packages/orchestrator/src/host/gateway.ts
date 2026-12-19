@@ -7,15 +7,23 @@ import {
 } from "../schema/fleet.js";
 import { secretName } from "../schema/refs.js";
 import { isMachineImage } from "../schema/safe.js";
-import { isLoopbackName, webOrigin } from "../schema/origin.js";
-import { TRAEFIK_CONTAINER } from "../container/front-network.js";
+import { webOrigin } from "../schema/origin.js";
+import {
+  TRAEFIK_CONTAINER,
+  gatewayThroughTraefik,
+  podGatewayOrigin,
+} from "../container/front-network.js";
 import { GATEWAY_IMAGE_REPOSITORY } from "../replica.js";
+import type { PodMachineEgress } from "../pod/build.js";
+import { MACHINE_HOST_NAME } from "../pod/egress.js";
 import type { ResolvedManifest } from "../schema/resolved.js";
 import { tailscaleHostname } from "./layout.js";
 import {
   GATEWAY_APP_DIR,
   GATEWAY_APP_PORT,
   GATEWAY_CONFIG,
+  GATEWAY_SECRETS_PATH,
+  gatewaySecretFile,
   GATEWAY_CLUSTER_BIND_FALLBACK,
   GATEWAY_CLUSTER_DEFAULT_PORT,
   clusterBucketUrl,
@@ -281,6 +289,10 @@ export function gatewayEnv(
   const computed: Record<string, string> = {
     GATEWAY_GITHUB_REPOS: repos.join(","),
     GATEWAY_PUBLIC_ORIGIN: webOrigin(spec, block.host),
+    // Where a pod reaches it, when that is not the public origin (the pods of this machine ask Traefik).
+    ...(gatewayThroughTraefik(spec)
+      ? { GATEWAY_POD_ORIGIN: podGatewayOrigin(spec) }
+      : {}),
     // `coordinationRepo`'s choice (listed first): the pod's workspace.
     GATEWAY_DEFAULT_WORKSPACE: memberName(workspaceRepo ?? repos[0]!),
     // The pod gate: the zone the pods' hostnames are rendered in, and the app
@@ -388,11 +400,6 @@ export function renderGatewayEnvFile(env: GatewayEnv): string {
   return `${lines.join("\n")}\n`;
 }
 
-/** The compose secret NAME a credential travels as (`gateway_github_app_key`). */
-function gatewaySecretFileName(env: string): string {
-  return env.toLowerCase();
-}
-
 /**
  * The credentials, one file each, under the host's `gateway-secrets/`
  * directory. The compose file mounts EVERY credential row, so an OPTIONAL one
@@ -413,10 +420,10 @@ export function gatewaySecretFiles(
     const v = env[row.env];
     if (v === undefined) {
       if (!row.required)
-        out.push({ name: gatewaySecretFileName(row.env), content: "" });
+        out.push({ name: gatewaySecretFile(row.env), content: "" });
       continue;
     }
-    out.push({ name: gatewaySecretFileName(row.env), content: v });
+    out.push({ name: gatewaySecretFile(row.env), content: v });
   }
   return out;
 }
@@ -495,9 +502,9 @@ export function renderGatewayRoute(spec: HostSpec, template: string): string {
     template.split("GATEWAY_HOST").join(spec.gateway.host),
     "packages/orchestrator/host/traefik.gateway.yml",
   );
-  if (isLoopbackName(spec.gateway.host)) {
-    // A container cannot open a `*.localhost` name (its loopback is its own), so it asks Traefik
-    // by its container name (`podGatewayOrigin`), and that name is the gateway's too.
+  if (gatewayThroughTraefik(spec)) {
+    // A container cannot open a `*.localhost` name (its loopback is its own) nor a device of the tailnet,
+    // so it asks Traefik by its container name (`podGatewayOrigin`), and that name is the gateway's too.
     const rule = `      rule: "Host(\`${spec.gateway.host}\`)"\n`;
     if (!out.includes(rule))
       throw new Error(
@@ -557,6 +564,7 @@ const COMPOSE_MARKERS = {
   serviceSecrets: "    # @@GATEWAY_SERVICE_SECRETS@@",
   secrets: "# @@GATEWAY_SECRETS@@",
   clusterPorts: "    # @@GATEWAY_CLUSTER_PORTS@@",
+  machineEgress: "    # @@GATEWAY_MACHINE_EGRESS@@",
 } as const;
 
 /**
@@ -593,6 +601,8 @@ export function renderGatewayCompose(
   clusterPort?: number,
   /** The host's gateway has an identity (`gateway.identity`): its rows are rendered too. */
   identified = false,
+  /** The machine's proxy and CA, when the host has them: the service dials out through them. */
+  machine?: PodMachineEgress | undefined,
 ): string {
   const clustered = clusterPort !== undefined;
   if (!template.includes(IMAGE_MARKER))
@@ -606,11 +616,15 @@ export function renderGatewayCompose(
       );
   }
   const env: string[] = [];
+  // The machine's CA, for the Node process that relays the gateway's outbound calls through the
+  // machine's proxy (apps/gateway/lib/egress-relay.mjs): the proxy variables come from the env file.
+  if (machine?.caFile)
+    env.push(`      NODE_EXTRA_CA_CERTS: ${GATEWAY_MACHINE_CA_PATH}`);
   for (const row of gatewayRowsFor(servesApp, clustered, identified)) {
     if (row.consumer !== "service") continue;
     if (row.note) env.push(commentLines(row.note, "      "));
     if (row.sensitive) {
-      const path = `/run/secrets/${gatewaySecretFileName(row.env)}`;
+      const path = `${GATEWAY_SECRETS_PATH}/${gatewaySecretFile(row.env)}`;
       env.push(`      ${row.env}_FILE: ${path}`);
       continue;
     }
@@ -623,7 +637,7 @@ export function renderGatewayCompose(
   }
   const files = gatewayRowsFor(servesApp, clustered, identified)
     .filter((r) => r.sensitive)
-    .map((r) => gatewaySecretFileName(r.env));
+    .map((r) => gatewaySecretFile(r.env));
   const svc = ["    secrets:", ...files.map((f) => `      - ${f}`)];
   const top = [
     "secrets:",
@@ -650,6 +664,7 @@ export function renderGatewayCompose(
     )
     .replace(COMPOSE_MARKERS.serviceSecrets, svc.join("\n"))
     .replace(COMPOSE_MARKERS.secrets, top.join("\n"));
+  out = withMachineEgress(out, machine);
   if (!clustered) return out.replace(`${COMPOSE_MARKERS.clusterPorts}\n`, "");
   const sharedNetwork = "    networks: [traefik-public]\n";
   if (!out.includes(sharedNetwork))
@@ -678,15 +693,51 @@ export function renderGatewayCompose(
   );
 }
 
-/** The compose project name: `gateway`, so `--remove-orphans` touches nothing else on the host. */
-export const GATEWAY_COMPOSE_PROJECT = "gateway";
+/** Where the gateway container finds the machine's CA (read-only). */
+const GATEWAY_MACHINE_CA_PATH = "/opt/factory/machine-ca.crt";
+const GATEWAY_DATA_MOUNT = "      - gateway-data:/data";
 
-/** The named volume that holds ALL of the gateway's state (`<project>_gateway-data`). */
-export const GATEWAY_DATA_VOLUME = `${GATEWAY_COMPOSE_PROJECT}_gateway-data`;
-
-/** The uid of the image's non-root `gateway` user (gateway's Dockerfile): the owner of every credential file. */
-export const GATEWAY_UID = 10001;
-
+/**
+ * The machine's proxy and CA in the gateway's service, the way a pod's member gets them: the 0600
+ * env file of the standard variables, the name of the machine when the proxy is on its loopback
+ * (compose `extra_hosts` with `host-gateway`), and the CA mounted read-only. The gateway's own
+ * code calls GitHub (sign-in, the App's tokens, the broker), so a machine whose only way out is
+ * a proxy needs it here too; without the machine's egress the file is what it was.
+ */
+function withMachineEgress(
+  compose: string,
+  machine: PodMachineEgress | undefined,
+): string {
+  const marker = COMPOSE_MARKERS.machineEgress;
+  if (!machine || (!machine.proxy && !machine.caFile))
+    return compose.replace(`${marker}\n`, "");
+  const lines = [
+    "    # THE MACHINE'S EGRESS (host spec `egress`, or the engine's own proxy variables on this",
+    "    # machine): the standard variables from a 0600 file the engine wrote, the CA read-only.",
+  ];
+  if (machine.proxy) {
+    if (!machine.envFile)
+      throw new Error("gateway: the machine's proxy has no env file");
+    lines.push("    env_file:", `      - ${JSON.stringify(machine.envFile)}`);
+    if (machine.proxy.viaMachine)
+      lines.push(
+        "    extra_hosts:",
+        `      - "${MACHINE_HOST_NAME}:host-gateway"`,
+      );
+  }
+  let out = compose.replace(marker, lines.join("\n"));
+  if (machine.caFile) {
+    if (!out.includes(GATEWAY_DATA_MOUNT))
+      throw new Error(
+        `packages/orchestrator/host/docker-compose.gateway.yml has no \`${GATEWAY_DATA_MOUNT.trim()}\` line to add the machine's CA to`,
+      );
+    out = out.replace(
+      GATEWAY_DATA_MOUNT,
+      `${GATEWAY_DATA_MOUNT}\n      - ${JSON.stringify(`${machine.caFile}:${GATEWAY_MACHINE_CA_PATH}:ro`)}`,
+    );
+  }
+  return out;
+}
 /** Every secret name a host's `gateway:` block refers to, for the runner to resolve (table order). */
 export function gatewaySecretNames(spec: HostSpec): string[] {
   const block = spec.gateway;

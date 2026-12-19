@@ -22,6 +22,10 @@ import { FLEET_FILE } from "../fleet/fleet-file.js";
  *   - `egressSecrets`: the secrets the egress proxy may attach for it, each
  *     with the hosts it may be attached to;
  *   - `resources`: the host's shared buckets and databases it may be handed.
+ *   - `cache`: its pods may share package-manager cache volumes on the host.
+ *     The volume is writable from every pod that holds the repository and
+ *     installed from unchecked, so whoever holds one can run code in the
+ *     others (never an isolated member's: `ISOLATED_CACHE_REFUSAL`).
  *
  * A request outside the grant is refused by `validate` and again by every verb
  * that acts on the entry. A single container's own manifest (the operator's
@@ -88,6 +92,12 @@ export const FleetAllowSchema = z
       .optional()
       .describe(
         "Names of the host's shared `resources.r2` / `resources.upstash` the entry may be handed. Default: none.",
+      ),
+    cache: z
+      .boolean()
+      .optional()
+      .describe(
+        "May this entry's pods keep the package-manager caches its file names (`cache`) on volumes of the host? Every pod that holds the repository at the same lockfile shares one, writable, and the package managers install from it without checking it again: whoever holds a pod of the repository can put code there that then runs in another person's pod, with that person's credentials. Grant it only when everyone the entry admits is trusted with that. An isolated member (`pod.isolated`) never keeps one. Default: no.",
       ),
   })
   .strict();
@@ -187,6 +197,12 @@ export function allowViolations(
   if (wanted.length)
     out.push(
       `${slug}: \`resources\` names ${wanted.map((n) => `\`${n}\``).join(", ")}, host resources the fleet entry does not grant — ${fix(slug, `\`allow: { resources: [${wanted.join(", ")}] }\``)}`,
+    );
+
+  const caches = manifest.cache ?? [];
+  if (caches.length && grant.cache !== true)
+    out.push(
+      `${slug}: \`cache\` (${caches.map((c) => c.manager).join(", ")}) keeps a cache on a volume of the host that every pod holding the repository shares and installs from, so one pod's writes run in the others, which only the host owner may allow — ${fix(slug, "`allow: { cache: true }`")}`,
     );
 
   return out;

@@ -1,8 +1,9 @@
 import { isLoopbackName } from "../schema/origin.js";
 import * as yaml from "yaml";
-import type { ResolvedManifest, ResolvedPort } from "../schema/resolved.js";
+import type { ResolvedManifest } from "../schema/resolved.js";
 import type { ContainerPlan, PodMemberPlan, PodPlan } from "../plan.js";
-import { containerName } from "./compose.js";
+import { containerName } from "../runtime/compose/render.js";
+import { portAuth, portRoutes, type PortRoute } from "../pod/routes.js";
 import { traefikToken } from "../schema/safe.js";
 
 /**
@@ -60,24 +61,10 @@ export const POD_AUTH_MIDDLEWARE = "pod-auth@file";
 /** gateway's Traefik service, as a pod file references it (declared in `dynamic/gateway.yml`). */
 const GATEWAY_SERVICE_REF = "gateway-svc@file";
 /** The pod-host path prefix gateway answers unauthenticated (its sign-in callback and logout). */
-const POD_AUTH_PATH_PREFIX = "/.cn/auth/";
+export const POD_AUTH_PATH_PREFIX = "/.cn/auth/";
 /** Above every path-routed router (100), so the callback is never swallowed by a `PathRegexp`. */
 export const AUTH_ROUTER_PRIORITY = 1000;
 const AUTH_ROUTER_SUFFIX = "-cn-auth";
-
-/**
- * Who may reach a port's public hostname: the declared `auth`, else `none`
- * for the port `services.s3.public` names (a presigned URL is its own
- * authorisation, and the browsers and sandboxes that carry one have no
- * cookie), else `github`.
- */
-export function portAuth(
-  manifest: Pick<ResolvedManifest, "services">,
-  port: Pick<ResolvedPort, "name" | "auth">,
-): "github" | "none" {
-  if (port.auth) return port.auth;
-  return manifest.services.s3?.public === port.name ? "none" : "github";
-}
 
 /**
  * The routed ports (default, path-routed, public) that would be OPEN TO
@@ -197,7 +184,7 @@ export function routesDocument(
   const add = (
     name: string,
     rule: string,
-    port: Pick<ResolvedPort, "port" | "name" | "auth">,
+    route: PortRoute,
     priority?: number,
   ) => {
     routers[name] = {
@@ -205,13 +192,13 @@ export function routesDocument(
       ...(priority !== undefined ? { priority } : {}),
       entryPoints: opts.ingress?.entryPoints ?? ["web"],
       ...(opts.ingress?.tls ? { tls: opts.ingress.tls } : {}),
-      ...(gated && portAuth(manifest, port) === "github"
+      ...(gated && route.auth === "github"
         ? { middlewares: [POD_AUTH_MIDDLEWARE] }
         : {}),
       service: `${name}-svc`,
     };
     services[`${name}-svc`] = {
-      loadBalancer: { servers: [{ url: `http://${target}:${port.port}` }] },
+      loadBalancer: { servers: [{ url: `http://${target}:${route.port}` }] },
     };
   };
   // The hostname's sign-in callback router (one per HOSTNAME, named for the
@@ -227,23 +214,25 @@ export function routesDocument(
       service: GATEWAY_SERVICE_REF,
     };
   };
-  for (const p of manifest.ports) {
-    if (p.default) {
-      add(plan.project, `Host(${bt(plan.hostname)})`, p);
-      addAuthRouter(plan.project, plan.hostname);
-    } else if (p.pathRouted) {
+  // The model's routes (`pod/routes.ts`), in the order the ports are declared.
+  for (const r of portRoutes(manifest, plan)) {
+    if (r.match.kind === "apex") {
+      add(plan.project, `Host(${bt(r.hostname)})`, r);
+      addAuthRouter(plan.project, r.hostname);
+    } else if (r.match.kind === "paths") {
       add(
-        `${plan.project}-${p.name}-paths`,
-        pathRule(plan.hostname, p),
-        p,
+        `${plan.project}-${r.name}-paths`,
+        pathRule(r.hostname, {
+          pathPrefixes: r.match.prefixes,
+          pathRegexps: r.match.regexps,
+        }),
+        r,
         100,
       );
-    } else if (p.public) {
-      const h = plan.portHostnames[p.name];
-      if (!h) throw new Error(`no hostname rendered for public port ${p.name}`);
-      const router = publicPortRouter(plan, p.name, opts.memberPorts === true);
-      add(router, `Host(${bt(h)})`, p);
-      addAuthRouter(router, h);
+    } else {
+      const router = publicPortRouter(plan, r.name, opts.memberPorts === true);
+      add(router, `Host(${bt(r.hostname)})`, r);
+      addAuthRouter(router, r.hostname);
     }
   }
   return {

@@ -4,7 +4,7 @@
 id: acme-dev
 namePrefix: acme-dev
 
-compute:
+machine:
   provider: hetzner
   hetzner:
     # 8 vCPU and 16 GB, for about fifteen pods: the "5 to 30 pods" tier of
@@ -13,9 +13,15 @@ compute:
     location: hel1
     image: ubuntu-24.04
     tokenFrom: secret:hetznerToken
-  sshKeyFrom:
-    privateKey: secret:hostSshPrivateKey
-    publicKey: secret:hostSshPublicKey
+
+runtime: compose
+
+transport:
+  provider: ssh
+  ssh:
+    keyFrom:
+      privateKey: secret:hostSshPrivateKey
+      publicKey: secret:hostSshPublicKey
 
 ingress:
   provider: cloudflare-tunnel

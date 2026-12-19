@@ -13,6 +13,7 @@ type ActionStep = {
   uses?: string;
   run?: string;
   shell?: string;
+  "working-directory"?: string;
   if?: string;
   with?: Record<string, unknown>;
   env?: Record<string, string>;

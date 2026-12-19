@@ -9,8 +9,10 @@ import type {
 import type { Step } from "../host/dns-gate.js";
 import { InfraDriver, type DiffEvent, type SstRunner } from "./driver.js";
 import { bundleConfig, linkPlatformModules } from "./repo.js";
+import { claimVerdict, readClaim } from "./work-claim.js";
 import {
-  OPTIONAL_PROVIDER_PINS,
+  importedProviderPins,
+  optionalProviderPins,
   prepareWorkdir,
   providerPins,
   workdirFor,
@@ -73,6 +75,16 @@ export interface ClankerAutomationOptions {
 export const SHARED_WORKDIR = "_shared";
 const SHARED_OWNER = new Map<string, string>();
 
+/** Whether a process is running: EPERM means it exists and is another user's. */
+function pidState(pid: number): "running" | "gone" {
+  try {
+    process.kill(pid, 0);
+    return "running";
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM" ? "running" : "gone";
+  }
+}
+
 /**
  * One PROCESS uses a shared folder at a time: it holds one stage's entry and
  * input, so a second process writing its own would change what the first one
@@ -87,22 +99,16 @@ export function claimSharedWorkdir(dir: string): boolean {
   try {
     fs.writeFileSync(claim, mine, { flag: "wx" });
   } catch {
-    let holder = "";
+    let text: string | undefined;
     try {
-      holder = fs.readFileSync(claim, "utf8").trim();
+      text = fs.readFileSync(claim, "utf8");
     } catch {
       // Released between the two calls: taken below.
     }
-    if (holder === mine) return true;
-    if (/^\d+$/.test(holder)) {
-      try {
-        process.kill(Number(holder), 0);
-        return false; // alive: the folder is theirs
-      } catch (e) {
-        // EPERM: it exists and is another user's. Anything else: it is gone.
-        if ((e as NodeJS.ErrnoException).code === "EPERM") return false;
-      }
-    }
+    // What the file says is one of four readings, each with one verdict (`work-claim.ts`).
+    const verdict = claimVerdict(readClaim(text, mine, pidState));
+    if (verdict === "refuse") return false;
+    if (verdict === "keep") return true;
     fs.writeFileSync(claim, mine);
   }
   process.once("exit", () => {
@@ -131,14 +137,14 @@ export function orchestratorAutomation(
           Object.entries(from).filter(([k]) => keys.includes(k)),
         );
       // By-token providers join only when the spec uses them, in every home.
-      const optional = pick(OPTIONAL_PROVIDER_PINS, [
+      const optional = pick(optionalProviderPins(), [
         ...(entry.providerKeys ?? []),
         ...(entry.optionalProviderKeys ?? []),
       ]);
       // The packages of the owner's own provider module, at the spec's
       // versions. One the engine carries must be the engine's version: two
       // versions of a provider in one program are two copies of it.
-      const carried = { ...pinned, ...OPTIONAL_PROVIDER_PINS };
+      const carried = { ...pinned, ...optionalProviderPins() };
       for (const [name, version] of Object.entries(entry.extraProviders ?? {}))
         if (carried[name] !== undefined && carried[name] !== version)
           throw new Error(
@@ -197,7 +203,8 @@ export function orchestratorAutomation(
           exportName: entry.exportName,
           removal: "remove",
           providers: initialised,
-          installProviders: all,
+          // Every package a program may import must resolve; only the ones it uses are initialised.
+          installProviders: { ...all, ...importedProviderPins() },
         },
         input,
       );
@@ -237,6 +244,10 @@ export function orchestratorAutomation(
         async up() {
           own();
           return driver.deploy();
+        },
+        async refresh() {
+          own();
+          await driver.refresh();
         },
         async destroy(opts = {}) {
           own();

@@ -1,24 +1,49 @@
+import { execFileSync } from "node:child_process";
 import { ActionNeededError } from "../action-needed.js";
-import { computeProvider } from "../providers/compute/index.js";
+import { buildEgress, machineEgress } from "../pod/egress.js";
 import { hostGatewayImage, hostNetImage, replicaRoot } from "../replica.js";
+import {
+  machineBuildArgs,
+  renderMachineImageBuild,
+  type MachineImage,
+} from "../runtime/compose/image-build.js";
+import { containerEngineOf } from "../runtime/compose/engine.js";
+import { declaresComposeRuntime } from "../runtime/compose/names.js";
+import type { SshRunner, SshTarget } from "../transport/ssh.js";
 import type { HostSpec } from "../schema/host.js";
 import { isMachineImage, registryHost } from "../schema/safe.js";
-import { shellQuote } from "./shell.js";
-import type { SshRunner, SshTarget } from "./ssh.js";
+import { machineProvider } from "../providers/machine/index.js";
+import {
+  applyImages,
+  type RuntimeStageDeps,
+} from "../runtime/compose/stage.js";
+
+export {
+  machineBuildArgs,
+  renderMachineImageBuild,
+  type MachineImage,
+} from "../runtime/compose/image-build.js";
 
 /**
  * `hq host images --host <id>`: build a host's images on the machine itself, from the engine's own
  * sources. A host whose images are named under `localhost/` (`image.namespace: localhost/hq`) runs
  * images that exist only there: no registry, no account, no token, and nothing is ever pulled for
  * them (the pod's and the gateway's compose files say `pull_policy: never`). The base image of each
- * build still comes from Docker Hub, pinned by digest in the Dockerfile.
+ * build is pinned by digest in the Dockerfiles; `image.baseRegistry` says where that digest is pulled
+ * from (Docker Hub by default, or a mirror that serves the same digest).
+ *
+ * The images are resources of their own stage (`<host>-images`, runtime/compose/images.ts):
+ * built again only when their build context changed, and kept on the machine when `host down`
+ * removes the stage. On a kind cluster the engine made here, each is loaded into the cluster's node.
+ *
+ * Behind the machine's proxy (pod/egress.ts `machineEgress`: the host spec's `egress`, else the
+ * standard variables the engine runs with) the build gets it the standard way: the proxy as
+ * Docker's predefined build arguments (which Docker keeps out of the image and its history; the
+ * address is a secret of the stage), the machine's own network when the proxy listens on its
+ * loopback, and the CA as the build context `egress` (a folder holding `ca.crt`, copied on the
+ * machine by path, its content never read here), which every Dockerfile installs in its first layer.
+ * With none of them, `egress` is an empty folder and nothing else changes.
  */
-export interface MachineImage {
-  /** The image reference the host runs (`localhost/hq/factory-base:<float>`). */
-  ref: string;
-  /** The Dockerfile, relative to the engine checkout (the build context). */
-  dockerfile: string;
-}
 
 /** The images this host runs that are built on the machine, in build order. */
 export function machineImages(spec: HostSpec): MachineImage[] {
@@ -33,34 +58,27 @@ export function machineImages(spec: HostSpec): MachineImage[] {
   return wanted.filter((i) => isMachineImage(i.ref));
 }
 
-/** The build, as one script: from the engine checkout, each image tagged as the host names it. */
-export function renderMachineImageBuild(
-  images: readonly MachineImage[],
-  engineRoot: string,
-): string {
-  const builds = images
-    .map(
-      (i) =>
-        `echo "building ${i.ref} from ${i.dockerfile}"
-docker build --file ${shellQuote(i.dockerfile)} --tag ${shellQuote(i.ref)} \\
-  --label "org.opencontainers.image.revision=$REV" .
-echo "built ${i.ref}"`,
-    )
-    .join("\n");
-  return `#!/bin/bash
-# Build the host's images on this machine (hq host images): nothing is pushed or pulled by name.
-set -euo pipefail
-cd ${shellQuote(engineRoot)}
-REV=$(git rev-parse HEAD 2>/dev/null || echo unknown)
-${builds}
-`;
-}
-
-export interface HostImagesDeps {
-  ssh: SshRunner;
-  log: (line: string) => void;
+export interface HostImagesDeps extends RuntimeStageDeps {
+  /** Runs the build script on a Podman machine (its images are not a stage: the stage's provider speaks to Docker). */
+  ssh?: SshRunner;
   /** The engine checkout the images are built from. Default: the one this command runs from. */
   engineRoot?: string;
+  /** Reads the checkout's commit (default: `git rev-parse HEAD`). */
+  revision?: (root: string) => string;
+  /** What makes a command-built image run again (default: the time of the apply). */
+  runId?: () => string;
+}
+
+/** The engine checkout's commit, for each image's revision label; `unknown` outside a git checkout. */
+export function engineRevision(root: string): string {
+  try {
+    return execFileSync("git", ["-C", root, "rev-parse", "HEAD"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return "unknown";
+  }
 }
 
 /** Builds the images of a host that is this machine; refuses any other host, naming why. */
@@ -68,8 +86,8 @@ export async function hostImages(
   spec: HostSpec,
   deps: HostImagesDeps,
 ): Promise<string[]> {
-  const compute = computeProvider(spec);
-  if (compute.transport !== "local")
+  const machine = machineProvider(spec);
+  if (!machine.onThisMachine)
     throw new ActionNeededError(
       `host ${spec.id}: \`host images\` builds on the machine it runs on, and this host is reached over ssh: build its images with your image pipeline and push them to \`image.namespace\``,
     );
@@ -78,17 +96,52 @@ export async function hostImages(
     throw new ActionNeededError(
       `host ${spec.id}: its images come from ${registryHost(hostNetImage(spec))}, so your image pipeline builds them; name them under \`localhost/\` (\`image.namespace: localhost/hq\`) to build them here`,
     );
-  const target: SshTarget = {
-    host: "localhost",
-    user: compute.sshUser(spec),
-    privateKey: "",
-    hostKey: { alias: spec.id },
-    transport: "local",
-  };
-  await deps.ssh.run(
-    target,
-    renderMachineImageBuild(images, deps.engineRoot ?? replicaRoot()),
-    { log: deps.log },
+  const context = deps.engineRoot ?? replicaRoot();
+  const load = machine.imageLoad(spec);
+  const egress = buildEgress(machineEgress(spec, deps.env));
+  // The images stage's provider drives Docker's API: a host the compose runtime does not declare (Podman) builds with
+  // the script, as `features build` does.
+  if (load === undefined && !declaresComposeRuntime(spec)) {
+    if (!deps.ssh)
+      throw new Error(
+        "a Podman host's images are built by a script: no runner was given",
+      );
+    const target: SshTarget = {
+      host: "localhost",
+      user: machine.sshUser(spec),
+      privateKey: "",
+      hostKey: { alias: spec.id },
+      transport: "local",
+      containerEngine: containerEngineOf(spec).id,
+    };
+    await deps.ssh.run(
+      target,
+      renderMachineImageBuild(images, context, egress, machineBuildArgs(spec)),
+      { log: deps.log },
+    );
+    return images.map((i) => i.ref);
+  }
+  await applyImages(
+    spec,
+    deps,
+    {
+      context,
+      revision: (deps.revision ?? engineRevision)(context),
+      images,
+      ...(load ? { loadInto: load } : {}),
+      args: machineBuildArgs(spec),
+      egress: {
+        proxy: egress.proxy !== undefined,
+        ...(egress.proxy?.noProxy ? { noProxy: egress.proxy.noProxy } : {}),
+        ...(egress.caFile ? { caFile: egress.caFile } : {}),
+        machineNetwork: egress.machineNetwork,
+      },
+      // A command-built image (behind a CA) runs again on every apply; a declared one is read back instead.
+      ...(egress.caFile
+        ? { runId: (deps.runId ?? (() => String(Date.now())))() }
+        : {}),
+    },
+    egress.proxy ? { HTTPS_PROXY: egress.proxy.url } : {},
   );
   return images.map((i) => i.ref);
 }

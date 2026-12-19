@@ -19,11 +19,13 @@ import { freshSpec, REPO_ROOT } from "./helpers/specs.js";
  * reaches the gateway by Traefik's container name (its own loopback is not the machine's), and the
  * engine itself sends a `*.localhost` request to 127.0.0.1 (Node's resolver knows `localhost` alone).
  */
-const here = (port?: number) =>
+const thisMachine = (port?: number) =>
   freshSpec({
-    compute: { provider: "local", ...(port ? { local: { port } } : {}) },
+    machine: { provider: "existing" },
+    runtime: "compose",
+    transport: { provider: "local", ...(port ? { local: { port } } : {}) },
     ingress: { provider: "none" },
-    access: { provider: "local" },
+    access: { provider: "none" },
     dns: { provider: "manual", zones: ["localhost"] },
     gateway: { host: "gateway.localhost", imageTag: "v1.0.0" },
   } as never);
@@ -34,14 +36,14 @@ describe("webOrigin", () => {
     expect(webOrigin(server, "dev-alice.acme.example")).toBe(
       "https://dev-alice.acme.example",
     );
-    expect(webOrigin(here(), "dev-alice.localhost")).toBe(
+    expect(webOrigin(thisMachine(), "dev-alice.localhost")).toBe(
       "http://dev-alice.localhost",
     );
-    expect(webOrigin(here(8080), "dev-alice.localhost")).toBe(
+    expect(webOrigin(thisMachine(8080), "dev-alice.localhost")).toBe(
       "http://dev-alice.localhost:8080",
     );
     // A real name on a local host (a tailnet with a certificate) is still https.
-    expect(webOrigin(here(8080), "dev-alice.acme.example")).toBe(
+    expect(webOrigin(thisMachine(8080), "dev-alice.acme.example")).toBe(
       "https://dev-alice.acme.example",
     );
   });
@@ -54,7 +56,7 @@ describe("webOrigin", () => {
   });
 
   it("sends a browser without a pod cookie to the app on the loopback", () => {
-    expect(podGateDefaults(here(8080))).toEqual({
+    expect(podGateDefaults(thisMachine(8080))).toEqual({
       zone: "localhost",
       appOrigin: "http://app.localhost:8080",
     });
@@ -63,7 +65,7 @@ describe("webOrigin", () => {
 
 describe("a container's way to the gateway", () => {
   it("is Traefik's container name on the loopback, the public origin elsewhere", () => {
-    expect(podGatewayOrigin(here(8080))).toBe("http://traefik");
+    expect(podGatewayOrigin(thisMachine(8080))).toBe("http://traefik");
     expect(
       podGatewayOrigin(
         freshSpec({
@@ -75,7 +77,7 @@ describe("a container's way to the gateway", () => {
 
   it("is routed to the gateway by Traefik, and only on a loopback host", () => {
     const files = readHostFiles(REPO_ROOT);
-    const local = renderGatewayRoute(here(), files.gatewayRoute);
+    const local = renderGatewayRoute(thisMachine(), files.gatewayRoute);
     expect(local).toContain(
       'rule: "Host(`gateway.localhost`) || Host(`traefik`)"',
     );
@@ -90,7 +92,7 @@ describe("a container's way to the gateway", () => {
   });
 
   it("hands the pod the container address and probes the gateway at its own origin", async () => {
-    const spec = here(8080);
+    const spec = thisMachine(8080);
     const urls: string[] = [];
     const f: FetchLike = async (url) => {
       urls.push(url);
@@ -196,7 +198,7 @@ describe("validate on a host that is this machine", () => {
       {
         baseDir: REPO_ROOT,
         label: "hello",
-        hostSpec: { spec: here(), source: "here.yml" },
+        hostSpec: { spec: thisMachine(), source: "local.yml" },
       },
     );
     expect(r.errors).toEqual([]);

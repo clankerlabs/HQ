@@ -11,7 +11,7 @@
 id: acme-aws
 namePrefix: acme-aws
 
-compute:
+machine:
   provider: aws
   aws:
     region: eu-west-1
@@ -19,9 +19,15 @@ compute:
   firewall:
     ssh: true
     web: true
-  sshKeyFrom:
-    privateKey: secret:hostSshPrivateKey
-    publicKey: secret:hostSshPublicKey
+
+runtime: compose
+
+transport:
+  provider: ssh
+  ssh:
+    keyFrom:
+      privateKey: secret:hostSshPrivateKey
+      publicKey: secret:hostSshPublicKey
 
 ingress:
   provider: direct
@@ -35,7 +41,7 @@ dns:
     hostedZoneId: Z0123456789ABCDEFGHIJ
 
 access:
-  provider: ssh-direct
+  provider: none
 
 # One Secrets Manager secret per name, `acme/hosts/<NAME>`, read with the same
 # role: grant it `secretsmanager:GetSecretValue`, `CreateSecret`,
@@ -49,7 +55,7 @@ secrets:
 state:
   provider: orchestrator
   orchestrator:
-    backend: aws
+    backend: s3
     region: eu-west-1
     app: acme-aws-host
     oidc:

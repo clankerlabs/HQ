@@ -811,7 +811,7 @@ jobs:
         # (packages/orchestrator/src/host/tailnet.ts), and the last step logs it
         # out. The daemon only; nothing is joined here. Pinned version from
         # the vendor's signed apt repository (no `curl | sh`); a host reached
-        # another way (`ssh-direct`, `existing-host`) ignores it. The version is
+        # another way (`access.provider: none`) ignores it. The version is
         # at least the minimum of images/base/tailscale.pin.json (tests/tailscale-pin.test.ts
         # holds it): the runner's connection to the host then uses the hybrid
         # post-quantum key exchange.
@@ -886,8 +886,7 @@ jobs:
               if [ -n "$SECRET_NAME" ]; then args+=(--name "$SECRET_NAME"); else args+=(--missing); fi ;;
             setup-github-app)
               if [ "$APP_PURPOSE" != signin ]; then args+=(--purpose "$APP_PURPOSE" --repository "$APP_REPOSITORY")
-              elif [ -n "$SEALED" ]; then args+=(--sealed)
-              else args+=(--link); fi ;;
+              elif [ -n "$SEALED" ]; then args+=(--sealed); fi ;;
           esac
           if [ "$INSTALL_SYSBOX" = "true" ] && { [ "$ACTION" = "host-up" ] || [ "$ACTION" = "host-converge" ]; }; then
             args+=(--sysbox)

@@ -1,0 +1,16 @@
+{
+  "id": "mosh",
+  "version": "1.0.0",
+  "name": "mosh",
+  "description": "mosh, the mobile shell, and the UTF-8 locale it refuses to start without. Declaring it also opens mosh for the container (the host's firewall opens UDP 60000-61000 only where its machine.firewall.mosh says so).",
+  "options": {},
+  "containerEnv": {
+    "LANG": "C.UTF-8",
+    "LC_ALL": "C.UTF-8"
+  },
+  "customizations": {
+    "orchestrator": {
+      "engineFlag": "mosh"
+    }
+  }
+}

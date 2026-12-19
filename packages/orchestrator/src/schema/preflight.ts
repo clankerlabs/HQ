@@ -3,9 +3,10 @@ import { dnsProvider } from "../providers/dns/index.js";
 import { ingressProvider } from "../providers/ingress/index.js";
 import type { ResolvedManifest } from "./resolved.js";
 import type { HostSpec } from "./host.js";
+import { sshSettings } from "./host.js";
 import { gatewayFieldValue, gatewayRefEntriesFor } from "./gateway-config.js";
 import { secretName } from "./refs.js";
-import { computeProvider } from "../providers/compute/index.js";
+import { machineProvider } from "../providers/machine/index.js";
 
 /**
  * Which secret NAMES a provision will read from the host's secrets provider,
@@ -52,17 +53,17 @@ export function requiredSecrets(
     out.push(optional ? { name, why, from, optional } : { name, why, from });
   };
 
-  for (const s of computeProvider(host).preflightSecrets(host))
+  for (const s of machineProvider(host).preflightSecrets(host))
     add(s.ref, s.why, "host");
-  // A host that is this machine is reached with no ssh, so it has no key pair (host/local-runner.ts).
-  if (computeProvider(host).transport !== "local") {
+  // A host that is this machine is reached with no ssh, so it has no key pair (transport/local.ts).
+  if (host.transport.provider !== "local") {
     add(
-      host.compute.sshKeyFrom.privateKey,
+      sshSettings(host).privateKey,
       "root SSH to the host for converge; never a stack output",
       "host",
     );
     add(
-      host.compute.sshKeyFrom.publicKey,
+      sshSettings(host).publicKey,
       "the hcloud SshKey / authorized_keys entry for the root key",
       "host",
     );

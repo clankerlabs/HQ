@@ -295,11 +295,15 @@ test("broker: no token a pod can ask for may write a workflow file", async () =>
   assert.equal(w.status, 400);
 });
 
-test("broker: an agent token's server is the public origin, unless that is the loopback", () => {
+test("broker: an agent token's server is the address pods reach the gateway at, else the public origin", () => {
   const at = new URL("http://traefik/broker/agent-token");
   assert.equal(agentBase({ GATEWAY_PUBLIC_ORIGIN: "https://gateway.example.com" }, at), "https://gateway.example.com");
-  assert.equal(agentBase({ GATEWAY_PUBLIC_ORIGIN: "http://gateway.localhost" }, at), "http://traefik", "a pod cannot open a localhost name");
-  assert.equal(agentBase({ GATEWAY_PUBLIC_ORIGIN: "http://gateway.localhost:8080/" }, at), "http://traefik");
+  assert.equal(
+    agentBase({ GATEWAY_PUBLIC_ORIGIN: "https://local-gateway.tail1234.ts.net", GATEWAY_POD_ORIGIN: "http://traefik" }, at),
+    "http://traefik",
+    "a pod cannot open a name of the tailnet",
+  );
+  assert.equal(agentBase({ GATEWAY_PUBLIC_ORIGIN: "http://gateway.localhost", GATEWAY_POD_ORIGIN: "http://traefik/" }, at), "http://traefik");
   assert.equal(agentBase({}, at), "http://traefik", "no public origin: the address asked at");
 });
 

@@ -34,7 +34,7 @@ import type { HostSpec } from "../schema/host.js";
  * What a host spec does not say is taken as shared, because the person asking
  * compares these fleets exactly because they run side by side: the tailnet
  * (a spec names no tailnet, only the OAuth client that joins one) and the
- * cloud account behind `compute`. What a spec does say can prove two things
+ * cloud account behind `machine`. What a spec does say can prove two things
  * apart, and then they are not reported: a different state home (another
  * Cloudflare account, another AWS region, this machine) for the state stacks
  * and the pod project, and no common name for DNS.
@@ -165,13 +165,13 @@ export function describeCollision(c: Collision): string {
 /** Where a host's state lives: two hosts with equal homes read and write one bucket (or one folder). */
 function stateHome(spec: HostSpec): string {
   const r = spec.state.orchestrator;
-  switch (r?.backend ?? "cloudflare") {
-    case "local":
+  switch (r?.backend ?? "r2") {
+    case "file":
       return "this machine";
-    case "aws":
-      return `aws ${r?.region ?? ""}`;
+    case "s3":
+      return `s3 ${r?.region ?? ""}`;
     default:
-      return `cloudflare account ${r?.accountId ?? ""}`;
+      return `r2 account ${r?.accountId ?? ""}`;
   }
 }
 
@@ -235,7 +235,7 @@ function claimsOf(fleet: FleetFacts): Claim[] {
         file: h.file,
         field: "gateway.host",
       });
-      if (zone !== undefined)
+      if (zone !== undefined && appHostname(h.spec) !== gateway.host)
         out.push({
           name: appHostname(h.spec),
           kind: "origin",
@@ -388,14 +388,14 @@ function comparePair(a: FleetFacts, b: FleetFacts): Collision[] {
         });
       if (
         !sameStack &&
-        ha.spec.compute.provider === hb.spec.compute.provider &&
+        ha.spec.machine.provider === hb.spec.machine.provider &&
         same(ha.spec.namePrefix, hb.spec.namePrefix)
       )
         out.push({
           kind: "name-prefix",
           a: { file: ha.file, field: "namePrefix", value: ha.spec.namePrefix },
           b: { file: hb.file, field: "namePrefix", value: hb.spec.namePrefix },
-          detail: `both name their ${ha.spec.compute.provider} resources \`${ha.spec.namePrefix}-…\` (the server, the key, the firewall): in one cloud account the second would find the first's.`,
+          detail: `both name their ${ha.spec.machine.provider} resources \`${ha.spec.namePrefix}-…\` (the server, the key, the firewall): in one cloud account the second would find the first's.`,
           fix: "Give each team's host its own `namePrefix`.",
         });
       if (ha.cluster && hb.cluster) {

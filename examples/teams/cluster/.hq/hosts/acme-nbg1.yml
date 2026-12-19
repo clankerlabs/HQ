@@ -1,11 +1,11 @@
 # The second host of acme's gateway. The first host (`acme-hel1.yml`) owns its
 # tunnel; this one runs a client of it. Its own `id`, `namePrefix` and
-# compute differ; everything else is the same. Every credential is a
+# machine differ; everything else is the same. Every credential is a
 # `secret:NAME` in this host's own store.
 id: acme-nbg1
 namePrefix: acme-nbg1
 
-compute:
+machine:
   provider: hetzner
   hetzner:
     # 8 vCPU and 16 GB: the "5 to 30 pods" tier of docs/known-limits.md.
@@ -13,9 +13,15 @@ compute:
     location: nbg1
     image: ubuntu-24.04
     tokenFrom: secret:hetznerToken
-  sshKeyFrom:
-    privateKey: secret:hostSshPrivateKey
-    publicKey: secret:hostSshPublicKey
+
+runtime: compose
+
+transport:
+  provider: ssh
+  ssh:
+    keyFrom:
+      privateKey: secret:hostSshPrivateKey
+      publicKey: secret:hostSshPublicKey
 
 # A cluster shares one tunnel, so the ingress is `cloudflare-tunnel` and every
 # host of the gateway names the same Cloudflare account.

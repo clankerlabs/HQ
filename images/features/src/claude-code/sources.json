@@ -1,0 +1,5 @@
+{
+  "tools": {
+    "https://registry.npmjs.org/": "pnpm: the packages this Feature installs"
+  }
+}

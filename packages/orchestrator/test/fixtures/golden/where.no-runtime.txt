@@ -1,0 +1,17 @@
+this machine: linux x64 (ubuntu 24.04), images are built for amd64
+  docker: not installed
+  podman: not installed
+kubernetes: no kubeconfig: /home/dev/.kube/config does not exist
+egress: no proxy; no CA file
+  hosts of `local` (the host `hq init host --profile docker` writes): 2 of 2 answer
+home folder: unknown (github-actions: GITHUB_ACTIONS)
+browser: none here: no display is set
+
+recommended: in-place (ubuntu 24.04 has apt: the sandbox itself can be the environment, with no isolation between repositories; no container engine here runs containers)
+  1. `hq sandbox setup --out .hq/sandbox-setup.sh` renders the sandbox's setup script (the platform runs it)
+to know:
+  - no browser here, since no display is set: the GitHub App's link opens on any other device, and its sealed code comes back here
+the other places:
+  docker: not-here, no `docker` command, and no other container engine answers
+  kind: not-here, a kind cluster is made in Docker, and Docker does not run containers here
+  kubernetes: not-here, no kubeconfig: /home/dev/.kube/config does not exist

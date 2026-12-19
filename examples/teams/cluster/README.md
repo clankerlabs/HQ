@@ -9,7 +9,7 @@ credential. A cluster keeps it answering while one of its hosts is down.
 ## What it shows
 
 - **One gateway on two hosts.** `.hq/hosts/acme-hel1.yml` and `.hq/hosts/acme-nbg1.yml` carry the same `gateway` block: the same
-  `gateway.host`, `imageTag`, bucket and key, and each its own `id`, `namePrefix` and compute.
+  `gateway.host`, `imageTag`, bucket and key, and each its own `id`, `namePrefix` and machine.
 - **The cluster block.** `gateway.cluster` names the bucket and its address. The nodes keep what they share in it and
   talk to each other over your tailnet, on port 7000, published on the tailnet address only.
 - **One public name that reaches whichever host is up.** `gateway.cluster.tunnelOwner: acme-hel1` is the same on
@@ -18,7 +18,7 @@ credential. A cluster keeps it answering while one of its hosts is down.
 
 | File                      | What it is                                                                  |
 | ------------------------- | --------------------------------------------------------------------------- |
-| `.hq/factory.yml`              | The fleet file: the two hosts, who is placed where, the repository.         |
+| `.hq/factory.yml`         | The fleet file: the two hosts, who is placed where, the repository.         |
 | `.hq/hosts/acme-hel1.yml` | The first host. It owns the tunnel: bring it up first.                      |
 | `.hq/hosts/acme-nbg1.yml` | The second host: the same gateway, its own `id`, `namePrefix` and location. |
 
@@ -37,7 +37,7 @@ different tunnel owners, and an owner that is not a host of the gateway.
 
 A cluster of one host is the single-host setup plus `gateway.cluster`. The second host adds this checklist:
 
-1. A second host spec with its own `id`, `namePrefix` and compute, and the **same** `gateway.host`, `gateway.imageTag`,
+1. A second host spec with its own `id`, `namePrefix` and machine, and the **same** `gateway.host`, `gateway.imageTag`,
    `gateway.cluster.bucket` (so the same prefix) and key.
 2. The same `gateway.cluster.tunnelOwner` on both hosts, naming the host that creates the tunnel. Needs
    `ingress.provider: cloudflare-tunnel` on the same account on every host.
@@ -65,13 +65,13 @@ A cluster of one host is the single-host setup plus `gateway.cluster`. The secon
 
 A node starts from an empty data directory. A converge that would turn a gateway that already holds data into a
 cluster node stops before anything is changed: create the clustered gateway on a new host or volume and move your
-people to it, after copying the old data with [the backup steps](../../../docs/known-limits.md#backing-up-and-restoring-the-gateway).
+people to it, after copying the old data with `hq gateway backup`, run while the spec has no `gateway.cluster` ([Backing up and restoring the gateway](../../../docs/known-limits.md#backing-up-and-restoring-the-gateway)).
 
 ## The keys that matter
 
 | Key                                                    | What it does here                                                                                                                       |
 | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `hosts`, `place` (`.hq/factory.yml`)                        | Two hosts in one fleet, and which person's pod lives on which. First matching rule wins; the last one, with no `users`, is the default. |
+| `hosts`, `place` (`.hq/factory.yml`)                   | Two hosts in one fleet, and which person's pod lives on which. First matching rule wins; the last one, with no `users`, is the default. |
 | `gateway.cluster.bucket`, `endpoint`                   | Where the nodes keep what they share. With no prefix in `bucket`, the gateway's name is the prefix.                                     |
 | `gateway.cluster.tunnelOwner`                          | The same on every host of the gateway: the one that creates the tunnel.                                                                 |
 | `gateway.cluster.keyFrom` and the two credential names | Left at their defaults (`gatewayClusterKey` and the two above), read from each host's own store.                                        |

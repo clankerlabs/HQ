@@ -314,15 +314,17 @@ describe("through the engine", () => {
     state: {
       provider: "orchestrator",
       orchestrator: {
-        backend: "aws",
+        backend: "s3",
         region: "eu-west-1",
         app: "acme-hosts",
         oidc: { roleArn: "arn:aws:iam::123456789012:role/orchestrator-state" },
       },
     },
-    compute: {
-      provider: "existing-host",
-      existingHost: { address: "198.51.100.7", sshUser: "ubuntu" },
+    machine: { provider: "existing" },
+    runtime: "compose",
+    transport: {
+      provider: "ssh",
+      ssh: { address: "198.51.100.7", user: "ubuntu" },
     },
   });
 

@@ -184,6 +184,37 @@ describe("orchestratorAutomation", () => {
     expect((await (await open()).preview()).unchanged).toBeUndefined();
   });
 
+  it("installs the packages the programs import even when the spec uses none, and initialises only what it asks for", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "imported-"));
+    await orchestratorAutomation({
+      run,
+      providers: { cloudflare: "6.19.0" },
+    }).open({
+      stackName: "example-host/vendor-free",
+      envVars: { ORCHESTRATOR_WORKDIR: dir },
+      entry: {
+        app: "example-host",
+        stage: "vendor-free",
+        home: "local",
+        module: "/m.ts",
+        exportName: "x",
+        input: {},
+        providerKeys: [],
+      },
+    });
+    const folder = path.join(
+      dir,
+      "orchestrator",
+      "example-host",
+      "vendor-free",
+    );
+    const install = fs.readFileSync(path.join(folder, INSTALL_CONFIG), "utf8");
+    for (const name of ["docker", "command", "kubernetes"])
+      expect(install).toContain(`"${name}"`);
+    const entry = fs.readFileSync(path.join(folder, "sst.config.ts"), "utf8");
+    expect(entry).toContain("providers: {}");
+  });
+
   describe("a shared work folder (an app with a stage per developer)", () => {
     const openPod = (stage: string, dir: string) =>
       orchestratorAutomation({ run, providers: { cloudflare: "6.19.0" } }).open(

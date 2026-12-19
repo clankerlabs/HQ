@@ -8,7 +8,12 @@ import {
   type ProgramOptions,
   type ProviderContext,
 } from "./providers/context.js";
-import { computeProvider } from "./providers/compute/index.js";
+import { machineProvider } from "./providers/machine/index.js";
+import { declareComposeHost } from "./runtime/compose/host.js";
+import {
+  declaresComposeRuntime,
+  type ComposeHostFacts,
+} from "./runtime/compose/host-spec.js";
 import { ingressProvider } from "./providers/ingress/index.js";
 import { dnsProvider } from "./providers/dns/index.js";
 import { declareR2Buckets } from "./providers/resources/r2.js";
@@ -47,8 +52,15 @@ export interface ProgramInput {
   /** Cloudflare zone name → id, resolved on the runner (dns/cloudflare.ts `resolveZoneId`). Needed only when the spec declares host records. */
   zoneIds?: Readonly<Record<string, string>>;
   options?: ProgramOptions;
-  /** The owner's own provider modules, loaded by the entry (`provider: custom`). */
+  /** The owner's own DNS provider module, loaded by the entry (`dns.provider: custom`). */
   custom?: ProviderContext["custom"];
+  /** The machine a program handed over (`machine.provider: exec`), asked for on the runner before the program runs. */
+  machine?: ProviderContext["machine"];
+  /**
+   * The compose runtime's host facts (Traefik's file and image, the host's folder), read on the runner
+   * where the engine's files are: the program runs in the stage's work folder and reads none.
+   */
+  composeHost?: ComposeHostFacts;
 }
 
 export type HostOutputs = Record<
@@ -69,10 +81,20 @@ export function buildHostProgram(
       zoneIds: input.zoneIds ?? {},
       ...(input.options ? { options: input.options } : {}),
       ...(input.custom ? { custom: input.custom } : {}),
+      ...(input.machine ? { machine: input.machine } : {}),
     });
 
     // Compute.
-    const compute = computeProvider(spec).declare(ctx);
+    const machine = machineProvider(spec).declare(ctx);
+
+    // The runtime's own resources on the host (Traefik, its network and files), where the stack declares them.
+    if (declaresComposeRuntime(spec)) {
+      if (!input.composeHost)
+        throw new Error(
+          `host ${spec.id}: its runtime is declared in this stack, and the run passed no host facts (runtime/compose/host-spec.ts composeHostFacts)`,
+        );
+      declareComposeHost(input.composeHost);
+    }
 
     // Ingress.
     const ingress = ingressProvider(spec).declare(ctx);
@@ -84,7 +106,7 @@ export function buildHostProgram(
     dnsProvider(spec).declareHostRecords(ctx, {
       tunnelId: ingress?.tunnelId,
       gatewayTunnelId: gatewayTunnel?.tunnelId,
-      serverIp: compute.serverIp,
+      serverIp: machine.serverIp,
     });
 
     // Shared backends the host provides, `{ protect: true }`.
@@ -92,7 +114,7 @@ export function buildHostProgram(
     declareUpstashDatabases(ctx);
 
     return {
-      serverIp: compute.serverIp,
+      serverIp: machine.serverIp,
       tunnelId: ingress?.tunnelId,
       tailscaleHostname: usesPrivateNetwork(spec)
         ? tailscaleHostname(spec)

@@ -3,10 +3,14 @@ import type { HostSpec } from "../schema/host.js";
 import { secretName } from "../schema/refs.js";
 import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.js";
 import { GITHUB_API } from "./identity.js";
-import { podGatewayOrigin } from "./front-network.js";
-import { webOrigin } from "../schema/origin.js";
+import { engineGatewayOrigin } from "./front-network.js";
+import { runtimeOf } from "../runtime/index.js";
 
-/** Where gateway answers a container's git credential helper with a GitHub App installation token. */
+/**
+ * Where gateway answers a container's git credential helper with a GitHub App installation token. This is
+ * a pod's git credential on a host with a gateway; a host with none hands its pods the token its platform
+ * set (`git.tokenEnv`, `git-token.ts`) instead. A pod gets one of the two, never both.
+ */
 const BROKER_PATH = "/broker/git-credential";
 
 export interface BrokerEnv {
@@ -260,7 +264,7 @@ export async function brokerFor(
   const subject = await person.subject();
   const epoch = block.brokerEpoch ?? 0;
   const env: BrokerEnv = {
-    url: `${podGatewayOrigin(spec)}${BROKER_PATH}`,
+    url: `${runtimeOf(spec).gatewayOrigin(spec)}${BROKER_PATH}`,
     subject,
     secret: brokerSecret(authSecret, subject, repos, epoch),
     repos: repos.join(","),
@@ -274,10 +278,10 @@ export async function brokerFor(
     ...access,
   };
   // The engine asks the gateway as a browser would, at its own origin: on a host that is this
-  // machine that is not the address a container uses (`podGatewayOrigin`).
+  // machine that is not the address a container uses (the runtime's `gatewayOrigin`).
   await probeRepos(
     env,
-    `${webOrigin(spec, block.host)}${BROKER_PATH}`,
+    `${engineGatewayOrigin(spec)}${BROKER_PATH}`,
     person.login,
     fetchFn,
   );

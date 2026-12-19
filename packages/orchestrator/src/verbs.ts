@@ -37,7 +37,15 @@ export const GROUP_ERRORS: Readonly<Record<string, string>> = {
     "setup takes one of: `orchestrator setup github-app --host <id> [--org <organisation>]`, `orchestrator setup app link|accept --host <id> --purpose <purpose> --repository <owner/name>`, `orchestrator setup plan --host <id> [--json]` or `orchestrator setup tailnet-policy --host <id> [--ports <a-b>] [--check]` (several teams: `orchestrator setup tailnet-policy <fleet file> --against <other fleet file>`)",
   "setup app":
     "setup app needs `link` or `accept` (sealed code on stdin), --host <id>, --purpose <purpose> and --repository <owner/name> [--org <organisation>] [--name <app name>] [--page <https url>]",
+  state:
+    "state takes one of: `orchestrator state key --out <file>`, `orchestrator state export --host <id> --recipient <age1…> --out <file>`, `orchestrator state import --host <id> --in <file> --identity <file>` or `orchestrator state move --host <id> --to <backend>`",
   ci: "ci takes one verb: `orchestrator ci audit` (see `orchestrator help`)",
+  egress:
+    "egress takes one verb: `orchestrator egress hosts --host <id>` (see `orchestrator help`)",
+  sandbox:
+    "sandbox takes one verb: `orchestrator sandbox setup [--fleet <file>] [--platform claude-code|codex|github-actions] [--out <file>]` (see `orchestrator help`)",
+  features:
+    "features takes one of: `orchestrator features list [--json]` or `orchestrator features build --devcontainer <file> --host <id> [--tag <ref>] [--from <image>]` (see `orchestrator help`)",
   standard:
     "standard takes one verb: `orchestrator standard check|sync|new|adopt` (see `orchestrator help`)",
   "secrets inbox": "secrets inbox needs open --host <id> or accept --host <id>",
@@ -73,25 +81,95 @@ const PLAN_HOST_PODS = `  plan host <id> --pods <n> [--fleet ${FLEET_FILE}]  wha
                                                    memory and its \`pods\` limits (nothing is planned)`;
 const HOST_UP = `  host up|converge --host <id> [--fleet ${FLEET_FILE}] [--sysbox]
                                                    a host with a \`gateway:\` block admits the people who can
-                                                   push any repository of the fleet (default ./${FLEET_FILE})`;
+                                                   push any repository of the fleet (default ./${FLEET_FILE})
+  host up --host <id> [--ttl <dur>]                a host that is this machine with an ephemeral state (a CI job on a
+                                                   hosted runner): a timer on the machine stops its containers at
+                                                   --ttl (45s, 90m, 2h, 1d; default 4h) even when the job is killed`;
 const HOST_DIAGNOSTICS = `  host diagnostics --host <id>                  read-only Tunnel/Traefik/gateway logs`;
 const HOST_TRUST = `  host trust --host <id> [--fingerprint SHA256:…]
                                                    record the host's ssh host key in place of the recorded one
                                                    (after a rebuild; a changed key is refused until then)`;
 const HOST_IMAGES = `  host images --host <id>                       build the host's images on this machine, when it names them
                                                    under localhost/ (image.namespace: localhost/hq)`;
+const GATEWAY_BACKUP = `  gateway backup --host <id> [--file <archive.tar.gz>]
+                                                   the gateway's data (its workspaces, boards and sign-ins), read off
+                                                   the host with the gateway stopped for the copy, into a new 0600 file
+                                                   (default gateway-<id>-<time>.tar.gz here)`;
+const GATEWAY_RESTORE = `  gateway restore --host <id> --file <archive.tar.gz> [--replace]
+                                                   the archive in place of the host's gateway data, then the gateway
+                                                   started again; refused when that gateway already holds data, unless
+                                                   --replace, which first saves what it replaces beside the archive`;
+const HOST_MOVE = `  host move --from <id> --to <id> [--fleet ${FLEET_FILE}] [--without-docker-data] (--yes | --dry-run) [--json]
+                                                   the pods and the gateway of one host on another: the stored
+                                                   credentials the target needs, the gateway's data and each pod's volumes
+                                                   (repo-data, postgres-data, docker-data) streamed over, then the pods
+                                                   provisioned there from the same fleet file. Stops the source, never
+                                                   deletes on it; resumes where a run stopped; prints the DNS records,
+                                                   the GitHub App callback and the new \`hq login --server\`
+  host move --from <id> --to <id> --unfreeze --yes  start the source's containers again (going back)`;
+const FEATURES_LIST = `  features list [--json]                        the Dev Container Features the engine ships (images/features), with their versions and options`;
+const FEATURES_BUILD = `  features build --devcontainer <file> --host <id> [--tag <ref>] [--from <image>]
+  features build --devcontainer <file> --print [--host <id>] [--tag <ref>] [--from <image>]
+                                                   build, on this machine, the image of the Features the file asks for:
+                                                   the slim base (or --from) plus those Features and no others;
+                                                   --print prints the Dockerfile and builds nothing`;
+const SANDBOX_SETUP = `  sandbox setup [--fleet ${FLEET_FILE}] [--workspace-root <dir>] [--platform claude-code|codex|github-actions] [--out <file>] [--json]
+                                                   the setup script of a sandbox with no container runtime: the fleet's
+                                                   repositories cloned, the Features' install scripts run, Postgres from the
+                                                   package archive, each env file and the lifecycle hooks, as ONE idempotent
+                                                   script (stdout, or --out); where it goes on each platform and what it
+                                                   does not do are printed beside it, and no platform's settings are written`;
+const EGRESS_HOSTS = `  egress hosts --host <id> [--fleet ${FLEET_FILE}] [--devcontainer <file>] [--json]
+                                                   every host name the host needs to reach, one per line for an
+                                                   allowlist: the image sources (images/sources.json), the registries
+                                                   of its images, the fleet's repositories, the gateway's, the pods'
+                                                   and the engine's (--json: why each is there); --devcontainer limits the image
+                                                   downloads to the Features that file asks for`;
+const HOST_COST = `  host cost --host <id> [--json]                what the host's machine may cost in a month (the rate for its
+                                                   place/size in budget.hourlyUsd × 730 hours, plus its disk at
+                                                   budget.diskUsdPerGbMonth) against budget.monthlyUsd; exit 1 over it`;
 const HOST_DOWN = `  host down --host <id> (--yes | --dry-run)  destroys the host; --dry-run lists the steps`;
 const TAILNET_CLEANUP = `  tailnet cleanup --host <id> --names <name,...>  exact operator-selected registrations only`;
-const C_PROVISION = `  container provision --host <id> --user <login> [--repo ${FLEET_FILE}] [--entry <owner/name>]`;
+const C_PROVISION = `  container provision --host <id> --user <login> [--repo ${FLEET_FILE}] [--entry <owner/name>] [--from-checkpoint <id>]
+                                                   --from-checkpoint: start the container (a pod: the checkpoint's member)
+                                                   from one of the user's checkpoints: its image changes, its clone and
+                                                   its database; refused where that container or a volume of it exists`;
+const C_CHECKPOINT = `  container checkpoint --host <id> --user <login> --repo ${FLEET_FILE} [--entry <owner/name>]
+                                                   a checkpoint of one container (a pod: --entry's member, else the selected
+                                                   one), kept in the host's state home: what it changed in its image
+                                                   (an image commit), its clone and its database, in the gateway backup's
+                                                   format; the container is stopped for the copy and started again; at most
+                                                   5 per person (delete one first)
+  container checkpoint list --host <id> --user <login> [--json]
+                                                   the user's checkpoints in the host's state home
+  container checkpoint delete --host <id> --user <login> --id <checkpoint>
+                                                   remove one of them`;
 const C_ACCESS_CHECK = `  container access-check --host <id> --user <login> [--repo ${FLEET_FILE}] [--entry <owner/name>]
                                                    read-only broker preflight; does not change the pod`;
 const C_SYNC = `  container sync --host <id> --user <login> [--repo ${FLEET_FILE}] [--entry <owner/name>] [--branch <name>]`;
-const C_TEARDOWN = `  container teardown|purge --host <id> --user <login> [--repo ${FLEET_FILE}] [--entry <owner/name>] [--by <admin>]`;
+const C_TEARDOWN = `  container teardown|purge --host <id> --user <login> [--repo ${FLEET_FILE}] [--entry <owner/name>] [--by <admin>] [--dry-run]`;
 const C_SELECT = `  container select --host <id> --user <login> --repo ${FLEET_FILE} --entry <owner/name>`;
 const C_SHELL = `  container shell --host <id> --user <login> --repo ${FLEET_FILE} [--entry <owner/name>] [-- <command…>]
                                                    a login shell in the container, on a host that is this machine
                                                    (docker exec as the repo's user, in the clone; the pod's selected
                                                    member without --entry)`;
+const C_CACHE_PRUNE = `  container cache prune --host <id> [--json]
+                                                   remove the host's package-manager cache volumes that no
+                                                   container uses (speed only: the next install refills one)`;
+const POD_RUN = `  pod run --host <id> --user <login> [--repo ${FLEET_FILE}] [--entry <owner/name>] [--dir <folder>] [--env NAME|PREFIX_*]…
+          [--install] [--download <glob>]… [--junit <glob>]… [--keep] [--allow-large] [--allow-deletions] [--json] -- <command…>
+                                                   send this machine's work tree (what git lists: uncommitted and untracked
+                                                   files too) into a folder of its own in the pod, run the command there under
+                                                   the pod's run lock, stream its output and exit with its exit code; the
+                                                   pod's clone is never written. The folder has no node_modules and no .git:
+                                                   --install first runs the member's updateContentCommand there. Variables pass
+                                                   by name (CI, NODE_OPTIONS, --env), never as an argument; --download/--junit
+                                                   bring files back to .hq/runs/<id>/, JUnit counted here; the record is
+                                                   .hq/runs/<id>.json. Ctrl-C stops the run in the pod too`;
+const POD_RUN_PLAN = `  pod run --plan [--dir <folder>] [--env NAME]… [--json]
+                                                   the files pod run would send and whether the size and deletion guards
+                                                   let it; sends nothing`;
+const POD_RUNS = `  pod runs [--run <id>] [--json]                   the runs recorded in .hq/runs, newest first (one with --run)`;
 const C_NOTE = `                                             (--repo: a devcontainer.json or a fleet file — then
                                               --entry names the fleet entry; --by: offboarding, as an org admin)`;
 const POD_HEADER = `  On a fleet with a \`pod:\` block (the developer's POD), the container verbs act on the WHOLE pod:`;
@@ -191,20 +269,19 @@ const TP_AGAINST = `  setup tailnet-policy [${FLEET_FILE}] --against <other ${FL
                                                    several teams on one tailnet: one fragment where each team's group reaches only
                                                    that team's pods and the gateway nodes reach each other's cluster port; --check
                                                    reports each team's missing rule and any rule that crosses teams`;
-const GHAPP = `  setup github-app --host <id> [--org <organisation>] [--name <app name>] [--print | --code <code>] [--port <n>] [--github-url <url>]`;
-const GHAPP_LINK = `  setup github-app --host <id> --link [--org <organisation>] [--name <app name>] [--page <https url>]   the same App with no browser on this machine: prints one link`;
-const GHAPP_SEALED = `  setup github-app --host <id> --sealed            the sealed code the link's page shows, on stdin: exchange it and store the App`;
+const GHAPP = `  setup github-app --host <id> [--org <organisation>] [--name <app name>] [--page <https url>] [--github-url <url>]
+                                                   create the ONE GitHub App the host's gateway acts as, from the host spec, with
+                                                   no browser on this machine: prints one link a person opens on any device (a
+                                                   phone will do); the page shows the one-time code sealed to the host's inbox`;
+const GHAPP_SEALED = `  setup github-app --host <id> --sealed            the sealed code the link's page shows, on stdin: exchange it and store the
+                                                   App's id, key and sign-in client under the names the spec reads (names only printed)`;
+const GHAPP_PRINT = `  setup github-app --host <id> --print             what would be asked for and of whom; changes nothing`;
 const APP_LINK = `  setup app link --host <id> --purpose <purpose> --repository <owner/name> [--org <organisation>] [--name <app name>] [--page <https url>]
                                                    a release App with one approval: verifies a stored one, else opens the inbox and prints the link.
                                                    replicator holds contents write, metadata read, workflows write, actions write;
                                                    release holds contents write, metadata read (docs/github-apps.md)`;
 const APP_ACCEPT = `  setup app accept --host <id> --purpose <purpose> --repository <owner/name> [...]   the sealed code on stdin: exchange it, store <purpose>AppId and <purpose>AppPrivateKey, verify`;
-const GHAPP_CHECK = `  setup github-app --host <id> --check [--fleet <${FLEET_FILE}>]   is the stored App installed on every repository the fleet lists (exit 1 if not)
-                                                   create the ONE GitHub App the host's gateway acts as, from the host spec: prints
-                                                   a link to a page on this machine, you approve the App on GitHub, and its id, key
-                                                   and sign-in client are stored under the names the spec reads (names only printed).
-                                                   --print shows what would be asked for and changes nothing; --code takes the
-                                                   one-time code yourself (a machine with no browser)`;
+const GHAPP_CHECK = `  setup github-app --host <id> --check [--fleet <${FLEET_FILE}>]   is the stored App installed on every repository the fleet lists (exit 1 if not)`;
 const BOOTSTRAP = `  bootstrap --host <id> [--approve <digest>] [--json] [init host and init fleet flags]
                                                    one resumable run from nothing to a host: writes the missing host and
                                                    fleet files from the flags you give, checks them, lists the credentials a
@@ -225,6 +302,18 @@ const S_LIST = `  secrets list --host <id> [--stale <days> [--strict]] [--json]
                                                    (stored before records existed: never counted as stale); --strict: exit 1
                                                    when any is stale; --json: storedAt and ageDays for each`;
 const S_SCHEMA = `  secrets schema --host <id>                       the host's credential names as a varlock .env.schema (names only)`;
+const STATE_KEY = `  state key --out <file>                           a new age identity in <file> (mode 600) and its recipient (age1…), for
+                                                   the place a state is carried to`;
+const STATE_EXPORT = `  state export --host <id> --recipient <age1…>[,…] --out <file>
+                                                   the host's state and secret store as ONE file sealed to the recipients
+                                                   (age): nobody without one of their identities opens it; names only printed`;
+const STATE_IMPORT = `  state import --host <id> --in <file> (--identity <file> | --identity-env <NAME>)
+                                                   open such a file and write the state into the backend the host spec
+                                                   names, here; refuses to overwrite a state, reads the secret names back`;
+const STATE_MOVE = `  state move --host <id> --to file|ephemeral|r2 [--account <id>]
+                                                   copy the host's state from the backend its spec names to another, read
+                                                   the secret names back from it, then rewrite the spec's state block; the
+                                                   source is left in place`;
 const INFRA_DIFF = `  infra diff|deploy|remove --config <orchestrator.config.ts> --stage <stage> [--allow-destroy <name,…>] [--policy <${FLEET_FILE}>] [--import <name=id,…>] [--approve <digest>] [--env-out <file> [--env-format shell|docker]] [--outputs-out <file>]
                                                    a repository's own environments: diff prints the steps, any
                                                    policy violation and a plan digest (it never applies); deploy
@@ -281,19 +370,35 @@ const INIT = `  init [--dir <repo>] [--name <app>] [--zone <dns zone>] [--profil
                                                    standard's files, its rendered pipelines pinned to --ref (default:
                                                    the release this engine checkout runs) and a
                                                    config declaring it; refuses to overwrite and lists what exists`;
-const INIT_HOST = `  init host --profile this-machine --id <id> [--port <loopback port>] [--dir <HQ folder, default .hq>]
-                                                   the machine hq runs on: no server, no zone, no key; names under
-                                                   localhost, images built here (experimental)
-  init host --profile own-server|aws|hetzner --id <id> --zone <dns zone> [--dir <HQ folder, default .hq>] [--email <contact>]
-            [--address <ip> --ssh-user <login> --state local|aws|cloudflare] [--region <r> --hosted-zone <id> --instance-type <t>]
+const INIT_HOST = `  init host --profile docker|kind [--id <id>, default local] [--port <loopback port>] [--state file|ephemeral] [--gateway [--tailnet <tail1234.ts.net>] [--gateway-tag <release tag>]]
+            [--dir <HQ folder, default .hq>]
+                                                   Docker on the machine hq runs on: no server, no zone, no key; names
+                                                   under localhost, images built on this machine (experimental); the state is
+                                                   ephemeral by default where CI is set (the machine ends with the run);
+                                                   kind: a kind cluster \`host up\` makes in that Docker;
+                                                   --gateway adds the sign-in (the GitHub App), without it nobody signs in;
+                                                   --tailnet serves the gateway and the app to your tailnet over HTTPS (experimental)
+  init host --profile ssh|hetzner|aws --id <id> --zone <dns zone> [--dir <HQ folder, default .hq>] [--email <contact>]
+            [--address <ip> --ssh-user <login> --state file|s3|r2] [--region <r> --hosted-zone <id> --instance-type <t>]
             [--account <id> --server-type <t> --location <l> --tag <tag>]
-            [--gateway [--gateway-tag <release tag>]] [--image-namespace <registry/namespace>] [--private-images]
-                                                   write hosts/<id>.yml for a kind of host: a server you already run
-                                                   (any cloud), one AWS account, or the reference host; checked against
-                                                   the schema, never overwrites, and lists the secrets still to store;
+            [--gateway [--gateway-tag <release tag>]] [--image-namespace <registry/namespace> --image-signer <owner/name@branch>] [--private-images]
+                                                   write hosts/<id>.yml for a server: one you already run (ssh, any
+                                                   cloud), the reference host (hetzner) or one AWS account (aws); checked
+                                                   against the schema, never overwrites, and lists the secrets still to store;
                                                    --gateway adds the sign-in service's block (people's sign-in, the pods' coordination)
                                                    --image-namespace writes image.namespace: where your own image pipeline pushes (default: this replica's, with a next step)
-                                                   --private-images adds image.pull: the images are private, so the host stores a registry read token`;
+                                                   --image-signer writes image.signedBy: the repository and branch whose images.yml signs them (acme/hq@main) (required with --image-namespace)
+                                                   --private-images adds image.pull: the images are private, so the host stores a registry read token
+  init host --profile kubernetes --id <id> --context <kubeconfig context> --zone <dns zone> [--dir <HQ folder, default .hq>]
+            [--allow-exec-plugins] [--load-balancer] [--tls-secret <name>] [--cert-issuer <name>]
+            [--state file|s3|r2] [--gateway [--gateway-tag <release tag>]] [--image-namespace <registry/namespace>] [--private-images]
+                                                   a cluster you already have (any cloud, k3s on a server), reached with
+                                                   your kubeconfig: nothing is created outside it (needs the kubernetes
+                                                   runtime, refused until it is built); --load-balancer gives the front
+                                                   door an address by the cloud; --tls-secret makes the Gateway terminate
+                                                   TLS with that Secret; --cert-issuer lets cert-manager keep it, with an
+                                                   issuer the cluster already has; --allow-exec-plugins lets a context that
+                                                   signs in by running a program do so`;
 const INIT_FLEET = `  init fleet --host <id> --repo <owner/name>[@<ref>] [--repo …] (--users <login,login,…> | --org <organisation>)
              [--workspace <owner/name>[@<ref>] …] [--default <owner/name>] [--dir <HQ folder, default .hq>]
                                                    write ${FLEET_FILE}, the fleet file of a host that gives each engineer
@@ -354,7 +459,11 @@ const DOCTOR_DIR = `  doctor [--dir <repo> [--stage <stage>]] [--fleet <${FLEET_
                                                    static contract, workflows: stages, projects, zones, state account, engine
                                                    range, release pins, each replica: target, last published tag, whether its App is
                                                    stored, by name, when --stage is given), and across the fleet which state accounts are shared`;
-const DOCTOR = `  doctor [${FLEET_FILE}] [--host <id>] [--strict] [--json]      the SKEW report: engine sha, the caller's pins, base image, gateway tag, host, and this device's key exchange with the pod (offline)`;
+const DOCTOR = `  doctor [${FLEET_FILE}] [--host <id>] [--strict] [--json]      the SKEW report: engine sha, the caller's pins, base image, gateway tag, host, and this device's key exchange with the pod;
+                                                   with --host, also the host's readiness, which probes this machine and the vendor: the checks of its
+                                                   profile (docker or kube, ssh, tailscale, the secrets it reads, one read of the vendor's API), each ok,
+                                                   missing, failed, warning or skip, 10 s per probe, never a billed call; exit 1 on a skew, or on a
+                                                   required readiness line that is missing or failed`;
 const FOOTER = `  <id> names hosts/<id>.yml in the HQ folder (or a path to a .yml). The HQ folder is the .hq/ of the repository FACTORY_ROOT names when set, else the
   .hq/ folder found from the folder you run in (up to the top of the git work tree), else .hq/ of the repository you
   are in, where a new HQ is made.`;
@@ -365,6 +474,13 @@ const S_IMPORT_FROM_ENV = `  secrets import --host <id> --from-env [--map <secre
                                                    --mint also mints each secret the engine generates for the
                                                    gateway (the broker key) that the store does not hold`;
 const VERSION = `  version                                          the engine's release`;
+const WHERE = `  where [--host <id>] [--skip-hosts] [--json]      what this place can do: the container engines (and whether a container
+                                                   starts), the cluster the kubeconfig names, the proxy and CA this
+                                                   machine runs with, which hosts of egress hosts answer, whether the
+                                                   home folder survives and a browser is here; the place to use, and
+                                                   the next command. Changes nothing`;
+const PROFILES = `  profiles [--json]                                the host profiles: each one's machine, runtime and transport, what it gives
+                                                   (gateway, tailnet, pod run, gpu, arch) and what doctor --host checks`;
 
 // The option shapes, once.
 const str = { type: "string" } as const;
@@ -393,10 +509,17 @@ const INIT_HOST_OPTIONS = {
   location: str,
   tag: str,
   gateway: bool,
+  tailnet: str,
   "gateway-tag": str,
   "image-namespace": str,
+  "image-signer": str,
   "private-images": bool,
   port: str,
+  context: str,
+  "allow-exec-plugins": bool,
+  "load-balancer": bool,
+  "tls-secret": str,
+  "cert-issuer": str,
 } as const;
 
 /** What `init fleet` reads (and `bootstrap`). */
@@ -475,7 +598,12 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
   "host up": {
     summary: "create or update the host",
     usage: [HOST_UP],
-    options: { ...HOST, fleet: str, sysbox: bool },
+    options: {
+      ...HOST,
+      fleet: str,
+      sysbox: bool,
+      ttl: str,
+    },
     load: async () =>
       (require("./host/verbs.js") as typeof import("./host/verbs.js"))
         .hostUpVerb,
@@ -512,6 +640,39 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
       (require("./host/verbs.js") as typeof import("./host/verbs.js"))
         .hostTrustVerb,
   },
+  "gateway backup": {
+    summary: "copy a host's gateway data into a file",
+    usage: [GATEWAY_BACKUP],
+    options: { ...HOST, file: str },
+    load: async () =>
+      (require("./host/verbs.js") as typeof import("./host/verbs.js"))
+        .gatewayBackupVerb,
+  },
+  "gateway restore": {
+    summary: "put a gateway backup on a host",
+    usage: [GATEWAY_RESTORE],
+    options: { ...HOST, file: str, replace: bool },
+    load: async () =>
+      (require("./host/verbs.js") as typeof import("./host/verbs.js"))
+        .gatewayRestoreVerb,
+  },
+  "host move": {
+    summary: "move a host's pods and gateway to another host",
+    usage: [HOST_MOVE],
+    options: {
+      from: str,
+      to: str,
+      fleet: str,
+      unfreeze: bool,
+      yes: bool,
+      "dry-run": bool,
+      "without-docker-data": bool,
+      ...JSON_FLAG,
+    },
+    load: async () =>
+      (require("./host/verbs.js") as typeof import("./host/verbs.js"))
+        .hostMoveVerb,
+  },
   "host images": {
     summary: "build a host's images on this machine",
     usage: [HOST_IMAGES],
@@ -519,6 +680,52 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
     load: async () =>
       (require("./host/verbs.js") as typeof import("./host/verbs.js"))
         .hostImagesVerb,
+  },
+  "sandbox setup": {
+    summary: "the setup script of a sandbox that has no container runtime",
+    usage: [SANDBOX_SETUP],
+    options: {
+      ...FLEET_HQ_OPTIONS,
+      ...JSON_FLAG,
+      platform: str,
+      out: str,
+    },
+    load: async () =>
+      (
+        require("./runtime/in-place/verb.js") as typeof import("./runtime/in-place/verb.js")
+      ).sandboxSetupVerb,
+  },
+  "features list": {
+    summary: "the Dev Container Features the engine ships",
+    usage: [FEATURES_LIST],
+    options: { ...JSON_FLAG },
+    load: async () =>
+      (require("./features/verb.js") as typeof import("./features/verb.js"))
+        .featuresListVerb,
+  },
+  "features build": {
+    summary: "build the image of the Features a dev-container file asks for",
+    usage: [FEATURES_BUILD],
+    options: { ...HOST, devcontainer: str, tag: str, from: str, print: bool },
+    load: async () =>
+      (require("./features/verb.js") as typeof import("./features/verb.js"))
+        .featuresBuildVerb,
+  },
+  "egress hosts": {
+    summary: "every host name a host needs to reach, for an allowlist",
+    usage: [EGRESS_HOSTS],
+    options: { ...HOST, ...JSON_FLAG, fleet: str, devcontainer: str },
+    load: async () =>
+      (require("./egress/verb.js") as typeof import("./egress/verb.js"))
+        .egressHostsVerb,
+  },
+  "host cost": {
+    summary: "what the host's machine may cost in a month, against its budget",
+    usage: [HOST_COST],
+    options: { ...HOST, ...JSON_FLAG },
+    load: async () =>
+      (require("./host/verbs.js") as typeof import("./host/verbs.js"))
+        .hostCostVerb,
   },
   "host down": {
     summary: "destroy the host (--yes), or list the steps (--dry-run)",
@@ -539,10 +746,35 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
   "container provision": {
     summary: "provision a developer's container, or the whole pod",
     usage: [C_PROVISION, C_NOTE, POD_HEADER, POD_PROVISION],
-    options: CONTAINER_OPTIONS,
+    options: { ...CONTAINER_OPTIONS, "from-checkpoint": str },
     load: async () =>
       (require("./container/verbs.js") as typeof import("./container/verbs.js"))
         .containerProvisionVerb,
+  },
+  "container checkpoint": {
+    summary:
+      "save one developer container: its image changes, clone and database",
+    usage: [C_CHECKPOINT],
+    options: { host: str, user: str, repo: str, entry: str },
+    load: async () =>
+      (require("./container/verbs.js") as typeof import("./container/verbs.js"))
+        .containerCheckpointVerb,
+  },
+  "container checkpoint list": {
+    summary: "a person's pod checkpoints",
+    usage: [C_CHECKPOINT],
+    options: { host: str, user: str, ...JSON_FLAG },
+    load: async () =>
+      (require("./container/verbs.js") as typeof import("./container/verbs.js"))
+        .containerCheckpointListVerb,
+  },
+  "container checkpoint delete": {
+    summary: "remove one of a person's pod checkpoints",
+    usage: [C_CHECKPOINT],
+    options: { host: str, user: str, id: str },
+    load: async () =>
+      (require("./container/verbs.js") as typeof import("./container/verbs.js"))
+        .containerCheckpointDeleteVerb,
   },
   "container access-check": {
     summary: "read-only pod broker preflight",
@@ -563,7 +795,7 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
   "container teardown": {
     summary: "stop a container or the whole pod, keeping its volumes",
     usage: [C_TEARDOWN, C_NOTE, POD_HEADER, POD_TEARDOWN],
-    options: CONTAINER_OPTIONS,
+    options: { ...CONTAINER_OPTIONS, "dry-run": bool },
     load: async () =>
       (require("./container/verbs.js") as typeof import("./container/verbs.js"))
         .containerTeardownVerb,
@@ -571,7 +803,7 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
   "container purge": {
     summary: "remove a container or the whole pod, volumes included",
     usage: [C_TEARDOWN, C_NOTE, POD_HEADER, POD_TEARDOWN],
-    options: CONTAINER_OPTIONS,
+    options: { ...CONTAINER_OPTIONS, "dry-run": bool },
     load: async () =>
       (require("./container/verbs.js") as typeof import("./container/verbs.js"))
         .containerPurgeVerb,
@@ -583,6 +815,46 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
     load: async () =>
       (require("./container/verbs.js") as typeof import("./container/verbs.js"))
         .containerShellVerb,
+  },
+  "container cache prune": {
+    summary: "remove the host's cache volumes no container uses",
+    usage: [C_CACHE_PRUNE],
+    options: { ...HOST, ...JSON_FLAG },
+    load: async () =>
+      (require("./container/verbs.js") as typeof import("./container/verbs.js"))
+        .containerCachePruneVerb,
+  },
+  "pod run": {
+    summary:
+      "run this machine's work tree in a pod with one command; its exit code",
+    usage: [POD_RUN, POD_RUN_PLAN],
+    options: {
+      ...HOST,
+      ...JSON_FLAG,
+      user: str,
+      repo: str,
+      entry: str,
+      dir: str,
+      env: strs,
+      download: strs,
+      junit: strs,
+      keep: bool,
+      install: bool,
+      plan: bool,
+      "allow-large": bool,
+      "allow-deletions": bool,
+    },
+    load: async () =>
+      (require("./container/verbs.js") as typeof import("./container/verbs.js"))
+        .podRunVerb,
+  },
+  "pod runs": {
+    summary: "the pod runs recorded on this machine",
+    usage: [POD_RUNS],
+    options: { ...JSON_FLAG, run: str },
+    load: async () =>
+      (require("./container/verbs.js") as typeof import("./container/verbs.js"))
+        .podRunsVerb,
   },
   "container select": {
     summary: "point the pod's apex and :22 at one member",
@@ -821,16 +1093,13 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
   },
   "setup github-app": {
     summary: "create the GitHub App the host's gateway acts as",
-    usage: [GHAPP, GHAPP_LINK, GHAPP_SEALED, GHAPP_CHECK],
+    usage: [GHAPP, GHAPP_SEALED, GHAPP_PRINT, GHAPP_CHECK],
     options: {
       ...HOST,
       org: str,
       name: str,
       print: bool,
-      code: str,
-      port: str,
       "github-url": str,
-      link: bool,
       page: str,
       sealed: bool,
       check: bool,
@@ -924,6 +1193,39 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
     load: async () =>
       (require("./secrets-verbs.js") as typeof import("./secrets-verbs.js"))
         .hostSecretsSchemaVerb,
+  },
+  "state key": {
+    summary: "a new age identity for the place a host's state is carried to",
+    usage: [STATE_KEY],
+    options: { out: str },
+    load: async () =>
+      (require("./state/verbs.js") as typeof import("./state/verbs.js"))
+        .stateKeyVerb,
+  },
+  "state export": {
+    summary: "the host's state and secret store as one sealed file",
+    usage: [STATE_EXPORT],
+    options: { ...HOST, recipient: strs, out: str },
+    load: async () =>
+      (require("./state/verbs.js") as typeof import("./state/verbs.js"))
+        .stateExportVerb,
+  },
+  "state import": {
+    summary: "a sealed state file written into the host's backend here",
+    usage: [STATE_IMPORT],
+    options: { ...HOST, in: str, identity: str, "identity-env": str },
+    load: async () =>
+      (require("./state/verbs.js") as typeof import("./state/verbs.js"))
+        .stateImportVerb,
+  },
+  "state move": {
+    summary:
+      "the host's state from its backend to another, and the spec rewritten",
+    usage: [STATE_MOVE],
+    options: { ...HOST, to: str, account: str },
+    load: async () =>
+      (require("./state/verbs.js") as typeof import("./state/verbs.js"))
+        .stateMoveVerb,
   },
   "infra diff": {
     summary:
@@ -1190,7 +1492,8 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
         .standardAdoptVerb,
   },
   doctor: {
-    summary: "do a repository's files agree; the offline skew report",
+    summary:
+      "do a repository's files agree; the skew report, and a host's readiness",
     usage: [DOCTOR_DIR, DOCTOR],
     options: {
       dir: str,
@@ -1203,6 +1506,22 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
     load: async () =>
       (require("./doctor-verbs.js") as typeof import("./doctor-verbs.js"))
         .doctorVerb,
+  },
+  profiles: {
+    summary: "the host profiles, as data",
+    usage: [PROFILES],
+    options: { ...JSON_FLAG },
+    load: async () =>
+      (require("./profiles-verb.js") as typeof import("./profiles-verb.js"))
+        .profilesVerb,
+  },
+  where: {
+    summary: "what this place can do, and which place to use",
+    usage: [WHERE],
+    options: { ...HOST, ...JSON_FLAG, "skip-hosts": bool },
+    load: async () =>
+      (require("./where-verb.js") as typeof import("./where-verb.js"))
+        .whereVerb,
   },
   version: {
     summary: "the engine's release",

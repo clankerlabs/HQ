@@ -26,6 +26,7 @@
  */
 
 import { webOrigin } from "./origin.js";
+import { servesOnTailnet, tailnetAppOrigin } from "./tailnet.js";
 
 /** Where the value comes from. */
 type GatewaySource =
@@ -95,8 +96,27 @@ export interface GatewayConfigEntry {
 
 /** Where the gateway image holds the built web app (`apps/gateway/Dockerfile`). */
 export const GATEWAY_APP_DIR = "/app/web";
-/** The container port the web app answers on when the host serves it; the gateway's own is 8787. */
+/** The container port the web app answers on when the host serves it; the gateway's own is `GATEWAY_PORT`. */
 export const GATEWAY_APP_PORT = 8788;
+/** The container port the gateway answers on (its image's `GATEWAY_PORT`, and its health check's). */
+export const GATEWAY_PORT = 8787;
+/** The uid of the image's non-root `gateway` user (the gateway's Dockerfile): the owner of every credential file. */
+export const GATEWAY_UID = 10001;
+/** Where the image keeps ALL of the gateway's state: one SQLite file per workspace plus the token store. */
+export const GATEWAY_DATA_PATH = "/data";
+/** Where a credential's file appears inside the container (`NAME_FILE` names it). */
+export const GATEWAY_SECRETS_PATH = "/run/secrets";
+
+/** The compose project name: `gateway`, so `--remove-orphans` touches nothing else on the host. */
+export const GATEWAY_COMPOSE_PROJECT = "gateway";
+
+/** The named volume that holds ALL of the gateway's state (`<project>_gateway-data`). */
+export const GATEWAY_DATA_VOLUME = `${GATEWAY_COMPOSE_PROJECT}_gateway-data`;
+
+/** The file a credential travels as: its environment name, lowercased (`gateway_github_app_key`). */
+export function gatewaySecretFile(env: string): string {
+  return env.toLowerCase();
+}
 
 export const GATEWAY_CONFIG: readonly GatewayConfigEntry[] = [
   // ── Plain configuration ────────────────────────────────────────────────────
@@ -133,6 +153,14 @@ export const GATEWAY_CONFIG: readonly GatewayConfigEntry[] = [
     consumer: "service",
     required: true,
     why: "the origin pods are told to use (`https://<gateway.host>`)",
+  },
+  {
+    env: "GATEWAY_POD_ORIGIN",
+    source: "computed",
+    sensitive: false,
+    consumer: "service",
+    required: false,
+    why: "the address a pod reaches this gateway at, written only where it is not the public origin (Traefik's container name, `http://traefik`, on a host that is one machine whose gateway is a `localhost` name or a device of the tailnet): the agent token a pod is handed names it",
   },
   {
     env: "GATEWAY_DEFAULT_WORKSPACE",
@@ -518,19 +546,28 @@ export const GATEWAY_CONFIG: readonly GatewayConfigEntry[] = [
  * live under (the host's FIRST `dns.zones` entry — the one `planContainer`
  * renders hostnames in by default) and the app's origin, `https://app.<zone>`
  * (`webOrigin`: `http://app.localhost[:port]` on a host that is this machine)
- * — the same one `deploy.yml` attaches to the Pages project. Shared by
+ * — the same one `deploy.yml` attaches to the Pages project. On a host whose
+ * ingress is a tailnet device (`ingress.provider: tailnet`) the app is that
+ * device's second port: `https://<gateway.host>:8443`. Shared by
  * `gatewayEnv` (what the server is configured with) and `container/verify.ts`
  * (what a gated route's 302 must point at).
  */
 export function podGateDefaults(spec: {
   dns: { zones: readonly string[] };
-  compute: { local?: { port?: number | undefined } | undefined };
+  transport: { local?: { port?: number | undefined } | undefined };
+  ingress?: { provider: string } | undefined;
+  gateway?: { host: string } | undefined;
 }): {
   zone: string;
   appOrigin: string;
 } {
   const zone = spec.dns.zones[0];
   if (!zone) throw new Error("the host spec lists no `dns.zones` entry");
+  if (spec.ingress && servesOnTailnet({ ingress: spec.ingress })) {
+    if (!spec.gateway)
+      throw new Error("a tailnet host has no `gateway:` block");
+    return { zone, appOrigin: tailnetAppOrigin(spec.gateway.host) };
+  }
   return { zone, appOrigin: webOrigin(spec, `app.${zone}`) };
 }
 
@@ -549,9 +586,22 @@ export function hostServesApp(spec: {
  */
 export function appHostname(spec: {
   dns: { zones: readonly string[] };
-  compute: { local?: { port?: number | undefined } | undefined };
+  transport: { local?: { port?: number | undefined } | undefined };
+  ingress?: { provider: string } | undefined;
+  gateway?: { host: string } | undefined;
 }): string {
   return new URL(podGateDefaults(spec).appOrigin).hostname;
+}
+
+/**
+ * Does Traefik route the app's name? Yes on every host that serves the app, except one whose app is the
+ * second port of its tailnet device: that device reaches the container itself and Traefik never sees the name.
+ */
+export function appRoutedByTraefik(spec: {
+  ingress: { provider: string };
+  gateway?: { app?: { serve?: "host" | "external" } | undefined } | undefined;
+}): boolean {
+  return hostServesApp(spec) && !servesOnTailnet(spec);
 }
 
 /** The rows a host is configured with: every row, minus those of an option it has not turned on. */
@@ -587,7 +637,7 @@ export function gatewayRowsOf(spec: {
 export const GATEWAY_CLUSTER_DEFAULT_PORT = 7000;
 /** The container ports the gateway already answers on: a cluster port cannot be one of them. */
 export const GATEWAY_RESERVED_PORTS: readonly number[] = [
-  8787,
+  GATEWAY_PORT,
   GATEWAY_APP_PORT,
 ];
 

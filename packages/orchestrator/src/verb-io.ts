@@ -3,7 +3,8 @@ import type { RunOne } from "./fleet/runner.js";
 import type { HostEngineDeps } from "./host/engine.js";
 import type { TailscaleCli } from "./host/tailnet.js";
 import type { SstRunner } from "./infra/driver.js";
-import type { HandoffOptions } from "./setup/github-app.js";
+import type { ReadinessProbes } from "./readiness.js";
+import type { WhereProbes } from "./where.js";
 
 /**
  * What every verb handler receives, and the one way a handler says "the command
@@ -24,8 +25,10 @@ export interface Io {
   containerDeps?: ContainerDeps;
   /** This device's Tailscale client, which `doctor` reads a pod's connection from (tests inject a fake; the CLI binds the real one). */
   tailscale?: TailscaleCli;
-  /** `setup github-app`'s browser hand-off: resolves with GitHub's one-time code (tests; the CLI binds the local listener). */
-  githubAppHandoff?: (o: HandoffOptions) => Promise<string>;
+  /** The probes of `doctor --host`'s readiness section (tests inject fakes; the CLI binds the real ones). */
+  readiness?: ReadinessProbes;
+  /** The probes of `where` (tests inject fakes; the CLI binds the real ones). */
+  where?: WhereProbes;
   /** The `infra` verbs' process runner (tests; the CLI binds the real one). */
   infraRun?: SstRunner;
   /** The HTTP client of the verbs that ask Cloudflare or GitHub directly (`infra token-check`, `previews`, `ci audit`; tests inject a fake). */

@@ -44,10 +44,10 @@ terminates its own certificates and takes names you write by hand needs none
 | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | **An account at the supported DNS and edge provider, with one zone in it**                                   | For the reference shape: `cloudflare-tunnel` and `cloudflare` are the ingress and DNS providers (the alternatives are `ingress: direct`, `dns: route53` and `dns: manual`). The free plan is enough; the provider's own certificates cover one label under the zone              | `ingress`, `dns.zones`                                                            |
 | An API token at that provider: tunnel edit + zone DNS edit on that zone                                      | Creates the private tunnel; writes the tagged records                                                                                                                                                                                                                            | `ingress.tokenFrom`, `dns.tokenFrom`                                              |
-| **Either** a project + API token at a supported cloud provider                                               | The orchestrator creates a server (`cpx32` by default, Ubuntu 24.04), a firewall with NO public TCP port, and an ssh key in it. `aws` creates one in a cloud account of yours; `custom` is a module of your own                                                                  | `compute.provider: hetzner`, `aws` or `custom`                                    |
-| **or** an Ubuntu 24.04 VM you already run, with root ssh                                                     | Set up over ssh; with the tunnel, outbound UDP/7844 is the only network requirement                                                                                                                                                                                              | `compute.provider: existing-host`                                                 |
+| **Either** a project + API token at a supported cloud provider                                               | The orchestrator creates a server (`cpx32` by default, Ubuntu 24.04), a firewall with NO public TCP port, and an ssh key in it. `aws` creates one in a cloud account of yours; `exec` is a program of yours that hands over a machine                                            | `machine.provider: hetzner`, `aws` or `exec`, `transport.provider: ssh`           |
+| **or** an Ubuntu 24.04 VM you already run, with root ssh                                                     | Set up over ssh; with the tunnel, outbound UDP/7844 is the only network requirement                                                                                                                                                                                              | `machine.provider: existing`, `transport.ssh.address`                             |
 | **Either** a private network + a client for it (scopes `auth_keys` write, `devices` write) and an access tag | Pods AND the host join your private network; engineers reach pods there, and the control plane reaches the host there (ephemeral runner keys). The tag must be allowed to reach itself on 22                                                                                     | `access.provider: tailscale`                                                      |
-| **or** nothing — `ssh-direct`                                                                                | ssh on the host's public address: one public TCP port. You write `compute.firewall.ssh: true` yourself                                                                                                                                                                           | `access.provider: ssh-direct`                                                     |
+| **or** nothing — no private network                                                                          | ssh on the host's public address: one public TCP port. You write `machine.firewall.ssh: true` yourself                                                                                                                                                                           | `access.provider: none`                                                           |
 | A token at your DNS and edge account, which also opens the state bucket                                      | The orchestrator keeps its state, and the secrets stored beside it, in a bucket in **your** account (the default for new hosts); your CI needs only that one token (`REPLICATOR_STATE_TOKEN`)                                                                                    | `state.provider: orchestrator`, `secrets.provider: orchestrator`                  |
 | A repository access token                                                                                    | None: `access.github.org` is checked with the GitHub App (Organization "Members: read"), clones and fetches use the same App through the broker, and pushes use each developer's own credential                                                                                  | `gatewayAppId`, `gatewayAppPrivateKey`                                            |
 | A GitHub App for the fleet's repositories + a GitHub sign-in app                                             | The sign-in every public pod name is behind: a pod with a public port needs the `gateway:` block (`validate` refuses it otherwise unless the port says `auth: none`). The sign-in app's device flow is optional; without it people sign in with a GitHub token they already have | `gateway.appFrom`, `gateway.githubClientIdFrom`, `gateway.githubClientSecretFrom` |
@@ -134,9 +134,9 @@ are made of them: the tunnel's credential, the ssh key resource (public
 half). The control is **who holds the backend and the decryption key**, not
 "no secrets in state":
 
-| Backend        | Who can read state                                                                                                                                | Who holds the decryption key                                                                             |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `orchestrator` | whoever holds the state token for your bucket (or the role that opens a bucket in your cloud account, or the user of the machine for local state) | the same token: the state's key sits beside it in the bucket, so treat the token as your root credential |
+| Backend        | Who can read state                                                                                                                                        | Who holds the decryption key                                                                             |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `orchestrator` | whoever holds the state token for your bucket (or the role that opens a bucket in your cloud account, or the user of the machine for a state in a folder) | the same token: the state's key sits beside it in the bucket, so treat the token as your root credential |
 
 Not in state, by design:
 
@@ -165,7 +165,7 @@ payload:
 | --- | ----------------------------------------------------------------------- | ----------------------------- | ------------------------ | -------------------------------------------------------------------------------------------------------- |
 | 1   | Workflow + engine checkout                                              | project → your runner         | your `workflow_dispatch` | Source at the SHA you pinned. Contains no credential                                                     |
 | 2   | Base image pull                                                         | your registry → your host     | your runner              | `<your namespace>/factory-base:1`, a tag your HQ moves, or a digest you name; built in your account      |
-| 3   | Cloud API calls (compute, DNS and edge, private network, state backend) | your runner → your accounts   | your runner              | Resource declarations under your tokens                                                                  |
+| 3   | Cloud API calls (machine, DNS and edge, private network, state backend) | your runner → your accounts   | your runner              | Resource declarations under your tokens                                                                  |
 | 4   | ssh setup                                                               | your runner → your host       | your runner              | The tunnel credential, the join key, pod definitions, the env files — the coordination server's included |
 | 5   | Job summary                                                             | your runner → your repository | your runner              | Hostnames, onboarding card. Never a secret value                                                         |
 
@@ -226,10 +226,11 @@ to that person. The `NOTICE` file lists what the image you build contains and un
 publisher's terms before you use its tool in a pod: one developer's agents run under that developer's
 sign-in, and a sign-in is not shared, pooled or handed to other people.
 
-**Pins.** Each agent is at an exact version. Claude Code and Codex are named by `ARG` in
-`images/base/Dockerfile`. The Antigravity CLI is a tarball Google publishes, and its installer follows
-"latest", so the image does not run it: `images/base/antigravity.pin.json` holds the version, the URL and the
-SHA-512 for each architecture, and the build stops when the download is not that file. The CLI updates
+**Pins.** Each agent is at an exact version, and is a Dev
+Container Feature (`claude-code`, `codex`, `antigravity` under `images/features/src`), and Claude Code and
+Codex are named by the exact `version` option of theirs. The Antigravity CLI is a tarball Google publishes, and its installer follows
+"latest", so the Feature does not run it: `files.antigravity` in `images/features/src/antigravity/sources.json` holds the version, the URL
+and the SHA-512 for each architecture, and the build stops when the download is not that file. The CLI updates
 itself in the background unless told not to, so the image sets `AGY_CLI_DISABLE_AUTO_UPDATE=true` (pinned
 means pinned). A release moves a pin on purpose and names it in the release note;
 `node scripts/bump-antigravity-pin.mjs` shows what Google's release manifests name now (`--write` writes the
@@ -387,7 +388,7 @@ flowchart LR
   checks it from the host.
 - It cannot reach the host: the host has a firewall table of its own that refuses a
   container the host's ssh on any address and keeps it from going out through the
-  host's own private-network identity ([hosts](hosts.md#compute)).
+  host's own private-network identity ([hosts](hosts.md#machine-runtime-transport)).
 - It cannot take your ssh agent back to you: agent forwarding, reverse forwards and
   tunnels are off in every member; local forwards stay, so a preview on `localhost` is
   `ssh -L`.
@@ -438,6 +439,33 @@ host admin key belongs on a laptop that opens pods: the host's root key lives in
 secrets store, and the engine uses it on a runner, and the key that opens a pod never
 opens the host.
 
+## A host on your own machine
+
+With `hq init host --profile docker` the host is the computer you run `hq` on (`transport.provider: local`,
+experimental). Then "your own accounts" shrinks to that machine and a GitHub account, and the trust changes with it:
+
+- **The engine treats the machine as yours, not its own.** It checks that the container engine is there and installs
+  nothing: no package, no service, no kernel setting, no firewall rule, no change to the container engine's settings.
+  It writes only inside the host's own folder (`hq/hosts/<id>` under `$XDG_DATA_HOME`, else under the
+  `share` folder of `~/.local`; `/opt/factory` with `transport.local.runAs: root`) and its own containers, and it prunes only images it built and
+  labelled.
+- **Nothing listens beyond the loopback.** The reverse proxy is published on `127.0.0.1` alone, and every name is
+  under `localhost`, which resolves to the machine itself. Nobody on your network or the internet reaches it.
+- **There is no server, zone, ssh key, registry or bucket.** The images are built on the machine (`hq host images`)
+  and never pulled; the state and the stored secrets are in your config folder (`backend: file`). Back that folder up:
+  it is the root credential of the host, the way the state token is for a bucket.
+- **Code in a container runs on your computer.** A container has the same isolation it has on a server and no more:
+  it shares your kernel and your container engine, which runs as root ([Where the isolation stops](known-limits.md#where-the-isolation-stops)).
+  Anyone you give a container to runs code on your machine, with their repository access.
+- **It stops when the machine does.** Sleep, a restart or a closed lid stops every container on it.
+- **Pods share its processors and memory.** A pod fleet on such a host must name `pod.limits.memory` and
+  `pod.limits.cpus` (the ceiling on each container of a pod); both go into the pod's compose file, and the engine
+  refuses the fleet without them. The ceilings are limits and not reservations. For several people on one machine,
+  see [Several people on one machine](teams.md#several-people-on-one-machine).
+
+What has run on such a host, and what has not, is [Known limits](known-limits.md#a-host-on-this-machine); moving it to a
+server later is [Moving a host](moving-hosts.md).
+
 ## Limits
 
 What the orchestrator does not do. Each is a fact about the engine as it stands,
@@ -446,11 +474,11 @@ has the rest: where the isolation stops, the size of a host, the gateway and its
 
 | Limit                                                                                                                                                                                                                                                                                           | What to do instead                                                                                                                                                                                           |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Compute is two clouds, `existing-host` or a module of your own (`custom`); one private-network provider plus `ssh-direct`; DNS is one edge provider, `route53` or names you write yourself (`manual`)                                                                                           | Hold accounts at a supported provider, bring an Ubuntu VM you already run, or write the module                                                                                                               |
+| A machine is two clouds, `existing` or a program of yours (`exec`), and pods run with `compose` only; one private-network provider or none; DNS is one edge provider, `route53` or names you write yourself (`manual`)                                                                          | Hold accounts at a supported provider, bring an Ubuntu VM you already run, or write the program                                                                                                              |
 | Secrets stores are `orchestrator`, `factory-secrets` and `aws-secrets-manager` (tested against a faked service only) — no other vault integration                                                                                                                                               | Mirror the named values into one of the three                                                                                                                                                                |
 | Ingress is a private tunnel, `direct` or `caddy-direct` (the host obtains its own certificates; `caddy-direct` has not run against a live authority) or `none`                                                                                                                                  | `ingress.provider: none` and front the host yourself                                                                                                                                                         |
 | A pod's git asks the coordination server for a short-lived GitHub App installation token on every operation, for a repository the pod's person may write, and stores none; the host enforces no branch rule                                                                                     | Branch protection, fast-forward and who may push are your repository's rulesets                                                                                                                              |
-| `existing-host` has no end-to-end test against a VM of your own                                                                                                                                                                                                                                 | Try `host-up` against a throwaway VM first                                                                                                                                                                   |
+| `machine.provider: existing` has no end-to-end test against a VM of your own                                                                                                                                                                                                                    | Try `host-up` against a throwaway VM first                                                                                                                                                                   |
 | One coordination identity per pod member (`<login>.<label>`) beside the person's own sign-in                                                                                                                                                                                                    | Expected; every message names the agent that sent it                                                                                                                                                         |
 | **A pod shares one network** ([the fleet file](fleet.md#what-a-pod-is)): every port a member declares is a port of the whole pod, so two repos that both bind `3000`, or more than one repo with the built-in database or cache, cannot share a pod — refused loudly by `validate`, but refused | Declare every listener; move a colliding port in one repo's file; keep one database-backed repo per pod, or give the second its own host                                                                     |
 | **No container-in-container inside a pod**: the standard `docker-in-docker` feature is a warning there, and tools that need it do not run in a member                                                                                                                                           | Run those on a single-container fleet (no `pod:`), where the feature works as before                                                                                                                         |

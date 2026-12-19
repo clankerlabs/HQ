@@ -1,0 +1,1056 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: net
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+spec:
+  selector:
+    app.kubernetes.io/instance: dev-alice
+    app.kubernetes.io/name: net
+  type: ClusterIP
+  ports:
+    - name: p2201
+      port: 2201
+      targetPort: 2201
+      protocol: TCP
+    - name: p2202
+      port: 2202
+      targetPort: 2202
+      protocol: TCP
+    - name: p3000
+      port: 3000
+      targetPort: 3000
+      protocol: TCP
+    - name: p4321
+      port: 4321
+      targetPort: 4321
+      protocol: TCP
+    - name: p4400
+      port: 4400
+      targetPort: 4400
+      protocol: TCP
+    - name: p9229
+      port: 9229
+      targetPort: 9229
+      protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: within-pod
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector: {}
+  egress:
+    - to:
+        - podSelector: {}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: from-front-door
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values:
+          - net
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: local-system
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: to-gateway
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: local-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gateway
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cluster-dns
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values:
+          - net
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: way-out
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values:
+          - net
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 169.254.0.0/16
+        - ipBlock:
+            cidr: ::/0
+            except:
+              - fd00:ec2::254/128
+              - fe80::/10
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: tailscale-state
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+  annotations:
+    pulumi.com/skipAwait: "true"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pod-state
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+  annotations:
+    pulumi.com/skipAwait: "true"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pod-requests
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+  annotations:
+    pulumi.com/skipAwait: "true"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: workspace-data
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+  annotations:
+    pulumi.com/skipAwait: "true"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: hello-repo-data
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+  annotations:
+    pulumi.com/skipAwait: "true"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: hello-postgres-data
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+  annotations:
+    pulumi.com/skipAwait: "true"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: hello-ssh-keys
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+  annotations:
+    pulumi.com/skipAwait: "true"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: hello-docker-data
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+  annotations:
+    pulumi.com/skipAwait: "true"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: hello-redis-data
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+  annotations:
+    pulumi.com/skipAwait: "true"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: other-repo-data
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+  annotations:
+    pulumi.com/skipAwait: "true"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: other-postgres-data
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+  annotations:
+    pulumi.com/skipAwait: "true"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: other-ssh-keys
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+  annotations:
+    pulumi.com/skipAwait: "true"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: other-docker-data
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+  annotations:
+    pulumi.com/skipAwait: "true"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: net-env
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+type: Opaque
+stringData:
+  FACTORY_USER: alice
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: net-files
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+type: Opaque
+stringData:
+  container.json: |
+    # /opt/factory/containers/dev-alice/container.json
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: hello-env
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+type: Opaque
+stringData:
+  FACTORY_USER: alice
+  FROM_HELLO: "1"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: hello-files
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+type: Opaque
+stringData:
+  manifest.json: |
+    # /opt/factory/containers/dev-alice/hello/manifest.json
+  env.txt: |
+    # in /opt/factory/containers/dev-alice/hello/env
+  container.json: |
+    # /opt/factory/containers/dev-alice/container.json
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: hello-redis-rest-env
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+type: Opaque
+stringData:
+  FACTORY_USER: alice
+  FROM_HELLO_REDIS_REST: "1"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: other-env
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+type: Opaque
+stringData:
+  FACTORY_USER: alice
+  FROM_OTHER: "1"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: other-files
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+type: Opaque
+stringData:
+  manifest.json: |
+    # /opt/factory/containers/dev-alice/other/manifest.json
+  env.txt: |
+    # in /opt/factory/containers/dev-alice/other/env
+  container.json: |
+    # /opt/factory/containers/dev-alice/container.json
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: net
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+    app.kubernetes.io/name: net
+    app.kubernetes.io/component: net
+spec:
+  replicas: 1
+  serviceName: net
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: dev-alice
+      app.kubernetes.io/name: net
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/managed-by: hq
+        app.kubernetes.io/part-of: local
+        app.kubernetes.io/instance: dev-alice
+        app.kubernetes.io/name: net
+        app.kubernetes.io/component: net
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      initContainers:
+        - name: net
+          image: ghcr.io/clankerlabs/factory-base:1
+          imagePullPolicy: Always
+          env:
+            - name: FACTORY_POD_ROLE
+              value: net
+            - name: FACTORY_POD_FILE
+              value: /opt/factory/pod.json
+            - name: FACTORY_SUDO
+              value: none
+            - name: FACTORY_TAILNET
+              value: deny
+          envFrom:
+            - secretRef:
+                name: net-env
+          resources:
+            requests:
+              memory: 256Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+              add:
+                - NET_ADMIN
+                - NET_RAW
+                - CHOWN
+                - DAC_OVERRIDE
+                - FOWNER
+                - FSETID
+                - KILL
+                - SETGID
+                - SETUID
+                - SYS_CHROOT
+                - AUDIT_WRITE
+                - NET_BIND_SERVICE
+          volumeMounts:
+            - name: tailscale-state
+              mountPath: /var/lib/tailscale
+            - name: pod-state
+              mountPath: /opt/factory/pod/state
+            - name: pod-requests
+              mountPath: /opt/factory/pod/requests
+            - name: host-opt-factory-containers-dev-alice
+              mountPath: /opt/factory/pod/host
+            - name: host-opt-factory-dynamic
+              mountPath: /opt/factory/pod/dynamic
+            - name: host-opt-factory-containers-dev-alice-lock
+              mountPath: /opt/factory/pod/.dev-alice.lock
+            - name: net-files
+              mountPath: /opt/factory/pod.json
+              subPath: container.json
+              readOnly: true
+            - name: dev-dev-net-tun
+              mountPath: /dev/net/tun
+          restartPolicy: Always
+          startupProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - test -f /opt/factory/pod/state/hostkeys/ssh_host_ed25519_key
+                  && test -f /opt/factory/pod/state/front-door.applied
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - test -f /opt/factory/pod/state/hostkeys/ssh_host_ed25519_key
+                  && test -f /opt/factory/pod/state/front-door.applied
+            periodSeconds: 5
+            failureThreshold: 36
+        - name: hello-redis
+          image: redis:7-alpine@sha256:520775a41a63e77e06c73e35d2fd9cc15921a609516818796b4ecbb813078bc7
+          imagePullPolicy: IfNotPresent
+          args:
+            - redis-server
+            - --save
+            - "60"
+            - "1"
+            - --appendonly
+            - "yes"
+            - --bind
+            - 127.0.0.1
+            - -::1
+          resources:
+            requests:
+              memory: 256Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+              add:
+                - CHOWN
+                - DAC_OVERRIDE
+                - FOWNER
+                - SETGID
+                - SETUID
+          volumeMounts:
+            - name: hello-redis-data
+              mountPath: /data
+          restartPolicy: Always
+      containers:
+        - name: hello
+          image: ghcr.io/acme/web:factory
+          imagePullPolicy: Always
+          env:
+            - name: FACTORY_MANIFEST
+              value: /opt/factory/manifest.json
+            - name: FACTORY_ENV_FILE
+              value: /opt/factory/env
+            - name: FACTORY_POD_ROLE
+              value: repo
+            - name: FACTORY_POD_FILE
+              value: /opt/factory/pod.json
+            - name: FACTORY_SSH_PORT
+              value: "2201"
+            - name: FACTORY_SUDO
+              value: none
+            - name: FACTORY_TAILNET
+              value: deny
+          envFrom:
+            - secretRef:
+                name: hello-env
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+              add:
+                - CHOWN
+                - DAC_OVERRIDE
+                - FOWNER
+                - FSETID
+                - KILL
+                - SETGID
+                - SETUID
+                - SYS_CHROOT
+                - AUDIT_WRITE
+                - NET_BIND_SERVICE
+          volumeMounts:
+            - name: hello-repo-data
+              mountPath: /home/developer/hello
+            - name: hello-postgres-data
+              mountPath: /var/lib/postgresql
+            - name: hello-ssh-keys
+              mountPath: /home/developer/.ssh
+            - name: hello-docker-data
+              mountPath: /var/lib/docker
+            - name: workspace-data
+              mountPath: /workspace
+            - name: hello-repo-data
+              mountPath: /workspace/hello
+            - name: other-repo-data
+              mountPath: /workspace/other
+            - name: pod-state
+              mountPath: /opt/factory/pod/state
+              readOnly: true
+            - name: pod-requests
+              mountPath: /opt/factory/pod/requests
+            - name: hello-files
+              mountPath: /opt/factory/manifest.json
+              subPath: manifest.json
+              readOnly: true
+            - name: hello-files
+              mountPath: /opt/factory/env/env.txt
+              subPath: env.txt
+              readOnly: true
+            - name: hello-files
+              mountPath: /opt/factory/pod.json
+              subPath: container.json
+              readOnly: true
+        - name: hello-redis-rest
+          image: hiett/serverless-redis-http@sha256:5b0bb9239fce53abf87b2018a7a0deb9ec7bd900c5360738fe5fbeeb426f9150
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: SRH_MODE
+              value: env
+            - name: SRH_CONNECTION_STRING
+              value: redis://localhost:6379
+            - name: SRH_PORT
+              value: "8079"
+          envFrom:
+            - secretRef:
+                name: hello-redis-rest-env
+          resources:
+            requests:
+              memory: 128Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+              add:
+                - CHOWN
+                - DAC_OVERRIDE
+                - FOWNER
+                - SETGID
+                - SETUID
+        - name: other
+          image: ghcr.io/acme/site:factory
+          imagePullPolicy: Always
+          env:
+            - name: FACTORY_MANIFEST
+              value: /opt/factory/manifest.json
+            - name: FACTORY_ENV_FILE
+              value: /opt/factory/env
+            - name: FACTORY_POD_ROLE
+              value: repo
+            - name: FACTORY_POD_FILE
+              value: /opt/factory/pod.json
+            - name: FACTORY_SSH_PORT
+              value: "2202"
+            - name: FACTORY_SUDO
+              value: none
+            - name: FACTORY_TAILNET
+              value: deny
+          envFrom:
+            - secretRef:
+                name: other-env
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+              add:
+                - CHOWN
+                - DAC_OVERRIDE
+                - FOWNER
+                - FSETID
+                - KILL
+                - SETGID
+                - SETUID
+                - SYS_CHROOT
+                - AUDIT_WRITE
+                - NET_BIND_SERVICE
+          volumeMounts:
+            - name: other-repo-data
+              mountPath: /home/developer/other
+            - name: other-postgres-data
+              mountPath: /var/lib/postgresql
+            - name: other-ssh-keys
+              mountPath: /home/developer/.ssh
+            - name: other-docker-data
+              mountPath: /var/lib/docker
+            - name: workspace-data
+              mountPath: /workspace
+            - name: hello-repo-data
+              mountPath: /workspace/hello
+            - name: other-repo-data
+              mountPath: /workspace/other
+            - name: pod-state
+              mountPath: /opt/factory/pod/state
+              readOnly: true
+            - name: pod-requests
+              mountPath: /opt/factory/pod/requests
+            - name: other-files
+              mountPath: /opt/factory/manifest.json
+              subPath: manifest.json
+              readOnly: true
+            - name: other-files
+              mountPath: /opt/factory/env/env.txt
+              subPath: env.txt
+              readOnly: true
+            - name: other-files
+              mountPath: /opt/factory/pod.json
+              subPath: container.json
+              readOnly: true
+      volumes:
+        - name: tailscale-state
+          persistentVolumeClaim:
+            claimName: tailscale-state
+        - name: pod-state
+          persistentVolumeClaim:
+            claimName: pod-state
+        - name: pod-requests
+          persistentVolumeClaim:
+            claimName: pod-requests
+        - name: host-opt-factory-containers-dev-alice
+          emptyDir: {}
+        - name: host-opt-factory-dynamic
+          emptyDir: {}
+        - name: host-opt-factory-containers-dev-alice-lock
+          emptyDir: {}
+        - name: net-files
+          secret:
+            secretName: net-files
+        - name: dev-dev-net-tun
+          hostPath:
+            path: /dev/net/tun
+            type: CharDevice
+        - name: hello-repo-data
+          persistentVolumeClaim:
+            claimName: hello-repo-data
+        - name: hello-postgres-data
+          persistentVolumeClaim:
+            claimName: hello-postgres-data
+        - name: hello-ssh-keys
+          persistentVolumeClaim:
+            claimName: hello-ssh-keys
+        - name: hello-docker-data
+          persistentVolumeClaim:
+            claimName: hello-docker-data
+        - name: workspace-data
+          persistentVolumeClaim:
+            claimName: workspace-data
+        - name: other-repo-data
+          persistentVolumeClaim:
+            claimName: other-repo-data
+        - name: hello-files
+          secret:
+            secretName: hello-files
+        - name: hello-redis-data
+          persistentVolumeClaim:
+            claimName: hello-redis-data
+        - name: other-postgres-data
+          persistentVolumeClaim:
+            claimName: other-postgres-data
+        - name: other-ssh-keys
+          persistentVolumeClaim:
+            claimName: other-ssh-keys
+        - name: other-docker-data
+          persistentVolumeClaim:
+            claimName: other-docker-data
+        - name: other-files
+          secret:
+            secretName: other-files
+---
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: local-dev-alice
+  namespace: local-system
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: local-dev-alice
+  to:
+    - group: ""
+      kind: Service
+      name: gateway
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: pod-auth
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+spec:
+  forwardAuth:
+    address: http://gateway.local-system.svc:8080/auth/verify
+    trustForwardHeader: true
+    authResponseHeaders:
+      - X-Forwarded-User
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: hello-web
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: hq
+      namespace: local-system
+  hostnames:
+    - dev-alice.acme.example
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: traefik.io
+            kind: Middleware
+            name: pod-auth
+      backendRefs:
+        - name: net
+          port: 3000
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /.cn/auth/
+      backendRefs:
+        - name: gateway
+          namespace: local-system
+          port: 8080
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: other-site
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: hq
+      namespace: local-system
+  hostnames:
+    - dev-alice.acme.example
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: traefik.io
+            kind: Middleware
+            name: pod-auth
+      backendRefs:
+        - name: net
+          port: 4321
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /.cn/auth/
+      backendRefs:
+        - name: gateway
+          namespace: local-system
+          port: 8080
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: other-docs
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: hq
+      namespace: local-system
+  hostnames:
+    - docs-dev-alice.acme.example
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: traefik.io
+            kind: Middleware
+            name: pod-auth
+      backendRefs:
+        - name: net
+          port: 4400
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /.cn/auth/
+      backendRefs:
+        - name: gateway
+          namespace: local-system
+          port: 8080

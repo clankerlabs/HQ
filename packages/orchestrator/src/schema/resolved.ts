@@ -1,3 +1,5 @@
+import type { ResolvedCache } from "./cache.js";
+
 /**
  * `ResolvedManifest` — the ONE shape everything downstream of validation
  * consumes: the container engine (`container/**`), `plan.ts`, the
@@ -292,6 +294,11 @@ export interface ResolvedManifest {
           | undefined;
       }
     | undefined;
+  /**
+   * Package-manager caches on volumes of the host (schema/cache.ts); absent = none. A pod
+   * member only: the entrypoint makes each `path` the repository user's before any hook.
+   */
+  cache?: ResolvedCache[] | undefined;
 }
 
 /** The top-level keys, in the order every producer emits them. */

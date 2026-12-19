@@ -1,11 +1,7 @@
 import * as yaml from "yaml";
 import { provision } from "../../src/container/lifecycle.js";
-import {
-  composeDocument,
-  podComposeDocument,
-  REDIS_IMAGE,
-  REDIS_REST_IMAGE,
-} from "../../src/container/compose.js";
+import { composeDocument, podComposeDocument } from "../helpers/compose.js";
+import { REDIS_IMAGE, REDIS_REST_IMAGE } from "../../src/pod/build.js";
 import { redisExports, renderRedisEnvFile } from "../../src/container/env.js";
 import { podPaths } from "../../src/container/layout.js";
 import { planContainer, planPod } from "../../src/plan.js";
@@ -205,6 +201,7 @@ describe("services.redis", () => {
     const doc = podComposeDocument({
       pod,
       paths,
+      netEnvNames: ["FACTORY_USER"],
       members: pod.members.map((m) => {
         const r = read.repos.find((x) => x.slug === m.slug)!;
         if (r.kind !== "container" || r.devcontainer.status !== "resolved")

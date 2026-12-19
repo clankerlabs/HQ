@@ -1,0 +1,10 @@
+{
+  "id": "postgres",
+  "version": "1.0.0",
+  "name": "PostgreSQL 15",
+  "description": "Local PostgreSQL for `services.postgres`: one cluster per container, the app database, disposable. The major is Debian bookworm's (15), exported as FACTORY_PG_MAJOR; a repository that asks for another major is refused at validate time, not discovered at boot. /var/lib/postgresql is the `postgres-data` volume.",
+  "options": {},
+  "containerEnv": {
+    "FACTORY_PG_MAJOR": "15"
+  }
+}

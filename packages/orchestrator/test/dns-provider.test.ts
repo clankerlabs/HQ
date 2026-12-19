@@ -74,9 +74,11 @@ describe("dnsProvider", () => {
     const noTunnel = (dns: object) =>
       HostSpecSchema.parse({
         ...JSON.parse(JSON.stringify(cf)),
-        compute: {
-          provider: "existing-host",
-          existingHost: { address: "198.51.100.7", sshUser: "ubuntu" },
+        machine: { provider: "existing" },
+        runtime: "compose",
+        transport: {
+          provider: "ssh",
+          ssh: { address: "198.51.100.7", user: "ubuntu" },
         },
         ingress: { provider: "none" },
         dns,

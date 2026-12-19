@@ -99,6 +99,24 @@ export const GithubLogin = z
 export const GITHUB_REPO_PATTERN =
   /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?\/[A-Za-z0-9_.-]+$/;
 /**
+ * `owner/name@branch`: the repository AND the branch whose image pipeline signs a host's images. The branch
+ * is part of the identity a host checks, so it is never implied: a workflow file edited on any other branch
+ * of the same repository signs under that branch's name and is refused.
+ */
+export const IMAGE_SIGNER_PATTERN =
+  /^([a-zA-Z0-9]([a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?\/[A-Za-z0-9_.-]+)@([A-Za-z0-9_][A-Za-z0-9_./-]*)$/;
+
+/** The repository and the branch of an `owner/name@branch` signer, or undefined when it is not one. */
+export function parseImageSigner(
+  signer: string,
+): { repository: string; branch: string } | undefined {
+  const m = IMAGE_SIGNER_PATTERN.exec(signer);
+  // Groups: 1 the repository (2 inside it is the name's own), 3 the branch.
+  if (!m || m[3]!.includes("..")) return undefined;
+  return { repository: m[1]!, branch: m[3]! };
+}
+
+/**
  * A short identifier used in resource NAMES: host ids, name prefixes, port
  * names, tmux windows. Lower-case so the same value is legal as a Hetzner
  * server name, a Docker compose project, a Traefik router name and a DNS

@@ -489,6 +489,26 @@ ensure_repo_user() {
   apply_sudo_policy
 }
 
+# prepare_caches -- the package-manager cache volumes the manifest names (`cache[].path`, the
+# engine's container/cache.ts) arrive empty and root's: each mount point becomes the repository
+# user's before any hook installs into it. Not recursive: what a volume already holds was written
+# by the same user in another pod that shares it. A path outside /var/cache/hq is refused.
+prepare_caches() {
+  local p n=0
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    case "$p" in
+      /var/cache/hq/*/*|*..*) fatal "cache path $p is not a directory of /var/cache/hq" ;;
+      /var/cache/hq/?*) ;;
+      *) fatal "cache path $p is not a directory of /var/cache/hq" ;;
+    esac
+    mkdir -p "$p"
+    chown "$CFG_REPO_USER:$CFG_REPO_USER" "$p"
+    n=$((n + 1))
+  done < <(jq -r '.cache // [] | .[].path' "$FACTORY_MANIFEST")
+  [ "$n" -eq 0 ] || log "caches: $n package-manager cache volume(s) under /var/cache/hq"
+}
+
 # ── what the developer may do as root: FACTORY_SUDO ─────────────────────────
 # `none` (the DEFAULT, and what a missing or empty variable means, so a setting dropped on
 # its way here fails closed): no sudo rule at all for the developer and no `docker` group.
@@ -980,7 +1000,16 @@ start_sshd() {
 # to GitHub directly; which branches may move is the repository's own rules.
 # `provision` probes the broker for every repository first, so a pod that boots
 # can clone.
+#
+# A host with NO gateway (an agent's sandbox, a CI runner) has no broker. Its
+# host spec names the variable the platform puts a git token in (`git.tokenEnv`),
+# and the engine mounts that token read-only at $TOKEN_SECRET (a file, never an
+# environment value; 0600 root, so the repo user cannot read the mount itself).
+# write_git_credentials copies it into a 0600 file the developer owns, and the
+# same helper answers git with it. A pod gets exactly one of the two: the engine
+# never hands both, and a container that is handed both stops.
 GIT_CRED_HELPER=/usr/local/bin/factory-git-credential
+TOKEN_SECRET="${FACTORY_TOKEN_SECRET:-/run/secrets/git-token}"
 # The pod's egress proxy (manifest `egress.proxy`) re-signs TLS with a CA the
 # engine generated and compose mounts read-only at $FACTORY_EGRESS_CA. The
 # system store must trust it before the first clone, and the runtimes that
@@ -1005,6 +1034,20 @@ GIT_CRED_HELPER=/usr/local/bin/factory-git-credential
 # Off (no FACTORY_EGRESS_PROXY_IP and FACTORY_TAILNET=allow): the chain is
 # removed, so turning both off restores the open namespace on the next boot.
 FACTORY_EGRESS_CHAIN="FACTORY_EGRESS"
+# egress_front_iface PROXY_IP -- the interface of this namespace that is on the pod's own
+# `front` network: the one global IPv4 interface that is neither the tailnet's nor on the
+# proxy's /24 (the egress network). Prints its name; non-zero when there is not exactly one.
+egress_front_iface() {
+  local prefix="${1%.*}." tailnet_if="${FACTORY_POD_TAILNET_IFACE:-tailscale0}" name addr found="" n=0
+  while read -r name addr; do
+    [ "$name" != lo ] && [ "$name" != "$tailnet_if" ] || continue
+    case "${addr%%/*}" in "$prefix"*) continue ;; esac
+    found="$name"
+    n=$((n + 1))
+  done < <(ip -o -4 addr show scope global 2>/dev/null | awk '{print $2, $4}')
+  [ "$n" = 1 ] || return 1
+  printf '%s\n' "$found"
+}
 # egress_lockdown_apply TOOL PROXY_IP TAILNET_RANGE PROXY_ON DENY_TAILNET
 #   PROXY_ON=1   the proxy is the boundary: new connections go to lo, the proxy
 #                (+ the tailnet unless DENY_TAILNET=1) and nothing else.
@@ -1049,6 +1092,23 @@ egress_lockdown_apply() {
       jump_ip="${BASH_REMATCH[1]}"
       jump_port="${BASH_REMATCH[2]}"
       "$tool" -A "$chain" -d "$jump_ip" -p tcp --dport "$jump_port" -j RETURN || return 1
+    done
+  fi
+  # The host's own gateway, where it is the host's Traefik by name (a host that is this
+  # machine, `http://traefik`): reached over the pod's `front` network, which holds this
+  # namespace and that Traefik and nothing else, so it is one interface and one TCP port,
+  # never an address (Traefik joins the network after `net` starts, and its address is
+  # Docker's to change). The proxy cannot carry it: it is not on that network and refuses
+  # private addresses. IPv4 only; a port that is not a number, or no such interface, is an
+  # error (the pod cannot start), never skipped.
+  if [ "$proxy_on" = 1 ] && [ "$tool" = iptables ] && [ -n "${FACTORY_EGRESS_FRONT_PORTS:-}" ]; then
+    local front_if front_port
+    local -a front_ports
+    front_if="$(egress_front_iface "$proxy_ip")" || return 1
+    IFS=, read -r -a front_ports <<< "$FACTORY_EGRESS_FRONT_PORTS"
+    for front_port in "${front_ports[@]}"; do
+      [[ "$front_port" =~ ^[0-9]{1,5}$ ]] && [ "$front_port" -ge 1 ] && [ "$front_port" -le 65535 ] || return 1
+      "$tool" -A "$chain" -o "$front_if" -p tcp --dport "$front_port" -j RETURN || return 1
     done
   fi
   if [ "$proxy_on" = 1 ]; then
@@ -1149,41 +1209,75 @@ install_egress_ca() {
   log "egress proxy CA installed into the trust store"
 }
 
-# The machine's own proxy (an agent's sandbox, a company network), named by the
-# standard variables in the member's env (containerEnv lands in the env FILES, read
-# with factory_env_value, never sourced): HTTPS_PROXY / NO_PROXY and one CA file,
-# SSL_CERT_FILE. The CA joins the system store, so every tool trusts it with no
-# per-tool setting (git reads the store, not SSL_CERT_FILE). The proxy variables
-# are exported here and survive sudo, so this boot's own fetches, the clone and
-# the hooks reach out the same way.
-FACTORY_UPSTREAM_SUDOERS="/etc/sudoers.d/factory-upstream-proxy"
-FACTORY_PROXY_VARS="HTTPS_PROXY https_proxy HTTP_PROXY http_proxy NO_PROXY no_proxy"
-install_upstream_trust() {
-  local ca name v
-  for name in $FACTORY_PROXY_VARS SSL_CERT_FILE; do
+# The machine's own proxy and CA (a company network, an agent's sandbox). The engine
+# resolves them on the host (pod/egress.ts machineEgress) and gives a container that
+# dials out itself the standard variables in an env file, HTTPS_PROXY / NO_PROXY, and
+# the CA mounted read-only at FACTORY_MACHINE_CA (pod/build.ts machineEgressFor). The CA
+# joins the system store, so every tool that reads the store trusts it with no per-tool
+# setting (git, curl, apt, pip through certifi's fallback); Node reads only its own
+# roots, so NODE_EXTRA_CA_CERTS names the mounted file, and Python's requests, curl and pip
+# name the rebuilt system bundle (REQUESTS_CA_BUNDLE, CURL_CA_BUNDLE, PIP_CERT, SSL_CERT_FILE).
+# The engine puts all of these in the container's own environment (so `docker exec` and
+# daemons see them); here they are kept across sudo and written to every login shell
+# (write_shell_config), so this boot's own fetches, the clone, the hooks and the developer's
+# shell reach out the same way.
+FACTORY_MACHINE_SUDOERS="/etc/sudoers.d/factory-machine-egress"
+FACTORY_PROXY_VARS="HTTPS_PROXY https_proxy NO_PROXY no_proxy"
+FACTORY_MACHINE_CA_VARS="NODE_EXTRA_CA_CERTS SSL_CERT_FILE REQUESTS_CA_BUNDLE CURL_CA_BUNDLE PIP_CERT"
+install_machine_egress() {
+  local ca="${FACTORY_MACHINE_CA:-}" name v
+  for name in $FACTORY_PROXY_VARS; do
     v="$(factory_env_value "$name")" || continue
     export "$name=$v"
   done
-  ca="${SSL_CERT_FILE:-}"
-  if [ -n "$ca" ] && [ "$ca" != /etc/ssl/certs/ca-certificates.crt ]; then
-    [ -f "$ca" ] || fatal "SSL_CERT_FILE names $ca, which is not in the image"
-    install -m 0644 "$ca" /usr/local/share/ca-certificates/factory-upstream.crt \
+  if [ -n "$ca" ]; then
+    [ -f "$ca" ] || fatal "FACTORY_MACHINE_CA names $ca, which is not mounted"
+    install -m 0644 "$ca" /usr/local/share/ca-certificates/factory-machine.crt \
       && update-ca-certificates >/dev/null 2>&1 \
-      || fatal "the CA in SSL_CERT_FILE ($ca) could not be installed into the trust store"
-    log "the machine's proxy CA installed into the trust store"
+      || fatal "the machine's CA ($ca) could not be installed into the trust store"
+    export NODE_EXTRA_CA_CERTS="$ca"
+    for name in SSL_CERT_FILE REQUESTS_CA_BUNDLE CURL_CA_BUNDLE PIP_CERT; do
+      [ -n "${!name:-}" ] || export "$name=/etc/ssl/certs/ca-certificates.crt"
+    done
+    log "the machine's CA installed into the trust store"
   fi
-  [ -n "${HTTPS_PROXY:-}${https_proxy:-}${HTTP_PROXY:-}${http_proxy:-}" ] || return 0
-  printf 'Defaults env_keep += "%s SSL_CERT_FILE"\n' "$FACTORY_PROXY_VARS" > "$FACTORY_UPSTREAM_SUDOERS.tmp" \
-    && chmod 0440 "$FACTORY_UPSTREAM_SUDOERS.tmp" \
-    && mv -f "$FACTORY_UPSTREAM_SUDOERS.tmp" "$FACTORY_UPSTREAM_SUDOERS" \
+  [ -n "${HTTPS_PROXY:-}${https_proxy:-}${ca}" ] || return 0
+  printf 'Defaults env_keep += "%s %s"\n' "$FACTORY_PROXY_VARS" "$FACTORY_MACHINE_CA_VARS" > "$FACTORY_MACHINE_SUDOERS.tmp" \
+    && chmod 0440 "$FACTORY_MACHINE_SUDOERS.tmp" \
+    && mv -f "$FACTORY_MACHINE_SUDOERS.tmp" "$FACTORY_MACHINE_SUDOERS" \
     || fatal "sudoers env_keep for the machine's proxy could not be written"
   log "the machine's proxy is kept for the repo user"
 }
 
+# machine_egress_shell_lines -- the `export` lines a login shell needs to reach out as
+# this boot does: the machine's proxy variables and, when a CA is mounted, the variables
+# that name it, each value single-quoted. Prints nothing when the machine has neither.
+machine_egress_shell_lines() {
+  local name v
+  for name in $FACTORY_PROXY_VARS; do
+    v="${!name:-}"
+    [ -n "$v" ] && printf 'export %s=%s\n' "$name" "$(sq "$v")"
+  done
+  if [ -n "${FACTORY_MACHINE_CA:-}" ] && [ -f "$FACTORY_MACHINE_CA" ]; then
+    for name in $FACTORY_MACHINE_CA_VARS; do
+      v="${!name:-}"
+      [ -n "$v" ] && printf 'export %s=%s\n' "$name" "$(sq "$v")"
+    done
+  fi
+  return 0
+}
+
 write_git_credentials() {
+  local broker=no
   [ -n "${FACTORY_BROKER_URL:-}" ] &&
     [ -n "${FACTORY_BROKER_REPOS:-}" ] &&
-    [ -n "${FACTORY_BROKER_SECRET:-}" ] || return 0
+    [ -n "${FACTORY_BROKER_SECRET:-}" ] && broker=yes
+  if [ -e "$TOKEN_SECRET" ]; then
+    [ "$broker" = no ] || fatal "this container was handed both a broker capability and a git token at $TOKEN_SECRET: a pod gets its git credential from one of them (the host spec's \`gateway:\` or its \`git.tokenEnv\`), never both"
+    write_git_token
+    return 0
+  fi
+  [ "$broker" = yes ] || return 0
   # The signed repository header is comma-separated owner/name values. Keep
   # shell syntax, line breaks, and empty list entries out of the sourced file.
   case "${FACTORY_BROKER_REPOS}" in
@@ -1219,6 +1313,24 @@ write_git_credentials() {
   GIT_CRED_FILE="$f"
 }
 
+# write_git_token -- the token of a host with no gateway, copied from the read-only
+# mount into a file the repo user owns, 0600 from creation. The helper reads it on
+# every git operation; nothing puts it in a URL, git's config or an environment.
+write_git_token() {
+  local f="$CFG_HOME/.config/factory/git-token" token
+  token="$(cat "$TOKEN_SECRET")" || fatal "the git token at $TOKEN_SECRET could not be read"
+  case "$token" in
+    ""|*[!\!-~]*) fatal "the git token at $TOKEN_SECRET is not one token (printable characters, no space or line break)" ;;
+  esac
+  mkdir -p "$(dirname "$f")"
+  ( umask 077; printf '%s\n' "$token" > "$f" )
+  chmod 600 "$f"
+  chown "$CFG_REPO_USER:$CFG_REPO_USER" "$CFG_HOME/.config" "$CFG_HOME/.config/factory" "$f"
+  GIT_CRED_FILE="$f"
+  GIT_CRED_KIND=token
+  log "git: the host's token (no gateway on this host)"
+}
+
 # git_exclude_tool_dirs DIR -- keep the package manager's store out of every clone's status. On a
 # volume the store lands INSIDE the checkout (`.pnpm-store/`), and a repository that does not ignore
 # it showed hundreds of files as the agent's work. The clone's own `.git/info/exclude`: nothing the
@@ -1246,7 +1358,9 @@ git_set_credential() {
 git_clone_as_user() {
   local -a cred=() branch=() broker_env=()
   [ -z "${GIT_CRED_FILE:-}" ] || cred=(-c "credential.helper=$GIT_CRED_HELPER" -c credential.useHttpPath=true)
-  [ -z "${GIT_CRED_FILE:-}" ] || broker_env=("FACTORY_BROKER_ENV=$GIT_CRED_FILE")
+  if [ -n "${GIT_CRED_FILE:-}" ]; then
+    if [ "${GIT_CRED_KIND:-broker}" = token ]; then broker_env=("FACTORY_TOKEN_FILE=$GIT_CRED_FILE"); else broker_env=("FACTORY_BROKER_ENV=$GIT_CRED_FILE"); fi
+  fi
   [ -z "${3:-}" ] || branch=(--branch "$3")
   # The helper reads broker.env from the repo user's home. Set HOME explicitly
   # and pass the exact file path so sudo's caller-HOME policy cannot hide it.
@@ -1400,6 +1514,12 @@ clone_repo() {
     # took whatever HEAD was would leave `factory-sync` fetching a branch that
     # was never checked out.
     git_clone_as_user "$CFG_REPO_URL" "$CFG_REPO_DIR" "$CFG_REPO_BRANCH" || fatal "clone of $CFG_REPO_URL (branch $CFG_REPO_BRANCH) failed"
+  elif [ -e "$CFG_REPO_DIR/.git/hq-keep-checkout" ]; then
+    # `hq container checkpoint` leaves this in the clone it copies: the boot after it (the
+    # container it stopped, or one restored from it) keeps the branch and commit the checkpoint
+    # holds, once. Later boots refresh as usual.
+    rm -f "$CFG_REPO_DIR/.git/hq-keep-checkout"
+    log "repository present; kept as its checkpoint left it"
   else
     log "repository present; refreshing to origin/$CFG_REPO_BRANCH"
     refresh_repo_branch
@@ -1862,6 +1982,8 @@ setup_workspaces_root() {
 # BACKGROUND with a deadline: a boot never waits for the service, and
 # nothing here can fail it (an unconnected key changes nothing). The watcher
 # (factory-start's `library` window) keeps it current after this first pass.
+# This pass, in every member, also points the developer's user-scope skills
+# (Codex's, the Antigravity CLI's) at the shared copy when the pod runs them.
 sync_pod_library() {
   [ "${CFG_POD_ROLE:-}" = "repo" ] || return 0
   jq -e '[.agents.http[]? | select(.connect != null)] | length > 0' "$FACTORY_MANIFEST" >/dev/null 2>&1 || return 0
@@ -2397,6 +2519,8 @@ $begin
 # and tmux on ssh (the pod root in a member).
 if [ -f "$CFG_ENV_PATH" ]; then set -a; . "$CFG_ENV_PATH"; set +a; fi
 export FACTORY_MEMBER='$(mf '.repo.name')'
+# The machine's proxy and CA (install_machine_egress), when it has them.
+$(machine_egress_shell_lines)
 # The image pins the Antigravity CLI; its own background updater stays off in every shell.
 export AGY_CLI_DISABLE_AUTO_UPDATE=true
 # The user's own bin directory: where a hook installs a helper when the user
@@ -2838,7 +2962,7 @@ main() {
   fi
 
   install_egress_ca
-  install_upstream_trust
+  install_machine_egress
 
   start_tailscale
   if [ "$CFG_POD_ROLE" != "repo" ] && [ -n "${TAILSCALE_AUTH_KEY:-}" ] && [ -n "${CFG_TS_HOSTNAME:-}" ]; then
@@ -2850,6 +2974,7 @@ main() {
     POD_NS_WATCHDOG_PID=$!
   fi
   ensure_repo_user
+  prepare_caches
   write_ssh_keysource
   write_sshd_pod_conf
   prefetch_authorized_keys

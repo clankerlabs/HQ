@@ -36,6 +36,8 @@ import { REPO_ROOT } from "./helpers/specs.js";
  *    owner, a remote host naming a gateway that a host of the fleet runs);
  *  - two fleet files in one example are compared with `hq validate --against` and their tailnet policy is
  *    printed, as the README says;
+ *  - a host that is the machine the engine runs on (`one-machine`) keeps to the rules of such a host, so a
+ *    fleet that names no ceiling for its pods is not an example;
  *  - a host with a `pods` limit admits as many pods as its limit, by `plan host --pods`;
  *  - nothing in it is anyone's: no owner, no real domain, no address, no credential.
  *
@@ -51,6 +53,7 @@ const WORKED = [
   "cluster",
   "hq-in-repo",
   "large-org-hosts",
+  "one-machine",
   "shared-boards",
   "small-team",
   "two-teams-two-gateways",
@@ -151,7 +154,7 @@ const cli = async (argv: string[]) => {
 };
 
 describe("examples/teams", () => {
-  it("holds the six worked examples, and every directory in it is one", () => {
+  it("holds the seven worked examples, and every directory in it is one", () => {
     for (const name of WORKED) expect(EXAMPLES).toContain(name);
     expect(OWN_RULES_REPOS).toEqual(["hq-in-repo"]);
     // Every example but the one with two teams holds its HQ at its root.
@@ -322,6 +325,19 @@ describe("examples/teams", () => {
         const { facts } = await readFleetFacts(f);
         teams.push({ name: rel(f), specs: facts.hosts.map((h) => h.spec) });
       }
+      // A host that is a computer on its own (`access.provider: none`) puts no pod on the tailnet, so it has
+      // no pod tag and no policy to print: its one device is the gateway's, named by `ingress.tailnet`.
+      const podsOnTailnet = teams.every((t) =>
+        t.specs.every((s) => s.access.tailscale),
+      );
+      if (!podsOnTailnet) {
+        for (const t of teams)
+          for (const s of t.specs) expect(s.access.provider).toBe("none");
+        expect(() => renderTeamsTailnetPolicy(teams)).toThrow(
+          /does not use Tailscale access/,
+        );
+        return;
+      }
       const fragment = renderTeamsTailnetPolicy(teams);
       expect(fragment).toContain('"acls"');
       for (const t of teams)
@@ -382,14 +398,20 @@ describe("examples/teams", () => {
       }
       // every name a host spec writes is under the reserved example domain, and every
       // account id is the made-up one
+      // `localhost` is loopback (RFC 6761) and `tail0000.ts.net` is the made-up tailnet: nobody's either
       const underExample = (h: string) =>
-        h === "example.dev" || h.endsWith(".example.dev");
+        h === "example.dev" ||
+        h.endsWith(".example.dev") ||
+        h === "localhost" ||
+        h.endsWith(".tail0000.ts.net");
       for (const f of hostFiles) {
         const spec = HostSpecSchema.parse(
           yaml.parse(fs.readFileSync(f, "utf8")),
         ) as HostSpec;
         for (const z of spec.dns.zones) expect(underExample(z)).toBe(true);
         if (spec.gateway) expect(underExample(spec.gateway.host)).toBe(true);
+        if (spec.ingress.provider === "tailnet")
+          expect(spec.ingress.tailnet?.domain).toBe("tail0000.ts.net");
         const ids = [
           spec.state.orchestrator?.accountId,
           "accountId" in spec.ingress ? spec.ingress.accountId : undefined,

@@ -12,7 +12,7 @@ import {
   sharedMasker,
 } from "../src/providers/secrets/mask.js";
 import { maskInCi } from "../src/providers/secrets/types.js";
-import { defaultSshRunner } from "../src/host/ssh.js";
+import { defaultSshRunner } from "../src/transport/ssh.js";
 
 const VALUE = "s3cr3t-value-0123456789abcdef";
 

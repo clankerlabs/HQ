@@ -1,11 +1,16 @@
 # HOST REFUSAL FIXTURE — access.provider: tailscale without the tailscale block.
 id: acme-hel1
 namePrefix: acme-dev
-compute:
+machine:
   provider: hetzner
   hetzner:
     serverType: cpx22
     location: hel1
+
+runtime: compose
+
+transport:
+  provider: ssh
 ingress:
   provider: cloudflare-tunnel
   accountId: acmeacct

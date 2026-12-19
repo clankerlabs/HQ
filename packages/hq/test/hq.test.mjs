@@ -15,7 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ENGINE_VERBS, HQ_VERBS, localHq } from "../src/hq.mjs";
+import { ENGINE_PATHS, ENGINE_VERBS, HQ_VERBS, localHq } from "../src/hq.mjs";
 import { TOP_WORDS, VERBS } from "../../coordinator/src/verbs.mjs";
 
 const HQ = path.join(
@@ -126,6 +126,28 @@ test("in a pod an engine verb says the engine is not there and exits 2", () => {
   }
   // The coordinator's verbs still work there.
   assert.equal(hq(["whoami"], inPod).code, 0);
+});
+
+test("the engine's verbs under the coordinator's word (pod run) reach the engine, and say so in a pod", () => {
+  for (const verbPath of ENGINE_PATHS) {
+    const args = [...verbPath.split(" "), "--host", "h", "--", "pnpm", "test"];
+    const r = hq(args, { FAKE_EXIT: "5" });
+    assert.equal(r.code, 5, `${verbPath}: the program's exit code`);
+    assert.equal(r.out, `orchestrator ${JSON.stringify(args)}\n`, verbPath);
+    const p = hq(args, inPod);
+    assert.equal(p.code, 2, verbPath);
+    assert.equal(
+      p.err,
+      `error: the engine is not here; run \`pnpm hq ${verbPath}\` from your HQ (your copy of the HQ repository)\n`,
+    );
+    // The coordinator's table has no such verb: nothing in it can shadow the route.
+    assert.equal(Object.hasOwn(VERBS, verbPath), false, verbPath);
+  }
+  // The coordinator's own pod verbs still go to the coordinator.
+  assert.equal(
+    hq(["pod", "status"]).out,
+    `coordinator ${JSON.stringify(["pod", "status"])}\n`,
+  );
 });
 
 test("the exit code of the program comes back", () => {

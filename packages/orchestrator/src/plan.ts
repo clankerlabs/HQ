@@ -18,6 +18,7 @@ import {
   type SshLedger,
 } from "./schema/fleet.js";
 import type { FleetRead } from "./fleet/read.js";
+import { POD_NET_SERVICE, VOLUME_KEYS } from "./pod/names.js";
 import { appHostname, hostServesApp } from "./schema/gateway-config.js";
 import { renderTemplate } from "./template.js";
 
@@ -68,15 +69,6 @@ export interface ContainerPlan {
   target?: string;
 }
 
-/** The five volume keys every generated compose file carries, verbatim (the legacy names). */
-export const VOLUME_KEYS = [
-  "repo-data",
-  "postgres-data",
-  "tailscale-state",
-  "ssh-keys",
-  "docker-data",
-] as const;
-
 /**
  * The POD's own volumes: `tailscale-state` is the EXISTING legacy
  * volume, reused by `net` so the pod keeps the developer's tailnet node key
@@ -97,9 +89,6 @@ export const POD_VOLUME_KEYS = [
   "pod-requests",
   "workspace-data",
 ] as const;
-
-/** The pod's network-owning service (a pause container: the tailnet device, the front door, the switch). */
-export const POD_NET_SERVICE = "net";
 
 /**
  * Service names a member may not take: `net` is the pod's, `redis` /
@@ -200,7 +189,7 @@ function reservedNames(
   if (!host.gateway) return [];
   return [
     { hostname: host.gateway.host.toLowerCase(), what: "its gateway" },
-    ...(hostServesApp(host)
+    ...(hostServesApp(host) && appHostname(host) !== host.gateway.host
       ? [
           {
             hostname: appHostname(host).toLowerCase(),
@@ -361,7 +350,7 @@ export function planContainer(
       sync: manifest.hooks.sync.length,
     },
     // The five base volume keys (`VOLUME_KEYS`) plus `redis-data` / `s3-data` when
-    // services.redis / services.s3 are on (compose.ts renders the same list).
+    // services.redis / services.s3 are on (pod/build.ts puts the same list in the model).
     volumes: [
       ...VOLUME_KEYS,
       ...(manifest.services.redis ? ["redis-data"] : []),

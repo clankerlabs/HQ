@@ -1,0 +1,10 @@
+{
+  "tools": {
+    "https://cdn.playwright.dev/dbazure/download/playwright": "Playwright's Chromium download, its first mirror (playwright-core's PLAYWRIGHT_CDN_MIRRORS; the install tries each in turn)",
+    "https://playwright.download.prss.microsoft.com/dbazure/download/playwright": "Playwright's Chromium download, its second mirror",
+    "https://cdn.playwright.dev": "Playwright's Chromium download, its third mirror",
+    "https://registry.npmjs.org/": "pnpm: the packages this Feature installs",
+    "http://deb.debian.org/debian": "apt-get, from the base image's own sources",
+    "http://deb.debian.org/debian-security": "apt-get: the security updates the same sources name"
+  }
+}

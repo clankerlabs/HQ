@@ -218,10 +218,11 @@ window_relaunch() {
 # `-claude`, `-codex` or `-agy`. The gateway names an agent's profile from its label in at most 32
 # characters, so the base is cut and the suffix never is: two agents of one pod can never end up
 # as one profile, whatever the base. With ONE chat agent no label is derived at all (the
-# agent keeps the pod's own label, as it always did).
+# agent keeps the pod's own label, as it always did). HARNESS `session` is the interactive session
+# with the board's channel (`-session`): an agent of its own, never one of the chat agents.
 factory_chat_label() {
   local suffix
-  case "$2" in claude) suffix=claude ;; codex) suffix=codex ;; antigravity) suffix=agy ;; *) return 1 ;; esac
+  case "$2" in claude) suffix=claude ;; codex) suffix=codex ;; antigravity) suffix=agy ;; session) suffix=session ;; *) return 1 ;; esac
   printf '%s-%s\n' "${1:0:24}" "$suffix"
 }
 
@@ -513,15 +514,43 @@ if [ "$CHAT_ON" = 1 ] && ! factory_procfile_entries "$PROCFILE" | cut -f1 | grep
   done < <(printf '%s\n' "$windows")
 fi
 
+# The board's channel into an interactive Claude Code session: EXPERIMENTAL and off unless the person
+# asks for it, by running `FACTORY_CLAUDE_CHANNEL=1 factory-start`. Then, under `coordination:`, a
+# `claude` window runs Claude Code with the development-channels flag for the coordination server
+# (`server:gateway`, the entry the entrypoint registers), and with GATEWAY_MCP_CHANNEL=1 in its
+# environment, which Claude Code hands to the servers it starts: that server, and only that session's,
+# pushes what is addressed to the agent into the session (`coordinator mcp --channel`). Claude Code
+# registers a channel only on the earlier MCP handshake, so the session keeps every server on it
+# (MCP_PROTOCOL_NEGOTIATION=legacy, Claude Code's own setting). The session is an agent of its own,
+# `<login>.<label>-session` (FACTORY_GATEWAY_LABEL on its line, over the env file's pod label): with
+# the pod's label it would be the chat agent itself, so a message to the chat agent would start a
+# turn there AND be pushed here, and the two would answer one request twice in one checkout. The
+# boot pass never sets the variable, so nothing changes for the chat agents (`agent run`), for a
+# session the person starts by hand, or for a headless one, and the window is never relaunched for
+# them: they quit it, it stays closed.
+if [ "${FACTORY_CLAUDE_CHANNEL:-0}" = 1 ]; then
+  if [ "$(jq -r 'if .coordination != null then "1" else "0" end' "$M")" != 1 ]; then
+    echo "factory-start: FACTORY_CLAUDE_CHANNEL=1 needs coordination: in the dev-container file (the board's server); no claude window" >&2
+  elif printf '%s\n' "$windows" | grep -Fqx "claude"; then
+    echo "already up: claude (the window with the board's channel)"
+  else
+    launch "claude" "FACTORY_GATEWAY_LABEL=$(factory_chat_label "$CHAT_LABEL" session) GATEWAY_MCP_CHANNEL=1 GATEWAY_AGENT_LISTEN=$CHAT_LISTEN MCP_PROTOCOL_NEGOTIATION=legacy claude --dangerously-load-development-channels server:gateway"
+  fi
+fi
+
 # The library skills: the workspace's SHARED library skills,
-# synced from a connected service into the pod root's `.claude/skills/ce-*`
-# (`factory-pod-library`, images/bin). A window only for a pod whose record
-# names a connect-backed `agents.http` server, in ONE member (the same one the
-# chat agent lives in): the sync keeps the shared root, so every member's copy
-# would be the same files, and its lock makes a second one harmless. Unless
-# the Procfile declared its own `library` entry. Never fatal: unconnected, it
-# changes nothing.
-LIB_ON="$(jq -r 'if ([.agents.http[]? | select(.connect != null)] | length) > 0 then "1" else "0" end' "$M" 2>/dev/null || echo 0)"
+# synced from a connected service into the pod root's skill folders
+# (`factory-pod-library`, images/bin) for the harnesses of the pod that do not
+# load them over the service's own MCP server. A window only for a pod whose
+# record names a connect-backed `agents.http` server and has a folder to keep
+# (`factory-pod-library --targets`: a pod whose every harness loads MCP skills
+# has none, and its boot pass removed what an earlier one copied), in ONE
+# member (the same one the chat agent lives in): the sync keeps the shared
+# root, so every member's copy would be the same files, and its lock makes a
+# second one harmless. Unless the Procfile declared its own `library` entry.
+# Never fatal: unconnected, it changes nothing.
+LIB_ON=0
+[ -n "$(FACTORY_MANIFEST="$M" factory-pod-library --targets 2>/dev/null)" ] && LIB_ON=1
 if [ "$IN_POD" = 1 ]; then
   LIB_HOST="$(jq -r '.coordination.space // ([.repos[]? | select(.kind == "container") | .name][0]) // empty' "$POD" 2>/dev/null)"
   [ "$LIB_HOST" = "$ME" ] || LIB_ON=0

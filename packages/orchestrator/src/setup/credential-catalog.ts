@@ -1,6 +1,7 @@
 import type { HostSpec } from "../schema/host.js";
+import { sshSettings } from "../schema/host.js";
 import { secretName } from "../schema/refs.js";
-import { computeProvider } from "../providers/compute/index.js";
+import { machineProvider } from "../providers/machine/index.js";
 
 /**
  * HOW each credential a host reads is obtained, and by whom. The SET of names
@@ -17,7 +18,7 @@ import { computeProvider } from "../providers/compute/index.js";
 export type Method =
   /** The engine creates it on its own (`host up` mints the root key; `secrets rotate` mints a gateway key). */
   | "engine"
-  /** One approval in the user's browser (`setup github-app`). */
+  /** One approval in the user's browser, on any device (`setup github-app`). */
   | "github-app"
   /** A key pair made here and installed on the user's server. */
   | "ssh-keypair"
@@ -58,13 +59,10 @@ function credentialRows(spec: HostSpec): Map<string, Credential> {
   };
 
   // The root login of the host.
-  const keys = [
-    spec.compute.sshKeyFrom.privateKey,
-    spec.compute.sshKeyFrom.publicKey,
-  ];
-  if (computeProvider(spec).transport === "local") {
-    // This machine: no login, so no key pair (host/local-runner.ts).
-  } else if (computeProvider(spec).createsServer) {
+  const keys = [sshSettings(spec).privateKey, sshSettings(spec).publicKey];
+  if (spec.transport.provider !== "ssh") {
+    // This machine (transport/local.ts) or a cluster's API (transport/kube.ts): no login, so no key pair.
+  } else if (machineProvider(spec).createsServer) {
     for (const ref of keys)
       put(ref, {
         method: "engine",
@@ -81,7 +79,7 @@ function credentialRows(spec: HostSpec): Map<string, Credential> {
     put(keys[1], {
       method: "ssh-keypair",
       what: "the public half of that key",
-      how: `add \`orchestrator-key.pub\` to \`authorized_keys\` of \`${computeProvider(spec).sshUser(spec)}\` on the server, then \`orchestrator secrets set ${pub} --host ${id} < orchestrator-key.pub\`; delete both key files afterwards`,
+      how: `add \`orchestrator-key.pub\` to \`authorized_keys\` of \`${machineProvider(spec).sshUser(spec)}\` on the server, then \`orchestrator secrets set ${pub} --host ${id} < orchestrator-key.pub\`; delete both key files afterwards`,
     });
   }
 
@@ -90,7 +88,7 @@ function credentialRows(spec: HostSpec): Map<string, Credential> {
     const viaApp = (what: string): Omit<Credential, "name"> => ({
       method: "github-app",
       what,
-      how: `\`orchestrator setup github-app --host ${id} [--org <organisation>]\`: one approval in your browser stores it (no browser on this machine, or only a phone: the host workflow's \`setup-github-app\` with \`app_purpose\` signin)`,
+      how: `\`orchestrator setup github-app --host ${id} [--org <organisation>]\`: prints a link you open on any device and approve, then \`--sealed\` with the sealed code the page shows stores it (from CI: the host workflow's \`setup-github-app\` with \`app_purpose\` signin)`,
     });
     put(spec.gateway.appFrom.appId, viaApp("the id of the host's GitHub App"));
     put(
@@ -134,13 +132,13 @@ function credentialRows(spec: HostSpec): Map<string, Credential> {
     scope: "`read:packages`",
   });
 
-  put(spec.compute.hetzner?.tokenFrom, {
+  put(spec.machine.hetzner?.tokenFrom, {
     method: "console",
     what: "the server cloud's API token: it creates the server, firewall and ssh key",
     how: "in the cloud's console, open the project, then Security, API tokens, and create one",
     scope: "read and write on that one project",
   });
-  const aws = spec.compute.aws?.credentialsFrom;
+  const aws = spec.machine.aws?.credentialsFrom;
   put(aws?.accessKeyId, {
     method: "console",
     what: "an access key id for the AWS account (only when the environment's own credentials are not used)",
@@ -166,12 +164,15 @@ function credentialRows(spec: HostSpec): Map<string, Credential> {
   put(spec.dns.tokenFrom, edge);
   put(spec.ingress.tokenFrom, edge);
 
-  const ts = spec.access.tailscale;
+  // A tailnet in front of this machine (`ingress.tailnet`) holds its own client: it
+  // mints the gateway device's key and lists the devices, nothing more.
+  const ts = spec.access.tailscale ?? spec.ingress.tailnet;
   put(ts?.oauthFrom.clientId, {
     method: "console",
     what: "the private network's OAuth client id",
     how: "define the host's tag under `tagOwners` in the network policy, then create an OAuth client in the network's admin console",
-    scope: "auth keys: write, restricted to that tag",
+    scope:
+      "auth keys: write, restricted to that tag; devices: read when the client serves a tailnet ingress",
   });
   put(ts?.oauthFrom.clientSecret, {
     method: "console",

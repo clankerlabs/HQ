@@ -80,9 +80,13 @@ specs are in `.hq/hosts/`:
 ```sh
 hq setup plan --host .hq/hosts/acme-dev.yml
 hq setup github-app --host .hq/hosts/acme-dev.yml --org acme
+hq setup github-app --host .hq/hosts/acme-dev.yml --sealed < sealed.txt
 hq host up --host .hq/hosts/acme-dev.yml --fleet .hq/factory.yml
 hq container provision --host .hq/hosts/acme-dev.yml --user alice --repo .hq/factory.yml
 ```
+
+`setup github-app` prints a link: open it on any device (a phone will do), approve the App on GitHub, and save
+the sealed code the page shows as `sealed.txt`. The `--sealed` run stores the App's credentials; `host up` needs them.
 
 `setup plan` lists each credential the host still needs by name. Every credential in the host spec is a
 `secret:NAME` in the host's own store; no value is ever in a file. [The quickstart](../../../docs/quickstart.md)

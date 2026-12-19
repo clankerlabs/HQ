@@ -1,13 +1,17 @@
 import { FRONT_LABEL, TRAEFIK_CONTAINER } from "../container/front-network.js";
+import { sysboxRefusal, usernsProbe } from "../runtime/compose/engine.js";
+import {
+  machineEgressScript,
+  type ProvisionMachineEgress,
+} from "../container/machine-egress.js";
 import { usesPrivateNetwork } from "../providers/access/index.js";
-import type { HostSpec } from "../schema/host.js";
-import { hostGatewayImage } from "../replica.js";
+import { tailnetRemoval } from "../providers/ingress/tailnet.js";
+import type { ContainerEngineId, HostSpec } from "../schema/host.js";
+import { hostGatewayImage, hostImageSigner } from "../replica.js";
 import { isMachineImage } from "../schema/safe.js";
+import { SIGNED_IMAGE_FUNCTION, signedImageCall } from "./signed-images.js";
 import {
   GATEWAY_CLUSTER_BIND_VAR,
-  GATEWAY_COMPOSE_PROJECT,
-  GATEWAY_DATA_VOLUME,
-  GATEWAY_UID,
   gatewaySecretFiles,
   renderAppRoute,
   renderGatewayCompose,
@@ -19,9 +23,15 @@ import {
 import {
   GATEWAY_APP_PORT,
   GATEWAY_CLUSTER_DEFAULT_PORT,
+  GATEWAY_COMPOSE_PROJECT,
+  GATEWAY_DATA_VOLUME,
+  GATEWAY_UID,
   appHostname,
+  appRoutedByTraefik,
   hostServesApp,
 } from "../schema/gateway-config.js";
+import { declaresComposeRuntime } from "../runtime/compose/names.js";
+import { ENGINE_SOURCES } from "../egress/sources.js";
 import { shellQuote } from "./shell.js";
 import {
   CHECK_TAILSCALE_VERSION,
@@ -29,11 +39,9 @@ import {
 } from "./apt-sources.js";
 import { renderHostFirewallSection } from "./host-firewall.js";
 import { ingressProvider } from "../providers/ingress/index.js";
-import { computeProvider } from "../providers/compute/index.js";
+import { machineProvider } from "../providers/machine/index.js";
 import {
   ENGINE_IMAGE_LABEL,
-  SYSBOX_SHA256,
-  SYSBOX_VERSION,
   hostDir,
   hostUserns,
   tailscaleHostname,
@@ -74,6 +82,11 @@ export interface ConvergeInput {
   appRoute: string;
   /** gateway's env values (host/gateway.ts). REQUIRED when `spec.gateway` is set, REFUSED otherwise. */
   gatewayEnv?: GatewayEnv;
+  /**
+   * The machine's proxy and CA (`provisionMachineEgress`), for a gateway that dials out through
+   * them. Its files are written on the host before the gateway starts; absent = none.
+   */
+  machine?: ProvisionMachineEgress;
   /** GHCR read token for the private gateway image (`image.pull.tokenFrom`) — used in a throwaway `DOCKER_CONFIG`, never persisted on the host. */
   pullToken?: string;
   /** cloudflared's tunnel token (`ingress.cloudflare-tunnel`), fetched on the runner from the tunnel id. Absent for `ingress: none`. */
@@ -157,16 +170,17 @@ export const DOCKER_DAEMON_SETTINGS = {
 
 /**
  * What the daemon reports when it remaps user ids: `docker info --format '{{.SecurityOptions}}'`
- * lists `name=userns`. The converge, `host diagnostics` and the tests all read this one line.
+ * lists `name=userns`. The converge of a server (Docker's) reads this line; the engine of this
+ * machine answers through `usernsProbe` (runtime/compose/engine.ts).
  */
-export const USERNS_INFO_PROBE = `docker info --format '{{.SecurityOptions}}' 2>/dev/null | grep -q 'name=userns' && echo remap || echo off`;
+const USERNS_INFO_PROBE = usernsProbe("docker");
 
 /**
  * Traefik's one published port, where the machine says (`webBind`): on someone's own machine it answers on
  * the loopback alone, whatever the ingress's file says.
  */
 function bindWeb<T extends { compose: string }>(spec: HostSpec, traefik: T): T {
-  const bind = computeProvider(spec).webBind(spec);
+  const bind = machineProvider(spec).webBind(spec);
   if (bind === undefined) return traefik;
   const line = /- "(?:127\.0\.0\.1:)?80:80"/;
   if (!line.test(traefik.compose))
@@ -255,17 +269,17 @@ fi
 }
 
 /**
- * A machine someone also uses for other things (`compute.provider: local`): the engine checks the
+ * A machine someone also uses for other things (`transport.provider: local`): the engine checks the
  * container engine and changes none of its settings. A daemon that remaps user ids is refused,
  * since the engine's file ownership assumes it does not (`security.userns` is `off` there).
  */
-function renderOwnersPreflight(): string {
+function renderOwnersPreflight(engine: ContainerEngineId | undefined): string {
   return `# ── Preflight: this machine is its owner's; the engine checks and installs nothing ──
 if ! docker version >/dev/null 2>&1; then
-  echo "::error::Docker is not usable by $(id -un) on this machine: start it, and make this user able to use it (the docker group), or set compute.local.runAs: root" >&2
+  echo "::error::Docker is not usable by $(id -un) on this machine: start it, and make this user able to use it (the docker group), or set transport.local.runAs: root" >&2
   exit 1
 fi
-USERNS_NOW=$(${USERNS_INFO_PROBE})
+USERNS_NOW=$(${usernsProbe(engine)})
 if [ "$USERNS_NOW" != off ]; then
   echo "::error::this machine's Docker remaps user ids (userns-remap in its settings); the engine runs its containers without it and does not change the setting: take it out, or use a server" >&2
   exit 1
@@ -428,27 +442,24 @@ export function renderConverge(input: ConvergeInput): string {
     );
   }
 
-  const owns = computeProvider(spec).ownsMachine;
+  const owns = machineProvider(spec).ownsMachine;
   if (!owns && usesPrivateNetwork(spec)) {
     throw new Error(
       `host ${spec.id}: the engine does not join a machine it does not own to a tailnet (it would take over the tailnet identity the machine has)`,
     );
   }
+  const noSysbox = input.sysbox
+    ? sysboxRefusal(spec.containerEngine)
+    : undefined;
+  if (noSysbox) throw new Error(`host ${spec.id}: \`--sysbox\`: ${noSysbox}`);
   if (!owns && input.sysbox) {
     throw new Error(
       `host ${spec.id}: \`--sysbox\` installs a container runtime, and the engine installs nothing on a machine it does not own: install Sysbox yourself`,
     );
   }
-  const parts: string[] = [];
-  parts.push(`#!/bin/bash
-# Host converge (orchestrator host ${spec.id}) — idempotent; re-run freely.
-set -euo pipefail
-DIR=${shellQuote(dir)}
-
-${owns ? renderServerPreflight(spec) : renderOwnersPreflight()}mkdir -p "$DIR/dynamic"
-docker network inspect traefik-public >/dev/null 2>&1 || docker network create traefik-public
-${owns ? renderServerKernel() : ""}${owns ? renderServerDisk() : renderOwnersDisk()}
-# ── Traefik: the ONE definition, file provider ────────────────────────────────
+  // A host whose runtime is declared as stage resources has Traefik in its stack: the converge leaves it alone.
+  const declared = declaresComposeRuntime(spec);
+  const traefikSection = `# ── Traefik: the ONE definition, file provider ────────────────────────────────
 # Behind a tunnel TLS terminates at the edge and plain HTTP arrives on :80; a
 # host serving the web itself runs the variant with its own certificates.
 ${traefik.prepare ?? ""}cat > "$DIR/traefik.yml" <<'${EOF_MARK}'
@@ -476,13 +487,29 @@ for n in $(docker network ls --filter label=${FRONT_LABEL}=1 --format '{{.Name}}
       ;;
   esac
 done
-`);
+`;
+  const parts: string[] = [];
+  parts.push(`#!/bin/bash
+# Host converge (orchestrator host ${spec.id}) — idempotent; re-run freely.
+set -euo pipefail
+DIR=${shellQuote(dir)}
+
+${owns ? renderServerPreflight(spec) : renderOwnersPreflight(spec.containerEngine)}mkdir -p "$DIR/dynamic"
+${declared ? "" : "docker network inspect traefik-public >/dev/null 2>&1 || docker network create traefik-public\n"}${owns ? renderServerKernel() : ""}${owns ? renderServerDisk() : renderOwnersDisk()}
+${declared ? "# Traefik, its network and its file are resources of the host's stack (runtime/compose/host.ts).\n" : traefikSection}`);
 
   const ingressScript = ingressProvider(spec).convergeScript(
     spec,
     input.tunnelToken,
   );
   if (ingressScript !== undefined) parts.push(ingressScript);
+  // A spec that no longer declares a tailnet device takes the device of an earlier spec with it. Only a
+  // host that is this machine can have had one (the schema refuses it elsewhere), so no other script changes.
+  if (
+    spec.transport.provider === "local" &&
+    spec.ingress.provider !== "tailnet"
+  )
+    parts.push(tailnetRemoval());
   // A node of a gateway cluster runs a client of the shared tunnel beside the host's own.
   const gatewayTunnelScript = ingressProvider(spec).gatewayConvergeScript(
     spec,
@@ -533,6 +560,7 @@ tailscale set --ssh=false 2>/dev/null || true
 
   if (spec.gateway && input.gatewayEnv) {
     const servesApp = hostServesApp(spec);
+    parts.push(machineEgressScript(input.machine));
     parts.push(
       renderGatewaySection({
         spec,
@@ -544,6 +572,7 @@ tailscale set --ssh=false 2>/dev/null || true
             ? (spec.gateway.cluster.port ?? GATEWAY_CLUSTER_DEFAULT_PORT)
             : undefined,
           spec.gateway.identity !== undefined,
+          input.machine?.model,
         ),
         secretFiles: gatewaySecretFiles(
           input.gatewayEnv,
@@ -551,7 +580,7 @@ tailscale set --ssh=false 2>/dev/null || true
           spec.gateway.identity !== undefined,
         ),
         route: renderGatewayRoute(spec, input.gatewayRoute),
-        ...(servesApp
+        ...(appRoutedByTraefik(spec)
           ? { appRoute: renderAppRoute(spec, input.appRoute) }
           : {}),
         envFile: renderGatewayEnvFile(input.gatewayEnv),
@@ -647,9 +676,9 @@ export function renderGatewaySection(input: {
   assertNoDelimiter("dynamic/gateway.yml", input.route);
   if (input.appRoute !== undefined)
     assertNoDelimiter("dynamic/app.yml", input.appRoute);
-  if ((input.appRoute !== undefined) !== hostServesApp(input.spec))
+  if ((input.appRoute !== undefined) !== appRoutedByTraefik(input.spec))
     throw new Error(
-      `host ${input.spec.id}: the app route is rendered exactly when \`gateway.app.serve\` is \`host\``,
+      `host ${input.spec.id}: the app route is rendered exactly when \`gateway.app.serve\` is \`host\` and Traefik routes the app (not on a tailnet device, which serves it itself)`,
     );
   for (const f of input.secretFiles) {
     assertNoDelimiter(`secret ${f.name}`, f.content);
@@ -664,25 +693,35 @@ export function renderGatewaySection(input: {
   // is a result, not an exit: the staged copy is dropped and the running release is never touched.
   // An image built on this machine is never pulled: it is there, or the verb says how to make it.
   const machineImage = isMachineImage(hostGatewayImage(input.spec));
+  const signedGateway = signedImageCall(
+    `${hostGatewayImage(input.spec)}:${input.spec.gateway!.imageTag}`,
+    hostImageSigner(input.spec),
+  );
   const pull = machineImage
     ? `if ! ( cd "$GW_NEXT" && docker image inspect "$(${compose} config --images | head -n 1)" >/dev/null 2>&1 ); then
   GW_PULLED=no
 fi
 `
-    : input.pullToken
-      ? `# A private image: log in inside a throwaway config dir, so no GHCR credential
+    : `# The release is pulled by its tag and run only if the digest the registry gave carries a
+# signature from the image pipeline that built it (host/signed-images.ts); \`up\` never pulls,
+# so the container runs the image that was checked.
+${SIGNED_IMAGE_FUNCTION}${
+        input.pullToken
+          ? `# A private image: log in inside a throwaway config dir, so no GHCR credential
 # is left on the box for the life of the host.
 DOCKER_CONFIG=$(mktemp -d)
 export DOCKER_CONFIG
-if ! { printf '%s' ${shellQuote(input.pullToken)} | docker login ghcr.io -u factory --password-stdin >/dev/null && ( cd "$GW_NEXT" && ${compose} pull --quiet ); }; then
+if ! { printf '%s' ${shellQuote(input.pullToken)} | docker login ghcr.io -u factory --password-stdin >/dev/null && GW_SIGNED=$(${signedGateway}); }; then
   GW_PULLED=no
 fi
 rm -rf "$DOCKER_CONFIG"
 unset DOCKER_CONFIG
 `
-      : `if ! ( cd "$GW_NEXT" && ${compose} pull --quiet ); then
+          : `if ! GW_SIGNED=$(${signedGateway}); then
   GW_PULLED=no
 fi
+`
+      }if [ -n "\${GW_SIGNED:-}" ]; then echo "gateway: the release is $GW_SIGNED"; fi
 `;
   const secretWrites = input.secretFiles
     .map(
@@ -752,7 +791,7 @@ GW_PULLED=yes
 ${pull}if [ "$GW_PULLED" != yes ]; then
   rm -rf "$GW_NEXT"
   echo "gateway-rollout: current"
-  echo "::error::gateway: ${machineImage ? `the image is not on this machine (build it with hq host images --host ${input.spec.id})` : "pulling the image failed"}; nothing was changed and the running release keeps serving" >&2
+  echo "::error::gateway: ${machineImage ? `the image is not on this machine (build it with hq host images --host ${input.spec.id})` : "the image was not pulled, or its signature was refused (above)"}; nothing was changed and the running release keeps serving" >&2
   exit 1
 fi
 ${renderClusterGuard(input.spec)}GW_IMAGE_REF=$(cd "$GW_NEXT" && ${compose} config --images | head -n 1)
@@ -877,7 +916,7 @@ if [ "$GW_LIVE_CLUSTERED" != yes ]; then
   if [ -n "$GW_VOLUME_DIR" ] && [ -n "$(find "$GW_VOLUME_DIR" -type f -print -quit 2>/dev/null)" ]; then
     rm -rf "$GW_NEXT"
     echo "gateway-rollout: current"
-    echo "::error::gateway.cluster: the gateway on this host already holds data (volume ${GATEWAY_DATA_VOLUME}) from before it was a cluster, and a cluster node cannot start from it. Nothing was changed and the gateway keeps serving. Create the clustered gateway on a new host, or on a new volume, and move your people to it; the old data stays where it is. Copy it first with the backup steps in docs/known-limits.md, 'Backing up and restoring the gateway'" >&2
+    echo "::error::gateway.cluster: the gateway on this host already holds data (volume ${GATEWAY_DATA_VOLUME}) from before it was a cluster, and a cluster node cannot start from it. Nothing was changed and the gateway keeps serving. Create the clustered gateway on a new host, or on a new volume, and move your people to it; the old data stays where it is. Copy it first with 'hq gateway backup --host ${spec.id}', run while the spec has no gateway.cluster (docs/known-limits.md, 'Backing up and restoring the gateway')" >&2
     exit 1
   fi
 fi
@@ -899,13 +938,15 @@ export function renderAppSection(
   spec: HostSpec,
   appRoute: string | undefined,
 ): string {
-  if (appRoute === undefined)
+  if (!hostServesApp(spec))
     return `# The web app is served elsewhere (\`gateway.app.serve\` is not \`host\`): no route
 # for it here, and one left by an earlier setting goes.
 rm -f "$DIR/dynamic/app.yml"
 `;
   const name = appHostname(spec);
   const tag = spec.gateway!.imageTag;
+  // A tailnet device reaches the container itself: the app is checked the same way, and no route is written.
+  const routed = appRoute !== undefined;
   return `# ── the web app, served by this host (${name}) ────────────────────────────────
 GW_APP=no
 for _ in $(seq 1 15); do
@@ -917,16 +958,36 @@ for _ in $(seq 1 15); do
 done
 if [ "$GW_APP" != yes ]; then
   rm -f "$DIR/dynamic/app.yml"
-  echo "::error::gateway.app.serve is host, but the gateway image at tag ${tag} does not answer the app on port ${GATEWAY_APP_PORT} — it needs a release that carries the app (gateway.imageTag); ${name} is not routed" >&2
+  echo "::error::gateway.app.serve is host, but the gateway image at tag ${tag} does not answer the app on port ${GATEWAY_APP_PORT} — it needs a release that carries the app (gateway.imageTag); ${name} is ${routed ? "not routed" : "not served"}" >&2
   docker logs --tail 40 gateway 2>&1 || true
   exit 1
 fi
 echo "gateway: the app answers (${name})"
-cat > "$DIR/dynamic/app.yml" <<'${EOF_MARK}'
+${
+  routed
+    ? `cat > "$DIR/dynamic/app.yml" <<'${EOF_MARK}'
 ${appRoute.replace(/\n$/, "")}
 ${EOF_MARK}
-`;
+`
+    : `# The tailnet device serves the app itself (ingress.provider: tailnet): Traefik routes nothing for it.
+rm -f "$DIR/dynamic/app.yml"
+`
+}`;
 }
+
+/** The sysbox-ce release `host converge --sysbox` installs, as the pin file names it (`server.files.sysbox`). */
+const SYSBOX = ENGINE_SOURCES.server.files.sysbox;
+function sysboxAmd64(): { url: string; sha256: string } {
+  const asset = SYSBOX.amd64;
+  if (!asset?.sha256)
+    throw new Error(
+      "images/sources.json: server.files.sysbox needs an amd64 asset with a sha256",
+    );
+  return { url: asset.url, sha256: asset.sha256 };
+}
+const SYSBOX_AMD64 = sysboxAmd64();
+/** The sha256 of the package: the converge refuses a download that does not match it. */
+export const SYSBOX_SHA256 = SYSBOX_AMD64.sha256;
 
 /**
  * sysbox-runc, opt-in. The daemon.json pre-seeding exists because the sysbox package refuses to
@@ -936,7 +997,7 @@ ${EOF_MARK}
 export function renderSysboxInstall(): string {
   return `
 # ── sysbox-runc (opt-in) ──────────────────────────────────────────────────────
-SYSBOX_VERSION=${shellQuote(SYSBOX_VERSION)}
+SYSBOX_VERSION=${shellQuote(SYSBOX.version)}
 has_sysbox() { docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -q 'sysbox-runc'; }
 if has_sysbox; then
   echo "sysbox-runc: already registered"
@@ -949,13 +1010,13 @@ else
     exit 1
   fi
   # The package is installed as root, so it is fetched into a private folder
-  # and checked against the digest pinned in layout.ts BEFORE anything on the
+  # and checked against the digest pinned in images/sources.json BEFORE anything on the
   # host is touched: a download that does not match is refused, never installed.
   SYSBOX_SHA256=${shellQuote(SYSBOX_SHA256)}
   SYSBOX_DIR=$(mktemp -d)
   chmod 755 "$SYSBOX_DIR"
   SYSBOX_PKG="$SYSBOX_DIR/sysbox-ce_\${SYSBOX_VERSION}.linux_amd64.deb"
-  curl -fsSL -o "$SYSBOX_PKG" "https://github.com/nestybox/sysbox/releases/download/v\${SYSBOX_VERSION}/sysbox-ce_\${SYSBOX_VERSION}.linux_amd64.deb"
+  curl -fsSL -o "$SYSBOX_PKG" ${shellQuote(SYSBOX_AMD64.url)}
   if ! echo "$SYSBOX_SHA256  $SYSBOX_PKG" | sha256sum -c - >/dev/null 2>&1; then
     echo "::error::the sysbox package does not match its pinned sha256 $SYSBOX_SHA256 (got $(sha256sum "$SYSBOX_PKG" | cut -d' ' -f1)); nothing was installed" >&2
     rm -rf "$SYSBOX_DIR"

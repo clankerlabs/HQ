@@ -1,0 +1,31 @@
+{
+  // The container a `docker` host on a CI runner provisions: a public repository, so no
+  // credential clones it, on the image `host images` built on the runner, with one web port the
+  // job asks over its loopback name.
+  "name": "hello",
+  "image": "localhost/hq/factory-base:1",
+  "forwardPorts": [8000],
+  "portsAttributes": {
+    "8000": { "label": "web" }
+  },
+  // The repository has no Procfile of its own, so its first hook writes one: what starts at boot is a
+  // Procfile, and this one serves the clone.
+  "onCreateCommand": "printf 'web: python3 -m http.server 8000\\n' > Procfile",
+  "customizations": {
+    "orchestrator": {
+      "$schema": "https://raw.githubusercontent.com/clankerlabs/HQ/main/schema/devcontainer-customizations.v1.json",
+      "repo": {
+        "name": "hello",
+        "url": "https://github.com/octocat/Hello-World",
+        "defaultBranch": "master"
+      },
+      "hostnames": {
+        "default": "{user}-{repo}.{zone}"
+      },
+      "procfile": "Procfile",
+      "ports": {
+        "web": { "public": true, "default": true, "health": "/" }
+      }
+    }
+  }
+}

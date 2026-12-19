@@ -1,8 +1,6 @@
 import { planPod } from "../src/plan.js";
-import {
-  podComposeDocument,
-  type PodComposeInput,
-} from "../src/container/compose.js";
+import { buildPodModel, type PodModelInput } from "../src/pod/build.js";
+import { composeDocument } from "../src/runtime/compose/render.js";
 import { podPaths } from "../src/container/layout.js";
 import { acmeHost, memberFile, podRead } from "../test/helpers/pod-read.js";
 
@@ -13,7 +11,7 @@ import { acmeHost, memberFile, podRead } from "../test/helpers/pod-read.js";
  *   tsx scripts/render-base-image-smoke.ts
  *
  * It plans a pod with one member, renders the pod's compose with the engine's
- * own `podComposeDocument`, and prints from the member's service one argument
+ * own model (`buildPodModel`) and compose renderer, and prints from the member's service one argument
  * per line: its capabilities (`cap_drop`, `cap_add`), its security options
  * and the two settings the entrypoint reads to match them (`FACTORY_SUDO`,
  * `FACTORY_TAILNET`). The smoke boots the member with exactly these, so the
@@ -41,8 +39,13 @@ function main(): void {
       reservedNames: ["FACTORY_USER"],
     };
   });
-  const input: PodComposeInput = { pod, paths, members };
-  const doc = podComposeDocument(input) as {
+  const input: PodModelInput = {
+    pod,
+    paths,
+    members,
+    netEnvNames: ["FACTORY_USER"],
+  };
+  const doc = composeDocument(buildPodModel(input)) as {
     services: Record<string, Record<string, unknown>>;
   };
   // `net`: the pod's one container that holds NET_ADMIN; its capability list and security options only.

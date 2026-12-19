@@ -1,5 +1,5 @@
 import { planContainer } from "../../src/plan.js";
-import { composeDocument } from "../../src/container/compose.js";
+import { composeDocument } from "../helpers/compose.js";
 import { loadInput } from "./helpers.js";
 
 /**

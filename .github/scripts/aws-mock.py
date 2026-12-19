@@ -8,7 +8,7 @@ No account and no credential: the endpoint is the mock on this runner
   nopolicy  delete the state buckets' policies (the mock evaluates the TLS-only
             policy the state bootstrap writes as a denial; a real account does not)
   check     print what the mock holds and assert it: EXPECT=present | gone;
-            SHAPE=custom for the owner's-own-module host (no wildcard record);
+            SHAPE=custom for the owner's-own-DNS-module host (nothing declared for the host itself);
             RECORDS="a,b" asserts exactly those A record names (the per-developer program);
             ZONES="eu.x,us.x" asserts several hosts of one fleet: one instance, one static
             address, one firewall and one wildcard record per zone, each record at its own
@@ -106,18 +106,18 @@ def check():
         assert not inst and not addrs and not keys and not groups and not recs, "something outlived host down"
         print("gone: ok")
         return
-    custom = os.environ.get("SHAPE") == "custom"
+    if os.environ.get("SHAPE") == "custom":
+        # A module that writes names only, on a server the engine does not own: the host's program
+        # declares no cloud resource at all, and its per-name module keeps no record for the host itself.
+        assert not inst and not addrs and not keys and not groups and not recs, f"the host's program declares nothing here: {inst} {addrs} {keys} {groups} {recs}"
+        print("present (custom): ok")
+        return
     assert len(inst) == 1, "one instance"
-    if not custom:
-        assert inst[0]["MetadataOptions"].get("HttpTokens") == "required", "metadata answers session tokens only"
-        assert volumes == [(80, "gp3", True)], "an encrypted gp3 root volume"
+    assert inst[0]["MetadataOptions"].get("HttpTokens") == "required", "metadata answers session tokens only"
+    assert volumes == [(80, "gp3", True)], "an encrypted gp3 root volume"
     assert len(addrs) == 1 and addrs[0][1] == inst[0]["InstanceId"], "one static address, on the instance"
     rules = next(iter(groups.values()))
     assert rules == [("icmp", -1, -1), ("tcp", 22, 22), ("tcp", 80, 80), ("tcp", 443, 443)], f"the spec's firewall lines and nothing else: {rules}"
-    if custom:
-        assert not recs, "a per-name module keeps no record for the host itself"
-        print("present (custom): ok")
-        return
     assert len(recs) == 1 and recs[0][0] in ("\\052.mock.example.", "*.mock.example.") and recs[0][1] == [addrs[0][0]], f"one wildcard record at the address: {recs}"
     print("present: ok")
 

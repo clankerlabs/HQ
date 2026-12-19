@@ -2,7 +2,7 @@ import type { StateHome } from "../providers/state/types.js";
 import {
   AWS_PROVIDER_KEY,
   AWS_PROVIDER_VERSION,
-} from "../providers/compute/aws.js";
+} from "../providers/machine/aws.js";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -18,7 +18,7 @@ import * as path from "node:path";
  */
 
 /** The provider packages the programs use, pinned to the ENGINE's own dependency versions. */
-const PROVIDER_PACKAGES = [
+export const PROVIDER_PACKAGES = [
   "@pulumi/cloudflare",
   "@pulumi/hcloud",
   "@pulumi/random",
@@ -40,14 +40,62 @@ export function providerPins(
 }
 
 /**
- * Providers a program reaches by TYPE TOKEN, with no SDK dependency in the
- * engine (`providers/raw.ts`). They are initialised only for a host whose spec
- * asks for them, whatever the state's home: a host that never names AWS must
- * not start resolving AWS credentials because the engine learned a new cloud.
+ * The compose runtime's providers (`runtime/compose/`): Docker for containers, networks, volumes and
+ * images, Command for the host's files and the few steps that are commands by nature. The engine
+ * carries their packages (its programs import them), but like a by-token provider they are
+ * initialised only for a stage that asks for them, so a host whose runtime declares nothing never
+ * starts a Docker client.
  */
-export const OPTIONAL_PROVIDER_PINS: Readonly<Record<string, string>> = {
-  [AWS_PROVIDER_KEY]: AWS_PROVIDER_VERSION,
-};
+export const RUNTIME_PROVIDER_PACKAGES = [
+  "@pulumi/docker",
+  "@pulumi/command",
+] as const;
+
+/**
+ * The kubernetes runtime's provider (`runtime/kubernetes/`): every object of a pod's stage and of the
+ * host's front door, on the cluster a kubeconfig names. Initialised only for a stage that asks for it.
+ */
+export const KUBERNETES_PROVIDER_PACKAGES = ["@pulumi/kubernetes"] as const;
+
+function runtimeProviderPins(): Record<string, string> {
+  const versions = engineDependencyVersions();
+  return Object.fromEntries(
+    [...RUNTIME_PROVIDER_PACKAGES, ...KUBERNETES_PROVIDER_PACKAGES].map(
+      (pkg) => {
+        const v = versions[pkg];
+        if (!v) throw new Error(`the engine does not pin ${pkg}`);
+        return [pkg.slice("@pulumi/".length), v.replace(/^[~^]/, "")];
+      },
+    ),
+  );
+}
+
+/**
+ * Providers a program reaches by TYPE TOKEN, with no SDK dependency in the
+ * engine (`providers/raw.ts`), and the runtimes' packages. They are initialised
+ * only for a host whose spec asks for them, whatever the state's home: a host
+ * that never names AWS must not start resolving AWS credentials because the
+ * engine learned a new cloud.
+ *
+ * A function, not a constant: the engine's own programs are bundled into the
+ * binary's config and import this module for the package names, and a pin read
+ * from the engine's `package.json` at load time reads the wrong file there.
+ */
+export function optionalProviderPins(): Readonly<Record<string, string>> {
+  return {
+    [AWS_PROVIDER_KEY]: AWS_PROVIDER_VERSION,
+    ...importedProviderPins(),
+  };
+}
+
+/**
+ * The packages the engine's programs import whatever a spec says: the runtimes' modules are part of every host
+ * program, and an import that does not resolve stops the program before it runs. They are installed for every
+ * program and initialised only for a stage that asks for them (`optionalProviderPins`).
+ */
+export function importedProviderPins(): Readonly<Record<string, string>> {
+  return runtimeProviderPins();
+}
 
 function engineDependencyVersions(): Record<string, string> {
   const pkg = JSON.parse(

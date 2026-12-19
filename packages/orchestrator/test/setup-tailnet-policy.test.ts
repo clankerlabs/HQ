@@ -22,8 +22,8 @@ describe("setup tailnet-policy", () => {
     expect(() =>
       tagsOf(
         freshSpec({
-          access: { provider: "ssh-direct" },
-          compute: { ...shared.compute, firewall: { ssh: true, mosh: false } },
+          access: { provider: "none" },
+          machine: { ...shared.machine, firewall: { ssh: true, mosh: false } },
         } as never),
       ),
     ).toThrow(/does not use Tailscale access/);
@@ -142,8 +142,8 @@ describe("validate: tailnetPolicyWarnings", () => {
     expect(
       tailnetPolicyWarnings(
         freshSpec({
-          access: { provider: "ssh-direct" },
-          compute: { ...shared.compute, firewall: { ssh: true, mosh: false } },
+          access: { provider: "none" },
+          machine: { ...shared.machine, firewall: { ssh: true, mosh: false } },
         } as never),
       ),
     ).toEqual([]);

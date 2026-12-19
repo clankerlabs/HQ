@@ -5,7 +5,7 @@ description: Complete, tested files you can start from, for a static site, a Wor
 
 # Examples
 
-This page has two sets of examples: the environment files below, and [worked host and gateway setups for a team](#teams-and-gateways).
+This page has three sets of examples: the environment files below, [host specs](#host-specs), and [worked host and gateway setups for a team](#teams-and-gateways).
 
 Each environment example is a whole repository root in miniature: the environments file, the list of secrets it
 reads and the files its kind adds. They are exactly what `hq init --profile <name>` writes
@@ -48,9 +48,28 @@ hq infra diff --config orchestrator.config.ts --stage staging
 
 The full list of options behind these files is in the [configuration reference](configuration.md).
 
+## Host specs
+
+Each file under `examples/.hq/hosts/` is a whole host spec you can copy to `.hq/hosts/<id>.yml`
+([Host specs](hosts.md)). `docker.yml`, `ssh.yml`, `kubernetes.yml` and `aws.yml` are exactly what `hq init host
+--profile <name>` writes, and a test keeps them that way.
+
+| Example            | What it shows                                                                                                                      |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `docker.yml`       | The machine you run `hq` on as the host (`--profile docker`, experimental): names under `localhost`, images built here, no account |
+| `ssh.yml`          | A server you already run, on any cloud or none, reached over ssh (`--profile ssh`)                                                 |
+| `aws.yml`          | One cloud account that holds the instance, its firewall, its address, one wildcard record and the state (`--profile aws`)          |
+| `aws-oidc.yml`     | The same host with no key held anywhere: the runner proves who it is and gets short-lived credentials                              |
+| `acme.yml`         | The generic starting point, with its `gateway:` block                                                                              |
+| `vendor-free.yml`  | A host that names no vendor: your own VM, its own certificates, names you write by hand, the state in a folder                     |
+| `caddy-direct.yml` | `vendor-free.yml` with certificates obtained the first time a name is visited                                                      |
+| `exec.yml`         | A machine a program of yours hands over, such as a server from a pool (`machine.provider: exec`)                                   |
+| `kubernetes.yml`   | A cluster you already have, reached with your kubeconfig (`--profile kubernetes`; pods on a cluster are not built yet)             |
+| `custom.yml`       | A DNS host the engine does not ship (`dns.provider: custom`), written by a module of your own, on a server you already run         |
+
 ## Teams and gateways
 
-The six examples under `examples/teams/` are worked setups of a host and its gateway. Each is a folder that stands for
+The seven examples under `examples/teams/` are worked setups of a host and its gateway. Each is a folder that stands for
 a repository, with its HQ in `.hq/`: a fleet file (`.hq/factory.yml`), one or more host specs (`.hq/hosts/<id>.yml`) and a
 README that says who it is for, what it shows, the commands to check and use it, and which keys matter. In `hq-in-repo` the
 folder also holds the rules file and the skill of the repository it stands for. They use the placeholders `acme`, `beta` and `acme-labs` for
@@ -60,18 +79,21 @@ organisations and `example.dev` for the domain: copy one, then change those to y
 verbs there from its root and from a folder under it, and fails when a new example has no README or a file the
 schemas refuse, so none of them can go stale unnoticed.
 
-| Example                  | Who it is for                                                     | Boards                                                                                | Gateways                               | Team size                                 |
-| ------------------------ | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------- | -------------------------------------- | ----------------------------------------- |
-| `small-team`             | One team that wants one host and nothing more to think about      | The fleet board, and one board tied to a GitHub team                                  | 1, on 1 host                           | About 5                                   |
-| `hq-in-repo`             | A test fixture: the engine reading an `.hq/` inside a repository  | The fleet board                                                                       | 1, on 1 host                           | About 5                                   |
-| `shared-boards`          | One group in two GitHub organisations, with one gateway           | A board for each team, one board two teams share, and one guest on that board         | 1, on 1 host                           | About 15                                  |
-| `two-teams-two-gateways` | Two teams on one account that must not share a sign-in or secrets | Each team's own, and a board between them that the other team's people join as guests | 2, one for each team, on one host each | About 8 for each team, one person in both |
-| `cluster`                | A team that cannot have the gateway down while a host is updated  | As the team wants them                                                                | 1, as a cluster on 2 hosts             | About 20                                  |
-| `large-org-hosts`        | An organisation of about ten teams, too many for one server       | A board for each team, and one board two teams share                                  | 1, as a cluster on 2 of the 4 hosts    | About 80                                  |
+| Example                  | Who it is for                                                            | Boards                                                                                | Gateways                               | Team size                                 |
+| ------------------------ | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- | -------------------------------------- | ----------------------------------------- |
+| `small-team`             | One team that wants one host and nothing more to think about             | The fleet board, and one board tied to a GitHub team                                  | 1, on 1 host                           | About 5                                   |
+| `hq-in-repo`             | A test fixture: the engine reading an `.hq/` inside a repository         | The fleet board                                                                       | 1, on 1 host                           | About 5                                   |
+| `shared-boards`          | One group in two GitHub organisations, with one gateway                  | A board for each team, one board two teams share, and one guest on that board         | 1, on 1 host                           | About 15                                  |
+| `two-teams-two-gateways` | Two teams on one account that must not share a sign-in or secrets        | Each team's own, and a board between them that the other team's people join as guests | 2, one for each team, on one host each | About 8 for each team, one person in both |
+| `one-machine`            | A few people on their own devices, and one computer (no server, no zone) | A board for a GitHub team, and one board it shares with a guest from outside          | 1, on this machine                     | Up to 4                                   |
+| `cluster`                | A team that cannot have the gateway down while a host is updated         | As the team wants them                                                                | 1, as a cluster on 2 hosts             | About 20                                  |
+| `large-org-hosts`        | An organisation of about ten teams, too many for one server              | A board for each team, and one board two teams share                                  | 1, as a cluster on 2 of the 4 hosts    | About 80                                  |
 
 Which one to start from:
 
 - **One team, one server:** `small-team`.
+- **No server to rent, a few people, one computer:** `one-machine`. The host is the computer, people reach its gateway over
+  your tailnet, and the fleet file sets what a pod may take of it ([Several people on one machine](teams.md#several-people-on-one-machine)).
 - **One gateway, but the teams must not read each other's boards:** `shared-boards`. A board is the line between the
   teams, and the pods, secrets and sign-in stay the whole group's.
 - **Teams that must not share a sign-in, secrets or hosts:** `two-teams-two-gateways`, with one `.hq/factory.yml` for each team

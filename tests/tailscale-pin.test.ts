@@ -25,6 +25,9 @@ const PIN_FILE = "images/base/tailscale.pin.json";
 const DOCKERFILE = read("images/base/Dockerfile");
 /** The Dockerfile's instructions with their line continuations joined. */
 const JOINED = DOCKERFILE.replace(/\\\n/g, " ");
+/** The `tailscale` Feature (images/features/src/tailscale): the install, and the pins it reads. */
+const FEATURE = "images/features/src/tailscale";
+const SCRIPT = read(`${FEATURE}/install.sh`);
 
 describe("the Tailscale minimum", () => {
   it("is one number in the pin file, and the engine's constant (for programs that run away from the repository) is that number", () => {
@@ -34,46 +37,60 @@ describe("the Tailscale minimum", () => {
     expect(TAILSCALE_MIN_VERSION).toBe(pin.minVersion);
   });
 
-  it("the Dockerfile installs from the stable repository, copies the pin and stops the build below it", () => {
+  it("the Feature installs from the stable repository and stops below the minimum; the default image hands it the pin file's number", () => {
+    // The default stage copies the pin and passes its number as the Feature's option.
     expect(DOCKERFILE).toContain(
-      "COPY images/base/tailscale.pin.json /opt/factory/tailscale.pin.json",
+      "COPY images/base/tailscale.pin.json /tmp/factory-pins/tailscale.pin.json",
     );
-    expect(DOCKERFILE).toContain(
+    expect(JOINED).toMatch(
+      /features\/src\/tailscale\s+"minVersion=\$\(jq -er '\.minVersion' \/tmp\/factory-pins\/tailscale\.pin\.json\)"/,
+    );
+    // The Feature's own default is the same number, for a pod that asks for the Feature alone.
+    const meta = JSON.parse(read(`${FEATURE}/devcontainer-feature.json`)) as {
+      options: { minVersion: { default: string } };
+    };
+    expect(meta.options.minVersion.default).toBe(TAILSCALE_MIN_VERSION);
+    // The key, its fingerprint and the source line come from the Feature's pin file, whose
+    // fingerprint is the one the engine checks on a server.
+    const apt = (
+      JSON.parse(read(`${FEATURE}/sources.json`)) as {
+        apt: {
+          tailscale: { key: string; fingerprint: string; source: string };
+        };
+      }
+    ).apt.tailscale;
+    expect(apt.key).toBe(
       "https://pkgs.tailscale.com/stable/debian/bookworm.noarmor.gpg",
     );
-    // The key is checked against the pinned fingerprint and the source line is the image's own.
-    expect(JOINED).toContain(
-      `ARG TAILSCALE_APT_KEY_FPR=${TAILSCALE_APT_KEY_FINGERPRINT}`,
+    expect(apt.fingerprint).toBe(TAILSCALE_APT_KEY_FINGERPRINT);
+    expect(apt.source).toBe(
+      "https://pkgs.tailscale.com/stable/debian bookworm main",
     );
-    expect(JOINED).toContain(`= "\${TAILSCALE_APT_KEY_FPR}"`);
-    expect(JOINED).toContain(
-      "deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/debian bookworm main",
+    expect(SCRIPT).toContain(
+      `fpr="$(jq -er '.apt.tailscale.fingerprint' "$pin")"`,
     );
-    expect(DOCKERFILE).not.toContain("tailscale-keyring.list");
-    expect(DOCKERFILE).not.toMatch(/pkgs\.tailscale\.com\/(unstable|track)/);
-    expect(JOINED).toContain(
-      `min="$(jq -er '.minVersion' /opt/factory/tailscale.pin.json)"`,
+    expect(SCRIPT).toContain(`= "$fpr"`);
+    expect(SCRIPT).toContain(
+      `echo "deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] $source"`,
     );
-    // The install and the check are ONE instruction: an install that fails the check fails the build.
-    const instruction = JOINED.split("\n").find((l) =>
-      l.includes("apt-get install -y --no-install-recommends tailscale"),
-    )!;
-    expect(instruction).toContain(
-      `have="$(dpkg-query -W -f='\${Version}' tailscale)"`,
-    );
-    expect(instruction).toContain("exit 1");
+    expect(SCRIPT).not.toContain("tailscale-keyring.list");
+    expect(SCRIPT).not.toMatch(/pkgs\.tailscale\.com\/(unstable|track)/);
+    // The script stops on any failure (`set -e`), and its last check refuses an old client.
+    expect(SCRIPT).toMatch(/^set -euo pipefail$/m);
+    expect(SCRIPT).toContain(`min="\${MINVERSION:?`);
+    expect(
+      SCRIPT.indexOf("apt-get install -y --no-install-recommends tailscale"),
+    ).toBeLessThan(SCRIPT.indexOf("exit 1"));
     // No number is spelled as a condition.
-    expect(instruction).not.toMatch(/1\.106/);
+    expect(SCRIPT).not.toMatch(/1\.106/);
   });
 
-  it("the check the Dockerfile runs refuses a version below the minimum and accepts the minimum and later", () => {
-    const check = /if \[ "\$\(printf.*?;\s+fi/.exec(
-      JOINED.split("\n").find((l) => l.includes("sort -V"))!,
-    )![0];
+  it("the check the Feature runs refuses a version below the minimum and accepts the minimum and later", () => {
+    const check = /if \[ "\$\(printf[\s\S]*?\nfi\b/.exec(SCRIPT)![0];
     const run = (have: string) =>
       spawnSync(
         "bash",
-        ["-c", `min=${TAILSCALE_MIN_VERSION}; have=${have}; ${check}`],
+        ["-c", `min=${TAILSCALE_MIN_VERSION}\nhave=${have}\n${check}`],
         { encoding: "utf8" },
       );
     for (const ok of ["1.106.4", "1.106", "1.107.0", "2.0.0"])

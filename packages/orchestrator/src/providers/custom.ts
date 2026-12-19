@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import * as pulumi from "@pulumi/pulumi";
+import type * as pulumi from "@pulumi/pulumi";
 import type {
   HostDnsTarget,
   HostProvider,
@@ -8,15 +8,15 @@ import type {
 import type { HostSpec } from "../schema/host.js";
 import { secretName } from "../schema/refs.js";
 import type { ProviderContext } from "./context.js";
-import { firewallRules } from "./compute/firewall.js";
 
 /**
- * `provider: custom` — a provider that is NOT the engine's: a module in the
- * owner's repository (`compute.custom.module`, `dns.custom.module`) whose
- * default export is a `HostProvider` of the framework package. The engine
- * bundles it, runs it inside its own program, and treats what it declares like
- * any other provider's resources: same state, same plan gate, same ownership
- * check. Adding a cloud no longer means changing the engine.
+ * `dns.provider: custom` — a DNS provider that is NOT the engine's: a module in the
+ * owner's repository (`dns.custom.module`) whose default export is a
+ * `HostProvider` of the framework package. The engine bundles it, runs it
+ * inside its own program, and treats what it declares like any other
+ * provider's resources: same state, same plan gate, same ownership check.
+ * (A machine of the owner's own is not a module: it is a program the engine
+ * asks for it, `machine.provider: exec`, providers/machine/exec.ts.)
  *
  * What the spec decides, and the module does not: which provider packages are
  * installed (`providers`, at exact versions), which credentials are put in its
@@ -37,20 +37,15 @@ export function customResourceName(name: string): string {
   return `${CUSTOM_NAME_PREFIX}${slug}`;
 }
 
-export type CustomKind = "compute" | "dns";
+export type CustomKind = "dns";
 
 /** The modules a spec names, by kind (absent when the spec uses none). */
 export function customModules(
   spec: HostSpec,
 ): Partial<Record<CustomKind, string>> {
-  return {
-    ...(spec.compute.provider === "custom" && spec.compute.custom
-      ? { compute: spec.compute.custom.module }
-      : {}),
-    ...(spec.dns.provider === "custom" && spec.dns.custom
-      ? { dns: spec.dns.custom.module }
-      : {}),
-  };
+  return spec.dns.provider === "custom" && spec.dns.custom
+    ? { dns: spec.dns.custom.module }
+    : {};
 }
 
 export function usesCustomProvider(spec: HostSpec): boolean {
@@ -99,12 +94,9 @@ export function customSecretRefs(
 }
 
 /** What the adopter's module is handed: a small, stable view, never the engine's own context. */
-export function customContext(
-  ctx: ProviderContext,
-  kind: CustomKind,
-): HostProviderContext {
-  const { spec, names, cloud } = ctx;
-  const block = kind === "compute" ? spec.compute.custom : spec.dns.custom;
+export function customContext(ctx: ProviderContext): HostProviderContext {
+  const { spec, names } = ctx;
+  const block = spec.dns.custom;
   // Only the secrets THIS block names reach the module, never the whole store.
   const allowed = new Set(
     Object.values(block?.env ?? {}).map((ref) => secretName(ref)),
@@ -116,67 +108,35 @@ export function customContext(
       zones: [...spec.dns.zones],
     },
     names: {
-      server: names.server,
-      firewall: names.firewall,
-      sshKey: names.sshKey,
-      address: names.address,
       wildcardRecord: names.wildcardRecord,
       extra: customResourceName,
     },
-    cloudNames: {
-      server: cloud.server,
-      firewall: cloud.firewall,
-      sshKey: cloud.sshKey,
-    },
-    publicKey: (
-      ctx.secrets[secretName(spec.compute.sshKeyFrom.publicKey)] ?? ""
-    ).trim(),
-    firstBoot: ctx.cloudInit,
-    firewall: firewallRules(ctx),
     settings: block?.settings ?? {},
     secret(name: string): string {
       const value = allowed.has(name) ? ctx.secrets[name] : undefined;
       if (!value)
         throw new Error(
-          `secret \`${name}\` is not available to this provider module: name it in \`${kind}.custom.env\` and store it`,
+          `secret \`${name}\` is not available to this provider module: name it in \`dns.custom.env\` and store it`,
         );
       return value;
     },
   };
 }
 
-function loaded(ctx: ProviderContext, kind: CustomKind): HostProvider {
-  const mod = ctx.custom?.[kind];
+function loaded(ctx: ProviderContext): HostProvider {
+  const mod = ctx.custom?.dns;
   if (!mod)
     throw new Error(
-      `host ${ctx.spec.id}: the ${kind} provider module was not loaded (\`${kind}.custom.module\`)`,
+      `host ${ctx.spec.id}: the dns provider module was not loaded (\`dns.custom.module\`)`,
     );
   return mod;
-}
-
-export function declareCustomCompute(ctx: ProviderContext): {
-  serverIp: pulumi.Output<string>;
-} {
-  const declare = loaded(ctx, "compute").compute?.declare;
-  if (!declare)
-    throw new Error(
-      `host ${ctx.spec.id}: ${ctx.spec.compute.custom?.module} exports no \`compute.declare\``,
-    );
-  const result = declare(customContext(ctx, "compute"));
-  if (!result || result.serverIp === undefined)
-    throw new Error(
-      `host ${ctx.spec.id}: \`compute.declare\` must return \`{ serverIp }\`, the address the server answers on`,
-    );
-  return {
-    serverIp: pulumi.output(result.serverIp as pulumi.Input<string>),
-  };
 }
 
 export function declareCustomHostRecords(
   ctx: ProviderContext,
   target: { serverIp: pulumi.Output<string> | undefined },
 ): void {
-  loaded(ctx, "dns").dns?.hostRecords?.(customContext(ctx, "dns"), target);
+  loaded(ctx).dns?.hostRecords?.(customContext(ctx), target);
 }
 
 /** Does the loaded module write a record per developer name? (Otherwise its host records, a wildcard, cover them.) */
@@ -184,10 +144,10 @@ export function declareCustomPodRecords(
   ctx: ProviderContext,
   pod: { names: string[]; zone: string; target: HostDnsTarget },
 ): void {
-  const fn = loaded(ctx, "dns").dns?.podRecords;
+  const fn = loaded(ctx).dns?.podRecords;
   if (!fn)
     throw new Error(
       `host ${ctx.spec.id}: ${ctx.spec.dns.custom?.module} exports no \`dns.podRecords\` — set \`dns.custom.settings\` aside and declare a wildcard in \`dns.hostRecords\`, or add it`,
     );
-  fn(customContext(ctx, "dns"), pod);
+  fn(customContext(ctx), pod);
 }

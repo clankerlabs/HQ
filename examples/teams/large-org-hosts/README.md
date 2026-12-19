@@ -17,7 +17,7 @@ over several modest hosts by GitHub team, keep one sign-in and one set of boards
 
 | File                      | What it is                                                                           |
 | ------------------------- | ------------------------------------------------------------------------------------ |
-| `.hq/factory.yml`              | The fleet file: the four hosts, the ten placement rules, the repositories, the sync. |
+| `.hq/factory.yml`         | The fleet file: the four hosts, the ten placement rules, the repositories, the sync. |
 | `.hq/hosts/acme-eu-1.yml` | A gateway host, and the owner of the gateway's tunnel.                               |
 | `.hq/hosts/acme-eu-2.yml` | The second gateway host: the same gateway block.                                     |
 | `.hq/hosts/acme-us-1.yml` | A host with `gateway.remote: true`: pods only.                                       |
@@ -41,12 +41,16 @@ Bring up a host that owns the gateway's tunnel first, then the other gateway hos
 
 ```sh
 pnpm hq setup github-app --host examples/teams/large-org-hosts/.hq/hosts/acme-eu-1.yml --org acme
+pnpm hq setup github-app --host examples/teams/large-org-hosts/.hq/hosts/acme-eu-1.yml --sealed < sealed.txt
 for h in eu-1 eu-2 us-1 us-2; do
   pnpm hq host up --host examples/teams/large-org-hosts/.hq/hosts/acme-$h.yml --fleet examples/teams/large-org-hosts/.hq/factory.yml
 done
 pnpm hq container provision --host examples/teams/large-org-hosts/.hq/hosts/acme-eu-1.yml --user alice \
   --repo examples/teams/large-org-hosts/.hq/factory.yml
 ```
+
+`setup github-app` prints a link: open it on any device (a phone will do), approve the App on GitHub, and save
+the sealed code the page shows as `sealed.txt`. The `--sealed` run stores the App's credentials; `host up` needs them.
 
 A `provision` that names a host other than the one `place` gives is refused, and says so. Store these values in **each**
 host's own store: the three cluster values on the two gateway hosts (`gatewayClusterKey`, the same 32-byte value on both,

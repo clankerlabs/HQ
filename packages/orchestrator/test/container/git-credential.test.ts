@@ -189,3 +189,97 @@ describe("factory-git-credential", () => {
     expect(refused).toMatchObject({ code: 0, out: "" });
   });
 });
+
+/**
+ * A host with no gateway: the pod holds the token the host's platform gave (host spec
+ * `git.tokenEnv`) in a 0600 file the entrypoint wrote, and the same helper answers git with it.
+ */
+describe("factory-git-credential: the host's token (no gateway)", () => {
+  // Built at run time, so this file holds no token-shaped literal.
+  const TOKEN = ["ghp", "LEAKCANARY0123456789abcdefABCDEF"].join("_");
+
+  function runToken(stdin: string, token: string | null) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "factory-tok-"));
+    const bin = path.join(dir, "bin");
+    fs.mkdirSync(bin);
+    const log = path.join(dir, "curl.log");
+    // A curl that records being called: the token path never asks anyone.
+    fs.writeFileSync(
+      path.join(bin, "curl"),
+      `#!/bin/sh\nprintf '%s\\n' "$@" > "${log}"\n`,
+      { mode: 0o755 },
+    );
+    const file = path.join(dir, "git-token");
+    if (token !== null) fs.writeFileSync(file, token, { mode: 0o600 });
+    const r = spawnSync("sh", [HELPER, "get"], {
+      input: stdin,
+      encoding: "utf8",
+      env: {
+        PATH: `${bin}:/usr/bin:/bin`,
+        FACTORY_BROKER_ENV: path.join(dir, "no-broker.env"),
+        FACTORY_TOKEN_FILE: file,
+      },
+    });
+    return {
+      code: r.status,
+      out: r.stdout,
+      err: r.stderr,
+      curl: fs.existsSync(log),
+      file,
+      dir,
+    };
+  }
+
+  it("answers git with the token for a github.com repository, and asks no broker", () => {
+    expect(runToken(REQ, `${TOKEN}\n`)).toMatchObject({
+      code: 0,
+      out: `username=x-access-token\npassword=${TOKEN}\n`,
+      err: "",
+      curl: false,
+    });
+  });
+
+  it("answers nothing for another host, a plain-http URL, a malformed path, or a file that is not one token", () => {
+    for (const req of [
+      "protocol=https\nhost=gitlab.com\npath=o/a.git\n\n",
+      "protocol=http\nhost=github.com\npath=o/a.git\n\n",
+      "protocol=https\nhost=github.com\npath=../a\n\n",
+      "protocol=https\nhost=github.com\n\n",
+    ])
+      expect(runToken(req, `${TOKEN}\n`)).toMatchObject({ code: 0, out: "" });
+    for (const bad of ["", "\n", "two words\n", "tab\there\n"])
+      expect(runToken(REQ, bad)).toMatchObject({ code: 0, out: "", err: "" });
+    expect(runToken(REQ, null)).toMatchObject({ code: 0, out: "", err: "" });
+  });
+
+  it("is what git itself reads: `git credential fill` gets the token through credential.helper", () => {
+    const r = runToken(REQ, `${TOKEN}\n`);
+    const filled = spawnSync(
+      "git",
+      [
+        "-c",
+        `credential.helper=${HELPER}`,
+        "-c",
+        "credential.useHttpPath=true",
+        "credential",
+        "fill",
+      ],
+      {
+        input: REQ,
+        encoding: "utf8",
+        env: {
+          PATH: "/usr/bin:/bin",
+          HOME: r.dir,
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_TERMINAL_PROMPT: "0",
+          FACTORY_BROKER_ENV: path.join(r.dir, "no-broker.env"),
+          FACTORY_TOKEN_FILE: r.file,
+        },
+      },
+    );
+    expect(filled.status).toBe(0);
+    expect(filled.stdout).toContain("username=x-access-token\n");
+    expect(filled.stdout).toContain(`password=${TOKEN}\n`);
+  });
+});

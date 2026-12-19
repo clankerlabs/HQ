@@ -23,7 +23,7 @@ export interface PodDnsInput {
   target: DnsTarget;
   /** Zone name → id, resolved on the runner by a provider that needs it. */
   zoneIds?: Record<string, string>;
-  customModules?: Partial<Record<"compute" | "dns", string>>;
+  customModules?: Partial<Record<"dns", string>>;
 }
 
 export async function orchestratorPodDns(

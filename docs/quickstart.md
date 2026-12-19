@@ -24,18 +24,23 @@ What "your own accounts" means, and what the project never holds, is
 
 ## Pick the shape of your host
 
-Every shape needs a GitHub account: the sign-in is a GitHub App that one command
-creates with a single approval in your browser, so it asks you for no key. What
+Not sure what this place can do? `hq where` asks it, changes nothing, and says which place to use and the next
+command: whether the container engine starts a container here, the proxy and CA the machine runs with, which hosts it can reach,
+whether the home folder survives, and whether a browser is here ([`where`](cli.md#where)).
+
+Every shape that signs people in needs a GitHub account: the sign-in is a GitHub App that one command
+creates with a single approval in a browser on any device, so it asks you for no key. What
 differs is where the machine runs and what you create to reach it:
 
-| Shape                                        | Accounts besides GitHub                                                   | Credentials you create                                                                                                   | What it gives you                                                                                                                                                            |
-| -------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Reference** (`--profile hetzner`)          | A cloud server host, a DNS and edge account (one zone), a private network | Three tokens: the server host's, the edge account's (tunnel, DNS and storage scopes), the private network's OAuth client | No public port; an ssh and mosh address for every pod over your private network; the state in a bucket your CI can open. **The one that has run live: start here.**          |
-| **Your own server** (`--profile own-server`) | None: any Ubuntu 24.04 VM, on any cloud or in a rack                      | No API token: an ssh key pair, and one wildcard DNS record you write at any DNS host                                     | Web names behind the sign-in and the app, with the host's own certificates. Pods answer on the web; ssh to a pod over a public address is not built yet. Tested under mocks. |
-| **One cloud account** (`--profile aws`)      | One account with the instance, address, DNS zone and state                | One set of credentials for it                                                                                            | The same web names, with the engine creating the server. Tested under mocks.                                                                                                 |
+| Shape                                   | Accounts besides GitHub                                                            | Credentials you create                                                                                                   | What it gives you                                                                                                                                                                                         |
+| --------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **This machine** (`--profile docker`)   | None, and no server: the computer you run `hq` on, Linux with the container engine | None for one container of a public repository; with the sign-in, the GitHub App's one approval                           | Names under `localhost` that only this machine reaches, and the images built on it. **Experimental:** one container of a public repository, with no sign-in, is what has run ([below](#on-this-machine)). |
+| **Reference** (`--profile hetzner`)     | A cloud server host, a DNS and edge account (one zone), a private network          | Three tokens: the server host's, the edge account's (tunnel, DNS and storage scopes), the private network's OAuth client | No public port; an ssh and mosh address for every pod over your private network; the state in a bucket your CI can open. **The one that has run live: start here.**                                       |
+| **Your own server** (`--profile ssh`)   | None: any Ubuntu 24.04 VM, on any cloud or in a rack                               | No API token: an ssh key pair, and one wildcard DNS record you write at any DNS host                                     | Web names behind the sign-in and the app, with the host's own certificates. Pods answer on the web; ssh to a pod over a public address is not built yet. Tested under mocks.                              |
+| **One cloud account** (`--profile aws`) | One account with the instance, address, DNS zone and state                         | One set of credentials for it                                                                                            | The same web names, with the engine creating the server. Tested under mocks.                                                                                                                              |
 
 There is no provider for every cloud: a virtual machine on any other cloud is a
-server you already run, so it is the `own-server` shape. Whichever you pick, `hq init host
+server you already run, so it is the `ssh` profile. Whichever you pick, `hq init host
 --profile <shape>` writes the file and `hq setup plan --host <id>` lists
 each credential still missing, by name, with the permissions to give and no more.
 **The keys for the reference shape are three, and the sign-in is one click.** Export them in the shell that
@@ -49,13 +54,41 @@ hq secrets import --host <id> --from-env --mint
 
 They are copied into your own encrypted store, nothing is written to disk, and the broker key the pods
 are signed with is generated for you. The one step left to a person is the GitHub App: GitHub asks
-a person to confirm it, so `hq setup github-app` prints a link and you click once. `ssh-direct`
-(the `own-server` and `aws` shapes) is an alternative for a host without a private network, not the
-recommended path: it opens a port to the internet, which `compute.firewall.sshFrom` narrows.
+a person to confirm it, so `hq setup github-app` prints a link you open on any device, a phone included, and
+you click once. Reaching the host over `ssh` with `access.provider: none` (the `ssh` and `aws` profiles) is an
+alternative for a host without a private network, not the recommended path: it opens a port to the internet,
+which `machine.firewall.sshFrom` narrows.
 
 **Only a phone?** That is enough. The workflow of step 3 runs on GitHub, and every credential has a route a phone
 can take: one link that seals all the tokens in your browser, with the sealed text pasted to your agent, and one link for the App
 ([Set everything up from a phone](hosts.md#set-everything-up-from-a-phone)).
+
+### On this machine
+
+The machine you run `hq` on can be the host, with no account besides GitHub's and none at all for a public
+repository. The engine builds the images here, starts the reverse proxy on `127.0.0.1` and answers every name under
+`localhost`, so nothing needs a record and nobody else reaches it. It is experimental. There is no workflow, no `Images` run and no app
+to publish. What has run from end to end, in a coding agent's sandbox, is one container of a public repository with
+no sign-in:
+
+```sh
+hq init host --profile docker
+hq host images --host local
+hq host up --host local
+hq container provision --host local --user <your login> --repo ../<repo>/.devcontainer/devcontainer.json
+hq container shell --host local --user <your login> --repo ../<repo>/.devcontainer/devcontainer.json
+```
+
+Without `--gateway` the host file has no sign-in, so nobody signs in and the container clones only a public
+repository. The dev-container file names the image `host images` builds, `localhost/hq/factory-base:1`, and under
+`customizations.orchestrator.repo` the repository's `url` (and its `defaultBranch` when that is not `main`). The
+container clones that branch and runs what its `Procfile.dev` lists, and the default port's health path must answer
+HTTP 200, or the provision fails. When the branch has no `Procfile.dev`, the dev-container file writes one into the
+clone with `"onCreateCommand": "printf 'web: <dev server command>\\n' > Procfile.dev"`, the server listening on
+the port on `0.0.0.0`. `provision` prints the container's address under `localhost`.
+`hq container teardown` with the same flags, then `hq host down --host local --yes`, removes it again. With
+`--gateway` on `init host`, people sign in with the GitHub App at `http://app.localhost`; that path is covered by
+tests and has not run yet. What else a host on this machine does not do is [Known limits](known-limits.md#a-host-on-this-machine).
 
 The quickest way through is to [paste one prompt into your coding agent](agent-setup.md);
 this page is the same path by hand, and the reference shape is the one drawn below.
@@ -128,9 +161,11 @@ and no value is ever in the file.
 # .hq/hosts/acme.yml
 id: acme-hel1
 namePrefix: acme-dev
-compute:
+machine: # what the engine creates
   provider: hetzner
   hetzner: { serverType: cpx32, location: hel1, tokenFrom: secret:hetznerToken }
+runtime: compose # how pods run: Compose on the server's Docker
+transport: { provider: ssh } # how the engine reaches it
 ingress:
   provider: cloudflare-tunnel
   accountId: <your account id at the DNS and edge provider>
@@ -158,6 +193,7 @@ state:
     } # your account id at the edge provider
 image:
   namespace: ghcr.io/acme # where your HQ's Images workflow pushes (below)
+  signedBy: acme/hq@main # your HQ: the repository and branch whose Images workflow signs them (below)
   pull: { tokenFrom: secret:ghcrPullToken } # your images are private unless you change the package
 gateway: # the sign-in every pod name is behind, and the pods' coordination server
   host: api.acme.example # under one of dns.zones
@@ -165,7 +201,7 @@ gateway: # the sign-in every pod name is behind, and the pods' coordination serv
 ```
 
 That is the reference shape: a server with no public port. It is one of
-several. `hq init host --profile <own-server|aws|hetzner> --id <id>
+several. `hq init host --profile <ssh|aws|hetzner> --id <id>
 --zone <zone>` writes the file for a server you already run on any cloud, for
 one cloud account that holds everything, or for the shape above, and prints
 the secrets it still needs by name; `hq secrets import` stores them
@@ -195,10 +231,13 @@ in the store the spec names:
   (push access to a fleet repository), the short-lived tokens pods clone and
   push with, and the browser sign-in of the app of step 4 —
   `gatewayAppId`, `gatewayAppPrivateKey`, `gatewayGithubClientId`,
-  `gatewayGithubClientSecret`. One command creates it with a single approval
-  in your browser and stores all four:
-  `hq setup github-app --host .hq/hosts/acme.yml --org acme`
-  ([Starting a host](cli.md#starting-a-host)). Then install it on the
+  `gatewayGithubClientSecret`. It takes two halves and one approval:
+  `hq setup github-app --host .hq/hosts/acme.yml --org acme` prints a link you
+  open on any device (a phone will do), approve the App on GitHub, and the page
+  shows a sealed code; then
+  `hq setup github-app --host .hq/hosts/acme.yml --sealed < sealed.txt` takes
+  that code and stores all four
+  ([`setup github-app`](cli.md#setup-github-app)). Then install it on the
   fleet's repositories;
 - the **broker key** every pod's capability is signed with, which you mint:
   `hq secrets rotate GATEWAY_BROKER_SECRET --host .hq/hosts/acme.yml --yes`.
@@ -249,10 +288,14 @@ them in your own registry. A host that comes up before they exist has nothing to
    `standard.values.images` is `true`, and builds the engine at `standard.values.engineRef`, which `hq init` writes
    as the release your engine checkout runs. Commit and push it.
 2. Run the **Images** workflow once, from the default branch. It checks the engine out at that commit, builds both
-   images and pushes them to `ghcr.io/<owner of the HQ>` with the workflow's own token, so there is no secret to
-   add. Each image gets the exact tag of the release (`v1.45.0`), and `factory-base` also the float `1`.
-3. Name the same namespace in the host spec (`image.namespace`, above; `hq init host --image-namespace ghcr.io/acme`
-   writes it). The packages are private, so the host also names the read token it pulls with
+   images for linux/amd64 and linux/arm64 (each on a runner of its own architecture, `ubuntu-24.04` and
+   `ubuntu-24.04-arm`) and pushes them to `ghcr.io/<owner of the HQ>` with the workflow's own token, so there is no
+   secret to add. Each image is one multi-arch image under the exact tag of the release (`v1.45.0`), signed keyless
+   with cosign by the workflow's own identity, and `factory-base` also gets the float `1`.
+3. Name the same namespace in the host spec (`image.namespace`, above), and the repository and branch whose workflow signs
+   the images (`image.signedBy`): the host runs an image only with that signature.
+   `hq init host --image-namespace ghcr.io/acme --image-signer acme/hq@main` writes both. The packages are private, so
+   the host also names the read token it pulls with
    (`image.pull.tokenFrom`, a token with `read:packages`; `hq init host --private-images` adds the block). Making a
    package public is your decision, in the package's own settings.
 4. For a repository that builds its own container `FROM` the base image, name the same namespace there
@@ -352,7 +395,7 @@ name without a sign-in is sent to `https://app.<zone>/auth/pod`, so the web
 app has to be served at `app.<zone>`, talking to your `gateway.host`. It is a static build plus one
 edge worker on the same DNS and edge provider your host spec already names;
 by default the host does not serve it (`gateway.app.serve: external`, which `init host --profile hetzner` leaves
-as it is). `init host --gateway` writes `serve: host` for the `own-server` and `aws` profiles instead, which is
+as it is). `init host --gateway` writes `serve: host` for the `ssh` and `aws` profiles instead, which is
 tested under mocks only; then there is nothing to publish, as the end of this step says. Once, create the project, attach `app.<zone>`
 to it, and set its variable `API_ORIGIN` to `https://<gateway.host>`; then,
 for each engine release you pin, build and publish it from that checkout:
@@ -536,11 +579,19 @@ the store the spec names.
 
 ## Keeping the pins honest
 
-`hq doctor .devcontainer/devcontainer.json --host <id>` is the offline
-skew report: whether your caller's `uses:` and `orchestrator_ref:` are one
-40-character SHA, whether your base image is this engine's major, and every
-secret NAME the host references. A float or a disagreement exits 1, so it
-can gate a CI step.
+`hq doctor .devcontainer/devcontainer.json` is the offline skew report:
+whether your caller's `uses:` and `orchestrator_ref:` are one 40-character
+SHA, and whether your base image is this engine's major. A float or a
+disagreement exits 1, so it can gate a CI step.
+
+`--host <id>` names the host to check against (every secret NAME it
+references is reported) and adds the host's [readiness](cli.md#doctor),
+which is not offline: it runs `docker`, `ssh` and `tailscale` on the machine
+it runs on, connects to a server's port 22 and reads the vendor's API. A
+required check that is missing or failed exits 1 too, so a runner that gates
+on it with `--host` must carry the host's profile: for a host reached over
+its tailnet, a runner on that tailnet. Elsewhere, gate on the form without
+`--host`.
 
 ## What runs on your runner, and what the project can reach
 

@@ -1,0 +1,6 @@
+{
+  "tools": {
+    "http://deb.debian.org/debian": "apt-get, from the base image's own sources",
+    "http://deb.debian.org/debian-security": "apt-get: the security updates the same sources name"
+  }
+}

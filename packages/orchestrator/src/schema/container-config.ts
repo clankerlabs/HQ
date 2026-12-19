@@ -3,6 +3,13 @@ import { labelsUnderZone, unresolvablePlaceholders } from "../template.js";
 import { AccessSchema } from "./access.js";
 import { memberName, POD_WORKSPACE_DIR } from "./fleet.js";
 import type { ResolvedManifest } from "./resolved.js";
+import {
+  Cache,
+  CACHE_DESCRIPTION,
+  cacheEnvNames,
+  resolveCache,
+  type CacheManager,
+} from "./cache.js";
 import { BASE_IMAGE_REF } from "../replica.js";
 import {
   EnvName,
@@ -15,6 +22,7 @@ import {
   Zone,
 } from "./refs.js";
 import {
+  EgressAllowEntry,
   EgressDomain,
   EnvValue,
   GitRef,
@@ -402,7 +410,7 @@ const BucketName = z
  * on the app container's network namespace, so the app sees it on LOOPBACK
  * at `http://localhost:9000`, data on the `s3-data` volume; a one-shot
  * `s3-init` creates every bucket in `buckets` at each `up`. Which store, and
- * why it is no longer MinIO, is `container/compose.ts` `S3_IMAGE`; what this
+ * why it is no longer MinIO, is `pod/build.ts` `S3_IMAGE`; what this
  * schema promises is the S3 API, path-style, on loopback :9000.
  * The root secret is minted per provision. Its `exports` are the
  * four names `resources.r2[].exports` takes, so a repo moves from the
@@ -879,10 +887,10 @@ const EgressProxy = z
         "The proxy image, pinned by digest. Default: the iron-proxy release this engine was built against.",
       ),
     allow: z
-      .array(EgressDomain)
+      .array(EgressAllowEntry)
       .default([])
       .describe(
-        "Domains the pod may reach; everything else is refused by the proxy. Union across the pod's members.",
+        "Domains the pod may reach, or named lists of them (`github`, `npm`, `pypi`, `docker`); everything else is refused by the proxy. Union across the pod's members.",
       ),
     secrets: z
       .array(EgressSecret)
@@ -1057,6 +1065,7 @@ const ContainerConfigBase = z
     sync: Sync.default({ autoSyncSeconds: 0, restart: [] }),
     teardown: Teardown.default({ preserveVolumes: true }),
     egress: Egress.optional().describe(EGRESS_DESCRIPTION),
+    cache: Cache.optional().describe(CACHE_DESCRIPTION),
   })
   .strict()
   .superRefine((m, ctx) => {
@@ -1212,6 +1221,10 @@ const ContainerConfigBase = z
     };
     Object.keys(m.env.static).forEach((n) =>
       claim(n, "env.static", ["env", "static", n]),
+    );
+    // A cache's names point the manager at its volume (schema/cache.ts): nothing else may set them.
+    (Object.keys(m.cache ?? {}) as CacheManager[]).forEach((k) =>
+      cacheEnvNames(k).forEach((n) => claim(n, `cache.${k}`, ["cache", k])),
     );
     Object.keys(m.env.templated).forEach((n) =>
       claim(n, "env.templated", ["env", "templated", n]),
@@ -1435,7 +1448,11 @@ const ContainerConfigBase = z
  * Schemas are generated from the INPUT side, so no file can spell it.
  */
 export const ContainerConfigSchema = ContainerConfigBase.transform(
-  (m): ResolvedManifest => {
+  (written): ResolvedManifest => {
+    // `cache` as the resolved list (schema/cache.ts); it is the last key, so it is
+    // appended where it was written. An empty block is no cache at all.
+    const { cache: cacheBlock, ...m } = written;
+    const cache = resolveCache(cacheBlock);
     const { coordination, ...rest } = m;
     // The chat agents as one list: `harnesses`, else the one-agent shorthand
     // `harness`, else Claude Code. Spread over `m`, not `rest`: the keys keep
@@ -1453,14 +1470,16 @@ export const ContainerConfigSchema = ContainerConfigBase.transform(
         },
       },
     };
-    if (!coordination) return { ...rest, agents: resolved.agents };
-    return {
-      ...resolved,
-      coordination: {
-        space: memberName(m.repo.url ?? m.repo.name),
-        actorLabel: coordination.actorLabel,
-      },
-    };
+    const out = coordination
+      ? {
+          ...resolved,
+          coordination: {
+            space: memberName(m.repo.url ?? m.repo.name),
+            actorLabel: coordination.actorLabel,
+          },
+        }
+      : { ...rest, agents: resolved.agents };
+    return cache ? { ...out, cache } : out;
   },
 );
 

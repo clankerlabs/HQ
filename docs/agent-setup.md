@@ -62,7 +62,10 @@ repository in GitHub's site or app, and the agent pushes the HQ to it. A sandbox
 repository cannot go further: say so, and ask the user to give the agent access to it.
 
 **The engine runs in the HQ's workflow, not in the sandbox.** The sandbox holds no credential and keeps no
-state. So the host's state is a bucket, never a folder (offer `hetzner` or `aws` in step 3, or name a bucket
+state. One exception: when the sandbox itself has Docker Engine and its compose plugin, a `docker` host runs
+in the sandbox, with its state in a folder there ([on this machine](#on-this-machine)). That state ends with the
+sandbox, so write its host file with `--state ephemeral` and export anything worth keeping ([State](state.md)). Otherwise,
+the host's state is a bucket, never a folder (offer `hetzner` or `aws` in step 3, or name a bucket
 under `state:` for a server the user already runs: [host specs](hosts.md)), and after step 4 the agent writes
 the workflow of [the quickstart, step 3](quickstart.md#3-the-workflow--one-job-that-calls-the-reusable-workflow)
 with `pnpm hq init workflow --host <host id>` in the HQ's repository: it lands as `orchestrator.yml` in `.github/workflows`,
@@ -88,6 +91,75 @@ Steps 1 to 4 and 7 only write files, so they run in the sandbox as written; `hq 
 them there. The key pair of step 5 is for a server the user already runs and needs a terminal on that server:
 with only a phone, choose a shape where the engine creates the server.
 
+## On this machine
+
+The user may want to try it on the machine you run on, before any server exists. When that machine is Linux with
+Docker Engine and its compose plugin, the host can be the machine itself: the profile `docker`. It needs no
+server, no DNS zone, no ssh key, no registry, no image workflow and no token. The engine builds the images on the
+machine, publishes its reverse proxy on `127.0.0.1` only and answers every name under `localhost`, so nobody on
+another device reaches it. Each step below says what changes for it.
+
+It is **experimental**, and only one path has run from end to end, in a coding agent's cloud sandbox: one
+container of a public repository, from its dev-container file, on a host file written without `--gateway`, so
+nobody signs in and no credential of any kind is needed. The container runs what its `Procfile.dev` lists (step 7). A host on this machine with the `gateway:` block (people sign in
+with the GitHub App at `http://app.localhost`) is covered by tests only. Say this to the user when you offer it,
+and say that everyone given a container runs code on this machine ([trust](byoc.md#a-host-on-your-own-machine), [what
+it does not do yet](known-limits.md#a-host-on-this-machine)). Moving it to a server later is a second host file
+([moving a host](moving-hosts.md)).
+
+**Pods on a host with no gateway get their git token from the platform.** A host with no `gateway:` block (a
+host that is the sandbox or the CI runner the engine runs in, `transport.provider: local`) has no broker to hand pods a short-lived token. Its host
+file names the variable the token is in, never the token:
+
+```yaml
+git:
+  tokenEnv: HQ_GIT_TOKEN
+```
+
+The user sets that variable through the platform's own secret mechanism: the sandbox's environment secrets,
+or the CI's secrets. Never ask for the token in the conversation, and never print the variable. `provision`
+reads it, hands it to each pod as a read-only file, and stops with a message naming the variable when it is
+unset. A host with a gateway takes no `git` block: its pods get a token from the broker on every git
+operation. [Host specs](hosts.md#git-optional) has the details.
+
+**A sandbox that reaches the internet through a proxy needs no setting of the engine's.** On a host that is the
+machine the engine runs on, the engine passes on the proxy and the certificate authority it runs with
+(`HTTPS_PROXY`, `NO_PROXY`, the CA file `SSL_CERT_FILE` names): `host images` builds through them and each pod
+trusts the CA. A proxy on the sandbox's loopback is reached from a build over the machine's own network; a pod
+reaches it at `host.docker.internal`, so the proxy must also listen on Docker's bridge. The Docker client's own
+`proxies` setting (`~/.docker/config.json`) is the one to leave out: it puts the loopback proxy into every
+container, the reverse proxy included, which then cannot reach its own backends and answers 502. The next section is the
+step that needs both. [Host specs](hosts.md#egress-optional) has the details.
+
+**A host that is the sandbox keeps a state that ends with it.** In step 3, write its host file with
+`--state ephemeral` (the default where `CI` is set): the state lives in the sandbox's runtime folder and goes
+when the sandbox goes. To keep it, the user makes a key where the state should go next (`pnpm hq state key
+--out <file>` prints its recipient, `age1…`, which is not a secret), and the agent runs `pnpm hq state export
+--host <id> --recipient age1… --out <file>` before the end and hands the file over. Only the user's key opens
+it. On the next machine, `pnpm hq state import` takes the key from a file or, in a sandbox or a workflow, from
+a variable the platform's secrets set (`--identity-env <NAME>`): [State](state.md).
+
+## Prove a dev-container change here
+
+A change to a repository's `.devcontainer/devcontainer.json` is known to work when a container starts from it.
+When the machine you run on has Docker Engine and its compose plugin, the same steps as above prove it before
+the push, in a scratch HQ with a `docker` host of its own (no gateway, `--state ephemeral`): write the host
+file there, `host images`, `host up`, `container provision --repo <the file>`, a command inside it with
+`container shell`, `host diagnostics`, and then `container purge` and `host down --yes`, whatever the result
+(the script does this also after an error or a stop by SIGINT, SIGTERM or SIGHUP). The provision itself checks the
+routes, the hooks and that the health path answers HTTP 200; the diagnostics are read and shown as information,
+not judged. The script refuses to start, and removes nothing, when a `traefik` container, a `traefik-public`
+network or an answer on port 80 shows that a host already runs on the machine.
+
+It was run end to end in a coding agent's cloud sandbox on a small change (a port). Two things a sandbox adds.
+A proxy that listens on the sandbox's loopback only must be relayed to the Docker bridge for the length of the
+run: the script opens a listener on the bridge's address at the proxy's port (it prints it) that any container of the
+machine can use, and closes it at the end. And the verbs must run with a copy of the Docker client settings that has no `proxies` entry (see above);
+the user's own file is not touched. The first run builds images of a few gigabytes (about four minutes); a
+later one reuses them. Ask before the first. Without Docker (a Codex cloud task has none) say that the change is
+not proved, and stop: do not install an engine. The proof does not cover sign-in, other people, a private
+repository or the real host's network.
+
 ## 1. Check the machine
 
 ```sh
@@ -97,7 +169,13 @@ corepack --version # ships with node; it supplies the package manager
 ```
 
 Anything else the engine needs (an `ssh` client, for a server the user already runs) is reported by the
-verb that needs it.
+verb that needs it. For a host on this machine, also check the container engine; both must answer as the user who
+runs the verbs:
+
+```sh
+docker version
+docker compose version
+```
 
 ## 2. Make the HQ
 
@@ -131,14 +209,14 @@ From here on, work in that folder, and `hq` means `pnpm hq` run there (the verbs
 Read the repository first, so the questions are short: how it starts (a dev server command and its
 port), whether it needs a database, and which other repositories belong to the same project. Then ask:
 
-| Decision                   | What to offer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Where the machine runs** | Offer these in this order, because each one needs more accounts than the last, and say what is proven for each. `own-server`: a server the user already has, on any cloud (its address, the ssh user, which must be root or have passwordless `sudo`); no cloud account is needed, the state stays in a folder on this machine, and the user creates one wildcard DNS record. It uses `compute.provider: existing-host`, which is experimental and tested under mocks only (`hq validate` says so). `aws`: a new server in a cloud account the user already has (region, hosted zone id); tested under mocks only. `hetzner`: a new server with web traffic through an outbound tunnel (an edge account id); it needs the server cloud, the edge account and the private network, and it is the only kind that has run live from end to end, so recommend it to a user who has those accounts or is willing to make them. |
-| **The domain**             | The DNS zone the names will live under, for example `example.com`. For `own-server`, the user creates one wildcard record. For the others the engine does.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| **An email address**       | For the certificates the host obtains itself (`own-server` and `aws`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| **Which repositories**     | Each as `owner/name`. One becomes the default. A repository without a dev-container file is still included as a shared clone.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| **Who may use it**         | GitHub logins, or a GitHub organisation.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| **A host id**              | Default `dev-host`. Lowercase letters, digits and dashes.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Decision                   | What to offer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Where the machine runs** | Offer these in this order, because each one needs more accounts than the last, and say what is proven for each. `docker`: the machine you run on (Linux with Docker Engine), no account and no server, experimental, and nobody else reaches it ([above](#on-this-machine)). `ssh`: a server the user already has, on any cloud (its address, the ssh user, which must be root or have passwordless `sudo`); no cloud account is needed, the state stays in a folder on this machine, and the user creates one wildcard DNS record. It uses `machine.provider: existing`, which is experimental and tested under mocks only (`hq validate` says so). `aws`: a new server in a cloud account the user already has (region, hosted zone id); tested under mocks only. `hetzner`: a new server with web traffic through an outbound tunnel (an edge account id); it needs the server cloud, the edge account and the private network, and it is the only kind that has run live from end to end, so recommend it to a user who has those accounts or is willing to make them. |
+| **The domain**             | The DNS zone the names will live under, for example `example.com`. For `ssh`, the user creates one wildcard record. For the others the engine does. Not asked for `docker`: its names are under `localhost`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| **An email address**       | For the certificates the host obtains itself (`ssh` and `aws`). Not asked for `docker`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| **Which repositories**     | Each as `owner/name`. One becomes the default. A repository without a dev-container file is still included as a shared clone. For `docker`, one public repository.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| **Who may use it**         | GitHub logins, or a GitHub organisation. For `docker`, the user's own login.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| **A host id**              | Default `dev-host`. Lowercase letters, digits and dashes.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
 ## 4. Write the host file
 
@@ -153,7 +231,8 @@ and it never creates the host: step 9 is the owner's own run. The steps below ar
 at a time, and either way the rules above hold.
 
 ```sh
-hq init host --profile own-server --id <host id> --zone <zone> --address <address> --email <email> --gateway
+hq init host --profile docker
+hq init host --profile ssh --id <host id> --zone <zone> --address <address> --email <email> --gateway
 hq init host --profile aws --id <host id> --zone <zone> --region <region> --hosted-zone <zone id> --email <email> --gateway
 hq init host --profile hetzner --id <host id> --zone <zone> --account <edge account id> --gateway
 ```
@@ -162,6 +241,11 @@ Run the one that matches the choice in step 3. `--gateway` adds the sign-in serv
 needs; leave it out only for a host nobody will sign in to. The verb checks the file against the schema
 before it writes `.hq/hosts/<host id>.yml`, never overwrites, and prints what is left. Do those things in the
 order it prints them; steps 5 and 6 below are the usual ones.
+
+`docker` takes no zone, address or email; add `--port <port>` when port 80 of the loopback is taken. Leave
+out `--gateway` for the path that has run (no sign-in, one container of a public repository): the verb then prints
+`host images`, `host up` and `container provision`, and nothing to approve. Add it only when the user wants to try
+the sign-in, which has not run end to end on this machine; its steps begin with the GitHub App.
 
 ## 5. Store the credentials
 
@@ -180,6 +264,10 @@ again after each group; it is the checklist.
 If the host keeps its state in the user's edge account, the engine cannot read the store until
 `REPLICATOR_STATE_TOKEN` (the token the plan names for that account) is in the environment. That is the first
 console token to get; the plan says so when it cannot read the store.
+
+On this machine there is no key pair, no console token and no link to fill in. Without `--gateway` the
+plan says nothing is needed. With it, the plan lists two things: the GitHub App (step 6) and the broker key the
+engine mints. Go on to step 6 or 7.
 
 For a server the user already runs, the engine logs in with a key pair of its own:
 
@@ -213,19 +301,24 @@ themselves in the chat.
 
 ## 6. Create the sign-in
 
-People sign in with GitHub. One command creates the App the host uses for that, with a single approval in
-the user's browser, and stores its credentials. A second mints the key each pod's capability is signed
+People sign in with GitHub. One command, run twice, creates the App the host uses for that, with a single
+approval in the user's browser on any device: the first run prints the link, the second (`--sealed`) stores
+the App's credentials. A third command mints the key each pod's capability is signed
 with.
 
 ```sh
 hq setup github-app --host <host id> --org <organisation>   # omit --org for a personal account
+hq setup github-app --host <host id> --sealed < sealed.txt   # the sealed code the page showed
 hq secrets rotate GATEWAY_BROKER_SECRET --host <host id> --yes
 ```
 
-**Approval for the user:** open the link it prints in a browser on this machine and confirm. With no browser
-on this machine, `hq setup github-app --host <host id> --link` prints a link the user opens anywhere, a phone
-included; the page it leads to shows a sealed code, and `--sealed` takes that text on standard input.
-Then ask the user to install the App on every repository in the fleet; the verb prints the link.
+**Approval for the user:** give the user the link it prints. They open it on any device (a phone will do; this
+machine needs no browser) and approve the App on GitHub. The page then shows a sealed code: the user hands
+that text back, and `hq setup github-app --host <host id> --sealed` takes it on standard input. The sealed
+text is no secret; the bare code would be, which is why the page never shows one. Then ask the user to
+install the App on every repository in the fleet; the verb prints the link.
+
+On this machine, skip this step when the host file has no `gateway:` block.
 
 ## 7. Write the repository files
 
@@ -238,6 +331,10 @@ hq init devcontainer --dir ../<repo name> --name <repo name> --port web=<port>:p
 
 `--port` is `label=number[:public][:health path]`. Use the port and health path found in step 3. Ask the
 user which image their own build produces if it is not obvious; the default is the engine's base image.
+The container starts what `Procfile.dev` at the repository's root lists (`web: <command>`, one line per process),
+and the default port's health path must answer HTTP 200 once it is up, or the provision fails. If the repository
+has none, write one on the same branch with the dev server of step 3, listening on that port on every address
+(`0.0.0.0`), or name another file under `customizations.orchestrator.procfile`.
 
 In the HQ's repository:
 
@@ -257,6 +354,31 @@ hq validate --host <host id> --offline
 
 Tell the user to merge the branches. Once they have, run it again without `--offline`.
 
+On this machine, for the path that has run, there is no fleet file: the container is one repository's, made from
+its dev-container file, and the repository must be public. Write the file with the image the host builds for itself
+(step 9 builds it):
+
+```sh
+hq init devcontainer --dir ../<repo name> --name <repo name> --port web=<port>:public:/ --image localhost/hq/factory-base:1
+```
+
+Then add to it, under `customizations.orchestrator.repo`, the repository's `url` (its `https` address on GitHub) and
+its `defaultBranch` when that is not `main`. The container clones that branch and runs what its `Procfile.dev`
+lists, and the default port's health path must answer HTTP 200, or the provision fails. A `Procfile.dev` on the
+user's own branch is not seen until it is merged. When the default branch has
+none, add an `onCreateCommand` that writes it into the clone, with the dev server of step 3 on the port, on every
+address:
+
+```jsonc
+"onCreateCommand": "printf 'web: <dev server command>\\n' > Procfile.dev",
+```
+
+Check it against the host:
+
+```sh
+hq validate ../<repo name>/.devcontainer/devcontainer.json --host <host id>
+```
+
 ## 8. Preview, then ask
 
 ```sh
@@ -265,9 +387,21 @@ hq plan host <host id>
 ```
 
 `plan host` changes nothing. Summarise it for the user in a few lines: what it would create, where, and
-which public names it would answer on. **Approval for the user:** do not continue without a clear yes.
+which public names it would answer on. On this machine nothing is created in a cloud: say that the next steps
+build images of a few gigabytes on this machine, start containers on it and take port 80 (or `--port`) of its
+loopback, and ask the same way. **Approval for the user:** do not continue without a clear yes.
 
 ## 9. Bring the host up
+
+On this machine, skip the rest of this step: there is no `Images` workflow, no registry and no record. The engine
+builds the images here (the base image, and the gateway's with a `gateway:` block), which takes a few minutes the
+first time (under three in the recorded run), then starts the host. Without a fleet file, leave out
+`--fleet`:
+
+```sh
+hq host images --host <host id>
+hq host up --host <host id>
+```
 
 The host pulls two images, `factory-base` and `factory-gateway`, which nobody publishes: the HQ builds them with
 its own `Images` workflow, which a copy of hq carries ready to run
@@ -284,7 +418,7 @@ GitHub, so before the first `host up`:
 hq host up --host <host id> --fleet .hq/factory.yml
 ```
 
-When the names are the user's to write (`dns.provider: manual`, always for `own-server`), `host up` ends by
+When the names are the user's to write (`dns.provider: manual`, always for `ssh`), `host up` ends by
 printing the exact record, for example `*.dev.example.com  A  203.0.113.10`. Give it to the user to create at
 their DNS host; the first pod's checks wait for the names to resolve, so create it before step 10.
 
@@ -298,6 +432,15 @@ hq host diagnostics --host <host id>
 The first prints the pod's card: its public name, its address and how to connect. Give it to the user.
 The second reads the proxy, the sign-in service and the host's own log: report anything it flags.
 
+On this machine, the path that has run makes the container from the dev-container file of step 7 and opens a
+shell in its clone. The card names the container's address under `localhost`; open it on this machine only:
+
+```sh
+hq container provision --host <host id> --user <login> --repo ../<repo name>/.devcontainer/devcontainer.json
+hq container shell --host <host id> --user <login> --repo ../<repo name>/.devcontainer/devcontainer.json
+hq host diagnostics --host <host id>
+```
+
 The public names answer only behind the sign-in, and the sign-in page is the web app. A host serves it
 itself when its spec says `gateway.app.serve: host` (it needs a gateway image release that carries the
 app, and `hq host converge` refuses with a message when it does not). Otherwise the app is
@@ -307,8 +450,13 @@ published as a static site; [the quickstart](quickstart.md) step 4 has it.
 
 Tell the user, in this order: the address of the app and of their pod, how to connect from a terminal and
 from a phone, which files were added and on which branches, which secret names are stored and where (the
-host's own store, on this machine for a `local` state, which they should back up), and the commands to
+host's own store, on this machine for a `file` state, which they should back up), and the commands to
 remove everything again (`hq container teardown`, `hq host down`).
+
+On this machine, the address is under `localhost` and works on this machine only, the shell is
+`hq container shell`, the state and the stored names are in the user's config folder, and removing it all is
+`hq container teardown` with the flags of `provision`, then `hq host down --host <host id> --yes`. Say that the
+host stops when the machine sleeps.
 
 When more than one person or machine will run the verbs, move the state to a bucket
 ([host specs](hosts.md), "state") and the workflow in [the quickstart](quickstart.md) takes over from
@@ -317,7 +465,7 @@ the commands above.
 ## 12. Give the HQ a home of its own
 
 Skip this if step 9 already did it. The images and the host's workflow live in the HQ's repository, so that
-needs a remote on GitHub. Ask the user to create an empty one (no README), then:
+needs a remote on GitHub. On this machine nothing needs it yet; offer it so the HQ is not lost with the machine. Ask the user to create an empty one (no README), then:
 
 ```sh
 git remote add origin <the new repository's address>

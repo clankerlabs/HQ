@@ -26,13 +26,20 @@ const EXAMPLE = path.join(
 );
 
 describe("orchestrator in the `.hq/` folder of a repository (network)", () => {
+  const data = tmp();
   const orchestrator = (
     cwd: string,
     args: string[],
     config: string,
     input?: string,
   ) => {
-    const env: NodeJS.ProcessEnv = { ...process.env, XDG_CONFIG_HOME: config };
+    // The engine keeps a host's state and secrets under the data folder: a folder of this test's own, so
+    // a run starts with none and a second run on one machine finds nothing the first stored.
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      XDG_CONFIG_HOME: config,
+      XDG_DATA_HOME: data,
+    };
     delete env.FACTORY_ROOT;
     return spawnSync(process.execPath, [BIN, ...args], {
       cwd,
@@ -51,7 +58,9 @@ describe("orchestrator in the `.hq/` folder of a repository (network)", () => {
     const early = orchestrator(hq, ["plan", "host", "mine"], config);
     expect(early.status).toBe(1);
     expect(early.stderr).not.toMatch(/not found/);
-    expect(early.stderr).toMatch(/existing-host, so the root key/);
+    expect(early.stderr).toMatch(
+      /machine\.provider is existing, so the root key/,
+    );
     expect(early.stderr).toMatch(/orchestrator secrets set hostSshPrivateKey/);
     // The state a person fixes is an error line, not a stack.
     expect(early.stderr).not.toMatch(/\n\s+at /);

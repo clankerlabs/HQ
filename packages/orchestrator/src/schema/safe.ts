@@ -1,3 +1,4 @@
+import { EGRESS_BUNDLE_NAMES } from "../pod/egress.js";
 import { z } from "zod";
 
 /**
@@ -172,15 +173,35 @@ export const EgressDomain = z
   );
 
 /**
+ * An entry of an allow list: a domain, a subdomain glob, or the name of one of the engine's named
+ * lists (pod/egress.ts `EGRESS_BUNDLES`), which stands for every domain it holds.
+ */
+export const EgressAllowEntry = z
+  .string()
+  .max(253)
+  .regex(
+    new RegExp(
+      `^(?:${EGRESS_BUNDLE_NAMES.join("|")})$|${EGRESS_DOMAIN_PATTERN.source}`,
+    ),
+    `a domain (\`api.example.com\`), a subdomain glob (\`*.example.com\`) or a named list (${EGRESS_BUNDLE_NAMES.map((n) => `\`${n}\``).join(", ")})`,
+  );
+
+/**
  * The registry name of an image that exists only on the machine that built it (`localhost/…`, with no
  * port: `localhost:5000` is a registry like any other). Docker reads a first component of `localhost`
  * as a registry, so a pull of such an image never leaves the machine.
  */
 const MACHINE_REGISTRY = "localhost";
 
-/** The registry host an image reference is pulled from (`docker.io` when it names none). */
+/**
+ * The registry host an image reference is pulled from (`docker.io` when it names none). As Docker
+ * reads it: the first component is a registry only when another follows it, so `traefik:v3@sha256:…`
+ * is Docker Hub's and its `:` is the tag's.
+ */
 export function registryHost(imageRef: string): string {
-  const first = imageRef.split("/")[0]!;
+  const parts = imageRef.split("/");
+  if (parts.length === 1) return "docker.io";
+  const first = parts[0]!;
   return first.includes(".") ||
     first.includes(":") ||
     first === MACHINE_REGISTRY

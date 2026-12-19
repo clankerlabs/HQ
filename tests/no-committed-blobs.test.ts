@@ -3,6 +3,7 @@ import * as path from "node:path";
 import * as yaml from "yaml";
 import { HostSpecSchema } from "../packages/orchestrator/src/schema/host.js";
 import { requiredSecrets } from "../packages/orchestrator/src/schema/preflight.js";
+import { runtimeOf } from "../packages/orchestrator/src/runtime/index.js";
 
 /**
  * NO committed secret of any kind: no ciphertext blob and no plaintext
@@ -164,7 +165,16 @@ describe("every `secret:NAME` an example host spec references is in the docs", (
       const spec = HostSpecSchema.parse(
         yaml.parse(fs.readFileSync(file, "utf8")),
       );
-      for (const { name } of requiredSecrets(spec))
+      // A runtime not built yet refuses the providers (they are asked only of a host the engine can run), so its
+      // names are the `secret:NAME` references the file itself holds: the same names, read from the text.
+      const names = runtimeOf(spec).built
+        ? requiredSecrets(spec).map((s) => s.name)
+        : [
+            ...fs
+              .readFileSync(file, "utf8")
+              .matchAll(/secret:([A-Za-z_][A-Za-z0-9_]*)/g),
+          ].flatMap((m) => (m[1] ? [m[1]] : []));
+      for (const name of names)
         if (!docs.includes(name)) missing.push(`${rel(file)}: ${name}`);
     }
     expect(missing).toEqual([]);

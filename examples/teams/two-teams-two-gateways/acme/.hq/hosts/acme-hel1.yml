@@ -5,16 +5,22 @@
 id: acme-hel1 # own: one host belongs to one fleet
 namePrefix: acme-dev # own: the server, key and firewall names
 
-compute:
+machine:
   provider: hetzner
   hetzner:
     serverType: cpx32
     location: hel1
     image: ubuntu-24.04
     tokenFrom: secret:hetznerToken
-  sshKeyFrom:
-    privateKey: secret:hostSshPrivateKey
-    publicKey: secret:hostSshPublicKey
+
+runtime: compose
+
+transport:
+  provider: ssh
+  ssh:
+    keyFrom:
+      privateKey: secret:hostSshPrivateKey
+      publicKey: secret:hostSshPublicKey
 
 ingress:
   provider: cloudflare-tunnel

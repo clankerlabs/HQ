@@ -2,6 +2,12 @@ import { createHash } from "node:crypto";
 import * as yaml from "yaml";
 import type { ResolvedManifest } from "../schema/resolved.js";
 import type { PodEgressPaths } from "./layout.js";
+import {
+  type ContainerProxy,
+  EGRESS_BUNDLES,
+  egressDeniedAddresses,
+  expandEgressAllow,
+} from "../pod/egress.js";
 
 /**
  * The per-pod EGRESS PROXY (`egress.proxy`; the pod holds only proxy tokens): iron-proxy (https://github.com/paradigmxyz/iron-proxy),
@@ -16,8 +22,14 @@ import type { PodEgressPaths } from "./layout.js";
  *     on it, and `net` (the pod's network namespace, so every member) joins
  *     it and takes the proxy as its DNS server — every name that is not in
  *     `EGRESS_DNS_PASSTHROUGH` resolves to the proxy, so HTTP(S) flows
- *     through it. It is DNS-steered, not a firewall: a workload that dials a
- *     literal IP goes around it (docs/factory-yml.md says so);
+ *     through it. A workload that dials a literal address instead meets
+ *     `net`'s lockdown chain (images/entrypoint.sh `apply_egress_lockdown`),
+ *     which lets a member's new connections reach the proxy and nothing else;
+ *   - whatever name or address a request names, the proxy refuses to dial
+ *     cloud metadata, loopback, link-local and private addresses
+ *     (`upstream_deny_cidrs`, pod/egress.ts `egressDeniedAddresses`), checked
+ *     on the address it resolved, so a name pointed inward is refused like the
+ *     address written out;
  *   - the proxy terminates TLS with a CA the engine generates on the host at
  *     the first provision (`_egress/ca.{crt,key}`); the certificate is
  *     mounted read-only into every member, whose entrypoint installs it into
@@ -53,9 +65,9 @@ export const EGRESS_IMAGE =
 
 /** Where the proxy finds its files (iron-proxy's documented layout). */
 export const EGRESS_CONFIG_MOUNT = "/etc/iron-proxy/proxy.yaml";
-const EGRESS_CA_CERT_MOUNT = "/etc/iron-proxy/ca.crt";
-const EGRESS_CA_KEY_MOUNT = "/etc/iron-proxy/ca.key";
-const EGRESS_SECRETS_MOUNT = "/etc/iron-proxy/secrets";
+export const EGRESS_CA_CERT_MOUNT = "/etc/iron-proxy/ca.crt";
+export const EGRESS_CA_KEY_MOUNT = "/etc/iron-proxy/ca.key";
+export const EGRESS_SECRETS_MOUNT = "/etc/iron-proxy/secrets";
 
 /**
  * iron-proxy's management API (`management:` in `proxy.yaml`; v0.52.0
@@ -95,7 +107,7 @@ const SYSTEM_CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt";
  * The proxy forwards these lookups to its OS resolver, so the answer is the
  * real address and the traffic never touches the proxy.
  */
-const EGRESS_DNS_PASSTHROUGH = [
+export const EGRESS_DNS_PASSTHROUGH = [
   "tailscale.com",
   "*.tailscale.com",
   "*.tailscale.io",
@@ -110,16 +122,10 @@ const EGRESS_DNS_PASSTHROUGH = [
  * calls is its `egress.proxy.allow` to declare; a member that declares its
  * own list gets exactly that list and not this one.
  */
-export const EGRESS_BASELINE_ALLOW = [
-  "github.com",
-  "*.github.com",
-  "*.githubusercontent.com",
-  "ghcr.io",
-  "*.pkg.github.com",
-  "registry.npmjs.org",
-  "*.npmjs.org",
-  "pypi.org",
-  "files.pythonhosted.org",
+export const EGRESS_BASELINE_ALLOW: readonly string[] = [
+  ...EGRESS_BUNDLES.github,
+  ...EGRESS_BUNDLES.npm,
+  ...EGRESS_BUNDLES.pypi,
   "archive.ubuntu.com",
   "security.ubuntu.com",
   "deb.debian.org",
@@ -147,7 +153,7 @@ export const EGRESS_BASELINE_ALLOW = [
   "cloudcode-pa.googleapis.com",
   // Google's token endpoint: the sign-in code the developer pastes is exchanged here, from the pod.
   "oauth2.googleapis.com",
-] as const;
+];
 
 type EgressManifest = Pick<ResolvedManifest, "egress"> & {
   access?: Pick<ResolvedManifest["access"], "ssh"> | undefined;
@@ -318,6 +324,10 @@ export interface EgressPlan {
   ipRange: string;
   /** Every domain the proxy lets through: the members' `allow` and the hosts of their `secrets`. */
   allow: string[];
+  /** The address ranges the proxy refuses to dial (pod/egress.ts `egressDeniedAddresses`). */
+  deny: string[];
+  /** The machine's proxy this one chains to, as a container dials it; absent = the proxy dials out itself. */
+  upstream?: ContainerProxy | undefined;
   passthrough: string[];
   secrets: EgressSecretPlan[];
   /**
@@ -427,6 +437,10 @@ export function podEgress(
   members: readonly EgressManifest[],
   opts: {
     gatewayHost?: string | undefined;
+    /** The host spec's `egress.allow`: bundles and domains every pod on the host may reach. */
+    hostAllow?: readonly string[] | undefined;
+    /** The machine's proxy, when the host has one (pod/egress.ts `containerProxy`). */
+    upstream?: ContainerProxy | undefined;
     /**
      * The pod's slot in the host's ledger. `provisionPod` always passes the
      * one the host gave; a plan made without a host (an offline `plan`, a
@@ -494,13 +508,18 @@ export function podEgress(
     proxyIp: withHostOctet(subnet, EGRESS_PROXY_HOST_OCTET),
     ipRange: subnet.replace(/\.0\/24$/, `.${EGRESS_IP_RANGE_HOST_OCTET}/25`),
     allow: unique([
-      ...on.flatMap((p) => p.allow),
+      ...expandEgressAllow([
+        ...on.flatMap((p) => p.allow),
+        ...(opts.hostAllow ?? []),
+      ]),
       ...secrets.flatMap((s) => s.hosts),
       ...members.flatMap((m) => {
         const h = keySourceHost(m.access?.ssh.keySource);
         return h ? [h] : [];
       }),
     ]).sort(),
+    deny: egressDeniedAddresses(opts.upstream),
+    ...(opts.upstream ? { upstream: opts.upstream } : {}),
     passthrough: [...EGRESS_DNS_PASSTHROUGH],
     secrets,
   };
@@ -577,7 +596,11 @@ export function renderProxyConfig(plan: EgressPlan): string {
       proxy_ip: plan.proxyIp,
       passthrough: plan.passthrough,
     },
-    proxy: { http_listen: ":80", https_listen: ":443" },
+    proxy: {
+      http_listen: ":80",
+      https_listen: ":443",
+      upstream_deny_cidrs: plan.deny,
+    },
     tls: { ca_cert: EGRESS_CA_CERT_MOUNT, ca_key: EGRESS_CA_KEY_MOUNT },
     transforms,
     management: {
@@ -587,23 +610,6 @@ export function renderProxyConfig(plan: EgressPlan): string {
     log: { level: "info" },
   };
   return yaml.stringify(doc, { lineWidth: 0 });
-}
-
-/**
- * The proxy's bind mounts, host path → container path, in the order compose
- * lists them. The secrets are ONE directory mount: a value
- * renamed into the directory is seen inside at once, where a single-file
- * mount pins the inode the rename replaced —
- * that is what lets `net` change a connected value without recreating the
- * proxy.
- */
-export function egressProxyVolumes(paths: PodEgressPaths): string[] {
-  return [
-    `${paths.config}:${EGRESS_CONFIG_MOUNT}:ro`,
-    `${paths.caCert}:${EGRESS_CA_CERT_MOUNT}:ro`,
-    `${paths.caKey}:${EGRESS_CA_KEY_MOUNT}:ro`,
-    `${paths.secretsDir}:${EGRESS_SECRETS_MOUNT}:ro`,
-  ];
 }
 
 /**

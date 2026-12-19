@@ -1,0 +1,56 @@
+# A machine a program of yours hands over: a server from a pool, a lab box, a
+# machine on a cloud the engine has no provider for. The program speaks JSON on
+# standard input and output (`../../providers/machine-program.mjs`); the engine
+# asks it for the machine, logs in over ssh with the host's own key pair, and
+# does the rest exactly as for a server you already have (profile `ssh`).
+id: acme-exec
+namePrefix: acme-exec
+
+machine:
+  provider: exec
+  exec:
+    # The program and its arguments, no shell. A path with a `/` starts at this file's folder.
+    command: [node, ../../providers/machine-program.mjs]
+    # Your program's credential, from the host's own secret store. Omit it when it needs none:
+    # env:
+    #   EXAMPLE_CLOUD_TOKEN: secret:exampleCloudToken
+    # Handed to the program as `config` in every request; the engine never reads it.
+    settings:
+      pool: [203.0.113.10, 203.0.113.11]
+      lease: /var/lib/hq/acme-exec-leases.json
+  firewall:
+    # You confirm that sshd answers on the public address; the machine's own firewall opens it.
+    ssh: true
+
+runtime: compose
+
+transport:
+  provider: ssh
+  ssh:
+    # The login the program makes the host's key work for: root, or a user with passwordless sudo.
+    user: ubuntu
+    keyFrom:
+      privateKey: secret:hostSshPrivateKey
+      publicKey: secret:hostSshPublicKey
+
+ingress:
+  provider: direct
+  tls:
+    email: ops@example.com
+
+dns:
+  # Nothing is written for you: one wildcard record at the machine's address covers every name.
+  provider: manual
+  zones: [dev.example.com]
+
+access:
+  provider: none
+
+secrets:
+  provider: orchestrator
+
+state:
+  provider: orchestrator
+  orchestrator:
+    backend: file
+    app: acme-exec-host

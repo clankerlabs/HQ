@@ -1,0 +1,676 @@
+import { describe, it, expect, beforeEach, afterEach } from "@jest/globals";
+import { spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { run, type Io } from "../src/cli.js";
+import { replicaRoot } from "../src/replica.js";
+import { FEATURE_NAMES } from "../src/features/catalog.js";
+import { runtimeOf } from "../src/runtime/index.js";
+import {
+  IN_PLACE_FEATURES,
+  IN_PLACE_FEATURE_NAMES,
+} from "../src/runtime/in-place/features.js";
+import { buildInPlaceModel } from "../src/runtime/in-place/model.js";
+import {
+  platformGuidance,
+  renderSetupScript,
+  SANDBOX_PLATFORMS,
+} from "../src/runtime/in-place/render.js";
+import { hqRepoDir } from "../src/fleet/hq.js";
+import { selectTargets, loadHqFleet } from "../src/fleet/list.js";
+
+/**
+ * The in-place runtime: a sandbox with no container runtime is set up by ONE script, rendered from the
+ * fleet and from each repository's own dev-container file. These tests render it from real temporary
+ * git repositories and the engine's real Feature folders, read it as text, check it with bash and
+ * (where it is installed) shellcheck, and run the verb. The script RUNNING, twice, in a fresh Ubuntu
+ * container is `in-place.net.test.ts`.
+ */
+
+const haveGit = spawnSync("git", ["--version"]).status === 0;
+const maybe = haveGit ? describe : describe.skip;
+const HOST_FIXTURE = path.join(
+  __dirname,
+  "fixtures",
+  "manifests",
+  "hosts",
+  "acme-hel1.yml",
+);
+
+let tmp: string;
+let hq: string;
+let hqDir: string;
+let env: NodeJS.ProcessEnv;
+
+function git(cwd: string, ...args: string[]): void {
+  const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", env });
+  if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+}
+
+function checkout(
+  dir: string,
+  origin: string,
+  files: Record<string, string> = {},
+) {
+  fs.mkdirSync(dir, { recursive: true });
+  git(dir, "init", "-q", "-b", "main");
+  git(dir, "remote", "add", "origin", origin);
+  fs.writeFileSync(path.join(dir, "README.md"), `# ${path.basename(dir)}\n`);
+  for (const [f, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+    fs.writeFileSync(path.join(dir, f), text);
+  }
+  git(dir, "add", ".");
+  git(dir, "commit", "-q", "-m", "first");
+}
+
+const entry = (slug: string) => `  - url: https://github.com/${slug}
+    ref: main
+    access:
+      github:
+        org: acme
+`;
+
+const APP = {
+  name: "app",
+  image: "acme/app",
+  forwardPorts: [3000],
+  portsAttributes: { "3000": { label: "web" } },
+  features: {
+    "ghcr.io/acme/features/python": {},
+    "ghcr.io/acme/features/postgres": {},
+    "ghcr.io/acme/features/tsx": { version: "4.20.6" },
+    "ghcr.io/acme/features/mosh": {},
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {},
+  },
+  onCreateCommand: "echo post-clone-ran",
+  postCreateCommand: {
+    migrate: 'echo migrating "$DATABASE_URL"',
+    "may fail": "false",
+  },
+  containerEnv: { NODE_ENV: "development", GREETING: 'it\'s "quoted"' },
+  customizations: {
+    orchestrator: {
+      ports: { web: { auth: "none" } },
+      lifecycle: { bestEffort: ["may fail"] },
+      services: {
+        postgres: {
+          version: "image-provided",
+          databases: ["app_dev", "app_test"],
+          exports: { DATABASE_URL: "app_dev", TEST_DATABASE_URL: "app_test" },
+        },
+        redis: { exports: { url: "REDIS_URL" } },
+      },
+      env: {
+        file: ".env.local",
+        templated: { PUBLIC_URL: "https://{hostname}" },
+        secrets: ["API_TOKEN"],
+        optionalSecrets: ["MAYBE_TOKEN"],
+      },
+    },
+  },
+};
+const LIB = {
+  name: "lib",
+  image: "acme/lib",
+  forwardPorts: [4000],
+  portsAttributes: { "4000": { label: "lib" } },
+  features: { "ghcr.io/acme/features/tsx": { version: "4.20.6" } },
+  customizations: { orchestrator: { ports: { lib: { auth: "none" } } } },
+};
+
+function setup(
+  devcontainers: Record<string, unknown | null> = { app: APP, lib: LIB },
+) {
+  checkout(hq, "git@github.com:acme/hq.git");
+  fs.mkdirSync(path.join(hqDir, "hosts"), { recursive: true });
+  fs.copyFileSync(HOST_FIXTURE, path.join(hqDir, "hosts", "acme-hel1.yml"));
+  const names = Object.keys(devcontainers);
+  fs.writeFileSync(
+    path.join(hqDir, "factory.yml"),
+    `version: 1\nhost: ./hosts/acme-hel1.yml\nrepos:\n${entry("acme/HQ")}${names.map((n) => entry(`acme/${n}`)).join("")}`,
+  );
+  for (const n of names) {
+    const dc = devcontainers[n];
+    checkout(
+      path.join(tmp, n),
+      `git@github.com:acme/${n}.git`,
+      dc === null
+        ? {}
+        : { ".devcontainer/devcontainer.json": JSON.stringify(dc, null, 2) },
+    );
+  }
+}
+
+function model() {
+  const load = loadHqFleet(path.join(hqDir, "factory.yml"), undefined, { env });
+  if (load.status !== "ok") throw new Error(JSON.stringify(load));
+  const { targets } = selectTargets(load.value, {});
+  return buildInPlaceModel({
+    hqRoot: hqRepoDir(load.value.hq.root),
+    targets,
+    readDevcontainerText: (t) => {
+      const f = path.join(t.dir, ".devcontainer", "devcontainer.json");
+      return fs.existsSync(f) ? fs.readFileSync(f, "utf8") : undefined;
+    },
+    root: replicaRoot(),
+    env,
+  });
+}
+
+async function cli(...argv: string[]) {
+  const out: string[] = [];
+  const err: string[] = [];
+  const io: Io = { out: (s) => out.push(s), err: (s) => err.push(s), env };
+  const code = await run(argv, io);
+  return { code, out: out.join("\n"), err: err.join("\n") };
+}
+
+beforeEach(() => {
+  tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "in-place-")));
+  hq = path.join(tmp, "hq");
+  hqDir = path.join(hq, ".hq");
+  env = {
+    PATH: process.env.PATH ?? "/usr/bin:/bin",
+    HOME: tmp,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_AUTHOR_NAME: "t",
+    GIT_AUTHOR_EMAIL: "t@example.test",
+    GIT_COMMITTER_NAME: "t",
+    GIT_COMMITTER_EMAIL: "t@example.test",
+  };
+});
+
+afterEach(() => {
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+describe("what each Feature is without a container", () => {
+  it("decides every Feature of the catalog, and no other", () => {
+    expect([...IN_PLACE_FEATURE_NAMES].sort()).toEqual(
+      [...FEATURE_NAMES].sort(),
+    );
+    expect(Object.keys(IN_PLACE_FEATURES).sort()).toEqual(
+      [...FEATURE_NAMES].sort(),
+    );
+  });
+
+  it("names a reason for every Feature it skips", () => {
+    for (const [name, how] of Object.entries(IN_PLACE_FEATURES))
+      if (how.how === "skip")
+        expect({ name, why: how.why }).toEqual({
+          name,
+          why: expect.stringMatching(/.{20}/),
+        });
+  });
+
+  it("says a Feature needs pnpm exactly when its install script runs it", () => {
+    for (const [name, how] of Object.entries(IN_PLACE_FEATURES)) {
+      if (how.how !== "install") continue;
+      const script = fs.readFileSync(
+        path.join(replicaRoot(), "images/features/src", name, "install.sh"),
+        "utf8",
+      );
+      expect({ name, pnpm: /\bpnpm add\b/.test(script) }).toEqual({
+        name,
+        pnpm: "node" in how,
+      });
+    }
+  });
+
+  it("runs no Feature that a container runtime or a published port would have to serve", () => {
+    for (const name of ["inner-docker", "mosh", "tailscale", "preview-browser"])
+      expect(
+        IN_PLACE_FEATURES[name as keyof typeof IN_PLACE_FEATURES].how,
+      ).toBe("skip");
+  });
+});
+
+maybe("the in-place model of a fleet", () => {
+  it("reads the Features, the services, the env and the hooks of each repository", () => {
+    setup();
+    const m = model();
+    expect(m.repos.map((r) => [r.name, r.path])).toEqual([
+      ["app", "../app"],
+      ["lib", "../lib"],
+    ]);
+    // tsx is asked by both, with the same options: one install.
+    expect(m.steps.map((s) => [s.name, s.words, s.usedBy])).toEqual([
+      ["python", [], ["app"]],
+      ["tsx", ["version=4.20.6"], ["app", "lib"]],
+    ]);
+    expect(m.skipped.map((s) => s.feature).sort()).toEqual([
+      "inner-docker",
+      "mosh",
+    ]);
+    expect(m.postgres).toMatchObject({
+      port: 5432,
+      databases: ["app_dev", "app_test"],
+    });
+    const app = m.repos[0]!;
+    expect(app.envFile).toBe(".env.local");
+    expect(app.secrets).toEqual(["API_TOKEN"]);
+    expect(app.optionalSecrets).toEqual(["MAYBE_TOKEN"]);
+    expect(app.hooks.postClone.map((h) => h.run)).toEqual([
+      "echo post-clone-ran",
+    ]);
+    expect(app.hooks.provision.map((h) => [h.name, h.fatal])).toEqual([
+      ["migrate", true],
+      ["may fail", false],
+    ]);
+    expect(app.postgresExports).toEqual([
+      ["DATABASE_URL", "app_dev"],
+      ["TEST_DATABASE_URL", "app_test"],
+    ]);
+    expect(m.node).toBe(true);
+    expect(m.pnpm).toMatch(/^\d+\.\d+\.\d+$/);
+  });
+
+  it("lists what it does not do: the standing limits, the skipped Features and what a repository declares", () => {
+    setup();
+    const limits = model().limits.join("\n");
+    expect(limits).toMatch(/no isolation between the repositories/);
+    expect(limits).toMatch(/no egress proxy of ours/);
+    expect(limits).toMatch(/one person/);
+    expect(limits).toMatch(/inner-docker is not installed/);
+    expect(limits).toMatch(/mosh is not installed/);
+    expect(limits).toMatch(/PUBLIC_URL/);
+    expect(limits).toMatch(/services\.redis/);
+  });
+
+  it("does the same for two repositories that name the same Feature with different options: refused, naming both", () => {
+    setup({
+      app: APP,
+      lib: {
+        ...LIB,
+        features: { "ghcr.io/acme/features/tsx": { version: "4.20.5" } },
+      },
+    });
+    expect(() => model()).toThrow(
+      /lib asks for tsx with `version=4\.20\.5` and app with `version=4\.20\.6`/,
+    );
+  });
+
+  it("refuses a repository that is not checked out, and says how to fetch it", () => {
+    setup();
+    fs.rmSync(path.join(tmp, "lib"), { recursive: true });
+    expect(() => model()).toThrow(
+      /lib is not checked out next to the HQ: run `hq fleet clone` first/,
+    );
+  });
+
+  it("clones a repository that has no dev-container file and does nothing else for it", () => {
+    setup({ app: APP, plain: null });
+    const m = model();
+    const plain = m.repos.find((r) => r.name === "plain")!;
+    expect(plain).not.toHaveProperty("envFile");
+    expect(plain.hooks).toEqual({ postClone: [], provision: [] });
+    expect(m.limits.join("\n")).toMatch(
+      /plain: no \.devcontainer\/devcontainer\.json/,
+    );
+  });
+
+  it("refuses an env name a shell would read as more than a name", () => {
+    const bad = JSON.parse(JSON.stringify(APP));
+    bad.customizations.orchestrator.env.secrets = ["API_TOKEN; rm -rf /"];
+    setup({ app: bad });
+    expect(() => model()).toThrow(
+      /environment variable names are UPPER_SNAKE_CASE/,
+    );
+  });
+});
+
+maybe("the setup script", () => {
+  const SECRET_VALUE = "s3cr3t-value-never-in-the-script";
+
+  it("is the same text every time it is rendered from the same fleet", () => {
+    setup();
+    expect(renderSetupScript(model())).toBe(renderSetupScript(model()));
+  });
+
+  it("clones, installs the Features it keeps, starts Postgres, writes the env file and runs the hooks, in that order", () => {
+    setup();
+    const s = renderSetupScript(model());
+    const at = (needle: string) => {
+      const i = s.indexOf(needle);
+      expect({ needle, found: i >= 0 }).toEqual({ needle, found: true });
+      return i;
+    };
+    const order = [
+      "clone_repo 'app' '../app' 'https://github.com/acme/app' 'main'",
+      "install_feature 'python'",
+      "install_feature 'tsx'",
+      "setup_postgres\n",
+      "write_env env_0",
+      "post_clone_0\n",
+      "run_hook 'app' \"$DIR_0\" \"$ENV_0\" true 'migrate'",
+    ].map(at);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(s).toMatch(
+      /install_feature 'tsx' '[0-9a-f]{12}' 'version=4\.20\.6'/,
+    );
+    expect(s).toMatch(
+      /run_hook 'app' "\$DIR_0" "\$ENV_0" false 'may fail' 'false'/,
+    );
+    // A skipped Feature is said, not run.
+    expect(s).toMatch(/log 'feature mosh: skipped, /);
+    expect(s).not.toMatch(/install_feature 'mosh'/);
+  });
+
+  it("embeds the Feature folders it runs, so it needs nothing beside itself", () => {
+    setup();
+    const s = renderSetupScript(model());
+    for (const f of [
+      "install-feature.sh",
+      "src/python/install.sh",
+      "src/python/devcontainer-feature.json",
+      "src/tsx/install.sh",
+    ])
+      expect(s).toContain(`cat > "$FEATURES_DIR/${f}" <<'HQ_EMBEDDED_FILE'`);
+    expect(s).not.toContain("src/mosh/");
+    expect(s).toContain(
+      fs
+        .readFileSync(
+          path.join(replicaRoot(), "images/features/src/tsx/install.sh"),
+          "utf8",
+        )
+        .trimEnd(),
+    );
+  });
+
+  it("reads secrets by name from the environment and holds no value", () => {
+    setup();
+    const s = renderSetupScript(model());
+    expect(s).toContain("secret_names=('API_TOKEN')");
+    expect(s).toMatch(/\$\{missing\[\*\]\}/);
+    expect(s).toContain(
+      `printf '%s=%s\\n' 'API_TOKEN' "$(sq "\${API_TOKEN}")"`,
+    );
+    // The optional one is written only when the sandbox holds it.
+    expect(s).toContain(`if [ -n "\${MAYBE_TOKEN:-}" ]; then printf`);
+    expect(s).not.toContain(SECRET_VALUE);
+    // The env file is 0600 and rewritten only when its content changed.
+    expect(s).toContain("cmp -s");
+    expect(s).toContain("install -D -m 0600");
+    // A literal value is written quoted, whatever it holds.
+    expect(s).toContain(`"$(sq 'it'\\''s "quoted"')"`);
+  });
+
+  it("holds the pinned pnpm of the base image and activates it through corepack, never by running npm", () => {
+    setup();
+    const m = model();
+    const s = renderSetupScript(m);
+    const dockerfile = fs.readFileSync(
+      path.join(replicaRoot(), "images/base/Dockerfile"),
+      "utf8",
+    );
+    expect(dockerfile).toContain(`ARG PNPM_VERSION=${m.pnpm}`);
+    expect(s).toContain(`PNPM_VERSION='${m.pnpm}'`);
+    expect(s).toContain('corepack prepare "pnpm@$PNPM_VERSION" --activate');
+    // A pnpm of another version is not used: the Features' flags are the pinned one's.
+    expect(s).toContain('[ "$have_pnpm" != "$PNPM_VERSION" ]');
+    expect(s).not.toMatch(/\bnpm\b|\bnpx\b/);
+  });
+
+  it("leaves out Node, Postgres and the Features' folders when the fleet asks for none", () => {
+    setup({ lib: { ...LIB, features: {} } });
+    const s = renderSetupScript(model());
+    expect(s).not.toContain("PNPM_VERSION");
+    expect(s).not.toContain("setup_postgres");
+    expect(s).not.toContain("unpack_features");
+    expect(s).toContain("clone_repo 'lib'");
+  });
+
+  it("defines every function it calls (a name shellcheck would read as an external command)", () => {
+    setup();
+    const s = renderSetupScript(model());
+    const defined = new Set(
+      [...s.matchAll(/^\s*([a-z_0-9]+)\(\) \{/gm)].map((m) => m[1]),
+    );
+    const called = [
+      ...s.matchAll(
+        /(?:^|[;&|!] ?|\bif ! |\$\()\s*((?:pg|post_clone|env|run|write|clone|install|unpack|setup)_[a-z_0-9]*)\b/gm,
+      ),
+    ].map((m) => m[1]!);
+    expect(called.length).toBeGreaterThan(8);
+    // The PostgreSQL package's own commands are programs, not functions of the script.
+    const programs = [
+      "pg_conftool",
+      "pg_ctlcluster",
+      "pg_isready",
+      "pg_lsclusters",
+    ];
+    expect(
+      called.filter((n) => !defined.has(n) && !programs.includes(n)),
+    ).toEqual([]);
+  });
+
+  it("says to shellcheck that the single-quoted hook runner is meant (older shellchecks flag it as SC2016)", () => {
+    setup();
+    const lines = renderSetupScript(model()).split("\n");
+    const at = lines.findIndex((l) => l.includes("as_dev bash -c '"));
+    expect(at).toBeGreaterThan(0);
+    expect(lines[at - 1]?.trim()).toBe("# shellcheck disable=SC2016");
+  });
+
+  it("sets the role's password on every run, so a changed FACTORY_PG_PASSWORD reaches the role it already has", () => {
+    setup();
+    const s = renderSetupScript(model());
+    const create = s.indexOf("CREATE ROLE %s");
+    const alter = s.indexOf("ALTER ROLE %s WITH LOGIN PASSWORD");
+    expect(create).toBeGreaterThan(0);
+    expect(alter).toBeGreaterThan(create);
+    // Outside the existence test, and by stdin: the password is never an argument.
+    const between = s.slice(create, alter);
+    expect(between).toMatch(/\n {2}fi\n/);
+    expect(s.slice(alter, s.indexOf("\n", alter))).toMatch(
+      /\| pg_sql >\/dev\/null/,
+    );
+  });
+
+  it("names no private folder in what the engine carries: its own source, the part of the script it writes", () => {
+    setup();
+    const dir = path.join(__dirname, "..", "src", "runtime", "in-place");
+    const own = fs
+      .readdirSync(dir)
+      .map((f) => fs.readFileSync(path.join(dir, f), "utf8"))
+      .join("\n");
+    // The embedded Feature scripts are the Features' own, carried as they are; the rest is ours.
+    const written = renderSetupScript(model()).replace(
+      /<<'HQ_EMBEDDED_FILE'\n[^]*?\nHQ_EMBEDDED_FILE\n/g,
+      "",
+    );
+    // The folders the public copy leaves out, written as parts so this file does not name them.
+    for (const leak of ["docs/plan", "docs/operator", ".local"].map(
+      (d) => `${d}/`,
+    )) {
+      expect(own).not.toContain(leak);
+      expect(written).not.toContain(leak);
+    }
+  });
+
+  it("is a script bash parses", () => {
+    setup();
+    const file = path.join(tmp, "setup.sh");
+    fs.writeFileSync(file, renderSetupScript(model()));
+    const r = spawnSync("bash", ["-n", file], { encoding: "utf8" });
+    expect({ status: r.status, err: r.stderr }).toEqual({ status: 0, err: "" });
+  });
+
+  const shellcheck = spawnSync("shellcheck", ["--version"]).status === 0;
+  (shellcheck ? it : it.skip)("passes shellcheck", () => {
+    setup();
+    const file = path.join(tmp, "setup.sh");
+    fs.writeFileSync(file, renderSetupScript(model()));
+    const r = spawnSync("shellcheck", ["--shell=bash", file], {
+      encoding: "utf8",
+    });
+    expect({ status: r.status, out: r.stdout }).toEqual({ status: 0, out: "" });
+  });
+
+  it("refuses to run as itself without root and without a way to get it", () => {
+    setup();
+    const file = path.join(tmp, "setup.sh");
+    fs.writeFileSync(file, renderSetupScript(model()));
+    if (process.getuid?.() === 0) return;
+    const r = spawnSync("bash", [file, hq], {
+      encoding: "utf8",
+      env: { PATH: "/usr/bin:/bin" },
+    });
+    expect(r.status).not.toBe(0);
+  });
+});
+
+describe("where the script goes on each platform", () => {
+  it("is told for Claude Code, Codex and GitHub Actions, in words", () => {
+    expect([...SANDBOX_PLATFORMS]).toEqual([
+      "claude-code",
+      "codex",
+      "github-actions",
+    ]);
+    const text = SANDBOX_PLATFORMS.map((p) => platformGuidance(p).join("\n"));
+    expect(text[0]).toMatch(/Claude Code[^]*setup script/);
+    expect(text[1]).toMatch(/Codex[^]*setup script/);
+    expect(text[2]).toMatch(/GitHub Actions[^]*run:/);
+    for (const t of text) expect(t).toContain(".hq/sandbox-setup.sh");
+  });
+
+  it("names the file it was given, not a default, when there is one", () => {
+    expect(platformGuidance("codex", "tools/box.sh").join("\n")).toContain(
+      "tools/box.sh",
+    );
+  });
+});
+
+maybe("`sandbox setup`", () => {
+  it("prints the script alone on stdout and the limits and the platforms on stderr", async () => {
+    setup();
+    const r = await cli(
+      "sandbox",
+      "setup",
+      "--fleet",
+      path.join(hqDir, "factory.yml"),
+    );
+    expect(r.code).toBe(0);
+    expect(r.out.startsWith("#!/usr/bin/env bash\n")).toBe(true);
+    expect(r.out).toContain("clone_repo 'app'");
+    expect(r.err).toMatch(/This sandbox is set up in place/);
+    expect(r.err).toMatch(/no isolation between the repositories/);
+    for (const p of ["Claude Code", "Codex", "GitHub Actions"])
+      expect(r.err).toContain(p);
+    expect(r.err).not.toContain("#!/usr/bin/env bash");
+  });
+
+  it("writes --out as an executable file and says where, and writes nothing else", async () => {
+    setup();
+    const out = path.join(tmp, "out", "sandbox-setup.sh");
+    const before = fs.readdirSync(tmp).sort();
+    const r = await cli(
+      "sandbox",
+      "setup",
+      "--fleet",
+      path.join(hqDir, "factory.yml"),
+      "--out",
+      out,
+    );
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(`wrote ${out}`);
+    expect(r.out).toContain("no isolation between the repositories");
+    expect(r.out).toContain(out);
+    expect(fs.statSync(out).mode & 0o111).not.toBe(0);
+    expect(fs.readFileSync(out, "utf8")).toMatch(/^#!\/usr\/bin\/env bash\n/);
+    expect(fs.readdirSync(tmp).sort()).toEqual([...before, "out"].sort());
+  });
+
+  it("answers one platform with --platform, and refuses another name", async () => {
+    setup();
+    const fleet = path.join(hqDir, "factory.yml");
+    const one = await cli(
+      "sandbox",
+      "setup",
+      "--fleet",
+      fleet,
+      "--platform",
+      "codex",
+    );
+    expect(one.err).toContain("Codex cloud");
+    expect(one.err).not.toContain("GitHub Actions:");
+    const bad = await cli(
+      "sandbox",
+      "setup",
+      "--fleet",
+      fleet,
+      "--platform",
+      "vim",
+    );
+    expect(bad.code).toBe(2);
+    expect(bad.err).toMatch(
+      /--platform is one of claude-code, codex, github-actions/,
+    );
+  });
+
+  it("answers --json with the script, the limits and the guidance", async () => {
+    setup();
+    const r = await cli(
+      "sandbox",
+      "setup",
+      "--fleet",
+      path.join(hqDir, "factory.yml"),
+      "--json",
+    );
+    expect(r.code).toBe(0);
+    const j = JSON.parse(r.out) as {
+      script: string;
+      repositories: string[];
+      features: { name: string }[];
+      limits: string[];
+      platforms: Record<string, string[]>;
+    };
+    expect(j.repositories).toEqual(["app", "lib"]);
+    expect(j.features.map((f) => f.name)).toEqual(["python", "tsx"]);
+    expect(Object.keys(j.platforms)).toEqual([...SANDBOX_PLATFORMS]);
+    expect(j.script).toMatch(/^#!\/usr\/bin\/env bash/);
+    expect(j.limits.length).toBeGreaterThan(3);
+  });
+
+  it("is exit 1 with the reason when a repository is not checked out", async () => {
+    setup();
+    fs.rmSync(path.join(tmp, "lib"), { recursive: true });
+    const r = await cli(
+      "sandbox",
+      "setup",
+      "--fleet",
+      path.join(hqDir, "factory.yml"),
+    );
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/lib is not checked out next to the HQ/);
+    expect(r.out).toBe("");
+  });
+
+  it("is exit 2 with one line when there is no fleet file", async () => {
+    const r = await cli(
+      "sandbox",
+      "setup",
+      "--fleet",
+      path.join(tmp, "nope", "factory.yml"),
+    );
+    expect(r.code).toBe(2);
+    expect(r.out).toBe("");
+  });
+
+  it("takes the group alone as a usage error that names the verb", async () => {
+    const r = await cli("sandbox");
+    expect(r.code).toBe(2);
+    expect(r.err).toMatch(/sandbox takes one verb/);
+  });
+});
+
+describe("the runtime seam", () => {
+  it("says what `in-place` is, and how the verb makes it", () => {
+    expect(runtimeOf({ runtime: "in-place" }).notBuilt).toMatch(
+      /hq sandbox setup/,
+    );
+  });
+});

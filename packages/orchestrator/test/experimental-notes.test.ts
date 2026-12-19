@@ -72,9 +72,10 @@ describe("the schema's descriptions", () => {
       "backend",
     ])
       expect(flat).toMatch(new RegExp(`(^|[.\\n])${key}($|[.\\n])`));
-    // The three providers carry it in the description of the provider key.
+    // The providers carry it in the description of the provider key.
     for (const text of [
-      "`existing-host` is experimental",
+      "`existing` is experimental",
+      "`local` is experimental",
       "`caddy-direct` is experimental",
       "`aws-secrets-manager` is experimental",
     ])
@@ -100,10 +101,10 @@ describe("orchestrator validate", () => {
   });
 
   it.each([
-    ["own-server.yml", "compute.provider: existing-host"],
+    ["ssh.yml", "machine.provider: existing"],
     ["caddy-direct.yml", "ingress.provider: caddy-direct"],
     ["aws-oidc.yml", "secrets.provider: aws-secrets-manager"],
-    ["aws-oidc.yml", "state.orchestrator.backend: aws` with `oidc"],
+    ["aws-oidc.yml", "state.orchestrator.backend: s3"],
   ])(
     "a note when %s uses %s, and it is not a warning",
     async (example, key) => {

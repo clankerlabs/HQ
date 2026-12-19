@@ -41,6 +41,15 @@ Read from the completed runs of a fleet's repositories (job and step times, in s
   deploy. The staging apply (`Provision the stage` 110 s, `Build and push Docker image` 99 s) is the next biggest
   bucket after that.
 
+## A host on the runner
+
+The engine's CI has one job that is a live run rather than a check of files: a `docker` host on the hosted
+runner, with no vendor credential. It builds the base image on the runner (`host images`),
+runs `host up` with an ephemeral state, provisions one container of a public repository, reads `host diagnostics` and removes all
+of it. It runs only when the engine, the images or the job change (its path gate), beside the other jobs rather
+than before them, and it writes each verb's seconds to the job summary, so a slower verb shows in the run that made
+it slower.
+
 ## Measure before you change
 
 Run the audit first: the p50 / p95 table over the last 150 runs is what the command above prints. Paste it here

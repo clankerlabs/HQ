@@ -8,7 +8,7 @@ import {
   renderCaddyfile,
   traefikUnpublished,
 } from "../src/providers/ingress/caddy.js";
-import { firewallRules } from "../src/providers/compute/hetzner.js";
+import { firewallRules } from "../src/providers/machine/hetzner.js";
 import { buildContext } from "../src/providers/context.js";
 import { renderCloudInit } from "../src/host/cloud-init.js";
 import { renderConverge } from "../src/host/converge.js";
@@ -44,12 +44,12 @@ const CADDY = {
   tls: { email: "ops@example.test" },
 };
 const web = (base: HostSpec) => ({
-  ...JSON.parse(JSON.stringify(base.compute)),
+  ...JSON.parse(JSON.stringify(base.machine)),
   firewall: { web: true, mosh: false },
 });
 const caddy = withIngress(freshSpec(), {
   ingress: CADDY,
-  compute: web(freshSpec()),
+  machine: web(freshSpec()),
 });
 const files = readHostFiles(REPO_ROOT);
 const p = ingressProvider(caddy);
@@ -68,7 +68,7 @@ describe("the caddy-direct ingress: schema", () => {
       messages(
         raw({
           ingress: { provider: "caddy-direct" },
-          compute: web(freshSpec()),
+          machine: web(freshSpec()),
         }),
       ),
     ).toContain("`ingress.provider: caddy-direct` needs `ingress.tls.email`");
@@ -76,7 +76,7 @@ describe("the caddy-direct ingress: schema", () => {
       messages(
         raw({
           ingress: { ...CADDY, accountId: "x" },
-          compute: web(freshSpec()),
+          machine: web(freshSpec()),
         }),
       ),
     ).toContain("`caddy-direct` has no cloud account");
@@ -100,9 +100,11 @@ describe("the caddy-direct ingress: schema", () => {
       HostSpecSchema.safeParse({
         ...JSON.parse(JSON.stringify(freshSpec())),
         ingress: CADDY,
-        compute: {
-          provider: "existing-host",
-          existingHost: { address: "198.51.100.7", sshUser: "ubuntu" },
+        machine: { provider: "existing" },
+        runtime: "compose",
+        transport: {
+          provider: "ssh",
+          ssh: { address: "198.51.100.7", user: "ubuntu" },
         },
       }).success,
     ).toBe(true);
@@ -127,7 +129,7 @@ describe("the caddy-direct ingress: schema", () => {
       messages(
         raw({
           ingress: CADDY,
-          compute: web(freshSpec()),
+          machine: web(freshSpec()),
           dns: route53,
         }),
       ),
@@ -136,7 +138,7 @@ describe("the caddy-direct ingress: schema", () => {
     expect(
       raw({
         ingress: { provider: "direct", tls: { email: "ops@example.test" } },
-        compute: web(freshSpec()),
+        machine: web(freshSpec()),
         dns: route53,
       }).success,
     ).toBe(true);
@@ -306,7 +308,7 @@ describe("the caddy-direct ingress: what it changes in what is generated", () =>
   it("the gateway's route stays on the plain entry point and trusts the forwarded headers, as behind a tunnel", () => {
     const gw = withIngress(gatewaySpec(), {
       ingress: CADDY,
-      compute: web(gatewaySpec()),
+      machine: web(gatewaySpec()),
     });
     expect(renderGatewayRoute(gw, files.gatewayRoute)).toBe(
       renderGatewayRoute(gatewaySpec(), files.gatewayRoute),

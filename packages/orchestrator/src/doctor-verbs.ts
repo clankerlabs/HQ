@@ -8,6 +8,8 @@ import {
 } from "./doctor.js";
 import { FLEET_FILE, resolveFleetFile } from "./fleet/fleet-file.js";
 import { defaultTailscaleCli } from "./host/tailnet.js";
+import { defaultProbeTcp } from "./host/probe.js";
+import { defaultProbes } from "./readiness.js";
 import { openRepoInfra } from "./infra/repo.js";
 import { heldSecretNames } from "./infra/secrets-schema.js";
 import { CONFIG_FILE } from "./repo-files.js";
@@ -82,12 +84,26 @@ export async function doctorVerb(ctx: VerbContext): Promise<number> {
   const deps = engineDeps(io);
   const h = hostOption(io, flagString(flags, "host"));
   if (h === null) return 1;
+  // This device's own Tailscale client: the connection to the pod's device is read from it, and so is the
+  // tailscale line of a host's readiness.
+  const tailscale = io.tailscale ?? defaultTailscaleCli(io.env);
   const report = applyStrict(
     await doctor({
       file: resolveFleetFile(ctx.args[0]),
       root: deps.engineRoot ?? deps.root,
-      // This device's own Tailscale client: the connection to the pod's device is read from it.
-      tailscale: io.tailscale ?? defaultTailscaleCli(io.env),
+      tailscale,
+      // With a host, its readiness: the checks of its profile (readiness.ts).
+      ...(h.hostSpec || h.hostRef
+        ? {
+            readiness:
+              io.readiness ??
+              defaultProbes({
+                env: io.env,
+                tailscale,
+                probeTcp: deps.probeTcp ?? defaultProbeTcp,
+              }),
+          }
+        : {}),
       ...h,
     }),
     flags.strict === true,

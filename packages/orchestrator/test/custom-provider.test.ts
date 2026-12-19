@@ -10,7 +10,7 @@ import {
 import { freshSpec, REPO_ROOT, TEST_SECRETS } from "./helpers/specs.js";
 import { buildHostProgram } from "../src/program.js";
 import { buildContext } from "../src/providers/context.js";
-import { computeProvider } from "../src/providers/compute/index.js";
+import { machineProvider } from "../src/providers/machine/index.js";
 import { dnsProvider } from "../src/providers/dns/index.js";
 import {
   customContext,
@@ -43,8 +43,9 @@ import {
 } from "../src/container/dns.js";
 
 /**
- * `provider: custom`: a host whose server and names are declared by a module
- * of the owner's own. Here the module is an object in the test; the bundling
+ * `dns.provider: custom`: a host whose names are declared by a module of the
+ * owner's own (its machine is the engine's: `existing` here). Here the
+ * module is an object in the test; the bundling
  * of a real file is exercised in `infra/custom-bundles.test.ts`, and the
  * whole path with the real binary by a test against a mock cloud.
  */
@@ -53,16 +54,14 @@ const customInput = (over: Record<string, unknown> = {}): HostSpecInput =>
   ({
     ...base,
     providers: { examplecloud: "1.2.3" },
-    compute: {
-      provider: "custom",
-      custom: {
-        module: "infra/host-provider.ts",
-        sshUser: "admin",
-        env: { EXAMPLECLOUD_TOKEN: "secret:exampleToken" },
-        settings: { size: "medium", region: "north" },
-      },
-      firewall: { ssh: true, web: true },
-      sshKeyFrom: base.compute.sshKeyFrom,
+    machine: {
+      provider: "existing",
+      firewall: { ssh: true },
+    },
+    runtime: "compose",
+    transport: {
+      provider: "ssh",
+      ssh: { address: "203.0.113.10", user: "admin" },
     },
     ingress: { provider: "direct", tls: { email: "ops@acme.example" } },
     dns: {
@@ -75,10 +74,10 @@ const customInput = (over: Record<string, unknown> = {}): HostSpecInput =>
         settings: { zoneId: "zone-1" },
       },
     },
-    access: { provider: "ssh-direct" },
+    access: { provider: "none" },
     state: {
       provider: "orchestrator",
-      orchestrator: { backend: "local", app: "acme-hosts" },
+      orchestrator: { backend: "file", app: "acme-hosts" },
     },
     ...over,
   }) as HostSpecInput;
@@ -89,35 +88,12 @@ const SECRETS = {
   exampleDnsToken: "example-dns-token-LEAK-CANARY",
 };
 
-/** A provider module as an owner would write it, against a made-up cloud. */
-const seen: { compute?: unknown; pod?: unknown } = {};
+/** A provider module as an owner would write it, against a made-up DNS host. */
+const seen: { dns?: unknown; pod?: unknown } = {};
 const moduleUnderTest: HostProvider = {
-  compute: {
-    declare(ctx) {
-      seen.compute = ctx;
-      const server = new RawResource(
-        "examplecloud:index/server:Server",
-        ctx.names.server,
-        {
-          name: ctx.cloudNames.server,
-          size: ctx.settings.size as string,
-          userData: ctx.firstBoot,
-          publicKey: ctx.publicKey,
-          openPorts: ctx.firewall.map((r) => `${r.protocol}/${r.port ?? ""}`),
-        },
-        ["ipv4Address"],
-      );
-      new RawResource(
-        "examplecloud:index/volume:Volume",
-        ctx.names.extra("data volume"),
-        { serverId: server.id },
-        [],
-      );
-      return { serverIp: server.out("ipv4Address") };
-    },
-  },
   dns: {
     hostRecords(ctx, target) {
+      seen.dns = ctx;
       new RawResource(
         "exampledns:index/record:Record",
         ctx.names.extra("apex"),
@@ -149,12 +125,12 @@ describe("the schema", () => {
   const issues = (input: HostSpecInput) =>
     (HostSpecSchema.safeParse(input).error?.issues ?? []).map((i) => i.message);
 
-  it("accepts a custom compute and DNS provider with their packages, and defaults the rest", () => {
-    expect(spec.compute.custom).toMatchObject({
+  it("accepts a custom DNS provider with its packages, and defaults the rest", () => {
+    expect(spec.dns.custom).toMatchObject({
       module: "infra/host-provider.ts",
-      sshUser: "admin",
+      records: "per-name",
     });
-    expect(spec.dns.custom?.records).toBe("per-name");
+    expect(spec.transport.ssh?.user).toBe("admin");
     const plain = HostSpecSchema.parse(
       customInput({
         dns: {
@@ -172,16 +148,10 @@ describe("the schema", () => {
     });
   });
 
-  it("refuses a custom provider without its block, a block without the provider, a loose version and stray packages", () => {
+  it("refuses a custom DNS provider without its block, a loose version, stray packages, and `machine.provider: custom`", () => {
     const noBlock = customInput();
-    delete (noBlock.compute as { custom?: unknown }).custom;
+    delete (noBlock.dns as { custom?: unknown }).custom;
     expect(issues(noBlock).join("\n")).toContain("needs a `custom` block");
-    expect(
-      issues({
-        ...base,
-        compute: { ...base.compute, custom: { module: "x.ts" } },
-      } as HostSpecInput).join("\n"),
-    ).toContain("belongs to `compute.provider: custom`");
     expect(
       issues(customInput({ providers: { examplecloud: "^1.2.0" } })).join("\n"),
     ).toContain("an exact version");
@@ -194,33 +164,34 @@ describe("the schema", () => {
     expect(
       issues(
         customInput({
-          compute: {
+          dns: {
             provider: "custom",
+            zones: ["acme.example"],
             custom: { module: "infra/provider.yaml" },
-            firewall: { ssh: true, web: true },
-            sshKeyFrom: base.compute.sshKeyFrom,
           },
         }),
       ).join("\n"),
     ).toContain("a TypeScript or JavaScript file");
+    // The machine module is gone, and the message says where it went.
+    expect(
+      issues(
+        customInput({
+          machine: {
+            provider: "custom",
+            firewall: { ssh: true },
+          },
+        }),
+      ).join("\n"),
+    ).toContain("exec");
   });
 });
 
 describe("the provider seams", () => {
-  it("compute: the spec's login, its own packages, its credentials from the store", () => {
-    const p = computeProvider(spec);
-    expect(p.id).toBe("custom");
-    expect(p.createsServer).toBe(true);
-    expect(p.sshUser(spec)).toBe("admin");
-    expect(p.providerKeys(spec)).toEqual(["examplecloud"]);
+  it("dns: its own packages and its credentials from the store; the machine is the engine's", () => {
+    expect(machineProvider(spec).id).toBe("existing");
     expect(hostProviderKeys(spec)).toEqual(["examplecloud"]);
-    expect(p.credentialEnv(spec, (ref) => `v(${ref})`)).toEqual({
-      EXAMPLECLOUD_TOKEN: "v(secret:exampleToken)",
-    });
     const names = requiredSecrets(spec).map((s) => s.name);
-    expect(names).toEqual(
-      expect.arrayContaining(["exampleToken", "exampleDnsToken"]),
-    );
+    expect(names).toEqual(expect.arrayContaining(["exampleDnsToken"]));
     expect(names).not.toEqual(
       expect.arrayContaining(["hetznerToken", "cloudflareApiKey"]),
     );
@@ -268,10 +239,7 @@ describe("the provider seams", () => {
   it("a module path is relative to the spec's own folder", () => {
     expect(usesCustomProvider(spec)).toBe(true);
     expect(usesCustomProvider(freshSpec())).toBe(false);
-    expect(customModules(spec)).toEqual({
-      compute: "infra/host-provider.ts",
-      dns: "infra/host-provider.ts",
-    });
+    expect(customModules(spec)).toEqual({ dns: "infra/host-provider.ts" });
     expect(resolveModule("infra/p.ts", "/repo/hosts")).toBe(
       "/repo/hosts/infra/p.ts",
     );
@@ -290,10 +258,7 @@ describe("the provider seams", () => {
     expect(JSON.stringify(example)).not.toContain(REPO_ROOT);
     expect(
       fs.existsSync(
-        resolveModule(
-          customModules(example).compute!,
-          specDirOf(example, "/root"),
-        ),
+        resolveModule(customModules(example).dns!, specDirOf(example, "/root")),
       ),
     ).toBe(true);
   });
@@ -302,28 +267,18 @@ describe("the provider seams", () => {
 describe("the host program with a module of the owner's", () => {
   beforeAll(() => installMocks());
 
-  it("runs the module's resources, hands it a small context, and takes its address", async () => {
+  it("runs the module's records, hands it a small context, and takes the machine's address", async () => {
     const { run, outputs } = await runProgram(
       buildHostProgram({
         spec,
         secrets: SECRETS,
-        custom: { compute: moduleUnderTest, dns: moduleUnderTest },
+        custom: { dns: moduleUnderTest },
       }),
     );
     expect(run.resources.map((r) => `${r.name} ${r.type}`).sort()).toEqual([
       "custom-apex exampledns:index/record:Record",
-      "custom-data-volume examplecloud:index/volume:Volume",
-      "host examplecloud:index/server:Server",
     ]);
-    const server = run.byName("host").inputs;
-    expect(server.name).toBe("acme-dev");
-    expect(server.size).toBe("medium");
-    expect(server.publicKey).toBe(TEST_SECRETS["hostSshPublicKey"]);
-    expect(String(server.userData)).toContain("first-boot");
-    expect(server.openPorts).toEqual(
-      expect.arrayContaining(["tcp/22", "tcp/80", "tcp/443", "icmp/"]),
-    );
-    // No serverIp from the mock for a made-up type: the output is still the module's.
+    expect(run.byName("custom-apex").inputs.value).toBe("203.0.113.10");
     expect(Object.keys(outputs).sort()).toEqual([
       "hostSpec",
       "serverIp",
@@ -332,14 +287,10 @@ describe("the host program with a module of the owner's", () => {
     ]);
     await resolve(outputs.hostSpec);
 
-    const ctx = seen.compute as ReturnType<typeof customContext>;
+    const ctx = seen.dns as ReturnType<typeof customContext>;
     expect(Object.keys(ctx).sort()).toEqual([
-      "cloudNames",
-      "firewall",
-      "firstBoot",
       "host",
       "names",
-      "publicKey",
       "secret",
       "settings",
     ]);
@@ -348,26 +299,17 @@ describe("the host program with a module of the owner's", () => {
       namePrefix: "acme-dev",
       zones: ["acme.example"],
     });
-    expect(ctx.settings).toEqual({ size: "medium", region: "north" });
+    expect(ctx.settings).toEqual({ zoneId: "zone-1" });
     // Only what its own block names, by name.
-    expect(ctx.secret("exampleToken")).toBe(SECRETS.exampleToken);
-    expect(() => ctx.secret("exampleDnsToken")).toThrow(/compute\.custom\.env/);
+    expect(ctx.secret("exampleDnsToken")).toBe(SECRETS.exampleDnsToken);
+    expect(() => ctx.secret("exampleToken")).toThrow(/dns\.custom\.env/);
     expect(() => ctx.secret("hostSshPrivateKey")).toThrow(/not available/);
   });
 
   it("a missing module, or one without `declare`, is named", async () => {
     await expect(
       runProgram(buildHostProgram({ spec, secrets: SECRETS })),
-    ).rejects.toThrow(/compute provider module was not loaded/);
-    await expect(
-      runProgram(
-        buildHostProgram({
-          spec,
-          secrets: SECRETS,
-          custom: { compute: { dns: {} }, dns: moduleUnderTest },
-        }),
-      ),
-    ).rejects.toThrow(/exports no `compute\.declare`/);
+    ).rejects.toThrow(/dns provider module was not loaded/);
   });
 
   it("the ownership check knows a custom module's names, for a custom spec only", () => {
@@ -519,7 +461,7 @@ describe("one developer's names through their own program", () => {
     expect(open.envVars).toMatchObject({
       EXAMPLEDNS_TOKEN: SECRETS.exampleDnsToken,
     });
-    // Not the host's store: the compute token and the host key stay out.
+    // Not the host's store: the machine token and the host key stay out.
     expect(JSON.stringify(open)).not.toContain(SECRETS.exampleToken);
     expect(JSON.stringify(open)).not.toContain("PRIVATE KEY");
     expect(a.ops).toEqual(["preview", "up"]);

@@ -5,12 +5,64 @@
  * comments and trailing commas OUTSIDE strings, and `JSON.parse` does the
  * rest, so an error message is JSON.parse's own, on the cleaned text.
  *
+ * A key written twice in one object is REFUSED, by name and line. `JSON.parse` keeps the last one without a
+ * word, so a second `"features"` block silently replaced the first and nothing noticed (YAML files are
+ * already refused for it by the YAML reader).
+ *
  * Deliberately NOT a general JSON5 reader: single-quoted strings, unquoted
  * keys, hex numbers and the rest are not in the spec, and accepting them
  * would let a file pass here that the reference CLI refuses.
  */
 export function parseJsonc(text: string): unknown {
-  return JSON.parse(stripJsonc(text));
+  const cleaned = stripJsonc(text);
+  const value = JSON.parse(cleaned);
+  const dup = findDuplicateKey(cleaned);
+  if (dup)
+    throw new Error(
+      `the key "${dup}" is written twice in one object; the last one would silently win, so merge them into one`,
+    );
+  return value;
+}
+
+/**
+ * The first key (as a dotted path) that an object of valid JSON text names twice. One pass over the tokens: a
+ * string followed by `:` is a key of the innermost object.
+ */
+function findDuplicateKey(json: string): string | undefined {
+  const stack: (Set<string> | null)[] = [];
+  const path: string[] = [];
+  let lastKey = "";
+  const n = json.length;
+  for (let i = 0; i < n; i += 1) {
+    const c = json[i]!;
+    if (c === "{") {
+      stack.push(new Set());
+      path.push(lastKey);
+    } else if (c === "[") {
+      stack.push(null);
+      path.push(lastKey);
+    } else if (c === "}" || c === "]") {
+      stack.pop();
+      path.pop();
+    } else if (c === '"') {
+      let j = i + 1;
+      while (j < n && json[j] !== '"') {
+        if (json[j] === "\\") j += 1;
+        j += 1;
+      }
+      let k = j + 1;
+      while (k < n && /\s/.test(json[k]!)) k += 1;
+      const frame = stack[stack.length - 1];
+      if (json[k] === ":" && frame) {
+        const key = JSON.parse(json.slice(i, j + 1)) as string;
+        if (frame.has(key)) return [...path.slice(1), key].join(".");
+        frame.add(key);
+        lastKey = key;
+      }
+      i = j;
+    }
+  }
+  return undefined;
 }
 
 /** The cleaned text: comments and trailing commas removed, everything else — string contents included — byte for byte. */

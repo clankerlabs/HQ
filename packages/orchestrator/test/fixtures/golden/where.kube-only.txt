@@ -1,0 +1,17 @@
+this machine: darwin arm64, images are built for arm64
+  docker: not installed
+  podman: not installed
+kubernetes: context prod answers at https://203.0.113.7:6443 (HTTP 401)
+egress: no proxy; no CA file
+  hosts: not asked (--skip-hosts)
+home folder: kept (no sandbox marker)
+browser: can open this machine's addresses: a darwin desktop
+
+recommended: nothing yet (nothing here fits a place this release builds)
+  1. use a server you have: `hq init host --id <id> --profile ssh --address <ip> --email <contact> --zone <zone>`
+  2. or a machine with Docker Engine and its compose plugin, or a Debian or Ubuntu sandbox for `hq sandbox setup`
+the other places:
+  docker: not-here, no `docker` command, and no other container engine answers
+  kind: not-here, a kind cluster is made in Docker, and Docker does not run containers here
+  kubernetes: not-built, the context prod answers at https://203.0.113.7:6443; pods on a cluster (`runtime: kubernetes`) are not built in this release: a pod's objects are declared as its stage and the `kube` transport (exec, logs, attach and waits over the cluster's API) is built, but no verb provisions a pod on a cluster yet; use `runtime: compose` on a machine with Docker
+  in-place: not-here, the setup script needs a Debian or Ubuntu system with apt, and this is darwin

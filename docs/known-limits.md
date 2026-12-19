@@ -27,6 +27,16 @@ make a container a safe place to run code you do not trust beside other people's
 - **An allowed destination can receive what a process can read.** The egress proxy decides where a pod may go
   and swaps secrets in at the boundary. It cannot tell a repository's source from a credential a process has
   read and sends to a name the pod is allowed to reach.
+- **Behind the machine's proxy, the machine's proxy decides the rest.** With nothing in front of it, a pod's
+  proxy refuses metadata, loopback, link-local and private addresses at the moment it connects, whatever name
+  led there. When it chains to a proxy of the machine's, it connects to that proxy and nothing else, so the
+  address an allowed name resolves to is the machine proxy's to check. An address the allow-list does not name
+  is still refused by the pod's proxy.
+- **On a host that is this machine, a pod reaches its proxy directly.** The gateway there is the proxy by its
+  container name, which the pod's proxy cannot carry, so the pod's lockdown lets new connections out over its
+  own `front` network to the gateway's port. The proxy routes by name, so a process in the pod can ask it for any
+  other route it serves on that machine, the way a browser on the machine can. A host with a gateway at a public
+  name opens nothing.
 - **A repository nobody on the team wrote belongs on a host of its own.** The hardening makes a mistake
   survivable. It does not make a hostile build safe to run beside other people's pods.
 - **The short-lived git token can push to the trunk.** A pod gets an installation token per git operation, and
@@ -49,7 +59,8 @@ A fleet can name several hosts and say which person's pod lives on which (`hosts
 isolation. A fleet whose two hosts run one gateway, and a second fleet with its own gateway on another host, have run on
 real servers. Several pods placed by `place` rules on more hosts than that, and `gateway.remote`, are for you to check on
 your own hosts before you rely on them.
-A pod does not move on its own. Moving a person is `teardown` on the old host, a change of the rule, and
+A pod does not move on its own. `hq host move --from <id> --to <id>` moves every pod and the gateway of one host to
+another ([Moving a host](moving-hosts.md)); to move one person, `teardown` on the old host, change the rule, and
 `provision` on the new one, and the volumes stay on the old host unless you copy them.
 
 ## The size of a host
@@ -357,49 +368,70 @@ of the other boards: `GET /auth/config` and the route list answer a guest as the
 
 ### Backing up and restoring the gateway
 
-All of the gateway's state is under one directory, `/data` in its container, kept in the volume `gateway-data` of
-the compose project `gateway`:
+All of the gateway's state is under one directory, `/data` in its container, kept in the volume
+`gateway_gateway-data` of the compose project `gateway`: the database files of the workspaces, of the sign-ins
+and of the boards (one SQLite file for each workspace, one for each board with its messages, files and
+schedules, and one for the list of boards).
 
-- `objects/` has the database files of the workspaces, of the sign-in tokens and of the boards: one SQLite file
-  for each workspace, one for each board (its messages, files and schedules together) and one for the list of
-  boards.
-
-The files are live databases, so a copy taken while the gateway runs can miss writes that are not yet in the
-main file. Take the copy with the gateway stopped. It is back in a few seconds, and agents reconnect on their
-own. These commands run on the host, in `/opt/factory`, where converge keeps the gateway's compose file:
+Two verbs copy it, through the same runner as every host verb, so they work on a host that is this machine and
+on a server alike:
 
 ```bash
-cd /opt/factory
-GW="docker compose -p gateway --env-file gateway.env -f docker-compose.gateway.yml"
-IMAGE=$(docker inspect -f '{{.Config.Image}}' gateway)
-
-$GW stop gateway
-docker run --rm --entrypoint tar -v gateway_gateway-data:/data:ro "$IMAGE" \
-  -C /data -czf - . > "gateway-data-$(date +%F).tar.gz"
-$GW start gateway
+pnpm hq gateway backup --host <id>
+pnpm hq gateway restore --host <id> --file gateway-<id>-<time>.tar.gz
 ```
 
-The archive holds every sign-in token's record and the boards' contents: keep it where only the host owner can
-read it, and keep a copy that is not on the host.
+`gateway backup` writes a new file in the current folder (`--file` names another; an existing file is never
+written over), readable by you alone, and says what it holds: how many workspaces, boards and people signed
+in. The archive holds every sign-in and the boards' contents: keep it where only you can read it, and keep a
+copy off the host.
 
-To restore, first list the archive with `tar -tzf gateway-data-YYYY-MM-DD.tar.gz` and check that it reads
-without an error. Then stop the gateway, empty the volume, unpack the archive into it and start the gateway
-again. Emptying the volume deletes what is in it, so keep a copy of the current volume until the restored
-gateway works:
+`gateway restore` puts an archive in place of the gateway's data, on the host it came from or on another, then
+starts the gateway and waits up to 90 seconds for its health check. A gateway that already holds data (a
+workspace, a board or a person who signed in) is refused and left as it was, unless you pass `--replace`; with
+`--replace`, the data it replaces is first written to a `-replaced.tar.gz` file beside the archive, to keep
+until the restored gateway works. Sign in to the app afterwards: the people, their tokens, the workspaces and
+the boards are the archive's.
 
-```bash
-$GW stop gateway
-docker run --rm -i --entrypoint sh -v gateway_gateway-data:/data "$IMAGE" \
-  -c 'find /data -mindepth 1 -delete && tar -xzf - -C /data' < gateway-data-YYYY-MM-DD.tar.gz
-$GW start gateway
-```
+Two things in the data work only on a gateway that holds the same keys as the one backed up: the services
+people connected (each sealed under the host's `GATEWAY_CONNECT_KEY`) and the incoming hooks' URLs (signed
+under its `GATEWAY_BROKER_SECRET`). Restored on the host they came from, both work. Another host has keys of its
+own, minted for it and kept in its own store, and the engine never prints a stored value; restored there, the
+connected services are handed to no pod and every hook URL answers 404. People connect their services again
+and the hooks are made again, with new URLs. A credential replaced or disconnected there is not revoked at its
+service, because that gateway cannot read it: revoke it at the service where it matters. Both verbs say how
+many connected services and hooks the archive holds.
 
-Check `/healthz` and sign in to the app afterwards. The commands use the gateway's own image so that the files
-keep the owner the gateway runs as, and they need no tool on the host beyond the container engine. The steps
-themselves (stop, pack the data directory with `tar`, empty it, unpack, start) are run on a real gateway in
-`apps/gateway/test/backup-restore.test.mjs`: the workspace's state and a board with its messages are back after
-the restore, and the gateway takes writes again. What that test does not run is the compose project and the volume
-of your host, so rehearse a restore on a throwaway host before you rely on one.
+The archive crosses the runner as text beside its SHA-256 and length. `gateway backup` writes nothing when the
+archive that arrived does not match them or does not unpack, and `gateway restore` checks the same on the host
+before it stops the gateway; run it again. Both need a gateway image that has the copy commands: on a host whose
+gateway image is older than them, they stop nothing and say to run `hq host converge --host <id>` first, which
+rolls out a current gateway.
+
+Both stop the gateway while they read or write its data, because the files are live databases, and start it
+again whatever happens, and agents reconnect on their own. After a backup it is back in a few seconds; a restore
+waits for its health check, which took between 10 and 70 seconds where it ran. The copy itself is the
+gateway's own command (`gateway-server backup` and `restore`), run in the gateway's image against the volume
+with no network, so the files keep the owner the gateway runs as and the host needs nothing beyond the
+container engine. A restore refuses an archive that is not a gateway's data, or that holds a link or a path
+outside the data directory.
+
+What they do not do:
+
+- **More than 256 MiB.** One copy carries at most 256 MiB of data, because the archive crosses the runner in
+  one piece. A larger gateway is refused before anything is copied; copy its volume on the host instead.
+- **A gateway of several nodes** (`gateway.cluster`): its data is spread over every node, and copying one node
+  is not built. A host whose gateway is another host's (`gateway.remote`) is refused too: run the verb against
+  the host that runs the gateway.
+- **A copy while it runs.** There is no online copy: the gateway answers nothing for the seconds the copy takes.
+
+A backup on one gateway and a restore on a fresh one, with the same people still signed in, the same
+workspaces and the same boards and messages, is run in `apps/gateway/test/backup-restore.test.mjs`, and so is a
+restore onto a gateway with other keys, where the connected service is not handed out and the hook URL is
+refused. The verbs
+themselves have run against the gateway's own image in a container engine, with a test GitHub App: a gateway backed up,
+its container and volume removed, a new one started on an empty volume and the archive restored into it. That
+was one machine standing in for two hosts; between two servers over ssh it has not run yet.
 
 ## The private network's policy is yours to set
 
@@ -538,6 +570,72 @@ key the gateway still verifies under, and `--finish` removes it once the pods ho
 even with an overlap: a browser sign-in under way (it lasts at most ten minutes), and the connect key
 (`GATEWAY_CONNECT_KEY`), which has no overlap.
 
+## A host on this machine
+
+The `docker` profile (`transport.provider: local`) makes the machine you run `hq` on the host. It is
+experimental. What has run from end to end, once, in a coding agent's cloud sandbox: `init host`, `host images`,
+`host up`, one container of a public repository with `container provision` and `container shell`,
+`host diagnostics`, `container teardown` and `host down`, with no `gateway:` block and no credential of any kind.
+The container's dev-container file wrote its own Procfile in an `onCreateCommand`, since the repository has none.
+The sandbox reaches the internet through a proxy of its own, and the image build needed a wrapper, local to that
+sandbox, to pass the proxy and its certificate in. The engine's CI has a job for the same verbs on a hosted runner;
+it has not been seen to pass yet. Everything else below has not run.
+
+- **The machine.** Linux with the container engine and its compose plugin, usable by the user who runs `hq` (or by
+  root through `sudo` that asks no password, `transport.local.runAs: root`). macOS and Windows have not been tried.
+- **One container, not a pod.** Without a `gateway:` block the path that has run makes one container from one
+  dev-container file. A pod of several repositories from the fleet file has not run on this machine.
+- **Nobody else reaches it, unless you put it on your tailnet.** The names answer on `127.0.0.1` only, under
+  `localhost`. `ingress: tailnet` (experimental) lets people on your tailnet reach the gateway and the app over
+  HTTPS through one device of its own, and has not joined a live tailnet yet: the tests and the generated files
+  cover everything up to the join. Pods are reached through the gateway, not by name, and the wildcard-name path
+  is not built.
+- **The expiry timer.** A host whose state is `ephemeral` writes the moment and starts a timer on the machine
+  (`host up --ttl`, [Hosts](hosts.md#a-host-on-this-machine)). It needs `flock` and `setsid` (Linux), and the host's
+  clock. What has run: the timer's scripts with a short life, through the engine's own transport, with a stand-in for
+  `docker`, after the job that armed it was killed; and once on real containers in the sandbox, where a `host up --ttl
+30s` that died after arming still stopped a labelled container at the moment and removed its `.runs`. The timer starts
+  without `RUNNER_TRACKING_ID`, the variable a CI runner uses to find the processes of a job when it ends the
+  job; a test shows the timer and its children do not carry it, but it has not run on a self-hosted runner with a job
+  that is cancelled, so that the runner's cleanup leaves the timer alone is from how the runner is documented to work,
+  not seen. On a hosted runner the machine is discarded with the job, so there is nothing for the timer to protect. It
+  stops the containers a run of `pod run` leaves only if their working directory is the clone's (`.runs` beside it).
+- **The sign-in has not run here.** A host on this machine with a `gateway:` block (people sign in with the GitHub
+  App at `http://app.localhost`) is covered by tests only. Whether GitHub accepts an `http://app.localhost` address
+  as the App's callback has not been checked. The sign-in cookie was checked in one Chromium based browser over
+  `http://*.localhost`, not in Firefox or Safari.
+- **Another loopback port and the sign-in.** With `transport.local.port` other than 80, the sign-in's return address
+  loses the port, so a port behind the sign-in works on port 80 only.
+- **A machine behind a proxy.** Image builds and containers do not use a proxy the machine's own traffic goes
+  through, and do not trust the certificate such a proxy presents. There is no setting for it yet.
+- **The base image's registry is fixed.** `host images` builds from a base image on the public registry, which can
+  refuse an unauthenticated machine that asks too often. There is no setting for a mirror yet.
+- **The default branch.** A single container clones `main` unless its dev-container file names the branch
+  (`customizations.orchestrator.repo.defaultBranch`).
+- **An unused download.** The verbs that read the host's state still try to download a plugin they do not use for
+  this host. Where the download is refused, the verb carries on.
+- **Sleep.** A machine that sleeps or shuts down takes every container on it with it, the gateway included: nobody
+  signs in until it is back.
+- **Several people.** Each person holds a pod on the machine and the gateway's boards keep teams apart
+  (`examples/teams/one-machine`). Pods share its processors and memory, and the people you admit run code on a
+  machine you own, with the isolation of a pod and no more. A pod fleet on this host must name `pod.limits.memory`
+  and `pod.limits.cpus`, and both are written into each member's compose file; the engine accepted and enforced them on a
+  container of the engine's own base image (a test gives the member's generated `mem_limit`, `memswap_limit`,
+  `cpus` and `pids_limit` to `docker run` and reads them back from the container and its cgroup; it runs where
+  the container engine and that image are present). A whole pod of the engine's images started by compose with those numbers, two people on two
+  devices and a guest of a second organisation have not run. A pod on this host has no tailnet device, so a person on
+  another device cannot ssh to it. A container of a fleet with no `pod:` block has a process cap and no memory or
+  processor ceiling.
+- **A move has run only here.** `hq host move` moves a host on this machine to a server ([Moving a host](moving-hosts.md)).
+  Its volume copy has run against this machine's container engine, and its steps are tested under mocks and resumed after a kill
+  between any two; a move to a real second server (its DNS records, the GitHub App's callback, a pod joining the tailnet
+  anew) has not run. It leaves a pod's tailnet device behind.
+- **A tailnet name is not kept across a move.** A gateway on your tailnet (`ingress: tailnet`) is a host that is this
+  machine, and a move needs a second machine, which is a server, and a server takes no tailnet ingress. So the origin
+  changes in every move, and everyone signs in again (`hq host move` prints the new `--server`, the second callback for
+  the GitHub App and the old device to delete). Keeping the name needs a server host that takes a tailnet ingress, which
+  is not built. `host move` refuses two hosts that are both this machine.
+
 ## What is experimental
 
 Experimental means built and tested under mocks, and not yet run on real infrastructure. It works the way the
@@ -556,6 +654,24 @@ peer's boards for a person in one round of at most 3 seconds, a peer that does n
 The app has no screen for it yet. The ceiling of a peer's person never includes `manage`. Nothing of a board is copied to
 the other gateway: a read goes to the gateway that holds the board. It has not run between two real hosts, and the tokens depend on the clocks of both
 gateways agreeing to within a minute.
+
+### Podman as the container engine
+
+`containerEngine: podman` is experimental. What was run, and where: rootful Podman 4.9.3 (runc, cgroups v1, no
+rootless user) with `docker-compose` 5.7.1 as the provider, in a sandbox whose default OCI runtime (crun) refuses its
+cgroups, so the test ran with `CONTAINERS_CONF` naming `runtime = "runc"`. There the renderer's pod came up and went
+down, and each template the scripts use was asked of the real engine (the label of a container, a network's members,
+the default network's gateway, the guard of `host down` refusing while a pod is provisioned), through the live test
+(`packages/orchestrator/test/container-engine.net.test.ts`). Every script of both engines is pinned by a golden file.
+Not proved: a rootless Podman. It was tried once on a CI runner (Podman 4, rootless, `docker-compose` as the provider):
+the pod came up through Podman's socket, and the scripts' `docker ps -a` and `docker inspect` then listed none of its
+containers while `podman ps -a` run by the test did, so the scripts' view of a rootless engine's store is not the one
+the pod was made in, and the cause is not known. The test still skips there, because no compose provider is on that
+runner's PATH; a whole host (provision, converge, a pod's
+life); the loopback proxy check on a pod's own network (it reads the default `podman` network's gateway); the
+diagnostics script's other `docker` templates. The supported compose provider is `docker-compose`: `podman-compose` is
+refused (its container names differ). Podman is for a host that is this machine only; the nested-container runtime does not exist under it,
+so a repository's nested container engine does not start there.
 
 ## Where it has been tested
 

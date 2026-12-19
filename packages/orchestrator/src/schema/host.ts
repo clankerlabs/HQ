@@ -12,16 +12,26 @@ import {
   peerCeilingProblem,
 } from "./gateway-config.js";
 import { TailnetGroup } from "./access.js";
+import { PROFILES, profilesOf, shapeOf } from "../profiles.js";
 import { experimental } from "./experimental.js";
-import { isMachineImage } from "./safe.js";
+import { EgressAllowEntry, isMachineImage } from "./safe.js";
+import { CA_FILE_PATTERN } from "../pod/egress.js";
 import {
+  TAILNET_DEVICE_PATTERN,
+  TAILNET_DOMAIN_PATTERN,
+  tailnetGatewayHost,
+} from "./tailnet.js";
+import {
+  EnvName,
   LOOPBACK_ZONE,
   SECRET_REF_PATTERN,
   SSH_ADDRESS_PATTERN,
   SSH_LOGIN_PATTERN,
   SecretRef,
   Slug,
+  IMAGE_SIGNER_PATTERN,
   Zone,
+  parseImageSigner,
 } from "./refs.js";
 
 type SecretRefT = z.infer<typeof SecretRef>;
@@ -54,10 +64,14 @@ function gatewayRef(env: string) {
  * the file can live in a public repo, be pasted into a support ticket, or be
  * handed to another repository (`host.ref`) without leaking.
  *
- * Provider seams and their v1 implementations:
- * Compute `hetzner` | `existing-host`; Ingress `cloudflare-tunnel` (or
- * `none`); DNS `cloudflare`; Access `tailscale` | `ssh-direct`; Secrets
- * `orchestrator` | `factory-secrets` | `aws-secrets-manager`; State `orchestrator`. Adding a provider is a union member here plus an implementation
+ * Three keys say what the host is: `machine` (what the engine creates:
+ * `existing` | `kind` | `hetzner` | `aws` | `exec`), `runtime` (how pods run:
+ * `compose` | `kubernetes` | `in-place`) and `transport` (how the engine
+ * reaches it: `local` | `ssh` | `kube`). Provider seams and their
+ * implementations: Ingress `cloudflare-tunnel` | `direct` | `caddy-direct` |
+ * `none`; DNS `cloudflare` | `route53` | `manual` | `custom`; Access
+ * `tailscale` | `none`; Secrets `orchestrator` | `factory-secrets` |
+ * `aws-secrets-manager`; State `orchestrator` (`file` | `s3` | `r2`). Adding a provider is a union member here plus an implementation
  * under `src/providers/**` — the enum is what makes a typo a
  * validation error instead of a silent no-op provider.
  */
@@ -73,7 +87,7 @@ const DEFAULT_SECRET_NAMES = {
 } as const;
 
 /**
- * A provider of the owner's own (`provider: custom`): a module in THEIR
+ * A provider of the owner's own (`dns.provider: custom`): a module in THEIR
  * repository that declares the resources, run inside the engine's program.
  * The contract is `HostProvider` of the framework package.
  */
@@ -104,39 +118,118 @@ const CustomProvider = z
   })
   .strict();
 
-const Compute = z
-  .object({
+/**
+ * A machine a program hands over (`machine.provider: exec`): the program, what it is given and how long it may
+ * take. The protocol it speaks is providers/machine/exec.ts.
+ */
+const ExecProvider = z
+  .strictObject({
+    command: z
+      .array(z.string().min(1))
+      .min(1)
+      .describe(
+        "The program and its arguments, the program first, run with no shell (`[node, ./machines.mjs]`). A path with a `/` that is not absolute starts at the host spec's own folder; a bare name is looked up on `PATH`. It speaks the engine's JSON protocol on standard input and output: `doctor`, `acquire`, `resolve`, `release` and `list`.",
+      ),
+    env: z
+      .record(
+        z.string().regex(/^[A-Z][A-Z0-9_]*$/, "an environment variable name"),
+        SecretRef,
+      )
+      .default({})
+      .describe(
+        "Environment variables the program reads its credential from, each a `secret:NAME` of the host's store. The program is given these and a short list of ordinary ones (`PATH`, `HOME`, the proxy variables), never the engine's own environment.",
+      ),
+    settings: z
+      .record(z.string(), z.unknown())
+      .default({})
+      .describe(
+        "Anything the program needs (a size, a region): handed to it as `config` in every request, never read by the engine. Not a place for a secret.",
+      ),
+    timeoutSeconds: z
+      .int()
+      .min(1)
+      .max(3600)
+      .default(300)
+      .describe(
+        "How long one call may take before the program is stopped and the call fails. Default 300.",
+      ),
+  })
+  .describe(
+    "`machine.provider: exec` only: the program that hands the engine a machine. `acquire` is idempotent on the host id and returns an ssh address; the engine logs in with the host's own key pair, and the rest of the converge is the `ssh` profile's.",
+  );
+
+/**
+ * THE NAMING CONVENTION of the host spec, held by
+ * `test/naming-convention.test.ts`:
+ *   - a value in a file or a flag names the MECHANISM, lowercase kebab, in the
+ *     standard's own word (`compose`, `kubernetes`, `ssh`, `kube`, `s3`, `r2`,
+ *     `file`) or the vendor's name;
+ *   - `existing` is a machine or a cluster the engine does not create;
+ *   - no value is `local` except the transport (the engine runs on the host);
+ *   - prose names the place from the reader's side: "this machine", or the host's id.
+ */
+export const MACHINE_PROVIDERS = [
+  "existing",
+  "kind",
+  "hetzner",
+  "aws",
+  "exec",
+] as const;
+export const RUNTIMES = ["compose", "kubernetes", "in-place"] as const;
+export const TRANSPORTS = ["local", "ssh", "kube"] as const;
+/** The container engines of the compose runtime (`runtime/compose/engine.ts`). */
+const CONTAINER_ENGINES = ["docker", "podman"] as const;
+export type ContainerEngineId = (typeof CONTAINER_ENGINES)[number];
+export const STATE_BACKENDS = ["file", "ephemeral", "s3", "r2"] as const;
+export const ACCESS_PROVIDERS = ["tailscale", "none"] as const;
+
+/** What an old spec's `compute:` says now: the message of the refusal names the new keys. */
+export const COMPUTE_REPLACED =
+  "`compute` is replaced by three keys: `machine.provider` (what the engine creates: `existing`, `hetzner`, `aws` or `exec`), `runtime` (how pods run: `compose`, `kubernetes` or `in-place`) and `transport.provider` (how the engine reaches the host: `local`, `ssh` or `kube`). `compute.provider: local` is `machine: { provider: existing }`, `runtime: compose`, `transport: { provider: local }`; `existing-host` is `machine: { provider: existing }`, `runtime: compose`, `transport: { provider: ssh, ssh: { address, user } }` (docs/hosts.md)";
+
+const AwsRegion = z
+  .string()
+  .regex(/^[a-z]{2}(-[a-z]+)+-\d$/, "an AWS region such as `eu-west-1`");
+
+const Machine = z
+  .strictObject({
     provider: z
-      .enum(["hetzner", "aws", "existing-host", "custom", "local"])
+      .enum(MACHINE_PROVIDERS, {
+        error: (i) =>
+          i.input === "existing-host" || i.input === "local"
+            ? `\`${String(i.input)}\` is now \`existing\` (a machine the engine does not create); how the engine reaches it is \`transport.provider\` (\`local\` or \`ssh\`)`
+            : i.input === "custom"
+              ? "`custom` is now `exec`: a program that hands the engine a machine over JSON on standard input and output (docs/hosts.md#a-machine-a-program-hands-over). A module that declares your own server inside the engine's program is gone"
+              : `one of ${MACHINE_PROVIDERS.join(", ")}`,
+      })
       .describe(
         experimental(
           experimental(
-            "Compute provider. `hetzner` and `aws` create the VM; `existing-host` converges a VM you already run (any cloud); `custom` runs a module of your own that creates it on any cloud with an infrastructure provider package; `local` is the machine the engine runs on, reached with no ssh and changed only inside the host's own folder and its containers.",
-            "`existing-host`",
+            "What the engine creates. `hetzner` and `aws` create the server; `exec` asks a program of yours for it (any machine a program can hand over); `kind` makes a kind cluster in this machine's Docker (with `runtime: kubernetes` over `transport.provider: kube`); `existing` creates nothing: a server you already run (any cloud), this machine, or a cluster you already have. How the engine reaches it is `transport`.",
+            "`existing`",
           ),
-          "`local`",
+          "`exec`",
         ),
       ),
-    custom: CustomProvider.extend({
-      sshUser: z
-        .string()
-        .regex(
-          SSH_LOGIN_PATTERN,
-          "a login name: letters, digits, `_`, `.` and `-`",
-        )
-        .default("root")
-        .describe(
-          "The login your image gives: root, or a user with passwordless sudo.",
-        ),
-    })
-      .strict()
-      .optional(),
+    exec: ExecProvider.optional(),
+    kind: z
+      .strictObject({
+        port: z
+          .int()
+          .min(1)
+          .max(65535)
+          .optional()
+          .describe(
+            "The port on `127.0.0.1` the cluster's web answers on (`http://<pod>.localhost:<port>`). Default 80. Only on this machine's loopback. Fixed when the cluster is made: another port is a new cluster.",
+          ),
+      })
+      .optional()
+      .describe(
+        "`machine.provider: kind` only. Absent: the defaults. The cluster is `hq-<id>`, made with the kind release and node image this engine pins, its kubeconfig kept in the host's folder.",
+      ),
     aws: z
-      .object({
-        region: z
-          .string()
-          .regex(/^[a-z]{2}(-[a-z]+)+-\d$/, "an AWS region such as `eu-west-1`")
-          .describe("The region the instance runs in."),
+      .strictObject({
+        region: AwsRegion.describe("The region the instance runs in."),
         instanceType: z
           .string()
           .regex(
@@ -169,20 +262,18 @@ const Compute = z
             "The machine image: an image id, or `ssm:<parameter>` to read one from a parameter (your own image pipeline's, or a vendor's public one). Default: Ubuntu 24.04, looked up from the vendor's public parameter when the host is created. A running host is never replaced for a newer image.",
           ),
         credentialsFrom: z
-          .object({
+          .strictObject({
             accessKeyId: SecretRef,
             secretAccessKey: SecretRef,
           })
-          .strict()
           .optional()
           .describe(
             "Stored access keys for the program's AWS calls. Omit to use the credentials the environment already provides (a role, a profile).",
           ),
       })
-      .strict()
       .optional(),
     hetzner: z
-      .object({
+      .strictObject({
         serverType: Slug.default("cpx32").describe("Hetzner server type."),
         location: Slug.default("hel1").describe(
           "Hetzner location, such as `hel1`, `nbg1`, `fsn1`, `ash`, `hil` or `sin`. Which ones your account may use is Hetzner's to say.",
@@ -195,68 +286,14 @@ const Compute = z
           ),
         tokenFrom: SecretRef.default(DEFAULT_SECRET_NAMES.hetznerToken),
       })
-      .strict()
       .optional(),
-    local: z
-      .object({
-        runAs: z
-          .enum(["self", "root"])
-          .default("self")
-          .describe(
-            "Who the host's scripts run as. `self` (default): the user who runs the verbs, who must be able to use the container engine (a member of the `docker` group). `root`: through `sudo -n`, so sudo must not ask for a password.",
-          ),
-        port: z
-          .int()
-          .min(1)
-          .max(65535)
-          .optional()
-          .describe(
-            "The port on `127.0.0.1` the host's web answers on (`http://<pod>.localhost:<port>`). Default 80. Only on this machine's loopback, never on another address. Set it when 80 is taken; `ingress.provider: cloudflare-tunnel` dials 80 and keeps it.",
-          ),
-      })
-      .strict()
-      .optional()
-      .describe(
-        "`local` only. Absent: the defaults. Nothing here names an address or a key: there is no network between the engine and this host.",
-      ),
-    existingHost: z
-      .object({
-        address: z
-          .string()
-          .regex(SSH_ADDRESS_PATTERN, "a host name or an IP address")
-          .describe(
-            "IP or hostname of the VM to converge (Ubuntu 24.04, root SSH).",
-          ),
-        sshUser: z
-          .string()
-          .regex(
-            SSH_LOGIN_PATTERN,
-            "a login name: letters, digits, `_`, `.` and `-`",
-          )
-          .default("root"),
-      })
-      .strict()
-      .optional(),
-    sshKeyFrom: z
-      .object({
-        privateKey: SecretRef.default(DEFAULT_SECRET_NAMES.hostSshPrivateKey),
-        publicKey: SecretRef.default(DEFAULT_SECRET_NAMES.hostSshPublicKey),
-      })
-      .strict()
-      .default({
-        privateKey: DEFAULT_SECRET_NAMES.hostSshPrivateKey,
-        publicKey: DEFAULT_SECRET_NAMES.hostSshPublicKey,
-      })
-      .describe(
-        "The host root keypair, held in the secrets provider — never a stack output.",
-      ),
     firewall: z
-      .object({
+      .strictObject({
         ssh: z
           .boolean()
           .optional()
           .describe(
-            "Open TCP/22 to the world. Default CLOSED: the converge reaches the host over the tailnet (the runner joins with an ephemeral key for one job). Must be EXPLICITLY true when `access.provider` is `ssh-direct`; under `tailscale` it is an escape hatch the docs advise against.",
+            "Open TCP/22 to the world. Default CLOSED: the converge reaches the host over the tailnet (the runner joins with an ephemeral key for one job). Must be EXPLICITLY true when the host is reached over `ssh` with `access.provider: none`; under `tailscale` it is an escape hatch the docs advise against.",
           ),
         sshFrom: z
           .array(
@@ -288,70 +325,358 @@ const Compute = z
           .boolean()
           .optional()
           .describe(
-            "Harden the host itself, not only the cloud's firewall in front of it: a firewall table of its own that drops everything inbound but the tailnet's ssh and what the other `firewall` lines open, keeps containers from reaching the host's ssh or using its own tailnet address, and an sshd drop-in (keys only, no forwarding). Applied by `host converge` over the tailnet with a five-minute rollback that is cancelled only once a fresh connection works. Default: on for a host the engine firewalls that is reached over the tailnet, off for `existing-host` and `ssh-direct`.",
+            "Harden the host itself, not only the cloud's firewall in front of it: a firewall table of its own that drops everything inbound but the tailnet's ssh and what the other `firewall` lines open, keeps containers from reaching the host's ssh or using its own tailnet address, and an sshd drop-in (keys only, no forwarding). Applied by `host converge` over the tailnet with a five-minute rollback that is cancelled only once a fresh connection works. Default: on for a server the engine creates and firewalls that is reached over the tailnet, off for `existing`, for `exec` and for `access.provider: none`.",
           ),
       })
-      .strict()
       .default({ mosh: false }),
     capacity: z
-      .object({
+      .strictObject({
         cpus: z.number().int().positive().describe("Virtual CPUs."),
         memoryGb: z.number().positive().describe("Memory, in GiB."),
         diskGb: z.number().positive().describe("Local disk, in GiB."),
       })
-      .strict()
       .optional()
       .describe(
-        "What this host can hold, stated by you. Optional, for any provider: a repository's `hostRequirements` are checked against it. Without it the engine uses what it knows about the size the spec names, and says so when it knows nothing.",
+        "What this host can hold, stated by you. Optional, for any machine: a repository's `hostRequirements` are checked against it. Without it the engine uses what it knows about the size the spec names, and says so when it knows nothing.",
       ),
   })
-  .strict()
-  .superRefine((c, ctx) => {
-    if (c.provider === "aws" && !c.aws) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["aws"],
-        message: "`compute.provider: aws` needs an `aws` block (region)",
-      });
-    }
-    if (c.provider === "custom" && !c.custom) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["custom"],
-        message: "`compute.provider: custom` needs a `custom` block (module)",
-      });
-    }
-    if (c.provider !== "custom" && c.custom) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["custom"],
-        message: "`compute.custom` belongs to `compute.provider: custom`",
-      });
-    }
-    if (c.provider !== "local" && c.local)
-      ctx.addIssue({
-        code: "custom",
-        path: ["local"],
-        message: "`compute.local` belongs to `compute.provider: local`",
-      });
-    if (c.provider === "existing-host" && !c.existingHost) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["existingHost"],
-        message:
-          "`compute.provider: existing-host` needs an `existingHost` block (address, sshUser)",
-      });
-    }
+  .superRefine((m, ctx) => {
+    for (const vendor of ["aws", "exec"] as const)
+      if (m.provider === vendor && !m[vendor])
+        ctx.addIssue({
+          code: "custom",
+          path: [vendor],
+          message: `\`machine.provider: ${vendor}\` needs ${vendor === "aws" ? "an `aws` block (region)" : "an `exec` block (the program: `command`)"}`,
+        });
+    for (const vendor of ["aws", "exec", "hetzner", "kind"] as const)
+      if (m.provider !== vendor && m[vendor])
+        ctx.addIssue({
+          code: "custom",
+          path: [vendor],
+          message: `\`machine.${vendor}\` belongs to \`machine.provider: ${vendor}\``,
+        });
   });
+
+const Runtime = z
+  .enum(RUNTIMES, {
+    error: () =>
+      `one of ${RUNTIMES.join(", ")}: how pods run (\`compose\` on a machine with Docker, \`kubernetes\` on a cluster, \`in-place\` where the sandbox itself is the developer environment)`,
+  })
+  .describe(
+    "How pods run. `compose`: each pod is a Compose project on the host's Docker Engine. `kubernetes`: each pod is a set of objects in a cluster, reached with `transport.provider: kube`. `in-place`: the place the engine runs in is the developer environment itself, for a sandbox with no container runtime (no isolation between repositories, one person). `kubernetes` is not built in this release: the schema takes it so a spec can be written, and every verb that acts refuses it. `in-place` is no profile's host (`hq profiles`), so a spec that says it is refused.",
+  );
+
+const ContainerEngine = z
+  .enum(CONTAINER_ENGINES, {
+    error: () =>
+      `one of ${CONTAINER_ENGINES.join(", ")}: the engine that runs the pods' containers on this machine`,
+  })
+  .describe(
+    experimental(
+      "The container engine the `compose` runtime runs pods with. `docker`: Docker Engine and its compose plugin. `podman`: Podman, rootful or rootless, with `docker-compose` as its compose provider (`podman-compose` is refused: it names containers differently); for a host that is this machine (`transport.provider: local`), whose engine the engine installs nothing on. It is stated, never guessed: the readiness check (`hq doctor --host <id>`) says when this machine has the other one, and `host up` and `host converge` refuse before creating anything. A rootless engine publishes a port below 1024 (the default web port is 80) only when `net.ipv4.ip_unprivileged_port_start` allows it: move the port with `transport.local.port`. Sysbox (inner Docker) is Docker's and is not available under Podman.",
+      "`podman`",
+    ),
+  );
+
+const Transport = z
+  .strictObject({
+    provider: z
+      .enum(TRANSPORTS, {
+        error: () =>
+          `one of ${TRANSPORTS.join(", ")}: how the engine reaches the host (\`local\` when it runs on it, \`ssh\` to a server, \`kube\` to a cluster's API)`,
+      })
+      .describe(
+        experimental(
+          "How the engine reaches the host. `local`: the engine runs on it (this machine), with no ssh and no key, and changes nothing outside the host's own folder and its containers. `ssh`: a server, logged in to with the key pair under `ssh.keyFrom`. `kube`: a cluster's API over HTTPS, with the kubeconfig the environment provides: a command in a container, its logs and the wait for it go through the API, with no ssh and no `kubectl`. A kubeconfig user that signs in by running a program is refused unless `kube.allowExecPlugins` says it may run. Reaches a cluster with `runtime: kubernetes`, which is not built in this release.",
+          "`local`",
+        ),
+      ),
+    ssh: z
+      .strictObject({
+        address: z
+          .string()
+          .regex(SSH_ADDRESS_PATTERN, "a host name or an IP address")
+          .optional()
+          .describe(
+            "`machine.provider: existing` only: the server's IP or host name (Ubuntu 24.04). A server the engine creates has the address its stack records.",
+          ),
+        user: z
+          .string()
+          .regex(
+            SSH_LOGIN_PATTERN,
+            "a login name: letters, digits, `_`, `.` and `-`",
+          )
+          .optional()
+          .describe(
+            "The login: root, or a user with passwordless sudo. Default root. `existing` and `exec` only: the program is told this login and makes the host's key work for it. On a server the engine creates it knows the login (`root` on `hetzner`, `ubuntu` on `aws`).",
+          ),
+        keyFrom: z
+          .strictObject({
+            privateKey: SecretRef.default(
+              DEFAULT_SECRET_NAMES.hostSshPrivateKey,
+            ),
+            publicKey: SecretRef.default(DEFAULT_SECRET_NAMES.hostSshPublicKey),
+          })
+          .default({
+            privateKey: DEFAULT_SECRET_NAMES.hostSshPrivateKey,
+            publicKey: DEFAULT_SECRET_NAMES.hostSshPublicKey,
+          })
+          .describe(
+            "The host's login key pair, held in the secrets provider — never a stack output.",
+          ),
+      })
+      .optional()
+      .describe(
+        "`transport.provider: ssh` only. Absent: the default key names and login.",
+      ),
+    local: z
+      .strictObject({
+        runAs: z
+          .enum(["self", "root"])
+          .default("self")
+          .describe(
+            "Who the host's scripts run as. `self` (default): the user who runs the verbs, who must be able to use the container engine (a member of the `docker` group). `root`: the host's folder is `/opt/factory`, and hq itself must run as root (its containers, networks and files are made by hq's own process, which no sudo reaches).",
+          ),
+        port: z
+          .int()
+          .min(1)
+          .max(65535)
+          .optional()
+          .describe(
+            "The port on `127.0.0.1` the host's web answers on (`http://<pod>.localhost:<port>`). Default 80. Only on this machine's loopback, never on another address. Set it when 80 is taken; `ingress.provider: cloudflare-tunnel` dials 80 and keeps it.",
+          ),
+      })
+      .optional()
+      .describe(
+        "`transport.provider: local` only. Absent: the defaults. Nothing here names an address or a key: there is no network between the engine and this host.",
+      ),
+    kube: z
+      .strictObject({
+        context: z
+          .string()
+          .min(1)
+          .optional()
+          .describe(
+            "The kubeconfig context of the cluster (the file is the standard `KUBECONFIG`, else `~/.kube/config`). Absent: the file's current context.",
+          ),
+        allowExecPlugins: z
+          .boolean()
+          .default(false)
+          .describe(
+            "Let the context's user sign in by running a program (`exec`) or an auth plugin (`auth-provider`), such as `aws eks get-token`. Default `false`: a program the engine would run inside its stage is refused, with the reason.",
+          ),
+      })
+      .optional()
+      .describe(
+        "`transport.provider: kube` only. Absent: the kubeconfig's current context, and no exec plugin.",
+      ),
+  })
+  .superRefine((t, ctx) => {
+    for (const key of ["ssh", "local", "kube"] as const)
+      if (t.provider !== key && t[key])
+        ctx.addIssue({
+          code: "custom",
+          path: [key],
+          message: `\`transport.${key}\` belongs to \`transport.provider: ${key}\``,
+        });
+  });
+
+/** The transport's ssh settings, with the defaults a spec that leaves the block out has. */
+export function sshSettings(spec: {
+  transport: {
+    ssh?: { keyFrom: { privateKey: string; publicKey: string } } | undefined;
+  };
+}): { privateKey: string; publicKey: string } {
+  return (
+    spec.transport.ssh?.keyFrom ?? {
+      privateKey: DEFAULT_SECRET_NAMES.hostSshPrivateKey,
+      publicKey: DEFAULT_SECRET_NAMES.hostSshPublicKey,
+    }
+  );
+}
+
+/** A machine whose cloud firewall is not the engine's: one it did not create, or one a program handed over. */
+function ownsNoFirewall(provider: string): boolean {
+  return provider === "existing" || provider === "exec";
+}
+
+/** One refusal of a combination of `machine`, `runtime` and `transport` that makes no sense. */
+type ShapeProblem = { path: (string | number)[]; message: string };
+
+/**
+ * The combinations the three keys may take, each refusal with its reason:
+ *   - `compose` runs on a machine the engine reaches `local`ly or over `ssh`;
+ *   - `kubernetes` is a cluster's API, so it is reached over `kube`, and `kube` only reaches a cluster;
+ *   - `in-place` is the place the engine runs in, so it is `local`;
+ *   - `local` reaches the machine the engine runs on (`existing`), `kube` a cluster you have (`existing`)
+ *     or a kind cluster the engine makes on this machine (`kind`, which is only that), and a server the
+ *     engine creates is reached over `ssh`;
+ *   - `ssh.address` is the address of a server the engine does not create, and the login of a server it
+ *     creates is the engine's to know;
+ *   - on `kubernetes` the gateway runs on the cluster: a gateway on another host (`gateway.remote`) and a
+ *     node of a gateway cluster (`gateway.cluster`) are a machine's.
+ */
+function hostShapeProblems(h: {
+  machine: { provider: string };
+  runtime: string;
+  gateway?: { remote?: boolean | undefined; cluster?: unknown } | undefined;
+  transport: {
+    provider: string;
+    ssh?:
+      | { address?: string | undefined; user?: string | undefined }
+      | undefined;
+  };
+}): ShapeProblem[] {
+  const out: ShapeProblem[] = [];
+  const { runtime } = h;
+  const transport = h.transport.provider;
+  const machine = h.machine.provider;
+  if (runtime === "compose" && transport === "kube")
+    out.push({
+      path: ["transport", "provider"],
+      message:
+        "`runtime: compose` runs pods on a machine's Docker, and `kube` reaches a cluster's API: use `transport.provider: local` or `ssh`, or `runtime: kubernetes`",
+    });
+  if (runtime === "kubernetes" && transport !== "kube")
+    out.push({
+      path: ["transport", "provider"],
+      message: `\`runtime: kubernetes\` runs pods through a cluster's API, which only \`transport.provider: kube\` reaches (not \`${transport}\`)`,
+    });
+  if (runtime === "in-place" && transport !== "local")
+    out.push({
+      path: ["transport", "provider"],
+      message: `\`runtime: in-place\` makes the place the engine runs in the developer environment, so it is reached \`local\`ly: \`${transport}\` would reach another one`,
+    });
+  if (transport === "local" && machine !== "existing")
+    out.push({
+      path: ["machine", "provider"],
+      message: `\`transport.provider: local\` is the machine the engine runs on, which it does not create: use \`machine.provider: existing\` (not \`${machine}\`)`,
+    });
+  if (transport === "kube" && machine !== "existing" && machine !== "kind")
+    out.push({
+      path: ["machine", "provider"],
+      message: `\`transport.provider: kube\` reaches a cluster: one you already have (\`machine.provider: existing\`) or a kind cluster the engine makes on this machine (\`kind\`); the engine does not create a cluster on \`${machine}\``,
+    });
+  if (machine === "kind" && (runtime !== "kubernetes" || transport !== "kube"))
+    out.push({
+      path: runtime !== "kubernetes" ? ["runtime"] : ["transport", "provider"],
+      message:
+        "`machine.provider: kind` makes a kind cluster, which runs pods with `runtime: kubernetes` and is reached over its API with `transport.provider: kube`",
+    });
+  if (runtime === "kubernetes" && h.gateway?.remote)
+    out.push({
+      path: ["gateway", "remote"],
+      message:
+        "`gateway.remote` points a host's pods at a gateway that runs on another host, and a cluster's pods reach a gateway as a Service of their own cluster: run the gateway on this cluster (leave `remote` out), or use `runtime: compose`",
+    });
+  if (runtime === "kubernetes" && h.gateway?.cluster !== undefined)
+    out.push({
+      path: ["gateway", "cluster"],
+      message:
+        "`gateway.cluster` makes this host one node of a gateway cluster, which publishes its port on the host's tailnet address and relies on the host's firewall; a cluster has neither: use `runtime: compose` on each node",
+    });
+  const ssh = h.transport.ssh;
+  if (transport === "ssh" && machine === "existing" && !ssh?.address)
+    out.push({
+      path: ["transport", "ssh", "address"],
+      message:
+        "`machine.provider: existing` over `ssh` needs `transport.ssh.address`: the engine logs in to a server it did not create, so the spec names where it is",
+    });
+  if (machine !== "existing" && ssh?.address)
+    out.push({
+      path: ["transport", "ssh", "address"],
+      message:
+        machine === "exec"
+          ? "`machine.provider: exec` takes the address from the program's `acquire` and `resolve`, which say where the machine is now: drop `transport.ssh.address`"
+          : `\`machine.provider: ${machine}\` creates the server, and its address is the one the stack records: drop \`transport.ssh.address\``,
+    });
+  if ((machine === "hetzner" || machine === "aws") && ssh?.user)
+    out.push({
+      path: ["transport", "ssh", "user"],
+      message: `\`machine.provider: ${machine}\` creates the server with its own login: drop \`transport.ssh.user\``,
+    });
+  return out;
+}
+
+/** The Tailscale OAuth client that mints the tagged join keys: the names of its id and secret in the secrets provider. */
+const TailscaleOAuth = z
+  .object({
+    clientId: SecretRef.default(DEFAULT_SECRET_NAMES.tailscaleOAuthClientId),
+    clientSecret: SecretRef.default(
+      DEFAULT_SECRET_NAMES.tailscaleOAuthClientSecret,
+    ),
+  })
+  .strict()
+  .default({
+    clientId: DEFAULT_SECRET_NAMES.tailscaleOAuthClientId,
+    clientSecret: DEFAULT_SECRET_NAMES.tailscaleOAuthClientSecret,
+  });
+/** A name a cluster takes for an object (a DNS subdomain). */
+const KUBE_NAME = /^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$/;
+
+/**
+ * The front door of a host on a cluster, from outside (`ingress.cluster`): whether the cloud gives it an
+ * address, and where its certificate comes from. The Gateway terminates TLS with the one certificate Secret
+ * the block names: a Secret you made (`kubectl create secret tls`), or one cert-manager keeps when the
+ * block names an issuer that cluster already has.
+ */
+const ClusterFrontDoor = z
+  .strictObject({
+    loadBalancer: z
+      .boolean()
+      .default(false)
+      .describe(
+        "Make the front door's Service a `LoadBalancer`: the cluster's cloud gives it an address (a hostname on some clouds) on ports 80 and, with `tls`, 443. Default false: a Service inside the cluster.",
+      ),
+    tls: z
+      .strictObject({
+        secretName: z
+          .string()
+          .regex(KUBE_NAME, "a Secret's name (lowercase letters, digits, `-`)")
+          .default("hq-tls")
+          .describe(
+            "The `kubernetes.io/tls` Secret, in the host's namespace (`<id>-system`), that the Gateway's HTTPS listener serves. Without `certManager` it is yours to create there: the listener has no certificate until you do, and the engine never writes one.",
+          ),
+        certManager: z
+          .strictObject({
+            issuer: z
+              .string()
+              .regex(KUBE_NAME, "the name of an issuer cert-manager has")
+              .describe(
+                "An issuer the cluster's cert-manager already holds. The engine declares one Certificate for `*.<zone>` of each of `dns.zones`, kept in `secretName`; a wildcard name needs an issuer that solves DNS-01. The engine installs no cert-manager and creates no issuer.",
+              ),
+            kind: z
+              .enum(["cluster-issuer", "issuer"])
+              .default("cluster-issuer")
+              .describe(
+                "`cluster-issuer` (cert-manager's `ClusterIssuer`, cluster-wide) or `issuer` (an `Issuer` of the host's namespace).",
+              ),
+          })
+          .optional()
+          .describe(
+            "Let cert-manager keep the certificate. Absent: the Secret is yours.",
+          ),
+      })
+      .optional()
+      .describe(
+        "Terminate TLS at the Gateway: an HTTPS listener on 443 that serves `secretName`. Absent: the front door answers plain HTTP, and TLS ends before it.",
+      ),
+  })
+  .describe(
+    "How the front door of a host on a cluster is reached from outside it.",
+  );
 
 const Ingress = z
   .object({
     provider: z
-      .enum(["cloudflare-tunnel", "direct", "caddy-direct", "none"])
+      .enum(["cloudflare-tunnel", "direct", "caddy-direct", "tailnet", "none"])
       .describe(
         experimental(
-          "`cloudflare-tunnel` fronts Traefik through a tunnel with edge TLS; `direct` has the host terminate TLS itself (Traefik, certificates from an ACME authority, public ports 80 and 443 you open explicitly); `caddy-direct` is the same with Caddy in front of Traefik, obtaining the certificates on first use of each name; `none` means no public ingress at all (Tailscale-only hosts).",
-          "`caddy-direct`",
+          experimental(
+            "`cloudflare-tunnel` fronts Traefik through a tunnel with edge TLS; `direct` has the host terminate TLS itself (Traefik, certificates from an ACME authority, public ports 80 and 443 you open explicitly); `caddy-direct` is the same with Caddy in front of Traefik, obtaining the certificates on first use of each name; `tailnet` puts the gateway and the app of a host that is this machine on your tailnet, over HTTPS, as one device of their own (no zone, no public port, nothing installed on the machine); `none` means no public ingress at all (Tailscale-only hosts).",
+            "`caddy-direct`",
+          ),
+          "`tailnet`",
         ),
       ),
     tls: z
@@ -384,9 +709,64 @@ const Ingress = z
     tokenFrom: SecretRef.default(
       DEFAULT_SECRET_NAMES.cloudflareApiKey,
     ).describe("Token with Tunnel permissions on the account."),
+    tailnet: z
+      .object({
+        domain: z
+          .string()
+          .regex(
+            TAILNET_DOMAIN_PATTERN,
+            "your tailnet's DNS name, such as `tail1234.ts.net` (the admin console's DNS page shows it)",
+          )
+          .describe(
+            "Your tailnet's DNS name (`tail1234.ts.net`). The gateway's device is named `<host id>-gateway` under it, and that name is `gateway.host`. `host up` checks that the tailnet gives the device exactly this name.",
+          ),
+        device: z
+          .string()
+          .regex(
+            TAILNET_DEVICE_PATTERN,
+            "a device name: lowercase letters, digits and dashes, such as `acme-gateway`",
+          )
+          .optional()
+          .describe(
+            "The gateway's device name under the tailnet. Default: `<host id>-gateway`. Name it when you want a name that is not tied to the host id. It is `gateway.host`'s first label, and it never equals the host's own device (`<host id>`, `<host id>-<n>`).",
+          ),
+        tag: z
+          .string()
+          .regex(
+            /^tag:[a-z0-9-]+$/,
+            "a Tailscale ACL tag such as `tag:dev-env`",
+          )
+          .describe(
+            "The tag the gateway's device joins with. The tailnet policy must let the OAuth client mint keys for it and say who may reach the device.",
+          ),
+        oauthFrom: TailscaleOAuth.describe(
+          "The Tailscale OAuth client that mints the device's join key (scopes `auth_keys` write and `devices:core` read). The names of its id and secret in the secrets provider.",
+        ),
+      })
+      .strict()
+      .optional()
+      .describe(
+        "`tailnet` only: the tailnet the gateway's device joins. HTTPS certificates must be switched on once in the tailnet's settings (DNS, HTTPS certificates); `host up` checks it and says so.",
+      ),
+    cluster: ClusterFrontDoor.optional().describe(
+      "`runtime: kubernetes` only: how the host's front door (Traefik, the Gateway every pod's routes attach to) is reached from outside the cluster. Absent: it is a Service inside the cluster and nothing more, which is a kind cluster's, or one you put your own load balancer or tunnel in front of.",
+    ),
   })
   .strict()
   .superRefine((i, ctx) => {
+    if (i.provider === "tailnet" && !i.tailnet)
+      ctx.addIssue({
+        code: "custom",
+        path: ["tailnet"],
+        message:
+          "`ingress.provider: tailnet` needs `ingress.tailnet` (the tailnet's `domain` and the device's `tag`)",
+      });
+    if (i.provider !== "tailnet" && i.tailnet)
+      ctx.addIssue({
+        code: "custom",
+        path: ["tailnet"],
+        message: "`ingress.tailnet` belongs to `ingress.provider: tailnet`",
+      });
     const own = i.provider === "direct" || i.provider === "caddy-direct";
     if (own && !i.tls)
       ctx.addIssue({
@@ -401,7 +781,7 @@ const Ingress = z
         message:
           "`ingress.tls` belongs to `ingress.provider: direct` and `caddy-direct`",
       });
-    if (own && i.accountId)
+    if ((own || i.provider === "tailnet") && i.accountId)
       ctx.addIssue({
         code: "custom",
         path: ["accountId"],
@@ -540,12 +920,14 @@ export function registrationWaits(r: {
 const Access = z
   .object({
     provider: z
-      .enum(["tailscale", "ssh-direct", "local"])
+      .enum(ACCESS_PROVIDERS, {
+        error: (i) =>
+          i.input === "local" || i.input === "ssh-direct"
+            ? `\`access.provider: ${String(i.input)}\` is gone: how the engine reaches the host is \`transport.provider\` (\`${i.input === "local" ? "local" : "ssh"}\`), and \`access.provider: none\` says nobody else reaches its pods over a network`
+            : `one of ${ACCESS_PROVIDERS.join(", ")}`,
+      })
       .describe(
-        experimental(
-          "How developers reach their containers. `tailscale` joins each container to a tailnet; `ssh-direct` exposes sshd on the host's public address; `local` is the owner at the machine itself (`compute.provider: local`), who opens a pod's shell through the engine, with no network path at all.",
-          "`local`",
-        ),
+        "How other people reach the host and its pods. `tailscale`: the host and each pod join your tailnet as devices, and the engine reaches the host over it too. `none` (default): no network of its own; on `transport.provider: local` a pod is opened with `orchestrator container shell`, and on `transport.provider: ssh` the engine logs in on the host's public address and a pod is reached with the ssh line `container provision` prints.",
       ),
     tailscale: z
       .object({
@@ -555,20 +937,7 @@ const Access = z
             /^tag:[a-z0-9-]+$/,
             "a Tailscale ACL tag such as `tag:dev-env`",
           ),
-        oauthFrom: z
-          .object({
-            clientId: SecretRef.default(
-              DEFAULT_SECRET_NAMES.tailscaleOAuthClientId,
-            ),
-            clientSecret: SecretRef.default(
-              DEFAULT_SECRET_NAMES.tailscaleOAuthClientSecret,
-            ),
-          })
-          .strict()
-          .default({
-            clientId: DEFAULT_SECRET_NAMES.tailscaleOAuthClientId,
-            clientSecret: DEFAULT_SECRET_NAMES.tailscaleOAuthClientSecret,
-          }),
+        oauthFrom: TailscaleOAuth,
         podTag: z
           .string()
           .regex(
@@ -651,6 +1020,12 @@ const Access = z
           "`access.provider: tailscale` needs an `access.tailscale` block (tag, oauthFrom)",
       });
     }
+    if (a.provider !== "tailscale" && a.tailscale)
+      ctx.addIssue({
+        code: "custom",
+        path: ["tailscale"],
+        message: "`access.tailscale` belongs to `access.provider: tailscale`",
+      });
   });
 
 const Secrets = z
@@ -722,12 +1097,24 @@ const State = z
     orchestrator: z
       .object({
         backend: z
-          .enum(["cloudflare", "local", "aws"])
-          .default("cloudflare")
+          .enum(STATE_BACKENDS, {
+            error: (i) => {
+              const was: Record<string, string> = {
+                cloudflare: "r2",
+                local: "file",
+                aws: "s3",
+              };
+              const now = was[String(i.input)];
+              return now
+                ? `\`${String(i.input)}\` is now \`${now}\` (the backend is named for where the state lives: \`file\`, \`s3\` or \`r2\`)`
+                : `one of ${STATE_BACKENDS.join(", ")}`;
+            },
+          })
+          .default("r2")
           .describe(
             experimental(
-              "Where the state lives. `cloudflare`: a bucket in your own Cloudflare account (needs `accountId` and the `REPLICATOR_STATE_TOKEN` the runner passes). `local`: the config folder of the user who runs the verbs (needs no account and no token; the state and the encrypted secrets stay on that one machine, so back it up). `aws`: a bucket in your AWS account in `region`, opened with the ambient AWS credentials (environment, profile or role); no Cloudflare account is involved.",
-              "`aws`",
+              "Where the state lives. `r2`: a bucket in your own Cloudflare account (needs `accountId` and the `REPLICATOR_STATE_TOKEN` the runner passes). `file`: the data folder of the user who runs the verbs, `$XDG_DATA_HOME/hq/state` (needs no account and no token; the state and the encrypted secrets stay on that one machine, so back it up). `ephemeral`: the runtime folder of that user, `$XDG_RUNTIME_DIR/hq/state` (else `<tmp>/hq-<uid>/state`), for a machine that is thrown away with the host on it (a CI runner, an agent's sandbox): the state ends with the machine unless `hq state export` takes it along. `s3`: a bucket in your AWS account in `region`, opened with the ambient AWS credentials (environment, profile or role); no Cloudflare account is involved.",
+              "`s3`",
             ),
           ),
         accountId: z
@@ -735,14 +1122,14 @@ const State = z
           .regex(/^[0-9a-f]{32}$/, "a Cloudflare account id (32 hex digits)")
           .optional()
           .describe(
-            "The Cloudflare account that holds the state bucket (`backend: cloudflare`). An identifier, not a credential; the credential is the `REPLICATOR_STATE_TOKEN` the runner passes.",
+            "The Cloudflare account that holds the state bucket (`backend: r2`). An identifier, not a credential; the credential is the `REPLICATOR_STATE_TOKEN` the runner passes.",
           ),
         region: z
           .string()
           .regex(/^[a-z]{2}(-[a-z]+)+-\d$/, "an AWS region such as `eu-west-1`")
           .optional()
           .describe(
-            "`backend: aws`: the region of the state bucket. Required for `aws`, refused otherwise.",
+            "`backend: s3`: the region of the state bucket. Required for `s3`, refused otherwise.",
           ),
         oidc: z
           .object({
@@ -774,7 +1161,7 @@ const State = z
           .optional()
           .describe(
             experimental(
-              "`backend: aws` only: open the state with a role the runner assumes through its identity token (GitHub Actions `id-token: write`, or a token file), instead of keys the environment holds. The engine swaps the token for short-lived credentials before it opens the state; the spec, the store and the repository hold no key.",
+              "`backend: s3` only: open the state with a role the runner assumes through its identity token (GitHub Actions `id-token: write`, or a token file), instead of keys the environment holds. The engine swaps the token for short-lived credentials before it opens the state; the spec, the store and the repository hold no key.",
             ),
           ),
         app: z
@@ -795,48 +1182,47 @@ const State = z
         code: "custom",
         path: ["orchestrator"],
         message:
-          "`state.provider: orchestrator` needs a `state.orchestrator` block (`accountId` for a Cloudflare bucket, or `backend: local`)",
+          "`state.provider: orchestrator` needs a `state.orchestrator` block (`accountId` for an `r2` bucket, or `backend: file` or `ephemeral`)",
       });
     }
     const r = s.orchestrator;
-    if (r && r.backend === "aws" && !r.region)
+    if (r && r.backend === "s3" && !r.region)
       ctx.addIssue({
         code: "custom",
         path: ["orchestrator", "region"],
-        message: "`state.orchestrator.backend: aws` needs `region`",
+        message: "`state.orchestrator.backend: s3` needs `region`",
       });
-    if (r && r.backend !== "aws" && r.region)
+    if (r && r.backend !== "s3" && r.region)
       ctx.addIssue({
         code: "custom",
         path: ["orchestrator", "region"],
-        message: "`region` belongs to `state.orchestrator.backend: aws`",
+        message: "`region` belongs to `state.orchestrator.backend: s3`",
       });
-    if (r && r.backend === "aws" && r.accountId)
+    if (r && r.backend === "s3" && r.accountId)
       ctx.addIssue({
         code: "custom",
         path: ["orchestrator", "accountId"],
         message:
-          "`state.orchestrator.backend: aws` keeps the state in your AWS account; `accountId` belongs to a Cloudflare bucket",
+          "`state.orchestrator.backend: s3` keeps the state in your AWS account; `accountId` belongs to an `r2` bucket",
       });
-    if (r && r.backend !== "aws" && r.oidc)
+    if (r && r.backend !== "s3" && r.oidc)
       ctx.addIssue({
         code: "custom",
         path: ["orchestrator", "oidc"],
         message:
-          "`state.orchestrator.oidc` assumes an AWS role: it belongs to `state.orchestrator.backend: aws`",
+          "`state.orchestrator.oidc` assumes an AWS role: it belongs to `state.orchestrator.backend: s3`",
       });
-    if (r && r.backend === "cloudflare" && !r.accountId)
+    if (r && r.backend === "r2" && !r.accountId)
       ctx.addIssue({
         code: "custom",
         path: ["orchestrator", "accountId"],
-        message: "`state.orchestrator.backend: cloudflare` needs `accountId`",
+        message: "`state.orchestrator.backend: r2` needs `accountId`",
       });
-    if (r && r.backend === "local" && r.accountId)
+    if (r && (r.backend === "file" || r.backend === "ephemeral") && r.accountId)
       ctx.addIssue({
         code: "custom",
         path: ["orchestrator", "accountId"],
-        message:
-          "`state.orchestrator.backend: local` keeps the state in a folder; `accountId` belongs to a Cloudflare bucket",
+        message: `\`state.orchestrator.backend: ${r.backend}\` keeps the state in a folder; \`accountId\` belongs to an \`r2\` bucket`,
       });
   });
 
@@ -1455,13 +1841,71 @@ const Gateway = z
   .strict();
 
 /**
- * The rules of a host that is the machine the engine runs on (`compute.provider: local`), and of
- * `access.provider: local`, which only such a host can have. The engine changes nothing on that
- * machine outside the host's own folder and its containers: it owns no firewall, opens no port and
- * leaves the container engine's settings as the owner has them. So every key that would do one of
- * those is refused here, with the rule in the message, rather than ignored.
+ * The rules of a host that is the machine the engine runs on (`transport.provider: local`). The engine
+ * changes nothing on that machine outside the host's own folder and its containers: it owns no firewall,
+ * opens no port and leaves the container engine's settings as the owner has them. So every key that
+ * would do one of those is refused here, with the rule in the message, rather than ignored.
  */
 type LocalHostProblem = { path: (string | number)[]; message: string };
+
+/**
+ * The front door of a host on a cluster is Traefik's Gateway, reached as `ingress.cluster` says, so the
+ * ingress providers that front a machine's Traefik (a tunnel, a Traefik or Caddy that terminates TLS on the
+ * machine's own ports) have nothing to front; `ingress.cluster` has no meaning on a machine; and a
+ * certificate for the zones needs a zone.
+ */
+function clusterIngressProblems(h: {
+  runtime: string;
+  machine: { provider: string };
+  ingress: {
+    provider: string;
+    cluster?: { tls?: { certManager?: unknown } | undefined } | undefined;
+  };
+  dns: { provider: string; zones: readonly string[] };
+}): LocalHostProblem[] {
+  const out: LocalHostProblem[] = [];
+  // A cluster you already have has no address in its spec: it is the front door's load balancer's, which the
+  // engine does not yet read back from the Service, so no DNS provider has a record to write. `manual` says
+  // which record to make.
+  if (
+    h.runtime === "kubernetes" &&
+    h.machine.provider === "existing" &&
+    h.dns.provider !== "manual"
+  )
+    out.push({
+      path: ["dns", "provider"],
+      message: `a cluster you already have has no address for \`dns.provider: ${h.dns.provider}\` to write: the front door's load balancer gives it, and the engine does not read it back yet. Use \`manual\` (it names the one wildcard record per zone to make at that address)`,
+    });
+  if (h.runtime === "kubernetes" && h.ingress.provider !== "none")
+    out.push({
+      path: ["ingress", "provider"],
+      message: `\`runtime: kubernetes\` reaches its front door through the cluster, which \`ingress.provider: ${h.ingress.provider}\` does not front: use \`none\`, and say how the cluster's front door is reached outside it with \`ingress.cluster\``,
+    });
+  if (h.runtime !== "kubernetes" && h.ingress.cluster)
+    out.push({
+      path: ["ingress", "cluster"],
+      message:
+        "`ingress.cluster` is how a cluster's front door is reached, and belongs to `runtime: kubernetes`",
+    });
+  if (h.ingress.cluster?.tls?.certManager && h.dns.zones.length === 0)
+    out.push({
+      path: ["ingress", "cluster", "tls", "certManager"],
+      message:
+        "`certManager` asks for a certificate for `*.<zone>` of each of `dns.zones`, and the host has none",
+    });
+  return out;
+}
+
+const ON_THIS_MACHINE =
+  "`transport.provider: local` (this machine) or `machine.provider: kind` (a kind cluster on it)";
+
+/** The host runs on the machine the engine runs on: its own Docker, or a kind cluster the engine makes there. */
+function onThisMachine(h: {
+  machine: { provider: string };
+  transport: { provider: string };
+}): boolean {
+  return h.transport.provider === "local" || h.machine.provider === "kind";
+}
 
 /**
  * The `localhost` zone names this machine's loopback to whoever resolves it, so it belongs to a host that is
@@ -1469,22 +1913,23 @@ type LocalHostProblem = { path: (string | number)[]; message: string };
  * those names to anyone else.
  */
 function loopbackZoneProblems(h: {
-  compute: { provider: string };
+  machine: { provider: string };
+  transport: { provider: string };
   ingress: { provider: string };
   dns: { provider: string; zones: readonly string[] };
 }): LocalHostProblem[] {
   if (!h.dns.zones.includes(LOOPBACK_ZONE)) return [];
   const why = `\`${LOOPBACK_ZONE}\` is the loopback of whoever resolves it`;
   const out: LocalHostProblem[] = [];
-  if (h.compute.provider !== "local")
+  if (!onThisMachine(h))
     out.push({
       path: ["dns", "zones"],
-      message: `${why}, so only a host that is this machine (\`compute.provider: local\`) can use it`,
+      message: `${why}, so only a host that is this machine (${ON_THIS_MACHINE}) can use it`,
     });
-  if (h.ingress.provider !== "none")
+  if (h.ingress.provider !== "none" && h.ingress.provider !== "tailnet")
     out.push({
       path: ["ingress", "provider"],
-      message: `${why}, and \`${h.ingress.provider}\` would publish its names to other people: use \`none\`, or a zone of your own`,
+      message: `${why}, and \`${h.ingress.provider}\` would publish its names to other people: use \`none\` or \`tailnet\` (which publishes the gateway and the app, never a name of the zone), or a zone of your own`,
     });
   if (h.dns.provider !== "manual")
     out.push({
@@ -1504,11 +1949,14 @@ function loopbackZoneProblems(h: {
  * that names one must be that machine, and there is no registry to hold a pull token for.
  */
 function machineImageProblems(h: {
-  compute: { provider: string };
+  machine: { provider: string };
+  transport: { provider: string };
   image?:
     | {
         namespace?: string | undefined;
         netImage?: string | undefined;
+        signedBy?: string | undefined;
+        baseRegistry?: string | undefined;
         pull?: unknown;
       }
     | undefined;
@@ -1524,10 +1972,10 @@ function machineImageProblems(h: {
   for (const [path, ref] of named) {
     if (ref === undefined || !isMachineImage(ref)) continue;
     any = true;
-    if (h.compute.provider !== "local")
+    if (!onThisMachine(h))
       out.push({
         path,
-        message: `\`${ref}\` is an image built on one machine (\`localhost/…\`), and only a host that is that machine can run it: use \`compute.provider: local\`, or a registry your image pipeline pushes to`,
+        message: `\`${ref}\` is an image built on one machine (\`localhost/…\`), and only a host that is that machine can run it: use ${ON_THIS_MACHINE}, or a registry your image pipeline pushes to`,
       });
   }
   if (any && h.image?.pull !== undefined)
@@ -1536,13 +1984,105 @@ function machineImageProblems(h: {
       message:
         "images under `localhost/` are built on this machine and never pulled, so there is no registry to hold a pull token for: remove `image.pull`",
     });
+  if (!any && h.image?.baseRegistry !== undefined)
+    out.push({
+      path: ["image", "baseRegistry"],
+      message:
+        "`image.baseRegistry` is where `hq host images` pulls the base of a build on this machine, and this host builds none (its images come from a registry): remove it, or name the images under `localhost/`",
+    });
+  // A registry image runs only with a signature from the pipeline that built it, and only the host's
+  // owner can say who signs the image they chose: whichever of the namespace, the net image and the
+  // gateway image is a registry's names its registry, and the signer is never assumed for it.
+  const registryNamed = named.find(
+    ([, ref]) => ref !== undefined && !isMachineImage(ref),
+  );
+  if (registryNamed !== undefined && h.image?.signedBy === undefined) {
+    const [path, ref] = registryNamed;
+    out.push({
+      path: ["image", "signedBy"],
+      message: `\`${path.join(".")}\` names a registry image (${ref}), and a host runs an image from a registry only when its signature says who built it: set \`image.signedBy\` to the GitHub repository and the branch whose \`images.yml\` pushes it (\`acme/hq@main\`)`,
+    });
+  }
+  return out;
+}
+
+/**
+ * `ingress.provider: tailnet`: the gateway and the app of THIS machine on one tailnet device of their own. The
+ * device's name is `ingress.tailnet.device`, else `<host id>-gateway`, and `<name>.<tailnet>` is the gateway's
+ * `gateway.host`, so the origins are known before the device exists; the pods keep their `localhost` names on
+ * the machine's loopback.
+ */
+function tailnetHostProblems(h: {
+  id: string;
+  transport: { provider: string };
+  ingress: {
+    provider: string;
+    tailnet?: { domain: string; device?: string | undefined } | undefined;
+  };
+  dns: { zones: readonly string[] };
+  gateway?:
+    | {
+        host: string;
+        remote?: boolean | undefined;
+        cluster?: unknown;
+        app?: { serve?: "host" | "external" } | undefined;
+      }
+    | undefined;
+}): LocalHostProblem[] {
+  if (h.ingress.provider !== "tailnet") return [];
+  const out: LocalHostProblem[] = [];
+  const on = "`ingress.provider: tailnet`";
+  if (h.transport.provider !== "local")
+    out.push({
+      path: ["ingress", "provider"],
+      message: `${on} puts the gateway of THIS machine on your tailnet (${ON_THIS_MACHINE}); a server joins the tailnet itself, with \`access.provider: tailscale\``,
+    });
+  if (!h.gateway) {
+    out.push({
+      path: ["gateway"],
+      message: `${on} fronts the gateway and the app, and this host has no \`gateway:\` block: add one (\`gateway.host\` is \`${tailnetGatewayHost(h) ?? "<host id>-gateway.<tailnet>"}\`)`,
+    });
+    return out;
+  }
+  if (h.gateway.remote || h.gateway.cluster)
+    out.push({
+      path: ["gateway", h.gateway.remote ? "remote" : "cluster"],
+      message: `${on} fronts the gateway that runs on this machine alone: drop \`gateway.${h.gateway.remote ? "remote" : "cluster"}\``,
+    });
+  if (!hostServesApp({ gateway: h.gateway }))
+    out.push({
+      path: ["gateway", "app", "serve"],
+      message: `${on} serves the app on its device's second port, so \`gateway.app.serve\` is \`host\``,
+    });
+  const device = h.ingress.tailnet?.device;
+  // The host's own device is `<id>` (or `<id>-<n>` when the name was taken): a gateway device that took
+  // either would be pruned with it, or prune it.
+  if (
+    device !== undefined &&
+    (device === h.id ||
+      (device.startsWith(`${h.id}-`) &&
+        /^\d+$/.test(device.slice(h.id.length + 1))))
+  )
+    out.push({
+      path: ["ingress", "tailnet", "device"],
+      message: `${on} names the gateway's device \`${device}\`, which is how the host's own device is named (\`${h.id}\`, \`${h.id}-<n>\`): choose another name`,
+    });
+  const want = tailnetGatewayHost(h);
+  if (want !== undefined && h.gateway.host !== want)
+    out.push({
+      path: ["gateway", "host"],
+      message: `${on} gives the gateway's device the name \`${want}\` (${device !== undefined ? "`ingress.tailnet.device`" : "the host id, `-gateway`"}, your tailnet's name): \`gateway.host\` is \`${h.gateway.host}\``,
+    });
+  if (!h.dns.zones.includes(LOOPBACK_ZONE))
+    out.push({
+      path: ["dns", "zones"],
+      message: `${on} publishes no name of a zone: the pods of this machine answer under \`${LOOPBACK_ZONE}\`, so \`dns.zones\` is \`[${LOOPBACK_ZONE}]\``,
+    });
   return out;
 }
 
 function localHostProblems(h: {
-  compute: {
-    provider: string;
-    local?: { port?: number | undefined } | undefined;
+  machine: {
     firewall: {
       ssh?: boolean | undefined;
       sshFrom?: readonly string[] | undefined;
@@ -1551,43 +2091,38 @@ function localHostProblems(h: {
       host?: boolean | undefined;
     };
   };
+  transport: {
+    provider: string;
+    local?: { port?: number | undefined } | undefined;
+  };
   ingress: { provider: string };
   access: { provider: string };
   security?: { userns: string } | undefined;
 }): LocalHostProblem[] {
   const out: LocalHostProblem[] = [];
-  const local = h.compute.provider === "local";
-  if (h.access.provider === "local" && !local)
+  if (h.transport.provider !== "local") return out;
+  const port = h.transport.local?.port;
+  if (
+    port !== undefined &&
+    port !== 80 &&
+    h.ingress.provider !== "none" &&
+    h.ingress.provider !== "tailnet"
+  )
     out.push({
-      path: ["access", "provider"],
-      message:
-        "`access.provider: local` is the owner at the machine itself, so it needs `compute.provider: local`",
-    });
-  if (!local) return out;
-  if (h.access.provider === "ssh-direct")
-    out.push({
-      path: ["access", "provider"],
-      message:
-        "`compute.provider: local` opens no port, and `ssh-direct` needs a public one: use `local` (the owner, at the machine) or `tailscale` (people on other devices)",
-    });
-  const port = h.compute.local?.port;
-  if (port !== undefined && port !== 80 && h.ingress.provider !== "none")
-    out.push({
-      path: ["compute", "local", "port"],
-      message: `\`compute.local.port\` sets where the web answers with \`ingress.provider: none\`; \`${h.ingress.provider}\` reaches this machine on port 80: remove the port, or use \`none\``,
+      path: ["transport", "local", "port"],
+      message: `\`transport.local.port\` sets where the web answers with \`ingress.provider: none\` or \`tailnet\`; \`${h.ingress.provider}\` reaches this machine on port 80: remove the port, or use \`none\``,
     });
   if (h.access.provider === "tailscale")
     out.push({
       path: ["access", "provider"],
-      message:
-        "`compute.provider: local` is someone's own machine, and the engine does not join it to a tailnet (that would replace the tailnet identity the machine has): use `access.provider: local`",
+      message: `${ON_THIS_MACHINE} is someone's own machine, and the engine does not join it to a tailnet (that would replace the tailnet identity the machine has): use \`access.provider: none\``,
     });
   if (h.ingress.provider === "direct" || h.ingress.provider === "caddy-direct")
     out.push({
       path: ["ingress", "provider"],
-      message: `\`compute.provider: local\` opens no port, and \`${h.ingress.provider}\` serves the web on this machine's TCP/80 and TCP/443: use \`none\`, or \`cloudflare-tunnel\`, which needs no open port`,
+      message: `${ON_THIS_MACHINE} opens no port, and \`${h.ingress.provider}\` serves the web on this machine's TCP/80 and TCP/443: use \`none\`, \`tailnet\` or \`cloudflare-tunnel\`, which need no open port`,
     });
-  const fw = h.compute.firewall;
+  const fw = h.machine.firewall;
   const opened = [
     fw.ssh === true && "ssh",
     fw.sshFrom && "sshFrom",
@@ -1597,134 +2132,288 @@ function localHostProblems(h: {
   ].filter((k): k is string => typeof k === "string");
   for (const key of opened)
     out.push({
-      path: ["compute", "firewall", key],
-      message: `\`compute.firewall.${key}\` changes a firewall, and on \`compute.provider: local\` the engine owns none and leaves this machine's own alone: drop it`,
+      path: ["machine", "firewall", key],
+      message: `\`machine.firewall.${key}\` changes a firewall, and on ${ON_THIS_MACHINE} the engine owns none and leaves this machine's own alone: drop it`,
     });
   if (h.security?.userns === "remap")
     out.push({
       path: ["security", "userns"],
-      message:
-        "`security.userns: remap` rewrites the container engine's settings, and on `compute.provider: local` they are the machine owner's: drop it, or set it in the engine yourself",
+      message: `\`security.userns: remap\` rewrites the container engine's settings, and on ${ON_THIS_MACHINE} they are the machine owner's: drop it, or set it in the engine yourself`,
     });
   return out;
 }
 
 export const HostSpecSchema = z
-  .object({
-    id: Slug.describe(
-      "Host id. Names the host's stack in the orchestrator's state, the DNS ownership tag (`managed-by=factory/<id>`) and the Tailscale device.",
-    ),
-    namePrefix: Slug.describe(
-      "Prefix for every cloud resource name (`{namePrefix}-key`, `{namePrefix}-firewall`, the server and tunnel are `{namePrefix}` itself). A prefix carries NAMES, never state: a host may keep the prefix of the stack it replaces, so a fresh host answers under the same names.",
-    ),
-    providers: z
-      .record(
-        z
-          .string()
-          .regex(
-            /^(@[a-z0-9-]+\/)?[a-z0-9-]+$/,
-            "a provider package name (`digitalocean`, `@pulumiverse/scaleway`)",
-          ),
-        z.string().regex(/^\d+\.\d+\.\d+$/, "an exact version (`4.41.0`)"),
-      )
-      .default({})
-      .describe(
-        "The infrastructure provider packages a `custom` provider module uses, each at an exact version. A bare name is the vendor's package of that name; installed and initialised only for this host. A package the engine itself carries may be listed only at the engine's own version.",
+  .strictObject(
+    {
+      id: Slug.describe(
+        "Host id. Names the host's stack in the orchestrator's state, the DNS ownership tag (`managed-by=factory/<id>`) and the Tailscale device.",
       ),
-    compute: Compute,
-    ingress: Ingress,
-    dns: Dns.prefault({ provider: "manual" }).describe(
-      "Where the host's names are written. Absent: `manual` with no zone, which only a host whose ingress publishes no name (`none`) can be.",
-    ),
-    access: Access,
-    secrets: Secrets,
-    state: State,
-    image: z
-      .object({
-        namespace: z
-          .string()
-          .regex(
-            /^[a-z0-9.-]+(:\d+)?(\/[a-z0-9._-]+)+$/,
-            "a registry and namespace without a trailing slash or a tag (`ghcr.io/acme`)",
-          )
-          .optional()
-          .describe(
-            "The registry namespace this host's images come from: the one your own image pipeline pushes to (`ghcr.io/acme`). `gateway.image` defaults to `<namespace>/factory-gateway` and `image.netImage` to `<namespace>/factory-base:<float>`. Absent: this replica's own namespace (`replica.json`), kept as the default for one release; `orchestrator doctor` warns while a host relies on it. `localhost/hq` (for a host that is this machine, `compute.provider: local`): the images are built on the machine with `hq host images` and never pulled.",
-          ),
-        netImage: z
-          .string()
-          .regex(
-            /^[a-z0-9.-]+(:\d+)?(\/[a-z0-9._-]+)+:[A-Za-z0-9_][A-Za-z0-9_.-]*$/,
-            "an image reference with a tag (`registry/namespace/name:tag`)",
-          )
-          .optional()
-          .describe(
-            "The image each pod's `net` service runs. Default: `<image.namespace>/factory-base:<float>`. Set it to a mirror or a fork; it must be the engine's base image (the pod front door, tailnet device and select loop live in it).",
-          ),
-        pull: z
-          .object({
-            tokenFrom: SecretRef.describe(
-              "A registry read token (a GitHub `read:packages` token for ghcr.io). Only if the images your host pulls are private; a host that pulls only public images leaves it unset.",
+      namePrefix: Slug.describe(
+        "Prefix for every cloud resource name (`{namePrefix}-key`, `{namePrefix}-firewall`, the server and tunnel are `{namePrefix}` itself). A prefix carries NAMES, never state: a host may keep the prefix of the stack it replaces, so a fresh host answers under the same names.",
+      ),
+      providers: z
+        .record(
+          z
+            .string()
+            .regex(
+              /^(@[a-z0-9-]+\/)?[a-z0-9-]+$/,
+              "a provider package name (`digitalocean`, `@pulumiverse/scaleway`)",
             ),
-          })
-          .strict()
-          .optional(),
-      })
-      .strict()
-      .optional(),
-    pods: z
-      .object({
-        max: z
-          .int()
-          .positive()
-          .optional()
-          .describe(
-            "The most pods this host holds. `provision` of a NEW pod past it is refused, before anything is written; a pod that exists is never refused its own `provision`. Absent: no ceiling.",
-          ),
-        memoryOvercommit: z
-          .number()
-          .min(1)
-          .max(16)
-          .optional()
-          .describe(
-            "How many times the host's memory the pods' memory ceilings may add up to. A ceiling is a limit, not a reservation, so more than 1 is normal (`3` means the ceilings of every pod may total three times the host's memory). `provision` of a NEW pod is refused when its ceilings would pass it. Needs the host's memory to be known (`compute.capacity`, or a server type the engine knows) and `pod.limits.memory` in the fleet. Absent: no check.",
-          ),
-        minFreeGib: z
-          .int()
-          .positive()
-          .optional()
-          .describe(
-            "The free space, in GiB, the disk that holds the pods' volumes must have for `provision` of a NEW pod to go ahead; under it the pod is refused before anything is written. `fleet sync` reports the same number and each pod's volume usage. Absent: no floor.",
-          ),
-      })
-      .strict()
-      .optional()
-      .describe(
-        "What this host admits. Optional: without it a host takes pods until it runs out, which is how a small team starts.",
+          z.string().regex(/^\d+\.\d+\.\d+$/, "an exact version (`4.41.0`)"),
+        )
+        .default({})
+        .describe(
+          "The infrastructure provider packages a `dns.provider: custom` module uses, each at an exact version. A bare name is the vendor's package of that name; installed and initialised only for this host. A package the engine itself carries may be listed only at the engine's own version.",
+        ),
+      machine: Machine.describe(
+        "What the engine creates for this host: a server (`hetzner`, `aws`), a machine a program of yours hands over (`exec`), or nothing (`existing`).",
       ),
-    security: z
-      .object({
-        userns: z
-          .enum(["remap", "off"])
-          .default("off")
-          .describe(
-            "`remap`: the container engine remaps user ids, so root inside a container is an unprivileged user on the host. Only a NEW host is created with it, and the converge refuses to change the setting on a host that already holds containers or volumes: `host down`, then `host up`. `off` (default): the engine runs containers with the host's own ids.",
-          ),
-      })
-      .strict()
-      .optional()
-      .describe(
-        "What this host asks of its container engine. Optional: without it the engine is left as the engine ships it.",
+      runtime: Runtime,
+      containerEngine: ContainerEngine.optional(),
+      transport: Transport.describe("How the engine reaches the host."),
+      ingress: Ingress,
+      dns: Dns.prefault({ provider: "manual" }).describe(
+        "Where the host's names are written. Absent: `manual` with no zone, which only a host whose ingress publishes no name (`none`) can be.",
       ),
-    gateway: Gateway.optional().describe(
-      "Optional gateway coordination server on this host: GitHub sign-in, the agents' MCP server and the pod broker.",
-    ),
-    resources: HostResources.default({ r2: [], upstash: [] }).describe(
-      "Shared backends this host provides on its stack, `{ protect: true }`.",
-    ),
-  })
-  .strict()
+      access: Access.prefault({ provider: "none" }).describe(
+        "How other people reach the host and its pods. Absent: `none`.",
+      ),
+      secrets: Secrets,
+      state: State,
+      image: z
+        .object({
+          namespace: z
+            .string()
+            .regex(
+              /^[a-z0-9.-]+(:\d+)?(\/[a-z0-9._-]+)+$/,
+              "a registry and namespace without a trailing slash or a tag (`ghcr.io/acme`)",
+            )
+            .optional()
+            .describe(
+              "The registry namespace this host's images come from: the one your own image pipeline pushes to (`ghcr.io/acme`). `gateway.image` defaults to `<namespace>/factory-gateway` and `image.netImage` to `<namespace>/factory-base:<float>`. Absent: this replica's own namespace (`replica.json`), kept as the default for one release; `orchestrator doctor` warns while a host relies on it. `localhost/hq` (for a host on this machine: `transport.provider: local`, or a kind cluster made in it): the images are built on the machine with `hq host images` and never pulled.",
+            ),
+          netImage: z
+            .string()
+            .regex(
+              /^[a-z0-9.-]+(:\d+)?(\/[a-z0-9._-]+)+:[A-Za-z0-9_][A-Za-z0-9_.-]*$/,
+              "an image reference with a tag (`registry/namespace/name:tag`)",
+            )
+            .optional()
+            .describe(
+              "The image each pod's `net` service runs. Default: `<image.namespace>/factory-base:<float>`. Set it to a mirror or a fork; it must be the engine's base image (the pod front door, tailnet device and select loop live in it).",
+            ),
+          signedBy: z
+            .string()
+            .regex(
+              IMAGE_SIGNER_PATTERN,
+              "a GitHub repository and the branch its image pipeline runs on (`owner/name@branch`)",
+            )
+            .refine((s) => parseImageSigner(s) !== undefined, {
+              message: "a branch name has no `..` in it",
+            })
+            .optional()
+            .describe(
+              "The GitHub repository and the branch (`acme/hq@main`) whose image pipeline (`.github/workflows/images.yml`, rendered by the standard) builds and signs this host's images. The host pulls each image by digest and runs it only when that digest carries a Sigstore keyless signature from that workflow file, in that repository, on that branch (cosign, GitHub's OIDC issuer); an unsigned image, or one signed by any other workflow, repository or branch, is refused. Required when `image.namespace`, `image.netImage` or `gateway.image` names a registry; absent with none of them: this replica's own pipeline, which signs the images of the replica's namespace. Images built on this machine (`localhost/`) are not signed and not checked.",
+            ),
+          baseRegistry: z
+            .string()
+            .regex(
+              /^[a-z0-9.-]+(:\d+)?(\/[a-z0-9._-]+)*$/,
+              "a registry and path without a trailing slash (`public.ecr.aws/docker/library`)",
+            )
+            .optional()
+            .describe(
+              "Where `hq host images` pulls the pinned base image of each build from (`node:22-bookworm-slim` at the digest the Dockerfiles name). Default `docker.io/library`. A mirror that serves the same digests (`mirror.gcr.io/library`, `public.ecr.aws/docker/library`) avoids Docker Hub's pull limit; the digest never changes, so a mirror that serves anything else fails the build.",
+            ),
+          pull: z
+            .object({
+              tokenFrom: SecretRef.describe(
+                "A registry read token (a GitHub `read:packages` token for ghcr.io). Only if the images your host pulls are private; a host that pulls only public images leaves it unset.",
+              ),
+            })
+            .strict()
+            .optional(),
+        })
+        .strict()
+        .optional(),
+      egress: z
+        .strictObject({
+          proxyFrom: EnvName.optional().describe(
+            "The NAME of the variable of the engine's environment that holds the proxy every build and pod reaches the internet through (`CORP_PROXY`); the URL itself is never written here, since it may carry a password. Unset at run time is an error: the engine never falls back to a direct connection. Absent: on `transport.provider: local`, `HTTPS_PROXY` (or `https_proxy`) of the engine's own environment; on any other transport, no proxy.",
+          ),
+          noProxyFrom: EnvName.optional().describe(
+            "The NAME of the variable that holds the hosts reached without the proxy (the `NO_PROXY` list). Absent: on `transport.provider: local`, `NO_PROXY` (or `no_proxy`) of the engine's environment.",
+          ),
+          caFile: z
+            .string()
+            .regex(
+              CA_FILE_PATTERN,
+              "an absolute path on the host (`/etc/ssl/certs/corp-ca.pem`)",
+            )
+            .optional()
+            .describe(
+              "A certificate authority file on the host that every build and pod trusts beside its own roots: the one a proxy that re-signs TLS signs with. Absent: on `transport.provider: local`, the file `SSL_CERT_FILE` (else `NODE_EXTRA_CA_CERTS`) names in the engine's environment. The engine copies it by path on the host; it never reads, logs or stores its content.",
+            ),
+          allow: z
+            .array(EgressAllowEntry)
+            .default([])
+            .describe(
+              "Domains, or named lists of them (`github`, `npm`, `pypi`, `docker`), that every pod's egress proxy on this host lets through, beside what its members allow.",
+            ),
+        })
+        .optional()
+        .describe(
+          "The machine's way out to the internet: the proxy and certificate authority every build and pod uses (a company network, an agent's sandbox), and what every pod's proxy allows. Absent: on `transport.provider: local`, the engine passes on the standard variables it runs with (`HTTPS_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`); elsewhere, none.",
+        ),
+      pods: z
+        .object({
+          max: z
+            .int()
+            .positive()
+            .optional()
+            .describe(
+              "The most pods this host holds. `provision` of a NEW pod past it is refused, before anything is written; a pod that exists is never refused its own `provision`. Absent: no ceiling.",
+            ),
+          memoryOvercommit: z
+            .number()
+            .min(1)
+            .max(16)
+            .optional()
+            .describe(
+              "How many times the host's memory the pods' memory ceilings may add up to. A ceiling is a limit, not a reservation, so more than 1 is normal (`3` means the ceilings of every pod may total three times the host's memory). `provision` of a NEW pod is refused when its ceilings would pass it. Needs the host's memory to be known (`machine.capacity`, or a server type the engine knows) and `pod.limits.memory` in the fleet. Absent: no check.",
+            ),
+          minFreeGib: z
+            .int()
+            .positive()
+            .optional()
+            .describe(
+              "The free space, in GiB, the disk that holds the pods' volumes must have for `provision` of a NEW pod to go ahead; under it the pod is refused before anything is written. `fleet sync` reports the same number and each pod's volume usage. Absent: no floor.",
+            ),
+        })
+        .strict()
+        .optional()
+        .describe(
+          "What this host admits. Optional: without it a host takes pods until it runs out, which is how a small team starts.",
+        ),
+      budget: z
+        .strictObject({
+          monthlyUsd: z
+            .number()
+            .positive()
+            .describe(
+              "The most this host's machine may cost in a month, in US dollars. `plan host` and every verb that applies the host's program (`host up`, `host converge`, `resources destroy`, and `host down` when it applies before the removal) work out the worst case (the machine running every hour of a month, 730 hours, at the rate in `hourlyUsd` for its place and size, plus its disk where the cloud bills it apart) and refuse a spec above it before anything is opened; `host cost` prints the numbers.",
+            ),
+          hourlyUsd: z
+            .record(
+              z
+                .string()
+                .regex(
+                  /^[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9.-]*$/,
+                  "a place and a machine size as the cloud names them, joined by `/` (`hel1/cpx32`, `eu-central-1/t3.large`)",
+                ),
+              z.number().positive(),
+            )
+            .default({})
+            .describe(
+              "What one hour of a machine costs, in US dollars, keyed by the place it runs and its size as the cloud names them (`<hetzner.location>/<hetzner.serverType>`, `<aws.region>/<aws.instanceType>`), as your cloud's price list states it: the server with its address, and on Hetzner its disk. The engine holds no price list of its own, so the place and size the spec names must be here; a change of either without its rate is refused.",
+            ),
+          diskUsdPerGbMonth: z
+            .record(
+              z
+                .string()
+                .regex(
+                  /^[a-z0-9][a-z0-9-]*$/,
+                  "a place as the cloud names it (`eu-central-1`)",
+                ),
+              z.number().positive(),
+            )
+            .default({})
+            .describe(
+              "What one GB of disk costs in a month, in US dollars, keyed by the place, for a cloud that bills the disk apart from the machine size (AWS: the root volume, `aws.diskGb`, at the gp3 rate of its region). A budget on an AWS host needs the rate for its region; a change of region without it is refused.",
+            ),
+        })
+        .optional()
+        .describe(
+          "A money ceiling for the machine the engine creates for this host. Optional: without it nothing is checked. A machine the engine does not create (`machine.provider: existing`) takes none.",
+        ),
+      security: z
+        .object({
+          userns: z
+            .enum(["remap", "off"])
+            .default("off")
+            .describe(
+              "`remap`: the container engine remaps user ids, so root inside a container is an unprivileged user on the host. Only a NEW host is created with it, and the converge refuses to change the setting on a host that already holds containers or volumes: `host down`, then `host up`. `off` (default): the engine runs containers with the host's own ids.",
+            ),
+        })
+        .strict()
+        .optional()
+        .describe(
+          "What this host asks of its container engine. Optional: without it the engine is left as the engine ships it.",
+        ),
+      gateway: Gateway.optional().describe(
+        "Optional gateway coordination server on this host: GitHub sign-in, the agents' MCP server and the pod broker.",
+      ),
+      git: z
+        .object({
+          tokenEnv: EnvName.describe(
+            "The NAME of the environment variable the engine reads a git token from at each `provision` (a GitHub token that can read, and push to, the fleet's repositories). The platform the engine runs on sets it through its own secret mechanism: an agent sandbox's environment secret, a CI secret. Never a value. The token reaches each pod as a file (`/run/secrets/git-token`), never as an environment value, a line of the compose file or a value in the state store.",
+          ),
+        })
+        .strict()
+        .optional()
+        .describe(
+          "A host that is one person's own machine (`transport.provider: local`) with no gateway (an agent's sandbox, a CI runner): where its pods' git token comes from. Refused on any other host, which can admit many people. A host with a `gateway:` block takes none: its pods get a short-lived token from the gateway's broker for each git operation. Absent with no gateway: pods hold no git credential and clone public repositories only.",
+        ),
+      resources: HostResources.default({ r2: [], upstash: [] }).describe(
+        "Shared backends this host provides on its stack, `{ protect: true }`.",
+      ),
+    },
+    {
+      error: (iss) =>
+        iss.code === "unrecognized_keys" &&
+        (iss as { keys?: string[] }).keys?.includes("compute")
+          ? COMPUTE_REPLACED
+          : undefined,
+    },
+  )
   .superRefine((h, ctx) => {
+    const shape = hostShapeProblems(h);
+    for (const p of shape)
+      ctx.addIssue({ code: "custom", path: p.path, message: p.message });
+    // The container engine is the compose runtime's; Podman is for a machine the engine installs nothing on.
+    if (h.containerEngine !== undefined && h.runtime !== "compose")
+      ctx.addIssue({
+        code: "custom",
+        path: ["containerEngine"],
+        message: `\`containerEngine\` is the engine of \`runtime: compose\`; \`runtime: ${h.runtime}\` has none`,
+      });
+    if (h.containerEngine === "podman" && h.transport.provider !== "local")
+      ctx.addIssue({
+        code: "custom",
+        path: ["containerEngine"],
+        message: `\`containerEngine: podman\` is for a host that is this machine (\`transport.provider: local\`): a server reached over \`${h.transport.provider}\` gets Docker, which the engine installs and sets up there`,
+      });
+    // A host is one of the profiles (`profiles.ts`): a combination the rules above let through and no
+    // profile has is refused too, with the shapes that are.
+    if (shape.length === 0 && profilesOf(h).length === 0)
+      ctx.addIssue({
+        code: "custom",
+        path: PROFILES.some((p) => p.runtime === h.runtime)
+          ? ["machine", "provider"]
+          : ["runtime"],
+        message: `\`machine.provider: ${h.machine.provider}\`, \`runtime: ${h.runtime}\`, \`transport.provider: ${h.transport.provider}\` is no profile's host: a host is one of ${PROFILES.map((p) => `${p.id} (${shapeOf(p)})`).join("; ")}`,
+      });
+    for (const p of clusterIngressProblems(h))
+      ctx.addIssue({ code: "custom", path: p.path, message: p.message });
+    // A budget bounds what the engine creates; on a machine it does not create there is nothing to bound.
+    if (h.budget && h.machine.provider === "existing")
+      ctx.addIssue({
+        code: "custom",
+        path: ["budget"],
+        message:
+          "`budget` bounds the cost of the machine the engine creates, and `machine.provider: existing` creates none — remove the `budget` block",
+      });
     // `direct` serves the web from the host's own public ports. On a host whose
     // firewall the engine owns the owner writes the line that opens them (rule
     // 13: no public TCP port by default); an existing VM keeps its own firewall.
@@ -1732,35 +2421,56 @@ export const HostSpecSchema = z
       h.ingress.provider === "direct" || h.ingress.provider === "caddy-direct";
     if (
       servesWeb &&
-      h.compute.provider !== "existing-host" &&
-      h.compute.firewall.web !== true
+      !ownsNoFirewall(h.machine.provider) &&
+      h.machine.firewall.web !== true
     )
       ctx.addIssue({
         code: "custom",
-        path: ["compute", "firewall", "web"],
-        message: `\`ingress.provider: ${h.ingress.provider}\` serves the web on TCP/80 and TCP/443 — set \`compute.firewall.web: true\` explicitly to open them`,
+        path: ["machine", "firewall", "web"],
+        message: `\`ingress.provider: ${h.ingress.provider}\` serves the web on TCP/80 and TCP/443 — set \`machine.firewall.web: true\` explicitly to open them`,
       });
     // An ingress that publishes names writes them into a zone of the host's.
-    if (h.ingress.provider !== "none" && h.dns.zones.length === 0)
+    if (
+      h.ingress.provider !== "none" &&
+      h.ingress.provider !== "tailnet" &&
+      h.dns.zones.length === 0
+    )
       ctx.addIssue({
         code: "custom",
         path: ["dns", "zones"],
         message: `\`ingress.provider: ${h.ingress.provider}\` publishes names, so \`dns.zones\` needs at least one zone`,
       });
+    // One source of a pod's git credential: the broker's exchange where there is a gateway, the token otherwise.
+    if (h.git && h.gateway)
+      ctx.addIssue({
+        code: "custom",
+        path: ["git", "tokenEnv"],
+        message:
+          "`git.tokenEnv` is for a host with no gateway: this host's pods get a short-lived token from the gateway's broker, so drop `git`",
+      });
+    // The token is one person's write credential to every fleet repository, so it goes only to the pods of
+    // a host that is one person's own machine. A server admits many people, and each must get only what the
+    // broker grants them.
+    if (h.git && h.transport.provider !== "local")
+      ctx.addIssue({
+        code: "custom",
+        path: ["git", "tokenEnv"],
+        message: `\`git.tokenEnv\` hands one token, with push access to every fleet repository, to every pod on the host, so it is only for a host that is one person's own machine (\`transport.provider: local\`): a host reached over \`${h.transport.provider}\` can admit many people, so give it a \`gateway:\` block, whose broker grants each person their own repositories`,
+      });
     for (const p of localHostProblems(h))
+      ctx.addIssue({ code: "custom", path: p.path, message: p.message });
+    for (const p of tailnetHostProblems(h))
       ctx.addIssue({ code: "custom", path: p.path, message: p.message });
     for (const p of loopbackZoneProblems(h))
       ctx.addIssue({ code: "custom", path: p.path, message: p.message });
     for (const p of machineImageProblems(h))
       ctx.addIssue({ code: "custom", path: p.path, message: p.message });
-    const usesCustom =
-      h.compute.provider === "custom" || h.dns.provider === "custom";
-    if (!usesCustom && Object.keys(h.providers).length)
+    if (h.dns.provider !== "custom" && Object.keys(h.providers).length)
       ctx.addIssue({
         code: "custom",
         path: ["providers"],
         message:
-          "`providers` lists the packages of a `custom` provider module, and this host has none",
+          "`providers` lists the packages of a `dns.provider: custom` module, and this host has none",
       });
     // A wildcard A record points at the host's own address, which only an
     // ingress serving from that address answers.
@@ -1775,61 +2485,65 @@ export const HostSpecSchema = z
       });
     // One child process carries one region: the state bucket's and the instance's.
     if (
-      h.compute.provider === "aws" &&
-      h.state.orchestrator?.backend === "aws" &&
-      h.compute.aws &&
-      h.state.orchestrator.region !== h.compute.aws.region
+      h.machine.provider === "aws" &&
+      h.state.orchestrator?.backend === "s3" &&
+      h.machine.aws &&
+      h.state.orchestrator.region !== h.machine.aws.region
     )
       ctx.addIssue({
         code: "custom",
         path: ["state", "orchestrator", "region"],
-        message: `the state bucket's region (${h.state.orchestrator.region}) must be the instance's (${h.compute.aws.region})`,
+        message: `the state bucket's region (${h.state.orchestrator.region}) must be the instance's (${h.machine.aws.region})`,
       });
     // One child process carries one credential set: a role the state opens
     // with is the credential of the host's own AWS calls too, so a stored key
     // beside it would be two answers to one question.
     if (
       h.state.orchestrator?.oidc &&
-      h.compute.provider === "aws" &&
-      h.compute.aws?.credentialsFrom
+      h.machine.provider === "aws" &&
+      h.machine.aws?.credentialsFrom
     )
       ctx.addIssue({
         code: "custom",
-        path: ["compute", "aws", "credentialsFrom"],
+        path: ["machine", "aws", "credentialsFrom"],
         message:
-          "`state.orchestrator.oidc` makes the role's session the program's AWS credential — drop `compute.aws.credentialsFrom` (stored keys) or `state.orchestrator.oidc`",
+          "`state.orchestrator.oidc` makes the role's session the program's AWS credential — drop `machine.aws.credentialsFrom` (stored keys) or `state.orchestrator.oidc`",
       });
-    // `ssh-direct` without an explicit firewall opening is refused.
-    // Defaulting `firewall.ssh` to true for ssh-direct would
+    // Reached over ssh with no private network, the engine logs in on the
+    // host's public port 22. Defaulting `firewall.ssh` to true for it would
     // silently open TCP/22 on the public address; the owner has to write the
     // line that does it.
-    if (h.access.provider === "ssh-direct" && h.compute.firewall.ssh !== true) {
+    if (
+      h.transport.provider === "ssh" &&
+      h.access.provider === "none" &&
+      h.machine.firewall.ssh !== true
+    ) {
       ctx.addIssue({
         code: "custom",
-        path: ["compute", "firewall", "ssh"],
+        path: ["machine", "firewall", "ssh"],
         message:
-          "`access.provider: ssh-direct` exposes sshd on the public address — set `compute.firewall.ssh: true` explicitly to confirm",
+          "`transport.provider: ssh` with `access.provider: none` logs in on the public address — set `machine.firewall.ssh: true` explicitly to confirm",
       });
     }
-    if (h.compute.firewall.sshFrom && h.compute.firewall.ssh !== true)
+    if (h.machine.firewall.sshFrom && h.machine.firewall.ssh !== true)
       ctx.addIssue({
         code: "custom",
-        path: ["compute", "firewall", "sshFrom"],
+        path: ["machine", "firewall", "sshFrom"],
         message:
-          "`compute.firewall.sshFrom` narrows an open port 22 — set `compute.firewall.ssh: true` or drop it",
+          "`machine.firewall.sshFrom` narrows an open port 22 — set `machine.firewall.ssh: true` or drop it",
       });
-    // An existing host has no cloud firewall of ours: a range of who may reach port 22 is held by the host's own
-    // table alone, and that is off unless it is asked for.
+    // A machine the engine did not create has no cloud firewall of ours: a range of who may reach port 22 is
+    // held by the host's own table alone, and that is off unless it is asked for.
     if (
-      h.compute.provider === "existing-host" &&
-      h.compute.firewall.sshFrom &&
-      h.compute.firewall.host !== true
+      ownsNoFirewall(h.machine.provider) &&
+      h.machine.firewall.sshFrom &&
+      h.machine.firewall.host !== true
     )
       ctx.addIssue({
         code: "custom",
-        path: ["compute", "firewall", "sshFrom"],
+        path: ["machine", "firewall", "sshFrom"],
         message:
-          "`compute.firewall.sshFrom` on `existing-host` is held by the host's own firewall table only, which is off by default — set `compute.firewall.host: true` or drop it",
+          "`machine.firewall.sshFrom` on `existing` and `exec` is held by the host's own firewall table only, which is off by default — set `machine.firewall.host: true` or drop it",
       });
     // The orchestrator's secrets live in its state bucket, so they need its state.
     if (
@@ -1843,21 +2557,12 @@ export const HostSpecSchema = z
           "`secrets.provider: orchestrator` keeps the secrets beside the state, so it needs `state.provider: orchestrator`",
       });
     }
-    // `existing-host` means no Hetzner token, and a `hetzner` block on it is
-    // a spec that thinks it is something else.
-    if (h.compute.provider === "existing-host" && h.compute.hetzner) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["compute", "hetzner"],
-        message:
-          "`compute.hetzner` is meaningless with `provider: existing-host`",
-      });
-    }
     // The gateway record lives in one of the host's zones — it is a host
     // record ({ protect: true }, plan BYOC §DNS), so a zone the host cannot
     // write is a record that can never be created.
     if (
       h.gateway &&
+      h.ingress.provider !== "tailnet" &&
       !h.dns.zones.some(
         (z) => h.gateway!.host === z || h.gateway!.host.endsWith(`.${z}`),
       )
@@ -1935,7 +2640,13 @@ export const HostSpecSchema = z
     // A host that serves the app answers TWO names itself: the gateway's and
     // the app's (`app.<first zone>`, the origin the gateway sends people to).
     // They cannot be one name.
-    if (h.gateway && hostServesApp(h) && h.dns.zones[0]) {
+    // (On a tailnet the two are one name on two ports: the origins differ.)
+    if (
+      h.gateway &&
+      hostServesApp(h) &&
+      h.dns.zones[0] &&
+      h.ingress.provider !== "tailnet"
+    ) {
       if (h.gateway.host === appHostname(h)) {
         ctx.addIssue({
           code: "custom",

@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { SIGNED_DIGEST } from "../helpers/signed-images.js";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -110,7 +111,9 @@ describe("discovery", () => {
   it("the script reads each container.json and nothing else; the parser keeps records and drops any other line", () => {
     const script = discoverScript({
       id: "h",
-      compute: { provider: "hetzner" },
+      machine: { provider: "hetzner" },
+      runtime: "compose",
+      transport: { provider: "ssh" },
     } as never);
     expect(script).toContain("container.json");
     expect(script).not.toContain("manifest.json");
@@ -904,10 +907,10 @@ describe("fleet sync on a POD fleet: the pod is the unit", () => {
     );
     // net and every member are probed against the image the pull left.
     expect(script).toContain(
-      "image_moved 'dev-alice-net-1' 'ghcr.io/clankerlabs/factory-base:1' && stale_add 'net' image",
+      `image_moved 'dev-alice-net-1' 'ghcr.io/clankerlabs/factory-base:1@${SIGNED_DIGEST}' && stale_add 'net' image`,
     );
     expect(script).toContain(
-      "image_moved 'dev-alice-web-1' 'ghcr.io/clankerlabs/factory-base:1' && stale_add 'web' image",
+      `image_moved 'dev-alice-web-1' 'ghcr.io/clankerlabs/factory-base:1@${SIGNED_DIGEST}' && stale_add 'web' image`,
     );
 
     // EXECUTED, not read: the gate (cmp, the container ids, the image ids)
@@ -1487,6 +1490,88 @@ describe("fleet sync and the developer's verbs share the pod's lock", () => {
     expect(r.items[0]!.outcome).toBe("converged");
     expect(r.items[0]!.diskMib).toBeUndefined();
     expect(r.summary).not.toContain("Disk:");
+  });
+
+  describe("sync.idleReportDays: pods nobody uses are reported, never touched", () => {
+    const withIdle = async (
+      fleet: string,
+      answer: string | Error,
+    ): Promise<{
+      result: Awaited<ReturnType<typeof fleetSync>>;
+      idleScripts: string[];
+      all: string[];
+    }> => {
+      const file = fleetDir(fleet);
+      const f = await containerFake({
+        github: POD_GITHUB,
+        hostContainers: [
+          podRecordOf("alice", [
+            { slug: "acme/web", service: "web", sshPort: 2201 },
+          ]),
+        ],
+        frontDoor: 2201,
+      });
+      const idleScripts: string[] = [];
+      const all: string[] = [];
+      const run = f.deps.ssh.run.bind(f.deps.ssh);
+      f.deps.ssh.run = async (...a: Parameters<typeof run>) => {
+        all.push(a[1]);
+        if (a[1].includes("idle-done=1")) {
+          idleScripts.push(a[1]);
+          if (answer instanceof Error) throw answer;
+          return answer;
+        }
+        return run(...a);
+      };
+      return {
+        result: await fleetSync({ fleetPath: file }, f.deps),
+        idleScripts,
+        all,
+      };
+    };
+
+    it("a pod with no file written for the days says so in the summary, and keeps running", async () => {
+      const r = await withIdle(
+        `${POD_FLEET}sync:\n  idleReportDays: 7\n`,
+        "idle-pod=dev-alice\nidle-done=1\n",
+      );
+      expect(r.idleScripts).toHaveLength(1);
+      // 7 days, in minutes, for the `find`; the pod's own project is the one asked about.
+      expect(r.idleScripts[0]).toContain("mins=10080");
+      expect(r.idleScripts[0]).toContain("dev-alice");
+      expect(r.result.items[0]!.idleDays).toBe(7);
+      expect(r.result.items[0]!.outcome).toBe("converged");
+      expect(r.result.summary).toContain(
+        "idle: no file written for 7 days (sync.idleReportDays; reported only, the pod keeps running)",
+      );
+      // Reported only: nothing the sync ran after the report stops, closes or removes a container.
+      const after = r.all.slice(r.all.indexOf(r.idleScripts[0]!) + 1);
+      expect(after.join("\n")).not.toMatch(/docker (stop|rm|kill|compose)/);
+    });
+
+    it("a pod that was active is not mentioned", async () => {
+      const r = await withIdle(
+        `${POD_FLEET}sync:\n  idleReportDays: 7\n`,
+        "idle-done=1\n",
+      );
+      expect(r.result.items[0]!.idleDays).toBeUndefined();
+      expect(r.result.summary).not.toContain("idle:");
+    });
+
+    it("without the key nothing is asked: developer pods keep no clock", async () => {
+      const r = await withIdle(POD_FLEET, "idle-pod=dev-alice\n");
+      expect(r.idleScripts).toEqual([]);
+      expect(r.result.summary).not.toContain("idle:");
+    });
+
+    it("a host that cannot answer is a warning and no note, never a failed sync", async () => {
+      const r = await withIdle(
+        `${POD_FLEET}sync:\n  idleReportDays: 1\n`,
+        new Error("ssh: dropped"),
+      );
+      expect(r.result.items[0]!.outcome).toBe("converged");
+      expect(r.result.summary).not.toContain("idle:");
+    });
   });
 
   it("a teardown that ran while the sync was queued is SEEN: the pod is `gone`, nothing is rebuilt", async () => {

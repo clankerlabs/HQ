@@ -1,0 +1,114 @@
+{
+  "machine": {
+    "os": "linux",
+    "arch": "x64",
+    "imageArch": "amd64",
+    "distribution": {
+      "id": "ubuntu",
+      "version": "24.04",
+      "debianLike": true
+    },
+    "unprivilegedPortStart": null
+  },
+  "engines": [
+    {
+      "engine": "docker",
+      "status": "absent"
+    },
+    {
+      "engine": "podman",
+      "status": "absent"
+    }
+  ],
+  "kubernetes": {
+    "status": "none",
+    "reason": "no kubeconfig: /home/dev/.kube/config does not exist"
+  },
+  "egress": {
+    "status": "ok",
+    "proxy": null,
+    "noProxy": false,
+    "ca": null
+  },
+  "hosts": {
+    "status": "probed",
+    "of": "local",
+    "from": "profile-default",
+    "asked": 2,
+    "answering": 2,
+    "results": [
+      {
+        "host": "registry-1.docker.io",
+        "why": [
+          "the base image's registry"
+        ],
+        "answer": {
+          "state": "answers",
+          "via": "direct"
+        }
+      },
+      {
+        "host": "cdn.playwright.dev",
+        "why": [
+          "a download of the image"
+        ],
+        "answer": {
+          "state": "answers",
+          "via": "direct"
+        }
+      },
+      {
+        "host": "*.github.com",
+        "why": [
+          "a pod's egress baseline"
+        ],
+        "answer": {
+          "state": "unprobed",
+          "reason": "a wildcard line: ask a name under it"
+        }
+      }
+    ]
+  },
+  "home": {
+    "survives": "unknown",
+    "marker": "github-actions",
+    "evidence": "GITHUB_ACTIONS"
+  },
+  "browser": {
+    "status": "none",
+    "why": "no display is set"
+  },
+  "recommendation": {
+    "place": "in-place",
+    "profile": null,
+    "why": "ubuntu 24.04 has apt: the sandbox itself can be the environment, with no isolation between repositories; no container engine here runs containers",
+    "next": [
+      "`hq sandbox setup --out .hq/sandbox-setup.sh` renders the sandbox's setup script (the platform runs it)"
+    ],
+    "notes": [
+      "no browser here, since no display is set: the GitHub App's link opens on any other device, and its sealed code comes back here"
+    ],
+    "options": [
+      {
+        "place": "docker",
+        "status": "not-here",
+        "reason": "no `docker` command, and no other container engine answers"
+      },
+      {
+        "place": "kind",
+        "status": "not-here",
+        "reason": "a kind cluster is made in Docker, and Docker does not run containers here"
+      },
+      {
+        "place": "kubernetes",
+        "status": "not-here",
+        "reason": "no kubeconfig: /home/dev/.kube/config does not exist"
+      },
+      {
+        "place": "in-place",
+        "status": "recommended",
+        "reason": "ubuntu 24.04 has apt: the sandbox itself can be the environment, with no isolation between repositories"
+      }
+    ]
+  }
+}

@@ -1,28 +1,22 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as yaml from "yaml";
-import {
-  planContainer,
-  planPod,
-  VOLUME_KEYS,
-  type PodPlan,
-} from "../../src/plan.js";
+import { planContainer } from "../../src/plan.js";
+import { VOLUME_KEYS } from "../../src/pod/names.js";
 import {
   composeDocument,
-  containerName,
   podComposeDocument,
-  podLockMountPath,
-  POD_NET_IMAGE,
   renderCompose,
   renderPodCompose,
-  type PodComposeInput,
-} from "../../src/container/compose.js";
+} from "../helpers/compose.js";
+import { podLockMountPath, POD_NET_IMAGE } from "../../src/pod/build.js";
+import { portAuth } from "../../src/pod/routes.js";
+import { containerName } from "../../src/runtime/compose/render.js";
 import {
   AUTH_ROUTER_PRIORITY,
   pathRule,
   POD_AUTH_MIDDLEWARE,
   podPublicHostnames,
-  portAuth,
   publicHostnames,
   renderMemberRoutes,
   renderRoutes,
@@ -35,109 +29,10 @@ import {
   podPaths,
 } from "../../src/container/layout.js";
 import { RESERVED_ENV } from "../../src/schema/container-config.js";
-import { acmeHost, memberFile, podRead } from "../helpers/pod-read.js";
+import { alicePod } from "../helpers/alice-pod.js";
 import { loadInput } from "./helpers.js";
 
 const GOLDEN_DIR = path.join(__dirname, "..", "fixtures", "golden");
-
-/**
- * A two-member + one-workspace pod for alice: `hello` (3000,
- * the apex, a container-local Redis with the REST proxy, a private 9229),
- * `other` (4321 the apex + a public `docs` port on its own name), and the
- * `notes` workspace clone. Every member's compose input carries the
- * reserved names a real provision would write to its `compose.env`.
- */
-function alicePod(
-  opts: {
-    workspace?: boolean;
-    /** `pod.siblings` (default true). */
-    siblings?: boolean;
-    /** `repos[].pod.sibling` for acme/other (default true). */
-    otherSibling?: boolean;
-    /** More of the fleet's `pod:` block (`limits`, `sudo`, `tailnet`). */
-    pod?: Record<string, unknown>;
-  } = {},
-): {
-  pod: PodPlan;
-  input: PodComposeInput;
-} {
-  const hello = memberFile(
-    3000,
-    "web",
-    {
-      forwardPorts: [3000, 9229],
-      portsAttributes: {
-        "3000": { label: "web" },
-        "9229": { label: "inspector" },
-      },
-    },
-    {
-      ports: { web: { public: true, default: true, health: "/healthz" } },
-      services: {
-        redis: {
-          exports: {
-            url: "REDIS_URL",
-            restUrl: "REDIS_REST_URL",
-            restToken: "REDIS_REST_TOKEN",
-          },
-        },
-      },
-    },
-  );
-  const other = memberFile(
-    4321,
-    "site",
-    {
-      forwardPorts: [4321, 4400],
-      portsAttributes: { "4321": { label: "site" }, "4400": { label: "docs" } },
-    },
-    {
-      ports: {
-        site: { public: true, default: true },
-        docs: { public: true },
-      },
-    },
-  );
-  const read = podRead(
-    [
-      { slug: "acme/hello", text: hello },
-      { slug: "acme/other", text: other, sibling: opts.otherSibling ?? true },
-      ...(opts.workspace === false ? [] : [{ slug: "acme/notes" }]),
-    ],
-    {
-      pod: {
-        default: "acme/other",
-        ...(opts.siblings === undefined ? {} : { siblings: opts.siblings }),
-        ...(opts.pod ?? {}),
-      },
-    },
-  );
-  const spec = acmeHost();
-  const pod = planPod(read, "alice", spec);
-  const paths = podPaths(spec, pod.project);
-  const input: PodComposeInput = {
-    pod,
-    paths,
-    members: pod.members.map((m) => {
-      const r = read.repos.find((x) => x.slug === m.slug)!;
-      if (r.kind !== "container" || r.devcontainer.status !== "resolved")
-        throw new Error(`fixture member ${m.slug} did not resolve`);
-      return {
-        member: m,
-        manifest: r.devcontainer.manifest,
-        paths: paths.member(m.service),
-        reservedNames: [
-          "FACTORY_USER",
-          "FACTORY_BROKER_SECRET",
-          "FACTORY_POD_ROLE",
-          "FACTORY_POD_FILE",
-          "FACTORY_SSH_PORT",
-        ],
-      };
-    }),
-  };
-  return { pod, input };
-}
 
 type Service = Record<string, unknown> & {
   volumes?: string[];
@@ -152,7 +47,7 @@ type Service = Record<string, unknown> & {
  * pinned on the old workflow, restated over generated OUTPUT rather than
  * workflow text.
  */
-/** What every sidecar of a pod carries (compose.ts `hardenSidecar`). */
+/** What every sidecar of a pod carries (pod/build.ts `sidecar`). */
 const SIDECAR = {
   cap_drop: ["ALL"],
   cap_add: ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"],
@@ -379,6 +274,7 @@ describe("host layout for a container", () => {
       record: "/opt/factory/containers/dev-alice/container.json",
       envFile: "/opt/factory/containers/dev-alice/env",
       composeEnv: "/opt/factory/containers/dev-alice/compose.env",
+      gitToken: "/opt/factory/containers/dev-alice/git-token",
       routes: "/opt/factory/dynamic/dev-alice.yml",
       lock: "/opt/factory/containers/.dev-alice.lock",
     });
@@ -429,6 +325,7 @@ describe("host layout for a container", () => {
       composeEnv: "/opt/factory/containers/dev-alice/web/compose.env",
       redisEnv: "/opt/factory/containers/dev-alice/web/redis.env",
       s3Env: "/opt/factory/containers/dev-alice/web/s3.env",
+      gitToken: "/opt/factory/containers/dev-alice/web/git-token",
       routes: "/opt/factory/containers/dev-alice/routes/web.yml",
     });
     // The pod takes the v1 project's dir, compose path, record and lock.
@@ -819,7 +716,7 @@ describe("the pod compose", () => {
     );
     expect(() =>
       podComposeDocument({ ...input, members: input.members.slice(1) }),
-    ).toThrow("no compose input for member `hello`");
+    ).toThrow("no input for member `hello`");
     for (const n of [
       "FACTORY_POD_ROLE",
       "FACTORY_POD_FILE",

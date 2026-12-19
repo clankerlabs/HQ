@@ -131,11 +131,13 @@ describe("sshLines — the access list", () => {
     expect(lines.join("\n")).not.toContain("mosh");
   });
 
-  it("with `features.mosh` on any member: the mosh line names the selected member and the per-port form", () => {
+  it("with the `mosh` Feature on any member: the mosh line names the selected member and the per-port form", () => {
     const entries = defaultPodEntries();
     entries[0] = {
       ...entries[0]!,
-      text: memberFile(3000, "web", {}, { features: { mosh: true } }),
+      text: memberFile(3000, "web", {
+        features: { "ghcr.io/acme/features/mosh:1": {} },
+      }),
     };
     const { pod, members } = podFor(entries);
     const selected = members.find((m) => m.plan.slug === pod.selected)!;
@@ -233,7 +235,9 @@ describe("renderPodOnboarding — the card", () => {
     const entries = [
       {
         slug: "acme/solo",
-        text: memberFile(3000, "web", {}, { features: { mosh: true } }),
+        text: memberFile(3000, "web", {
+          features: { "ghcr.io/acme/features/mosh:1": {} },
+        }),
         sha: "9".repeat(40),
       },
     ];

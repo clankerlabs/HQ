@@ -101,7 +101,11 @@ export const VERBS = {
   },
   "agent secret": { group: "Agents", summary: "hand your agent the code its sign-in asked for (the code on stdin)", args: "<ask>", arity: [1, 1], options: { server, workspace, agent, quiet } },
   "agent clear": { group: "Agents", summary: "remove the status records the agent NAME left in this terminal (exit 0 with no terminal)", options: { name: { type: "string", arg: "NAME", required: true }, quiet } },
-  mcp: { group: "Agents", summary: "an MCP server over stdio, for Claude Code, Codex, Antigravity, ...", options: { server, workspace, agent, root, task: { type: "string", arg: "TEXT" }, session: { type: "string", arg: "ID" }, quiet } },
+  mcp: {
+    group: "Agents",
+    summary: "an MCP server over stdio, for Claude Code, Codex, Antigravity, ... (--skills: also the HQ's skills, .hq/.agents/skills, read-only; --channel: experimental, push what is addressed to you into a Claude Code session)",
+    options: { server, workspace, agent, root, task: { type: "string", arg: "TEXT" }, session: { type: "string", arg: "ID" }, skills: { type: "boolean" }, channel: { type: "boolean" }, quiet },
+  },
 
   "pod status": { group: "Pod", summary: "the pod's repositories and peers; --json: the workspace's whole state", options: { ...IN_WORKSPACE, json } },
   "pod peers": { group: "Pod", summary: "who works on what", options: { ...IN_WORKSPACE, repo: { type: "string", arg: "NAME" } } },

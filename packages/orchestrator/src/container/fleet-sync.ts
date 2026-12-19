@@ -1,3 +1,4 @@
+import { idleNote, idleScript, parseIdle } from "./idle.js";
 import {
   diskScript,
   parseDisk,
@@ -17,7 +18,7 @@ import {
   targetFromOutputs,
 } from "../host/engine.js";
 import { shellQuote } from "../host/converge.js";
-import type { SshTarget } from "../host/ssh.js";
+import type { SshTarget } from "../transport/ssh.js";
 import {
   parseFleetText,
   readFleetFile,
@@ -190,6 +191,8 @@ interface FleetSyncPod {
 
 interface FleetSyncItem {
   project: string;
+  /** `sync.idleReportDays`: the pod is running and no file of its workspace changed for that many days. */
+  idleDays?: number | undefined;
   user: string;
   repo: string;
   outcome: FleetSyncOutcome;
@@ -442,7 +445,9 @@ async function fleetSyncHost(
   let disk: DiskReport = { freeGib: undefined, volumes: {} };
   try {
     disk = parseDisk(
-      await deps.ssh.run(target, diskScript(), { log: deps.log }),
+      await deps.ssh.run(target, diskScript(target.containerEngine), {
+        log: deps.log,
+      }),
     );
   } catch (e) {
     deps.log(
@@ -452,6 +457,28 @@ async function fleetSyncHost(
   for (const i of items)
     if (i.pod && Object.keys(disk.volumes).length)
       i.diskMib = podUsageMib(disk, i.project);
+  // Pods nobody uses (`sync.idleReportDays`): said in the summary, never acted on. Never a reason to fail the run.
+  const idleDays = read.fleet.sync.idleReportDays;
+  const podProjects = items.filter((i) => i.pod).map((i) => i.project);
+  if (idleDays !== undefined && podProjects.length)
+    try {
+      const idle = new Set(
+        parseIdle(
+          await deps.ssh.run(target, idleScript(podProjects, idleDays), {
+            log: deps.log,
+          }),
+        ),
+      );
+      for (const i of items)
+        if (idle.has(i.project)) {
+          i.idleDays = idleDays;
+          deps.log(`::notice::pod ${i.project}: ${idleNote(idleDays)}`);
+        }
+    } catch (e) {
+      deps.log(
+        `::warning::fleet sync: could not read which pods are idle (${(e as Error).message}); the summary says none`,
+      );
+    }
   const floor = spec.pods?.minFreeGib;
   if (floor !== undefined && disk.freeGib !== undefined && disk.freeGib < floor)
     deps.log(
@@ -1313,7 +1340,9 @@ function renderFleetSummary(
   const cell = (s: string) => s.replace(/\|/g, "\\|");
   for (const i of items) {
     // A pod's detail carries its warnings; the v1 cell keeps its width.
-    const detail = cell(i.detail).slice(0, pods ? 400 : 200);
+    const detail =
+      cell(i.detail).slice(0, pods ? 400 : 200) +
+      (i.idleDays === undefined ? "" : `; ${cell(idleNote(i.idleDays))}`);
     if (!pods) {
       lines.push(
         `| \`${i.project}\` | ${i.user || "—"} | ${i.repo} | ${i.outcome} | ${detail} |`,

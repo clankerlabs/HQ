@@ -148,6 +148,7 @@ describe("loadContainerInput on a pod fleet", () => {
       composeEnv: "/opt/factory/containers/dev-alice/cn/compose.env",
       redisEnv: "/opt/factory/containers/dev-alice/cn/redis.env",
       s3Env: "/opt/factory/containers/dev-alice/cn/s3.env",
+      gitToken: "/opt/factory/containers/dev-alice/cn/git-token",
       routes: "/opt/factory/containers/dev-alice/routes/cn.yml",
     });
     expect(input.workspaces).toEqual([

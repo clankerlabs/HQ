@@ -104,7 +104,7 @@ describe("pod project name", () => {
       state: {
         provider: "orchestrator",
         orchestrator: {
-          backend: "cloudflare",
+          backend: "r2",
           accountId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           app: "acme-hosts",
         },
@@ -335,7 +335,7 @@ describe("the orchestrator state and the host's names", () => {
       state: {
         provider: "orchestrator",
         orchestrator: {
-          backend: "cloudflare",
+          backend: "r2",
           accountId: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
           app: "acme-hosts",
         },
@@ -351,7 +351,7 @@ describe("the orchestrator state and the host's names", () => {
     expect(kinds(found)).not.toContain("state-stack");
   });
 
-  it("clash on one namePrefix with one compute provider", () => {
+  it("clash on one namePrefix with one machine provider", () => {
     const a = teamHost("acme", { namePrefix: "dev" });
     const b = teamHost("beta", { namePrefix: "dev" });
     const found = findCollisions([

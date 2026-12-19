@@ -41,9 +41,9 @@ const ALLOWED: Allowed[] = [
   },
   {
     file: "entrypoint.sh",
-    line: 'mv -f "$FACTORY_UPSTREAM_SUDOERS.tmp" "$FACTORY_UPSTREAM_SUDOERS"',
+    line: 'mv -f "$FACTORY_MACHINE_SUDOERS.tmp" "$FACTORY_MACHINE_SUDOERS"',
     reason:
-      "install_upstream_trust: the sudoers drop-in that keeps the machine's proxy for the repo user is configuration written once per boot (atomic replace), not a state word",
+      "install_machine_egress: the sudoers drop-in that keeps the machine's proxy and CA for the repo user is configuration written once per boot (atomic replace), not a state word",
   },
   {
     file: "entrypoint.sh",

@@ -30,7 +30,7 @@ export const appSetup = defineMachine({
   name: "app_setup",
   initial: "idle",
   events: [
-    // A person asks for the next step (`setup app link`, `setup github-app --link`).
+    // A person asks for the next step (`setup app link`, `setup github-app`).
     "link",
     // A person hands in a sealed code (`setup app accept`, `setup github-app --sealed`).
     "accept",

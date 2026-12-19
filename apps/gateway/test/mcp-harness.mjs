@@ -6,13 +6,28 @@ import { mkdirSync } from "node:fs";
 import assert from "node:assert/strict";
 import { CLI } from "./helpers.mjs";
 
-// The newest revision the server claims: what `init()` asks for unless a test names another.
+// The newest revision the server agrees with `initialize`: what `init()` asks for unless the client was
+// started with a revision of its own.
 export const LATEST = "2025-11-25";
+// The newest revision the server claims. It has no handshake: each request names it in `_meta`.
+export const PER_REQUEST = "2026-07-28";
 
-export function mcpClient({ server, workspace, agent, root, env = {} }) {
+// The `_meta` a request of a revision with no handshake carries.
+export const requestMeta = (revision) => ({
+  "io.modelcontextprotocol/protocolVersion": revision,
+  "io.modelcontextprotocol/clientInfo": { name: "test", version: "0" },
+  "io.modelcontextprotocol/clientCapabilities": {},
+});
+
+// A client of the server. With `revision` of `2026-07-28` or later, every request whose params are an
+// object (or absent) carries that revision's `_meta`, unless it has a `_meta` of its own; `init()` is then
+// `server/discover`. Without one, the client agrees a revision with `initialize`. `args` are given to
+// `mcp` after it, and `cwd` is where it runs (the root when left out).
+export function mcpClient({ server, workspace, agent, root, env = {}, revision, args = [], cwd = root }) {
+  const perRequest = revision !== undefined && revision >= PER_REQUEST;
   mkdirSync(root, { recursive: true });
-  const child = spawn(process.execPath, [CLI, "mcp"], {
-    cwd: root,
+  const child = spawn(process.execPath, [CLI, "mcp", ...args], {
+    cwd,
     stdio: ["pipe", "pipe", "pipe"],
     env: {
       ...process.env,
@@ -55,6 +70,7 @@ export function mcpClient({ server, workspace, agent, root, env = {} }) {
     },
     raw: (s) => child.stdin.write(s + "\n"),
     request(method, params, id = nextId++) {
+      if (perRequest && (params === undefined || (params !== null && typeof params === "object" && !Array.isArray(params) && !("_meta" in params)))) params = { ...params, _meta: requestMeta(revision) };
       return new Promise((resolve) => {
         pending.set(id, resolve);
         child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
@@ -74,7 +90,8 @@ export function mcpClient({ server, workspace, agent, root, env = {} }) {
       }
       return { isError: !!r.result.isError, text, json, structured: r.result.structuredContent };
     },
-    async init(protocolVersion = LATEST) {
+    async init(protocolVersion = revision ?? LATEST) {
+      if (protocolVersion >= PER_REQUEST) return c.request("server/discover", { _meta: requestMeta(protocolVersion) });
       const r = await c.request("initialize", { protocolVersion, capabilities: {}, clientInfo: { name: "test", version: "0" } });
       c.notify("notifications/initialized");
       return r;

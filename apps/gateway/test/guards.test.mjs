@@ -130,9 +130,9 @@ test("the MCP server runs no tool under a person, by a token or by a name, and s
       // It answers the protocol: an agent whose tool server is simply absent is told nothing.
       assert.equal((await mcp.init()).result.serverInfo.name, "gateway");
       const tools = (await mcp.request("tools/list", {})).result.tools;
-      assert.equal(tools.length, 19);
+      assert.equal(tools.length, 21);
       // Every tool, the read-only ones too, with arguments that would otherwise run it.
-      const args = { repo_add: { name: "x", url: "https://example.invalid/x.git" }, repo_remove: { name: "x" }, board_read: { channel: "dev" }, board_thread: { id: "1" }, board_post: { channel: "dev", text: "as the owner" }, board_reply: { re: "1", text: "as the owner" }, board_task_create: { channel: "dev", text: "as the owner" }, board_task_claim: { channel: "dev" }, board_task_complete: { id: "1", epoch: 1, token: "t" }, board_task_release: { id: "1", epoch: 1, token: "t" }, review_open: { repo: "x" }, review_revise: { id: "rv_0000000000000000" } };
+      const args = { repo_add: { name: "x", url: "https://example.invalid/x.git" }, repo_remove: { name: "x" }, board_read: { channel: "dev" }, board_thread: { id: "1" }, board_post: { channel: "dev", text: "as the owner" }, board_reply: { re: "1", text: "as the owner" }, board_task_create: { channel: "dev", text: "as the owner" }, board_task_claim: { channel: "dev" }, board_task_complete: { id: "1", epoch: 1, token: "t" }, board_task_release: { id: "1", epoch: 1, token: "t" }, review_open: { repo: "x" }, review_revise: { id: "rv_0000000000000000" }, pod_run: { host: "h", user: "u", command: ["true"] } };
       for (const t of tools) {
         const r = await mcp.call(t.name, args[t.name] ?? {});
         assert.equal(r.isError, true, `${t.name} ran under a person`);

@@ -1,7 +1,8 @@
 import type { HostSpec } from "../schema/host.js";
-import { computeProvider } from "./compute/index.js";
+import { machineProvider } from "./machine/index.js";
 import { dnsProvider } from "./dns/index.js";
 import { ingressProvider } from "./ingress/index.js";
+import { declaresComposeRuntime } from "../runtime/compose/names.js";
 
 /**
  * The infrastructure provider packages a host's program actually uses (keys of
@@ -11,11 +12,14 @@ import { ingressProvider } from "./ingress/index.js";
  */
 export function hostProviderKeys(spec: HostSpec): string[] {
   const keys = new Set<string>([
-    ...computeProvider(spec).providerKeys(spec),
+    ...machineProvider(spec).providerKeys(spec),
     ...ingressProvider(spec).providerKeys(spec),
     ...dnsProvider(spec).providerKeys(spec),
   ]);
   if (spec.resources.r2.length) keys.add("cloudflare");
   if (spec.resources.upstash.length) keys.add("@upstash/pulumi");
+  // The compose runtime's Docker and Command providers, where the stack declares the host's containers.
+  if (declaresComposeRuntime(spec))
+    for (const k of ["command", "docker"]) keys.add(k);
   return [...keys].sort();
 }

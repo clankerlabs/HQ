@@ -1,6 +1,6 @@
 import type { HostSpec } from "../schema/host.js";
 import { secretName } from "../schema/refs.js";
-import { computeProvider } from "./compute/index.js";
+import { machineProvider } from "./machine/index.js";
 import { ingressProvider } from "./ingress/index.js";
 import { dnsProvider } from "./dns/index.js";
 import { resourcesProgramEnv } from "./resources/index.js";
@@ -22,7 +22,7 @@ export function programEnv(
 ): Record<string, string> {
   const get = (ref: string) => secrets[secretName(ref)];
   const parts: [string, Record<string, string | undefined>][] = [
-    ["compute", computeProvider(spec).credentialEnv(spec, get)],
+    ["machine", machineProvider(spec).credentialEnv(spec, get)],
     ["ingress", ingressProvider(spec).programEnv(spec, get)],
     ["dns", dnsProvider(spec).programEnv(spec, get)],
     ["resources", resourcesProgramEnv(spec, get)],

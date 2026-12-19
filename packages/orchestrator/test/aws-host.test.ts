@@ -5,13 +5,13 @@ import {
 } from "./helpers/host-pulumi-mock.js";
 import { freshSpec, LEAK_CANARIES, TEST_SECRETS } from "./helpers/specs.js";
 import { buildHostProgram } from "../src/program.js";
-import { computeProvider } from "../src/providers/compute/index.js";
+import { machineProvider } from "../src/providers/machine/index.js";
 import { dnsProvider } from "../src/providers/dns/index.js";
 import {
   awsUbuntuParameter,
   AWS_PROVIDER_VERSION,
   securityGroupIngress,
-} from "../src/providers/compute/aws.js";
+} from "../src/providers/machine/aws.js";
 import { hostProviderKeys } from "../src/providers/packages.js";
 import { programLogicalNames } from "../src/host/layout.js";
 import { HostSpecSchema, type HostSpecInput } from "../src/schema/host.js";
@@ -20,7 +20,7 @@ import { adoptedIgnores } from "../src/infra/host-entry.js";
 import { stateFor } from "../src/infra/state.js";
 
 /**
- * `compute.provider: aws` + `dns.provider: route53`: a host on one cloud
+ * `machine.provider: aws` + `dns.provider: route53`: a host on one cloud
  * account. Mocked here (no account, no CLI); the real binary against a mock
  * AWS is a test of its own, and a real account is open.
  */
@@ -28,12 +28,13 @@ const base = JSON.parse(JSON.stringify(freshSpec())) as HostSpecInput;
 const awsInput = (over: Record<string, unknown> = {}): HostSpecInput =>
   ({
     ...base,
-    compute: {
+    machine: {
       provider: "aws",
       aws: { region: "eu-west-1" },
       firewall: { web: true },
-      sshKeyFrom: base.compute.sshKeyFrom,
     },
+    runtime: "compose",
+    transport: { provider: "ssh" },
     ingress: { provider: "direct", tls: { email: "ops@acme.example" } },
     dns: {
       provider: "route53",
@@ -42,25 +43,25 @@ const awsInput = (over: Record<string, unknown> = {}): HostSpecInput =>
     },
     state: {
       provider: "orchestrator",
-      orchestrator: { backend: "aws", region: "eu-west-1", app: "acme-hosts" },
+      orchestrator: { backend: "s3", region: "eu-west-1", app: "acme-hosts" },
     },
     ...over,
   }) as HostSpecInput;
 const aws = HostSpecSchema.parse(awsInput());
 
-describe("the aws compute provider", () => {
+describe("the aws machine provider", () => {
   it("creates the server, owns the firewall, logs in as the image's sudo user", () => {
-    const p = computeProvider(aws);
+    const p = machineProvider(aws);
     expect(p.id).toBe("aws");
     expect(p.createsServer).toBe(true);
     expect(p.ownsFirewall).toBe(true);
     expect(p.sshUser(aws)).toBe("ubuntu");
     expect(p.staticAddress(aws)).toBeUndefined();
-    expect(p.firstBootScript).toBeUndefined();
+    expect(p.firstBootScript(aws)).toBeUndefined();
   });
 
   it("uses the environment's own credentials unless the spec names stored keys", () => {
-    const p = computeProvider(aws);
+    const p = machineProvider(aws);
     expect(p.credentialEnv(aws, () => "never-asked")).toEqual({
       AWS_REGION: "eu-west-1",
       AWS_DEFAULT_REGION: "eu-west-1",
@@ -72,7 +73,7 @@ describe("the aws compute provider", () => {
 
     const keyed = HostSpecSchema.parse(
       awsInput({
-        compute: {
+        machine: {
           provider: "aws",
           aws: {
             region: "eu-west-1",
@@ -82,12 +83,13 @@ describe("the aws compute provider", () => {
             },
           },
           firewall: { web: true },
-          sshKeyFrom: base.compute.sshKeyFrom,
         },
+        runtime: "compose",
+        transport: { provider: "ssh" },
       }),
     );
     expect(
-      computeProvider(keyed).credentialEnv(keyed, (ref) => `v(${ref})`),
+      machineProvider(keyed).credentialEnv(keyed, (ref) => `v(${ref})`),
     ).toEqual({
       AWS_REGION: "eu-west-1",
       AWS_DEFAULT_REGION: "eu-west-1",
@@ -95,7 +97,7 @@ describe("the aws compute provider", () => {
       AWS_SECRET_ACCESS_KEY: "v(secret:awsSecretAccessKey)",
     });
     expect(
-      computeProvider(keyed)
+      machineProvider(keyed)
         .preflightSecrets(keyed)
         .map((s) => s.ref),
     ).toEqual(["secret:awsAccessKeyId", "secret:awsSecretAccessKey"]);
@@ -238,12 +240,13 @@ describe("the aws host program (mocked)", () => {
           buildHostProgram({
             spec: HostSpecSchema.parse(
               awsInput({
-                compute: {
+                machine: {
                   provider: "aws",
                   aws: { region: "eu-west-1", ami },
                   firewall: { web: true },
-                  sshKeyFrom: base.compute.sshKeyFrom,
                 },
+                runtime: "compose",
+                transport: { provider: "ssh" },
               }),
             ),
             secrets: TEST_SECRETS,
@@ -257,12 +260,13 @@ describe("the aws host program (mocked)", () => {
     expect(
       HostSpecSchema.safeParse(
         awsInput({
-          compute: {
+          machine: {
             provider: "aws",
             aws: { region: "eu-west-1", ami: "ubuntu-24.04" },
             firewall: { web: true },
-            sshKeyFrom: base.compute.sshKeyFrom,
           },
+          runtime: "compose",
+          transport: { provider: "ssh" },
         }),
       ).success,
     ).toBe(false);
@@ -318,11 +322,9 @@ describe("schema refusals", () => {
     expect(
       issues(
         awsInput({
-          compute: {
-            provider: "aws",
-            firewall: { web: true },
-            sshKeyFrom: base.compute.sshKeyFrom,
-          },
+          machine: { provider: "aws", firewall: { web: true } },
+          runtime: "compose",
+          transport: { provider: "ssh" },
         }),
       ).join("\n"),
     ).toContain("needs an `aws` block");
@@ -346,7 +348,7 @@ describe("schema refusals", () => {
         awsInput({
           state: {
             provider: "orchestrator",
-            orchestrator: { backend: "aws", region: "us-east-1", app: "a" },
+            orchestrator: { backend: "s3", region: "us-east-1", app: "a" },
           },
         }),
       ).join("\n"),
@@ -354,11 +356,9 @@ describe("schema refusals", () => {
     expect(
       issues(
         awsInput({
-          compute: {
-            provider: "aws",
-            aws: { region: "eu-west-1" },
-            sshKeyFrom: base.compute.sshKeyFrom,
-          },
+          machine: { provider: "aws", aws: { region: "eu-west-1" } },
+          runtime: "compose",
+          transport: { provider: "ssh" },
         }),
       ).join("\n"),
     ).toContain("firewall.web");

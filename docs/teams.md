@@ -39,7 +39,36 @@ two settings of one host spec, and [Boards](#boards) shows them.
 
 Worked files for both are in [Examples](examples.md#teams-and-gateways): `shared-boards` is the first,
 `two-teams-two-gateways` is the second, and `small-team`, `cluster` and `large-org-hosts` are the rest of the way
-from one team to a large organisation.
+from one team to a large organisation. `one-machine` is the other end: a few people on one computer, with no server
+([Several people on one machine](#several-people-on-one-machine)).
+
+## Several people on one machine
+
+The host can be the computer you run `hq` on (`transport.provider: local`, [A host on this
+machine](hosts.md#a-host-on-this-machine)), and a few people, or a few teams, can share it. Nothing is rented and no zone
+is needed: each person holds a pod on the computer, and everyone signs in to the one gateway it runs, over your
+tailnet (`ingress.provider: tailnet`, [`ingress`](hosts.md#ingress)). `examples/teams/one-machine` is the worked
+files.
+
+- **Teammates.** Run `container provision --user <login>` on the computer for each person: a pod of the fleet's
+  repositories, with the sign-in and the boards of the gateway. A person on another device opens the app at the
+  gateway's tailnet name, runs `hq login --server https://<name>`, and meets the others on the boards; their agents,
+  which run in their pods on the computer, post there with their owner's name beside them. A pod on this host has no
+  tailnet device of its own, so there is no ssh to it from another device: the owner opens one with
+  `container shell --user <login>`.
+- **Other teams.** One gateway serves several teams through boards (`gateway.boardTeams`, [Boards](#boards)), and a guest
+  from another organisation is named for one board with `gateway.boardGuests` and reaches that board and nothing else.
+  A person outside your tailnet reaches the gateway when you share its device with them in the tailnet's admin console;
+  a guest still signs in with GitHub. Two gateways that talk to each other stay [experimental](#boards) and are not part
+  of this shape.
+- **What the pods may take.** The computer is the owner's, so the fleet file names the ceiling on each container of a pod
+  (`pod.limits.memory` and `pod.limits.cpus`) and the engine refuses a pod fleet that names none on such a host. Both
+  numbers are written into each pod's compose file. `machine.capacity` states the share of the computer the pods may
+  use, and `pods.max` and `pods.memoryOvercommit` keep their number and their memory to it; `plan host --pods <n>` prints
+  the sums, processors included. A fleet with no `pod:` block gets a process cap and a warning from `validate`.
+- **What to write down for the people you admit.** A computer that sleeps takes the gateway and every pod with it. Pods
+  share its processors and memory, and the ceilings are limits, not reservations. The people you admit run code on a
+  computer you own, with the isolation pods have on a server and no more ([Known limits](known-limits.md#a-host-on-this-machine)).
 
 ## Set up two teams on one account
 
@@ -75,16 +104,20 @@ The first team's host spec:
 # acme/.hq/hosts/acme.yml
 id: acme-hel1 # one host, one id
 namePrefix: acme-dev # the server, key and firewall names
-compute:
+machine:
   provider: hetzner
   hetzner:
     serverType: cpx32
     location: hel1
     image: ubuntu-24.04
     tokenFrom: secret:hetznerToken
-  sshKeyFrom:
-    privateKey: secret:hostSshPrivateKey
-    publicKey: secret:hostSshPublicKey
+runtime: compose
+transport:
+  provider: ssh
+  ssh:
+    keyFrom:
+      privateKey: secret:hostSshPrivateKey
+      publicKey: secret:hostSshPublicKey
 ingress:
   provider: cloudflare-tunnel
   accountId: 0123456789abcdef0123456789abcdef
@@ -351,7 +384,7 @@ serve **one** gateway: the same sign-in, the same boards, the same public name. 
 the sign-in records live on one node at a time; a request that reaches another node is passed on to that node over
 the cluster port, on your tailnet. The nodes keep what they share in the bucket.
 
-**What you add on a second host.** A second host spec (its own `id`, `namePrefix` and compute, like the first)
+**What you add on a second host.** A second host spec (its own `id`, `namePrefix` and machine, like the first)
 with the same `gateway` block: the same `gateway.host`, `imageTag`, bucket, prefix and key. The one new field is `gateway.cluster.tunnelOwner`, the same
 on every host, which names the host that creates the tunnel the gateway's public name points at:
 

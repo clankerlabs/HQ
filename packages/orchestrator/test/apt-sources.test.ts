@@ -14,7 +14,7 @@ import {
 } from "../src/host/apt-sources.js";
 import { renderCloudInit } from "../src/host/cloud-init.js";
 import { ignoredInputs } from "../src/providers/ignored-inputs.js";
-import { EXISTING_HOST_BOOTSTRAP } from "../src/providers/compute/existing-host.js";
+import { EXISTING_HOST_BOOTSTRAP } from "../src/providers/machine/existing.js";
 import { freshSpec, REPO_ROOT } from "./helpers/specs.js";
 import { renderConverge } from "../src/host/converge.js";
 import { readHostFiles } from "../src/host/files.js";
@@ -31,7 +31,7 @@ import {
 describe("the host's apt repositories", () => {
   const hosts: Record<string, string> = {
     "cloud-init": renderCloudInit(freshSpec()),
-    "existing-host bootstrap": EXISTING_HOST_BOOTSTRAP,
+    "existing server bootstrap": EXISTING_HOST_BOOTSTRAP,
   };
 
   it.each(Object.entries(hosts))(
@@ -56,7 +56,7 @@ describe("the host's apt repositories", () => {
     expect(TAILSCALE_APT_KEY_FINGERPRINT).toMatch(/^[0-9A-F]{40}$/);
   });
 
-  it("the existing-host bootstrap installs nothing when Docker is there and Tailscale is there at the minimum version; an older Tailscale is updated from the stable repository", () => {
+  it("the existing server bootstrap installs nothing when Docker is there and Tailscale is there at the minimum version; an older Tailscale is updated from the stable repository", () => {
     expect(EXISTING_HOST_BOOTSTRAP).toContain(
       "if ! command -v docker >/dev/null 2>&1; then",
     );
@@ -219,8 +219,10 @@ describe("the host's Tailscale is the stable repository's and at least the minim
     );
     const direct = renderConverge({
       spec: freshSpec({
-        access: { provider: "ssh-direct" },
-        compute: { provider: "hetzner", firewall: { ssh: true } },
+        access: { provider: "none" },
+        machine: { provider: "hetzner", firewall: { ssh: true } },
+        runtime: "compose",
+        transport: { provider: "ssh" },
       } as never),
       ...files,
       tunnelToken: "t",

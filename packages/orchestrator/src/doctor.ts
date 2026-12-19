@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { validateFile } from "./validate.js";
 import type { HostSpec } from "./schema/host.js";
+import { servesOnTailnet, tailnetAppOrigin } from "./schema/tailnet.js";
 import {
   appHostname,
   clusterBucketUrl,
@@ -17,6 +18,12 @@ import {
 import type { TailscaleCli } from "./host/tailnet.js";
 import { gatewayTunnelDoctorLine } from "./host/gateway-tunnel.js";
 import {
+  readiness,
+  renderReadiness,
+  type ReadinessProbes,
+  type ReadinessReport,
+} from "./readiness.js";
+import {
   BASE_IMAGE_REF,
   REPLICA,
   ENGINE_REPOSITORY_PATTERN,
@@ -27,7 +34,8 @@ import {
 /**
  * `orchestrator doctor [factory.yml] [--host <id>] [--json]`: the
  * SKEW report — where the pins in this checkout have drifted from what is
- * live. Offline and read-only: nothing here opens a stack or a host.
+ * live. Read-only, and nothing here opens a stack or a host. Without `--host` it is offline; with `--host` the
+ * readiness section probes this machine and reads the vendor's API (below).
  *
  *   engine      this checkout's sha, and whether it is a release tag
  *   caller      every `uses: <engineRepository>/.github/workflows/…@<sha>`
@@ -45,9 +53,12 @@ import {
  *               hybrid post-quantum key exchange, read from the local `tailscale status --json`
  *               (a read of this device's own client; nothing is started and no host is opened,
  *               and a machine without Tailscale adds no finding)
+ *   readiness   with `--host`: the checks of the host's profile (readiness.ts), the one part that probes:
+ *               programs on this machine, a TCP connect, and reads no vendor bills for, 10 s each
  *
- * The verdicts are `ok`, `warn` or `skew`; the exit code is 1 on any skew
- * so a CI step can gate on it.
+ * The verdicts are `ok`, `warn` or `skew`; the exit code is 1 on any skew, or on a required readiness
+ * line that is missing or failed, so a CI step can gate on it: on the skew alone without `--host`, and with
+ * `--host` only from a runner that can carry the host's profile (on its tailnet, for a host reached over one).
  */
 export interface DoctorFinding {
   area:
@@ -78,6 +89,8 @@ export interface DoctorFinding {
 export interface DoctorReport {
   findings: DoctorFinding[];
   ok: boolean;
+  /** `--host`: what the host's profile needs, checked (readiness.ts). A required line that is missing or failed makes the report not ok. */
+  readiness?: ReadinessReport;
   /** Present under `--strict`: the warnings that were counted as failures. */
   strict?: { warnings: number };
 }
@@ -145,14 +158,32 @@ async function addConnection(
   );
 }
 
-export async function doctor(opts: {
+interface DoctorOptions {
   file: string;
   root: string;
   hostSpec?: { spec: HostSpec; source: string } | undefined;
   hostRef?: string | undefined;
   /** This device's Tailscale client (`defaultTailscaleCli`; tests inject a fake). Absent: no connection finding. */
   tailscale?: TailscaleCli | undefined;
-}): Promise<DoctorReport> {
+  /** The readiness probes (`defaultProbes`; tests inject fakes). Absent: no readiness section. */
+  readiness?: ReadinessProbes | undefined;
+}
+
+/**
+ * The skew report, then, for a host, its readiness: the checks of the host's profile (readiness.ts). The
+ * readiness section is read even where there is no fleet file yet: a host is checked before its fleet exists.
+ */
+export async function doctor(opts: DoctorOptions): Promise<DoctorReport> {
+  const { report, host } = await skewReport(opts);
+  const spec = host ?? opts.hostSpec?.spec;
+  if (!opts.readiness || !spec) return report;
+  const ready = await readiness(spec, opts.readiness);
+  return { ...report, ok: report.ok && ready.ok, readiness: ready };
+}
+
+async function skewReport(
+  opts: DoctorOptions,
+): Promise<{ report: DoctorReport; host?: HostSpec | undefined }> {
   const findings: DoctorFinding[] = [];
   const add = (
     area: DoctorFinding["area"],
@@ -228,7 +259,7 @@ export async function doctor(opts: {
       "warn",
       `no \`${name}\` ${opts.file === name ? "here" : `at ${opts.file}`}: this is not an HQ yet. Use the \`setup\` skill (\`.agents/skills/setup\`) or run \`pnpm orchestrator init fleet --help\` to make one`,
     );
-    return { findings, ok: true };
+    return { report: { findings, ok: true } };
   }
 
   // the file: fleet / devcontainer, offline
@@ -306,7 +337,7 @@ export async function doctor(opts: {
     add(
       "host",
       "ok",
-      `host ${host.id}: ${host.compute.provider} / ingress ${host.ingress.provider} / zones [${host.dns.zones.join(", ")}] / ${secrets.size} secret name(s) referenced, written in the spec or by the schema's default: ${[...secrets].sort().join(", ")}`,
+      `host ${host.id}: ${host.machine.provider} / ingress ${host.ingress.provider} / zones [${host.dns.zones.join(", ")}] / ${secrets.size} secret name(s) referenced, written in the spec or by the schema's default: ${[...secrets].sort().join(", ")}`,
     );
     if (hostReliesOnReplicaNamespace(host))
       add(
@@ -326,7 +357,9 @@ export async function doctor(opts: {
         add(
           "gateway",
           "ok",
-          `gateway ${host.gateway.host}: this host serves the web app itself at ${appHostname(host)} (\`gateway.app.serve: host\`) — image tag \`${t}\` must be a release that carries the app, and ${appHostname(host)} must resolve to this host`,
+          servesOnTailnet(host)
+            ? `gateway ${host.gateway.host}: this host serves the web app itself, on the same tailnet device at ${tailnetAppOrigin(host.gateway.host)} (\`gateway.app.serve: host\`) — image tag \`${t}\` must be a release that carries the app, and the tailnet's HTTPS certificates must be switched on`
+            : `gateway ${host.gateway.host}: this host serves the web app itself at ${appHostname(host)} (\`gateway.app.serve: host\`) — image tag \`${t}\` must be a release that carries the app, and ${appHostname(host)} must resolve to this host`,
         );
       const cluster = clusterIdentity(host);
       if (cluster)
@@ -356,7 +389,10 @@ export async function doctor(opts: {
     } else add("gateway", "ok", `host ${host.id} runs no gateway`);
   }
 
-  return { findings, ok: !findings.some((f) => f.level === "skew") };
+  return {
+    report: { findings, ok: !findings.some((f) => f.level === "skew") },
+    host,
+  };
 }
 
 /**
@@ -374,13 +410,20 @@ export function applyStrict(
 
 export function renderDoctor(report: DoctorReport): string {
   const mark = { ok: "ok  ", warn: "warn", skew: "SKEW" } as const;
+  const notReady = report.readiness?.lines.filter(
+    (l) => l.required && (l.status === "missing" || l.status === "failed"),
+  );
   const verdict = report.ok
-    ? "doctor: no skew"
+    ? `doctor: no skew${report.readiness ? `, host ${report.readiness.host} is ready` : ""}`
     : report.findings.some((f) => f.level === "skew")
       ? "doctor: SKEW — see above"
-      : `doctor: --strict, ${report.strict?.warnings ?? 0} warning(s) count as failures — see above`;
+      : notReady?.length
+        ? `doctor: host ${report.readiness!.host} is not ready: ${notReady.map((l) => `${l.check} ${l.status}`).join(", ")} — see above`
+        : `doctor: --strict, ${report.strict?.warnings ?? 0} warning(s) count as failures — see above`;
   return (
-    report.findings.map((f) => `${mark[f.level]}  ${f.message}`).join("\n") +
-    `\n${verdict}\n`
+    [
+      ...report.findings.map((f) => `${mark[f.level]}  ${f.message}`),
+      ...(report.readiness ? [renderReadiness(report.readiness)] : []),
+    ].join("\n") + `\n${verdict}\n`
   );
 }

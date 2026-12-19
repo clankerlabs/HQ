@@ -12,6 +12,7 @@ onlyBuiltDependencies:
 # prints a version notice.
 ignoredBuiltDependencies:
   - "@pulumi/command"
+  - "@pulumi/kubernetes"
   - "@upstash/pulumi"
   - protobufjs
 

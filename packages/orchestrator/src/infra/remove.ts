@@ -1,6 +1,8 @@
+import { phase } from "../host/phase.js";
 import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.js";
 import { emptyR2Bucket } from "../providers/resources/empty-r2.js";
 import { r2CredentialFromToken } from "../providers/resources/r2-credentials.js";
+import { infraRemoveMachine } from "./infra.machine.js";
 import type { RepoInfra } from "./repo.js";
 import { programEnv } from "./repo.js";
 import { STATE_TOKEN_ENV } from "./state.js";
@@ -81,14 +83,28 @@ export async function removeStage(
   deps: RemoveDeps = {},
 ): Promise<string> {
   const stage = infra.stage;
-  if (infra.protect && !allowDestroy.includes("*"))
+  // The order is the machine's (`infra.machine.ts`): buckets emptied, resources removed, outputs forgotten.
+  const run = phase(infraRemoveMachine);
+  const facts = {
+    protect: infra.protect,
+    allowAll: allowDestroy.includes("*"),
+  };
+  if (infra.protect && !facts.allowAll) {
+    run.fire("refuse", facts);
     throw new ProtectedStageError(
       `${stage} is a protected stage; removal needs --allow-destroy '*'`,
     );
-  if (!infra.protect) await emptyStageBuckets(infra, deps);
+  }
+  run.fire("authorize", facts);
+  if (!infra.protect) {
+    run.fire("empty", facts);
+    await emptyStageBuckets(infra, deps);
+  }
+  run.fire("remove", facts);
   await infra.driver.remove(
     await programEnv(infra, undefined, { outputs: "lenient" }),
   );
+  run.fire("forget", facts);
   await infra.forgetOutputs();
   return `${infra.definition.name}/${stage} removed`;
 }

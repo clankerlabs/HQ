@@ -1,7 +1,11 @@
 /**
  * `images/bin/factory-pod-library`, EXECUTED: a pod member
  * installs the workspace's SHARED library skills from a connected service under
- * the shared root's `.claude/skills/ce-home--<slug>`. A local HTTP server
+ * the shared root's `.claude/skills/ce-home--<slug>` (and `.agents/skills`),
+ * for the harnesses of the pod: the folder each one reads. Unless a test says
+ * otherwise the pod runs Claude Code (the CLI, and the chat's through its ACP
+ * adapter) and no Codex or Antigravity CLI, so the one folder kept is
+ * `.claude/skills`. A local HTTP server
  * stands in for that service (the manifest and the file route); the
  * member holds only a placeholder token (a canary here), `curl` is wrapped to
  * record its argv, so the test can show the bearer reaches no command line,
@@ -59,6 +63,8 @@ let server: http.Server;
 let port: number;
 let served: Served;
 let requests: { url: string; headers: http.IncomingHttpHeaders }[];
+/** The script a test runs: the real one unless `withMcpSkills` made a copy. */
+let script: string;
 
 function truth(): unknown[] {
   const items: unknown[] = served.skills.map((s) => {
@@ -91,11 +97,38 @@ function truth(): unknown[] {
   return items;
 }
 
-function writeManifest(origin: string, connect = true): void {
+/** The harness settings of the manifest: who reads which folder. */
+interface Harnesses {
+  coordination?: boolean;
+  chat?: { enabled?: boolean; harnesses?: string[] };
+  codex?: boolean;
+  antigravity?: boolean;
+}
+const CHAT_CLAUDE: Harnesses = {
+  coordination: true,
+  chat: { enabled: true, harnesses: ["claude"] },
+  codex: false,
+  antigravity: false,
+};
+
+function writeManifest(
+  origin: string,
+  connect = true,
+  h: Harnesses = CHAT_CLAUDE,
+): void {
   fs.writeFileSync(
     manifestFile,
     JSON.stringify({
+      ...(h.coordination ? { coordination: { space: "hello" } } : {}),
       agents: {
+        ...(h.codex !== undefined ? { codex: h.codex } : {}),
+        ...(h.antigravity !== undefined ? { antigravity: h.antigravity } : {}),
+        chat: {
+          enabled: h.chat?.enabled ?? true,
+          harnesses: h.chat?.harnesses ?? ["claude"],
+          listen: "owner",
+          worktrees: false,
+        },
         http: [
           {
             name: "clanker",
@@ -111,6 +144,7 @@ function writeManifest(origin: string, connect = true): void {
 
 beforeEach(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "pod-library-"));
+  script = SCRIPT;
   ws = path.join(dir, "workspace");
   skills = path.join(ws, ".claude", "skills");
   stubs = path.join(dir, "stubs");
@@ -199,7 +233,7 @@ function run(
   env: Record<string, string | undefined> = {},
 ): Promise<Out> {
   return new Promise((resolve) => {
-    const child = spawn("bash", [SCRIPT, ...args], {
+    const child = spawn("bash", [script, ...args], {
       env: {
         PATH: `${stubs}:${process.env.PATH ?? "/usr/bin:/bin"}`,
         HOME: dir,
@@ -677,11 +711,383 @@ maybe("factory-pod-library --watch", () => {
   });
 });
 
+// ── who gets a copy: per harness, from the manifest ───────────────────
+const agentsSkills = () => path.join(ws, ".agents", "skills");
+const agentsEntries = () =>
+  fs.existsSync(agentsSkills()) ? fs.readdirSync(agentsSkills()).sort() : [];
+const origin = () => `http://127.0.0.1:${port}`;
+/** Claude Code alone: no chat agent, no Codex, no Antigravity CLI. */
+const CLAUDE_ONLY: Harnesses = {
+  coordination: false,
+  codex: false,
+  antigravity: false,
+};
+/** Codex's user-scope link and the Antigravity CLI's user-scope skills.json (HOME is `dir`). */
+const homeLink = () => path.join(dir, ".agents", "skills", "ce-pod-library");
+const agyConfig = () => path.join(dir, ".gemini", "config", "skills.json");
+const isLink = (p: string) => {
+  try {
+    return fs.lstatSync(p).isSymbolicLink();
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * A copy of the script whose list of harnesses that load MCP skills is LIST.
+ * The shipped list is empty (no connected service serves `skill://` yet); the
+ * copy proves what a harness on the list gets, with no knob in the script.
+ */
+function withMcpSkills(list: string): void {
+  const text = fs.readFileSync(SCRIPT, "utf8");
+  expect(text).toMatch(/^MCP_SKILL_HARNESSES=""$/m);
+  script = path.join(dir, "factory-pod-library");
+  fs.writeFileSync(
+    script,
+    text.replace(/^MCP_SKILL_HARNESSES=""$/m, `MCP_SKILL_HARNESSES="${list}"`),
+    { mode: 0o755 },
+  );
+}
+
+maybe("factory-pod-library: who gets a copy", () => {
+  it("Claude Code alone keeps its copy in .claude/skills: no harness loads the service's skills over MCP yet", async () => {
+    served.skills = [REVIEW];
+    writeManifest(origin(), true, CLAUDE_ONLY);
+    expect((await run(["--targets"])).out).toBe(".claude/skills\n");
+    const r = await run();
+    expect({ code: r.code, err: r.err }).toEqual({ code: 0, err: "" });
+    expect(entries()).toEqual(["ce-home--pr-review"]);
+    expect(agentsEntries()).toEqual([]);
+    expect(isLink(homeLink())).toBe(false);
+    expect(status()).toMatchObject({
+      state: "ok",
+      folders: [".claude/skills"],
+      mcp: [],
+    });
+  });
+
+  it("a pod whose every harness is on the MCP list copies nothing, asks the server nothing, and removes an earlier copy; somebody's own folder stays", async () => {
+    served.skills = [REVIEW];
+    await run();
+    expect(entries()).toEqual(["ce-home--pr-review"]);
+    const own = path.join(skills, "ce-home--mine");
+    fs.mkdirSync(own);
+    fs.writeFileSync(path.join(own, "SKILL.md"), "mine\n");
+    withMcpSkills("claude claude-chat");
+    requests.length = 0;
+    for (const h of [CLAUDE_ONLY, CHAT_CLAUDE]) {
+      writeManifest(origin(), true, h);
+      expect((await run(["--targets"])).out).toBe("");
+      const r = await run();
+      expect(r.code).toBe(0);
+      expect(requests).toHaveLength(0);
+      expect(entries()).toEqual(["ce-home--mine"]);
+      expect(status()).toMatchObject({
+        state: "mcp",
+        folders: [],
+        mcp: ["claude", "claude-chat"],
+      });
+    }
+  });
+
+  it("a folder two harnesses read keeps the copy while one of them is not on the MCP list", async () => {
+    served.skills = [REVIEW];
+    withMcpSkills("claude");
+    writeManifest(origin(), true, CLAUDE_ONLY);
+    expect((await run(["--targets"])).out).toBe("");
+    // The chat's Claude Code reads the same folder as the CLI: the copy stays
+    // (and the CLI would list each skill twice), which is why `claude` joins
+    // the list only together with `claude-chat`
+    // (tests/base-image-pins.test.ts).
+    writeManifest(origin(), true, CHAT_CLAUDE);
+    expect((await run(["--targets"])).out).toBe(".claude/skills\n");
+    await run();
+    expect(entries()).toEqual(["ce-home--pr-review"]);
+  });
+
+  it("Codex and the Antigravity CLI get the copy in .agents/skills, reached from the member's user scope; Claude Code keeps its own", async () => {
+    served.skills = [REVIEW];
+    const want = path.join(ws, ".agents", "skills");
+    for (const [h, codex, agy] of [
+      [{ coordination: false, codex: true, antigravity: false }, true, false],
+      [
+        {
+          coordination: true,
+          chat: { harnesses: ["codex"] },
+          codex: false,
+          antigravity: false,
+        },
+        true,
+        false,
+      ],
+      [{ coordination: false, codex: false, antigravity: true }, false, true],
+    ] satisfies [Harnesses, boolean, boolean][]) {
+      writeManifest(origin(), true, h);
+      expect((await run(["--targets"])).out).toBe(
+        ".claude/skills\n.agents/skills\n",
+      );
+      const r = await run();
+      expect({ code: r.code, err: r.err }).toEqual({ code: 0, err: "" });
+      expect(agentsEntries()).toEqual(["ce-home--pr-review"]);
+      expect(entries()).toEqual(["ce-home--pr-review"]);
+      expect(
+        fs.readFileSync(
+          path.join(agentsSkills(), "ce-home--pr-review", "SKILL.md"),
+          "utf8",
+        ),
+      ).toBe(REVIEW.files["SKILL.md"]);
+      expect(status()).toMatchObject({
+        state: "ok",
+        folders: [".claude/skills", ".agents/skills"],
+      });
+      // Codex reads $HOME/.agents/skills and follows a linked folder; the
+      // Antigravity CLI reads its user-scope skills.json.
+      expect(isLink(homeLink())).toBe(codex);
+      if (codex) expect(fs.readlinkSync(homeLink())).toBe(want);
+      expect(fs.existsSync(agyConfig())).toBe(agy);
+      if (agy)
+        expect(JSON.parse(fs.readFileSync(agyConfig(), "utf8"))).toEqual({
+          entries: [{ path: want }],
+        });
+    }
+  });
+
+  it("two folders: each item is fetched once and copied to the second, checked, and unsharing removes both", async () => {
+    served.skills = [REVIEW];
+    writeManifest(origin(), true, { ...CHAT_CLAUDE, codex: true });
+    expect((await run(["--targets"])).out).toBe(
+      ".claude/skills\n.agents/skills\n",
+    );
+    const r = await run();
+    expect({ code: r.code, err: r.err }).toEqual({ code: 0, err: "" });
+    expect(r.out).toContain("installed ce-home--pr-review in .claude/skills");
+    expect(r.out).toContain("installed ce-home--pr-review in .agents/skills");
+    expect(fileRequests()).toHaveLength(Object.keys(REVIEW.files).length);
+    for (const d of [skills, agentsSkills()]) {
+      const c = path.join(d, "ce-home--pr-review");
+      expect(fs.readFileSync(path.join(c, "scripts", "check.sh"), "utf8")).toBe(
+        REVIEW.files["scripts/check.sh"],
+      );
+      expect(mode(path.join(c, "SKILL.md"))).toBe("444");
+      expect(mode(c)).toBe("555");
+    }
+    expect(status()).toMatchObject({
+      folders: [".claude/skills", ".agents/skills"],
+      skills: { installed: 2 },
+    });
+    // Codex switched off: its folder's copy and its link go, Claude's stays.
+    writeManifest(origin(), true, CHAT_CLAUDE);
+    const off = await run();
+    expect(off.out).toContain("removed ce-home--pr-review in .agents/skills");
+    expect(agentsEntries()).toEqual([]);
+    expect(isLink(homeLink())).toBe(false);
+    expect(entries()).toEqual(["ce-home--pr-review"]);
+    // Back on, then unshared: both go.
+    writeManifest(origin(), true, { ...CHAT_CLAUDE, codex: true });
+    await run();
+    served.skills = [];
+    await run();
+    expect(entries()).toEqual([]);
+    expect(agentsEntries()).toEqual([]);
+  });
+
+  it("a user-scope link or skills.json of somebody else's is left alone, and only what the script made is removed", async () => {
+    served.skills = [REVIEW];
+    const theirs = path.join(dir, "their-skills");
+    fs.mkdirSync(theirs);
+    fs.mkdirSync(path.dirname(homeLink()), { recursive: true });
+    fs.symlinkSync(theirs, homeLink());
+    fs.mkdirSync(path.dirname(agyConfig()), { recursive: true });
+    const own = '{"entries":[{"path":"~/my-skills"}]}\n';
+    fs.writeFileSync(agyConfig(), own);
+    writeManifest(origin(), true, {
+      ...CLAUDE_ONLY,
+      codex: true,
+      antigravity: true,
+    });
+    const r = await run();
+    expect(r.code).toBe(0);
+    expect(r.err).toContain("points elsewhere; left alone");
+    expect(r.err).toContain('add {"path"');
+    expect(fs.readlinkSync(homeLink())).toBe(theirs);
+    expect(fs.readFileSync(agyConfig(), "utf8")).toBe(own);
+    // Codex and Antigravity off: neither is removed, being somebody's own.
+    writeManifest(origin(), true, CLAUDE_ONLY);
+    await run();
+    expect(fs.readlinkSync(homeLink())).toBe(theirs);
+    expect(fs.readFileSync(agyConfig(), "utf8")).toBe(own);
+  });
+
+  it("a refusal clears every folder", async () => {
+    served.skills = [REVIEW];
+    writeManifest(origin(), true, { ...CHAT_CLAUDE, codex: true });
+    await run();
+    expect(agentsEntries()).toEqual(["ce-home--pr-review"]);
+    served.manifestStatus = 401;
+    const r = await run();
+    expect(r.code).toBe(0);
+    expect(entries()).toEqual([]);
+    expect(agentsEntries()).toEqual([]);
+    expect(status().state).toBe("unconnected");
+  });
+
+  it("--targets names no folder for a pod without a connect-backed server", async () => {
+    writeManifest(origin(), false, { ...CHAT_CLAUDE, codex: true });
+    const t = await run(["--targets"]);
+    expect({ code: t.code, out: t.out }).toEqual({ code: 0, out: "" });
+  });
+
+  it("a symlink in place of .agents is never written or cleared, and .claude/skills is still kept: installed, then removed when unshared", async () => {
+    served.skills = [REVIEW];
+    const elsewhere = path.join(dir, "elsewhere");
+    fs.mkdirSync(path.join(elsewhere, "skills"), { recursive: true });
+    // A managed-looking folder behind the link: never cleared from here.
+    const behind = path.join(elsewhere, "skills", "ce-home--pr-review");
+    fs.mkdirSync(behind);
+    fs.writeFileSync(
+      path.join(behind, ".clanker-managed"),
+      JSON.stringify({ managed: true, workspace: "home" }),
+    );
+    fs.symlinkSync(elsewhere, path.join(ws, ".agents"));
+    const snapshot = () =>
+      fs.readdirSync(elsewhere, { recursive: true }).map(String).sort();
+    const before = snapshot();
+    // Codex off: .agents is no folder of this pod's; the pass is not refused.
+    writeManifest(origin(), true, CHAT_CLAUDE);
+    const r = await run();
+    expect({ code: r.code, err: r.err }).toEqual({ code: 0, err: "" });
+    expect(entries()).toEqual(["ce-home--pr-review"]);
+    expect(snapshot()).toEqual(before);
+    served.skills = [];
+    const gone = await run();
+    expect(gone.code).toBe(0);
+    expect(entries()).toEqual([]);
+    expect(snapshot()).toEqual(before);
+    // Codex on: the linked folder is left out with a warning, .claude/skills
+    // is kept, and no user-scope link points through it.
+    served.skills = [REVIEW];
+    writeManifest(origin(), true, { ...CHAT_CLAUDE, codex: true });
+    const on = await run();
+    expect(on.code).toBe(0);
+    expect(on.err).toContain("symlink");
+    expect(entries()).toEqual(["ce-home--pr-review"]);
+    expect(snapshot()).toEqual(before);
+    expect(isLink(homeLink())).toBe(false);
+    expect(status()).toMatchObject({
+      state: "ok",
+      folders: [".claude/skills"],
+    });
+  });
+});
+
+// ── Codex itself: the copy reaches a Codex started inside a repository ─────
+const codexBin = spawnSync("sh", ["-c", "command -v codex"], {
+  encoding: "utf8",
+}).stdout.trim();
+const maybeCodex = haveTools && codexBin ? describe : describe.skip;
+
+/** The skills Codex's app server lists for CWD, as `name path` lines (system skills left out). */
+function codexSkills(cwd: string): Promise<string[]> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(codexBin, ["app-server"], {
+      cwd,
+      env: {
+        PATH: process.env.PATH ?? "/usr/bin:/bin",
+        HOME: dir,
+        CODEX_HOME: path.join(dir, ".codex"),
+      } as NodeJS.ProcessEnv,
+    });
+    let buf = "";
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new Error("codex app-server answered no skills/list"));
+    }, 30_000);
+    child.stdout.on("data", (d) => {
+      buf += d;
+      for (const line of buf.split("\n")) {
+        let msg: {
+          id?: number;
+          result?: {
+            data: { skills: { name: string; path: string; scope: string }[] }[];
+          };
+        };
+        try {
+          msg = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (msg.id !== 2) continue;
+        clearTimeout(timer);
+        child.kill();
+        resolve(
+          (msg.result?.data ?? [])
+            .flatMap((e) => e.skills)
+            .filter((k) => k.scope !== "system")
+            .map((k) => `${k.name} ${k.path}`),
+        );
+        return;
+      }
+    });
+    const send = (m: unknown) => child.stdin.write(`${JSON.stringify(m)}\n`);
+    send({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { clientInfo: { name: "pod-library-test", version: "0" } },
+    });
+    send({ jsonrpc: "2.0", method: "initialized" });
+    send({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "skills/list",
+      params: { cwds: [cwd], forceReload: true },
+    });
+  });
+}
+
+/** A skill Codex accepts: its SKILL.md names a description too. */
+const DESCRIBED: Skill = {
+  slug: "pr-review",
+  files: {
+    "SKILL.md":
+      "---\nname: pr-review\ndescription: Review a pull request.\n---\nReview carefully.\n",
+  },
+};
+
+maybeCodex("factory-pod-library and Codex", () => {
+  it("Codex started inside a repository of the pod lists the copy, and not after it is unshared", async () => {
+    fs.mkdirSync(path.join(dir, ".codex"));
+    const repo = path.join(ws, "app");
+    fs.mkdirSync(repo);
+    expect(
+      spawnSync("git", ["init", "-q", repo], {
+        env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" },
+      }).status,
+    ).toBe(0);
+    served.skills = [DESCRIBED];
+    writeManifest(origin(), true, { ...CLAUDE_ONLY, codex: true });
+    expect((await run()).code).toBe(0);
+    const copy = path.join(
+      fs.realpathSync(agentsSkills()),
+      "ce-home--pr-review",
+      "SKILL.md",
+    );
+    expect(await codexSkills(repo)).toEqual([`pr-review ${copy}`]);
+    // Started at the shared root it finds the same copy once.
+    expect(await codexSkills(ws)).toEqual([`pr-review ${copy}`]);
+    served.skills = [];
+    expect((await run()).code).toBe(0);
+    expect(await codexSkills(repo)).toEqual([]);
+  }, 120_000);
+});
+
 describe("factory-pod-library usage", () => {
   it("is a usage error without a mode", async () => {
     const r = await run([]);
     expect(r.code).toBe(2);
-    expect(r.err).toContain("usage: factory-pod-library --once | --watch");
+    expect(r.err).toContain(
+      "usage: factory-pod-library --once | --watch | --targets",
+    );
   });
 });
 

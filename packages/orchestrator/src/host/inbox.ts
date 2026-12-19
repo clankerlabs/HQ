@@ -30,6 +30,8 @@ import {
   type HostEngineDeps,
 } from "./engine.js";
 import { githubAppSecretNames } from "./github-app-purposes.js";
+import { inboxKey } from "./inbox.machine.js";
+import { phase } from "./phase.js";
 
 /** The stored name of the one-time key. */
 export const INBOX_SEED = "secretInboxSeed";
@@ -135,6 +137,8 @@ export async function openInbox(
   spec: HostSpec,
   deps: Deps,
 ): Promise<{ publicKey: string }> {
+  // The key's life is the machine's (`inbox.machine.ts`): a link replaces any earlier key.
+  phase(inboxKey).fire("make_key");
   const seed = freshSeed();
   sharedMasker.add([seed]);
   await secretsSet(spec, INBOX_SEED, seed, deps, "secrets inbox open");
@@ -189,7 +193,12 @@ export async function inboxAccept(
   sealed: string,
   deps: Deps,
 ): Promise<{ name: string; bytes: number }[]> {
-  const { provider, value } = await readSealed(spec, "accept", sealed, deps);
+  const { provider, value, burn } = await readSealed(
+    spec,
+    "accept",
+    sealed,
+    deps,
+  );
   let parsed: unknown;
   try {
     parsed = value.startsWith(INBOX_BATCH_MARK)
@@ -218,14 +227,26 @@ export async function inboxAccept(
     deps.log(`secret ${name} set in ${provider.describe()}`);
     stored.push({ name, bytes: Buffer.byteLength(v as string, "utf8") });
   }
-  await burnInbox(provider, "secrets inbox accept");
+  await burn("secrets inbox accept");
   return stored;
+}
+
+/** A sealed text opened with the host's one-time key: the value, the store it came from, and the one way to spend the key. */
+export interface SealedText {
+  provider: SecretsProvider;
+  value: string;
+  /**
+   * Replace the one-time key, once the value was used: the text can never be opened again. Refused
+   * (`inbox_key`) a second time. Not called, the key is kept, so a failure before it leaves the same
+   * text usable.
+   */
+  burn(source?: string): Promise<void>;
 }
 
 /**
  * Open `sealed` with the host's stored one-time key and return the value and
  * the provider it came from. Does NOT burn the key: the caller burns it
- * (`burnInbox`) once it has used the value, so a failure before that leaves
+ * (`burn`) once it has used the value, so a failure before that leaves
  * the same ciphertext usable. `verb` names the caller in refusals.
  */
 export async function readSealed(
@@ -233,17 +254,22 @@ export async function readSealed(
   verb: string,
   sealed: string,
   deps: Deps,
-): Promise<{ provider: SecretsProvider; value: string }> {
+): Promise<SealedText> {
   const text = sealed.trim();
   if (!text)
     throw new ActionNeededError(
       `secrets inbox ${verb}: the sealed text is empty`,
     );
+  // The key's life is the machine's (`inbox.machine.ts`).
+  const key = phase(inboxKey);
   const { provider, seed } = await readSeed(spec, deps);
-  if (seed === undefined)
+  if (seed === undefined) {
+    key.fire("observe_none");
     throw new ActionNeededError(
       `no inbox is open on host ${spec.id}: run \`secrets inbox open --host ${spec.id}\` first and use the link it prints`,
     );
+  }
+  key.fire("observe_key");
 
   let value: string;
   try {
@@ -251,28 +277,34 @@ export async function readSealed(
     value = await open(privateKey, publicKey, text);
   } catch {
     // Nothing of the cause: a wrong key, a damaged text and a used one look alike.
+    key.fire("refuse");
     throw new ActionNeededError(
       "not sealed to this host's open inbox (run `secrets inbox open` again and use the new link)",
     );
   }
-  if (!value)
+  key.fire("unseal");
+  if (!value) {
+    key.fire("refuse");
     throw new ActionNeededError(
       `secrets inbox ${verb}: the sealed value is empty`,
     );
-  if (Buffer.byteLength(value, "utf8") > INBOX_MAX_BYTES)
+  }
+  if (Buffer.byteLength(value, "utf8") > INBOX_MAX_BYTES) {
+    key.fire("refuse");
     throw new ActionNeededError(
       `secrets inbox ${verb}: the sealed value is over ${INBOX_MAX_BYTES / 1024} KiB`,
     );
+  }
   sharedMasker.add([value]);
-  return { provider, value };
-}
-
-/** Replace the one-time key. The provider has no delete: a fresh random seed kills the ciphertext. */
-export async function burnInbox(
-  provider: SecretsProvider,
-  source?: string,
-): Promise<void> {
-  const next = freshSeed();
-  sharedMasker.add([next]);
-  await provider.set!(INBOX_SEED, next, source);
+  return {
+    provider,
+    value,
+    async burn(source) {
+      // The provider has no delete: a fresh random seed kills the ciphertext.
+      key.fire("burn");
+      const next = freshSeed();
+      sharedMasker.add([next]);
+      await provider.set!(INBOX_SEED, next, source);
+    },
+  };
 }

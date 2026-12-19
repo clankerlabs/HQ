@@ -1,0 +1,115 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { hqRepoDir } from "../../fleet/hq.js";
+import { resolveFleetFile } from "../../fleet/fleet-file.js";
+import { WORKSPACE_ROOT_FLAG } from "../../fleet/layout.js";
+import { loadHqFleet, selectTargets } from "../../fleet/list.js";
+import { replicaRoot } from "../../replica.js";
+import { flagString, UsageError, type VerbContext } from "../../verb-io.js";
+import { buildInPlaceModel, DEVCONTAINER_PATH } from "./model.js";
+import {
+  platformGuidance,
+  renderLimits,
+  renderSetupScript,
+  SANDBOX_PLATFORMS,
+  type SandboxPlatform,
+} from "./render.js";
+
+/**
+ * `sandbox setup [--fleet <file>] [--workspace-root <dir>] [--platform <name>] [--out <file>] [--json]`:
+ * the setup script of a sandbox that has no container runtime (Codex cloud, a locked-down CI, a plain
+ * VM): the fleet's repositories, the Features they ask for, Postgres, the env files and the hooks, as
+ * one idempotent script (`render.ts`). It reads the fleet file and each repository's checkout and
+ * nothing else: no host, no GitHub, no credential; and it never writes a platform's settings: it says
+ * where the script goes on each, and what it does not do.
+ *
+ * The script is on stdout (or in `--out`); the guidance and the limits are on stderr (or on stdout
+ * after `--out`), so `hq sandbox setup > .hq/sandbox-setup.sh` is the whole command.
+ */
+export async function sandboxSetupVerb(ctx: VerbContext): Promise<number> {
+  const { flags, io } = ctx;
+  if (ctx.args.length > 0)
+    throw new UsageError(
+      `sandbox setup takes no words (got ${ctx.args.map((a) => `\`${a}\``).join(" ")}); the fleet is --fleet <file>`,
+    );
+  const platformFlag = flagString(flags, "platform");
+  if (
+    platformFlag !== undefined &&
+    !(SANDBOX_PLATFORMS as readonly string[]).includes(platformFlag)
+  )
+    throw new UsageError(
+      `--platform is one of ${SANDBOX_PLATFORMS.join(", ")}, got \`${platformFlag}\``,
+    );
+  const platforms: readonly SandboxPlatform[] = platformFlag
+    ? [platformFlag as SandboxPlatform]
+    : SANDBOX_PLATFORMS;
+
+  const fleetPath = resolveFleetFile(flagString(flags, "fleet"));
+  const load = loadHqFleet(fleetPath, undefined, {
+    flag: flagString(flags, WORKSPACE_ROOT_FLAG),
+    env: io.env,
+  });
+  if (load.status === "missing") {
+    io.err(load.message);
+    return 2;
+  }
+  if (load.status === "invalid") {
+    for (const e of load.errors) io.err(`error: ${e}`);
+    return 1;
+  }
+  const { targets } = selectTargets(load.value, {});
+  const model = buildInPlaceModel({
+    hqRoot: hqRepoDir(load.value.hq.root),
+    targets,
+    readDevcontainerText: (t) => {
+      const file = path.join(t.dir, DEVCONTAINER_PATH);
+      return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : undefined;
+    },
+    root: replicaRoot(),
+    env: io.env,
+  });
+  const script = renderSetupScript(model);
+  const out = flagString(flags, "out");
+  const guidance = platforms.flatMap((p, i) => [
+    ...(i > 0 ? [""] : []),
+    ...platformGuidance(p, out),
+  ]);
+  const limits = renderLimits(model);
+
+  if (out !== undefined) {
+    fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
+    fs.writeFileSync(out, script, { mode: 0o755 });
+  }
+  if (flags.json === true) {
+    io.out(
+      JSON.stringify(
+        {
+          ...(out !== undefined ? { out } : {}),
+          script,
+          repositories: model.repos.map((r) => r.name),
+          features: model.steps.map((s) => ({
+            name: s.name,
+            options: s.words,
+          })),
+          skipped: model.skipped,
+          limits: model.limits,
+          platforms: Object.fromEntries(
+            platforms.map((p) => [p, platformGuidance(p, out)]),
+          ),
+        },
+        null,
+        2,
+      ),
+    );
+    return 0;
+  }
+  // The script alone on stdout without --out, so a redirect is the whole command.
+  const say = out === undefined ? io.err : io.out;
+  if (out === undefined) io.out(script.replace(/\n$/, ""));
+  else io.out(`wrote ${out}`);
+  say("");
+  for (const l of limits) say(l);
+  say("");
+  for (const l of guidance) say(l);
+  return 0;
+}

@@ -1,9 +1,9 @@
 import {
   admitNewPod,
-  memoryToMib,
   podCeilingGib,
   sizePods,
 } from "../../src/container/admission.js";
+import { memoryToMib } from "../../src/schema/fleet.js";
 import { parseDisk, podUsageMib, renderMib } from "../../src/container/disk.js";
 import { provisionPod } from "../../src/container/lifecycle.js";
 import type { HostSpec } from "../../src/schema/host.js";
@@ -13,10 +13,12 @@ import { containerFake, findScript, podInputFor } from "./helpers.js";
 const host = (pods: HostSpec["pods"], capacity: number | null = 16): HostSpec =>
   ({
     id: "h",
-    compute: {
-      provider: "existing-host",
+    machine: {
+      provider: "existing",
       ...(capacity === null ? {} : { capacity: { memoryGb: capacity } }),
     },
+    runtime: "compose",
+    transport: { provider: "ssh" },
     pods,
   }) as unknown as HostSpec;
 
@@ -95,8 +97,8 @@ describe("provision asks the host before it writes anything", () => {
     const f = await containerFake({ hostPodCount });
     (f.input as { spec: HostSpec }).spec = {
       ...f.input.spec,
-      compute: {
-        ...f.input.spec.compute,
+      machine: {
+        ...f.input.spec.machine,
         capacity: { cpus: 4, memoryGb: 16, diskGb: 160 },
       },
       pods,

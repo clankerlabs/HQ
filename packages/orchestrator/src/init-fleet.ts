@@ -314,7 +314,7 @@ function nextSteps(
   const specFile = path.join(dir, "hosts", `${host}.yml`);
   if (!fs.existsSync(specFile))
     next.push(
-      `create the host spec the file names, \`${path.join(dirArg, "hosts", `${host}.yml`)}\`: \`orchestrator init host --profile own-server|aws|hetzner --id ${host} --zone <dns zone> --dir ${dirArg}\``,
+      `create the host spec the file names, \`${path.join(dirArg, "hosts", `${host}.yml`)}\`: \`orchestrator init host --profile ssh|hetzner|aws --id ${host} --zone <dns zone> --dir ${dirArg}\``,
     );
   next.push(
     `check it: \`orchestrator validate ${path.join(dirArg, FLEET_FILE)}\` (add \`--offline\` when there is no network: it then reads no repository)`,

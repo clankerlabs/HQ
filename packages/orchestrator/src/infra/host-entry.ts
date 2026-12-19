@@ -6,6 +6,7 @@ import * as cloudflare from "@pulumi/cloudflare";
 import type { HostSpec } from "../schema/host.js";
 import type { ProgramOptions } from "../providers/context.js";
 import { buildHostProgram } from "../program.js";
+import type { ComposeHostFacts } from "../runtime/compose/host-spec.js";
 
 /**
  * What the rendered entry's `run()` calls for a HOST (infra/workdir.ts). The
@@ -30,7 +31,11 @@ export interface HostEntryInput {
   zoneIds?: Record<string, string>;
   options?: ProgramOptions;
   /** The owner's own provider modules, bundled beside the entry (infra/automation.ts). */
-  customModules?: Partial<Record<"compute" | "dns", string>>;
+  customModules?: Partial<Record<"dns", string>>;
+  /** The compose runtime's host facts, read on the runner (the program reads no engine file). */
+  composeHost?: ComposeHostFacts;
+  /** The machine a program handed over (`machine.provider: exec`), asked for on the runner before this ran. */
+  machine?: { address: string };
 }
 
 export async function orchestratorHost(
@@ -59,5 +64,7 @@ export async function orchestratorHost(
     zoneIds: input.zoneIds ?? {},
     ...(input.options ? { options: input.options } : {}),
     ...(custom ? { custom } : {}),
+    ...(input.composeHost ? { composeHost: input.composeHost } : {}),
+    ...(input.machine ? { machine: input.machine } : {}),
   })() as Promise<Record<string, unknown>>;
 }

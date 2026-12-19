@@ -1,11 +1,12 @@
 name: build-images
 description: >-
   Builds the two images an HQ runs, `factory-base` (the developer-container image) and
-  `factory-gateway` (the host's gateway server), from the engine checkout the caller made, and
-  pushes them to the HQ's own registry namespace, private by default.
-  Each image gets the exact tag `v<version>` and BuildKit provenance and a bill of materials; the
-  base image also gets the HQ's own `:<major>` float, moved forward only. Used by a repository's own
-  rendered `images.yml`, from the engine checkout at `.factory/`.
+  `factory-gateway` (the host's gateway server), for ONE platform (`linux/amd64` or
+  `linux/arm64`, each on a runner of that architecture), from the engine checkout the caller made,
+  with BuildKit provenance and a bill of materials, and pushes each BY DIGEST (no tag) to the HQ's
+  own registry namespace. The action `publish-images` then joins the two platforms under the exact
+  tag, signs the result and moves the float. Used by a repository's own rendered `images.yml`, from
+  the engine checkout at `.factory/`.
 
 # WHAT THE CALLER HAS DONE. The caller's job has `contents: read` and `packages: write`, the engine is
 # checked out at the path `engine` (the commit the repository pins, or the commit the run is on when the
@@ -19,11 +20,13 @@ description: >-
 # (`org.opencontainers.image.source`), so they take that repository's visibility: a private repository
 # keeps its packages private. Making a package public is a choice made in the package's own settings.
 #
-# TAGS. The exact tag `v<version>` is never moved: where it already exists the push is skipped (a run on
-# a commit that changed nothing about the engine is a no-op) unless `rebuild` is `true`. The float
-# `:<major>` of the base image follows the HIGHEST version pushed to it (`sort -V`, a pre-release never
-# moves it), so a rebuild of an older release cannot take it back. The gateway image has exact tags
-# only: a host pins one.
+# TAGS. This action pushes no tag: each platform's image is pushed by its digest, and `publish-images`
+# names the multi-arch image. The exact tag `v<version>` is never moved: where it already exists the
+# build is skipped (a run on a commit that changed nothing about the engine is a no-op) unless
+# `rebuild` is `true`; both platforms ask the same question and get the same answer.
+#
+# PLATFORMS. Each platform builds natively on a runner of its own architecture (`ubuntu-24.04` and
+# `ubuntu-24.04-arm`): the base image is a large build, and under emulation it would take hours.
 #
 # THE VERSION is the engine's own (`ENGINE_VERSION` in packages/orchestrator/src/engine-range.ts, which a
 # release commit sets to its tag), unless the caller names one.
@@ -49,6 +52,9 @@ inputs:
     description: "`true` pushes an exact tag that already exists again; `false` leaves it as it is."
     required: false
     default: "false"
+  platform:
+    description: "The one platform this run builds: `linux/amd64` or `linux/arm64`, on a runner of that architecture."
+    required: true
   token:
     description: "The token that logs in to the registry for the pushes. The workflow's own."
     required: false
@@ -64,6 +70,15 @@ outputs:
   gateway-image:
     description: "The gateway image's repository (`ghcr.io/acme/factory-gateway`)."
     value: ${{ steps.resolve.outputs.gateway }}
+  version:
+    description: "The version the images carry (`1.45.0`)."
+    value: ${{ steps.resolve.outputs.version }}
+  base-digest:
+    description: "The digest this platform's base image was pushed as. Empty when it was not built or not pushed."
+    value: ${{ steps.base.outputs.digest }}
+  gateway-digest:
+    description: "The digest this platform's gateway image was pushed as. Empty when it was not built or not pushed."
+    value: ${{ steps.gateway.outputs.digest }}
 
 runs:
   using: composite
@@ -77,6 +92,7 @@ runs:
         VERSION: ${{ inputs.version }}
         PUSH: ${{ inputs.push }}
         REBUILD: ${{ inputs.rebuild }}
+        PLATFORM: ${{ inputs.platform }}
       run: |
         set -euo pipefail
         # A pull request holds no write token to a package and runs code nobody reviewed.
@@ -86,6 +102,11 @@ runs:
         esac
         case "$PUSH" in true|false) ;; *) echo "::error::push is true or false"; exit 1 ;; esac
         case "$REBUILD" in true|false) ;; *) echo "::error::rebuild is true or false"; exit 1 ;; esac
+        # One platform per run, built on a runner of that architecture.
+        case "$PLATFORM" in
+          linux/amd64|linux/arm64) ;;
+          *) echo "::error::platform is linux/amd64 or linux/arm64 (got '$PLATFORM'), one per run"; exit 1 ;;
+        esac
         case "$ENGINE" in
           ""|/*|*..*) echo "::error::engine must be a folder inside the workspace (got '$ENGINE')"; exit 1 ;;
         esac
@@ -114,6 +135,7 @@ runs:
           echo "major=${VERSION%%.*}"
           echo "base=$NAMESPACE/$base"
           echo "gateway=$NAMESPACE/$gateway"
+          echo "arch=${PLATFORM#linux/}"
           echo "revision=$(git -C "$ENGINE" rev-parse HEAD 2>/dev/null || true)"
         } >> "$GITHUB_OUTPUT"
 
@@ -178,14 +200,16 @@ runs:
         # of exactly what the Dockerfile COPYs).
         context: ${{ inputs.engine }}
         file: ${{ inputs.engine }}/images/base/Dockerfile
-        push: ${{ inputs.push }}
-        tags: ${{ steps.resolve.outputs.base }}:${{ steps.resolve.outputs.tag }}
+        platforms: ${{ inputs.platform }}
+        # By digest, no tag: `publish-images` names the image once both platforms are there.
+        tags: ${{ steps.resolve.outputs.base }}
+        outputs: type=image,push-by-digest=true,name-canonical=true,push=${{ inputs.push }}
         labels: |
           org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           org.opencontainers.image.version=${{ steps.resolve.outputs.tag }}
           org.opencontainers.image.revision=${{ steps.resolve.outputs.revision }}
-        cache-from: type=gha,scope=images-base
-        cache-to: type=gha,mode=max,scope=images-base
+        cache-from: type=gha,scope=images-base-${{ steps.resolve.outputs.arch }}
+        cache-to: type=gha,mode=max,scope=images-base-${{ steps.resolve.outputs.arch }}
         # BuildKit-native provenance and bill of materials, attached to the image as OCI referrers.
         provenance: mode=max
         sbom: true
@@ -197,48 +221,17 @@ runs:
       with:
         context: ${{ inputs.engine }}
         file: ${{ inputs.engine }}/apps/gateway/Dockerfile
-        push: ${{ inputs.push }}
-        tags: ${{ steps.resolve.outputs.gateway }}:${{ steps.resolve.outputs.tag }}
+        platforms: ${{ inputs.platform }}
+        tags: ${{ steps.resolve.outputs.gateway }}
+        outputs: type=image,push-by-digest=true,name-canonical=true,push=${{ inputs.push }}
         labels: |
           org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           org.opencontainers.image.version=${{ steps.resolve.outputs.tag }}
           org.opencontainers.image.revision=${{ steps.resolve.outputs.revision }}
-        cache-from: type=gha,scope=images-gateway
-        cache-to: type=gha,mode=max,scope=images-gateway
+        cache-from: type=gha,scope=images-gateway-${{ steps.resolve.outputs.arch }}
+        cache-to: type=gha,mode=max,scope=images-gateway-${{ steps.resolve.outputs.arch }}
         provenance: mode=max
         sbom: true
-
-    - name: Move the base image's float forward
-      if: inputs.push == 'true'
-      shell: bash
-      env:
-        BASE: ${{ steps.resolve.outputs.base }}
-        TAG: ${{ steps.resolve.outputs.tag }}
-        VERSION: ${{ steps.resolve.outputs.version }}
-        MAJOR: ${{ steps.resolve.outputs.major }}
-      run: |
-        set -uo pipefail
-        # `:<major>` follows the highest release pushed to it, never a pre-release and never backwards.
-        case "$VERSION" in
-          *-*) echo "::notice::$VERSION is a pre-release: the float :$MAJOR is not moved"; exit 0 ;;
-        esac
-        current=""
-        if out="$(docker buildx imagetools inspect "$BASE:$MAJOR" --format '{{json .Image}}' 2>&1)"; then
-          current="$(printf '%s' "$out" | jq -r '.config.Labels["org.opencontainers.image.version"] // empty' | sed 's/^v//')"
-          if ! printf '%s' "$current" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "::warning::$BASE:$MAJOR exists and does not say which version it is: it is not moved"; exit 0
-          fi
-        elif ! printf '%s' "$out" | grep -Eiq 'not found|manifest unknown|name unknown'; then
-          echo "::error::could not read $BASE:$MAJOR: $(printf '%s' "$out" | head -n 1)"; exit 1
-        fi
-        if [ -n "$current" ]; then
-          highest="$(printf '%s\n%s\n' "$current" "$VERSION" | sort -V | tail -n 1)"
-          if [ "$highest" != "$VERSION" ]; then
-            echo "::notice::$BASE:$MAJOR holds $current, newer than $VERSION: it stays"; exit 0
-          fi
-        fi
-        docker buildx imagetools create --tag "$BASE:$MAJOR" "$BASE:$TAG"
-        echo "::notice::$BASE:$MAJOR now points at $TAG"
 
     - name: Job summary
       if: always()
@@ -250,14 +243,15 @@ runs:
         BASE_DIGEST: ${{ steps.base.outputs.digest }}
         GATEWAY_DIGEST: ${{ steps.gateway.outputs.digest }}
         PUSH: ${{ inputs.push }}
+        PLATFORM: ${{ inputs.platform }}
       run: |
         {
-          echo "## images"
+          echo "## images ($PLATFORM)"
           echo
-          echo "| image | tag | digest |"
+          echo "| image | for tag | digest |"
           echo "|---|---|---|"
           echo "| \`${BASE:-?}\` | \`${TAG:-?}\` | \`${BASE_DIGEST:-none (not built in this run)}\` |"
           echo "| \`${GATEWAY:-?}\` | \`${TAG:-?}\` | \`${GATEWAY_DIGEST:-none (not built in this run)}\` |"
           echo
-          if [ "$PUSH" = true ]; then echo "Pushed to the namespace above: a host pulls them from there."; else echo "Built, not pushed."; fi
+          if [ "$PUSH" = true ]; then echo "Pushed by digest: the publish job names them under the tag, with the other platform, and signs them."; else echo "Built, not pushed."; fi
         } >> "$GITHUB_STEP_SUMMARY"

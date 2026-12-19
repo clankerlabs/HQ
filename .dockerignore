@@ -19,7 +19,8 @@
 *
 
 # ── images/base/Dockerfile ────────────────────────────────────────────────────
-!images/base/antigravity.pin.json
+!images/features/install-feature.sh
+!images/features/src
 !images/base/tailscale.pin.json
 !images/bin
 !images/entrypoint.sh

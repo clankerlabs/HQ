@@ -1,5 +1,9 @@
-import { hostCapacityGib } from "../schema/host-requirements.js";
+import {
+  hostCapacityCpus,
+  hostCapacityGib,
+} from "../schema/host-requirements.js";
 import type { HostSpec } from "../schema/host.js";
+import { memoryToMib } from "../schema/fleet.js";
 
 /**
  * What a host admits (`pods` in the host spec): `provision` of a NEW
@@ -15,20 +19,39 @@ import type { HostSpec } from "../schema/host.js";
 
 const GIB_PER_MIB = 1 / 1024;
 
-/** `3g` / `2048m` (the shape `pod.limits.memory` takes) in MiB. */
-export function memoryToMib(size: string): number {
-  const m = /^([1-9][0-9]*)([mg])$/.exec(size);
-  if (!m) throw new Error(`not a memory size: ${JSON.stringify(size)}`);
-  return Number(m[1]) * (m[2] === "g" ? 1024 : 1);
-}
-
 export interface PodShape {
   /** Members that run (containers, not workspace clones). */
   members: number;
   /** `pod.limits.memory`, when the fleet names it. */
   memberMemory?: string | undefined;
+  /** `pod.limits.cpus`, when the fleet names it. */
+  memberCpus?: number | undefined;
   /** What the pod holds beside its members, in MiB (`podFixedMemoryMib`). */
   fixedMib: number;
+}
+
+/**
+ * A host that is this machine (`transport.provider: local`) runs pods on the computer its owner works on, and
+ * every pod shares its processors and memory. A ceiling on each member is what keeps one runaway build from
+ * taking the whole computer down, so such a host does not take a pod fleet that names no ceiling: both
+ * numbers come from the fleet file (`pod.limits`) and land in the pod's compose file, and there is no value
+ * the engine would pick for them. A server is not held to this (its `pod.limits.memory` is a warning).
+ */
+export function localHostLimitErrors(
+  host: HostSpec,
+  limits:
+    | { memory?: string | undefined; cpus?: number | undefined }
+    | undefined,
+): string[] {
+  if (host.transport.provider !== "local") return [];
+  const missing = [
+    ...(limits?.memory === undefined ? ["`memory` (a size such as `4g`)"] : []),
+    ...(limits?.cpus === undefined ? ["`cpus` (such as `2`)"] : []),
+  ];
+  if (missing.length === 0) return [];
+  return [
+    `host ${host.id} is this machine, and every pod on it shares its processors and memory with whoever sits at it: \`pod.limits\` in the fleet file must name ${missing.join(" and ")}, the ceiling on each member of a pod (a member is a container of the pod, so a pod holds up to its members times that)`,
+  ];
 }
 
 /** The memory ceilings of one pod, in GiB; `undefined` when members have no ceiling to add up. */
@@ -42,6 +65,22 @@ export function podCeilingGib(shape: PodShape): number | undefined {
 
 const trim = (n: number) =>
   Number.isInteger(n) ? String(n) : n.toFixed(1).replace(/\.0$/, "");
+
+/**
+ * A fleet with no `pod:` block gives each person one container per repository, and the only ceiling such
+ * a container has is a process cap: nothing in the fleet file can bound its memory or processors. On a host
+ * that is this machine that is said once, as a warning (a single container from a dev-container file, with
+ * no fleet, is how the machine is first tried and is not warned about).
+ */
+export function localHostFleetWarnings(
+  host: HostSpec,
+  fleet: { pod?: unknown },
+): string[] {
+  if (host.transport.provider !== "local" || fleet.pod) return [];
+  return [
+    `host ${host.id} is this machine and the fleet has no \`pod:\` block: each container has a process cap and no memory or processor ceiling, so one runaway build can take this computer down; add \`pod: { limits: { memory: 3g, cpus: 2 } }\` (a pod holds each person's containers behind one name)`,
+  ];
+}
 
 /**
  * The refusal for the (`existing` + 1)th pod, or `undefined` when it fits. Both
@@ -85,7 +124,7 @@ export function sizePods(host: HostSpec, shape: PodShape, n: number): string[] {
   const capacity = hostCapacityGib(host);
   const one = podCeilingGib(shape);
   const lines = [
-    `${n} pod(s) of this shape on host ${host.id}${capacity !== undefined ? ` (${trim(capacity)} GiB of memory)` : " (its memory is not known: set compute.capacity)"}:`,
+    `${n} pod(s) of this shape on host ${host.id}${capacity !== undefined ? ` (${trim(capacity)} GiB of memory)` : " (its memory is not known: set machine.capacity)"}:`,
   ];
   if (one === undefined) {
     lines.push(
@@ -111,6 +150,17 @@ export function sizePods(host: HostSpec, shape: PodShape, n: number): string[] {
             : `  NOT admitted at \`pods.memoryOvercommit: ${factor}\` (${trim(total - capacity * factor)} GiB over what it allows)`,
         );
     }
+  }
+  const cpuCapacity = hostCapacityCpus(host);
+  if (shape.memberCpus !== undefined) {
+    const each = shape.memberCpus * shape.members;
+    lines.push(
+      `  ${shape.members} member(s) at ${trim(shape.memberCpus)} cpu(s) = up to ${trim(each)} cpu(s) a pod, ${trim(n * each)} for ${n}${
+        cpuCapacity === undefined
+          ? ""
+          : `, on ${trim(cpuCapacity)} cpu(s) (a ceiling shared by time, never reserved: pods that all run flat out slow each other down)`
+      }`,
+    );
   }
   const max = host.pods?.max;
   lines.push(

@@ -27,6 +27,90 @@ the engine, the image sources, the actions) are the ones a release changes. Keep
 `.devcontainer/`, `orchestrator.config.ts`) out of the orchestrator's directories so a merge never
 has to touch them.
 
+## 3.0.0: the host spec says machine, runtime and transport
+
+This release breaks the host spec and a few names around it, so it is a new major version. Nothing keeps the old
+spellings as an alias: each is refused, and the message names the new one, so `pnpm hq validate` on each of your
+host specs and dev-container files lists what is left to change. Do these in your own HQ and in every repository
+whose `.devcontainer/devcontainer.json` the fleet lists.
+
+- **`compute` is three keys.** `machine` is what the engine creates (`existing`, `hetzner`, `aws` or `exec`),
+  `runtime` is how pods run (`compose`) and `transport` is how the engine reaches the host (`ssh`, or `local` for
+  the machine `hq` runs on). The files in `examples/` and [Hosts](docs/hosts.md) show each shape whole; the old
+  keys move like this:
+
+  | In a 2.x host spec                   | Now                                                                                                                                                                                                                  |
+  | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `compute.provider: hetzner` or `aws` | `machine.provider: hetzner` or `aws`, its block beside it, plus `runtime: compose`                                                                                                                                   |
+  | `compute.sshKeyFrom`                 | `transport: { provider: ssh, ssh: { keyFrom } }`                                                                                                                                                                     |
+  | `compute.provider: existing-host`    | `machine.provider: existing`, `runtime: compose`, `transport.ssh.address` and `user`                                                                                                                                 |
+  | `compute.firewall`                   | `machine.firewall`                                                                                                                                                                                                   |
+  | `compute.provider: custom`           | `machine.provider: exec`: a program of yours hands the engine a machine over JSON ([protocol](docs/hosts.md#a-machine-a-program-hands-over)); a module that declared your server inside the engine's program is gone |
+  | `access.provider: ssh-direct`        | `access.provider: none` with `transport.provider: ssh` and `machine.firewall.ssh: true`                                                                                                                              |
+
+  (`dns.provider: custom` is unchanged.) A combination that cannot work, such as a cluster runtime over `ssh`, is
+  refused with the reason.
+
+- **Profiles are one word.** `init host --profile` takes `docker`, `kind`, `ssh`, `kubernetes`, `hetzner` or
+  `aws`. `own-server` is now `ssh`; `aws` and `hetzner` are as they were. The names `this-machine`,
+  `this-cluster` and `own-cluster` only ever stood on `main`; they are `docker`, `kind` and `kubernetes`. A profile
+  that runs on the machine `hq` runs on (`docker`, `kind`) defaults its host id to `local`, so its file is
+  `.hq/hosts/local.yml`. `kind` and `kubernetes` are named, but every verb refuses them until pods on a cluster are
+  built. `pnpm hq profiles` prints the table, and `pnpm hq doctor --host <id>` adds the checks of the host's profile.
+- **State backends are named for where the state lives.** `state.orchestrator.backend` is `file`, `s3`, `r2` or
+  `ephemeral`. The old `local`, `aws` and `cloudflare` are refused, naming `file`, `s3` and `r2`. Renaming `cloudflare`
+  or `aws` changes nothing else: the same bucket is read. **Renaming `local` does**: a `file` state is the folder `$XDG_DATA_HOME/hq/state` (else the
+  data folder of your home folder) on Linux and the system's application folder (`~/Library/Application Support`) on macOS, and a
+  `local` state was kept in the infrastructure tool's own folder under `$XDG_CONFIG_HOME` (else `~/.config`), which the
+  engine no longer reads. Before the first `host up` or `host converge` with `backend: file`, copy the `state` folder
+  of that tool folder to the same place in the tool's folder under the new one, and check with
+  `pnpm hq secrets list --host <id>` that the names you expect are there. A converge on an empty state would create
+  the host's resources a second time. [State](docs/state.md) says more, and `hq state export` and `import` carry a
+  state to another machine.
+- **A host that ends with its run is a state backend, not a flag.** `host up --ephemeral` is gone (it is refused as an
+  unknown flag). Set `state.orchestrator.backend: ephemeral` in the host spec, which keeps the state in the runtime
+  folder, and give the host its own end with `host up --ttl <duration>` (`45s`, `90m`, `2h`, `1d`, at most `7d`;
+  default `4h`). `--ttl` on a host whose state is not `ephemeral` is refused. `init host --profile docker` writes
+  `ephemeral` where `CI` is set and `file` otherwise.
+- **A tool a container carries is a Dev Container Feature.** `customizations.orchestrator.features` (such as
+  `{"mosh": true}`) is refused. Declare the Feature under the file's own top-level `features` key, one entry per
+  tool: `"ghcr.io/<owner>/features/mosh:1": {}`, `"ghcr.io/devcontainers/features/docker-in-docker:2": {}`. If the
+  file already has a `features` key, put the entries there: a key written twice in one object is refused too,
+  because the last one silently won. [Dev containers](docs/devcontainer.md) lists the Features the engine ships.
+- **The version of Claude Code is an option of its Feature.** The base image is built from Features, one layer each,
+  and a container that asks for `ghcr.io/<owner>/features/claude-code:1` sets `{ "version": "<exact version>" }`
+  (and `acpVersion` for the adapter) instead of relying on the `CLAUDE_CODE_VERSION` argument of the base image's
+  Dockerfile, which is gone. A file that sets neither gets the version the Feature pins.
+- **The images a host runs must exist and be signed before a converge.** A host checks the signature of each
+  registry image it pulls ([below](#your-images-are-multi-arch-and-signed-and-a-host-checks-the-signature)), so a
+  `gateway.imageTag` or a float that names a tag your HQ's **Images** workflow has not published and signed is
+  refused, and the gateway keeps the release it runs. Run **Images** for the new tag first (it starts by itself only
+  when `orchestrator.config.ts` changes, so dispatch it when only a pin moved), then move the tag in the host spec,
+  then push. The float tag is the major version of the release your HQ builds (`factory-base:3` after this one), and
+  it moves only when **Images** publishes that major: a dev-container `image` or a `baseImageFloat` that names
+  the earlier float keeps the images that line last had, which are not signed by this release.
+
+## Your images are multi-arch and signed, and a host checks the signature
+
+The `Images` workflow builds `factory-base` and `factory-gateway` for linux/amd64 and linux/arm64, each on a
+runner of its own architecture (`ubuntu-24.04-arm` for arm64: a private repository needs a plan that offers it),
+publishes one multi-arch image under the exact tag and signs it keyless with cosign. A host pulls each registry
+image by digest and runs it only with a signature from the repository its spec names. When you take the release:
+
+1. Render the workflow again (`hq standard sync --write`), commit, and run **Images** once.
+2. Add `image.signedBy` to every host spec whose `image.namespace`, `image.netImage` or `gateway.image` is a
+   registry: `owner/name@branch` of the repository whose `images.yml` built the images (your HQ) and the branch
+   it runs on (`acme/hq@main`). A host accepts a signature made on that branch alone. `validate` refuses the
+   spec until it is there.
+3. A network that allows only named hosts also needs `tuf-repo-cdn.sigstore.dev` and `ghcr.io` (the cosign
+   image); `hq egress hosts --host <id>` lists them.
+
+Images published before this release carry no signature, so a host refuses them: let **Images** publish this
+release's tag before the host converges or a pod is provisioned. A tag that already exists and is unsigned (a run
+that stopped after it made the tag) is signed by running **Images** again: it builds nothing for the tag that is
+there, checks it, signs it and moves the float. A host that builds its images on the machine (`localhost/…`) checks nothing and can
+pull the Dockerfiles' base image from a mirror (`image.baseRegistry`).
+
 ## Your HQ is its own repository
 
 The fleet file is `.hq/factory.yml` and the host specs are `.hq/hosts/<id>.yml`. A fleet file or a `hosts/` folder at

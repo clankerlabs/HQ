@@ -6,17 +6,25 @@
 id: %%id%%
 namePrefix: %%id%%
 
-compute:
+# What the engine creates (a server), how pods run on it (Compose on its
+# Docker) and how the engine reaches it (ssh, over the tailnet below).
+machine:
   provider: hetzner
   hetzner:
     serverType: %%serverType%%
     location: %%location%%
     image: ubuntu-24.04
     tokenFrom: secret:hetznerToken
-  # Created by the first `host up` and stored under these two names.
-  sshKeyFrom:
-    privateKey: secret:hostSshPrivateKey
-    publicKey: secret:hostSshPublicKey
+
+runtime: compose
+
+transport:
+  provider: ssh
+  ssh:
+    # Created by the first `host up` and stored under these two names.
+    keyFrom:
+      privateKey: secret:hostSshPrivateKey
+      publicKey: secret:hostSshPublicKey
 
 ingress:
   provider: cloudflare-tunnel
@@ -43,6 +51,8 @@ secrets:
 state:
   provider: orchestrator
   orchestrator:
+    # A bucket in the Cloudflare account above.
+    backend: r2
     accountId: %%account%%
     app: %%app%%
 %%?gateway%%
@@ -59,6 +69,8 @@ image:
   # The registry namespace of the images this host pulls: the one your own image pipeline pushes to.
   # `gateway.image` and `image.netImage` default from it.
   namespace: %%imageNamespace%%
+  # The repository whose `images.yml` builds and signs them: the host runs an image only with its signature.
+  signedBy: %%imageSigner%%
 %%?privateImages%%  # The images this host pulls are private: a registry read token, stored under this name.
 %%?privateImages%%  pull:
 %%?privateImages%%    tokenFrom: secret:ghcrPullToken

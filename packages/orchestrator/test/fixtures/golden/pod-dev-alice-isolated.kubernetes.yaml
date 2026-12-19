@@ -1,0 +1,1132 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: net
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+spec:
+  selector:
+    app.kubernetes.io/instance: dev-alice
+    app.kubernetes.io/name: net
+  type: ClusterIP
+  ports:
+    - name: p2201
+      port: 2201
+      targetPort: 2201
+      protocol: TCP
+    - name: p3000
+      port: 3000
+      targetPort: 3000
+      protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: lab
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+spec:
+  selector:
+    app.kubernetes.io/instance: dev-alice
+    app.kubernetes.io/name: lab
+  type: ClusterIP
+  ports:
+    - name: p2202
+      port: 2202
+      targetPort: 2202
+      protocol: TCP
+    - name: p4321
+      port: 4321
+      targetPort: 4321
+      protocol: TCP
+    - name: p4400
+      port: 4400
+      targetPort: 4400
+      protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: egress
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+spec:
+  selector:
+    app.kubernetes.io/instance: dev-alice
+    app.kubernetes.io/name: egress
+  type: ClusterIP
+  ports:
+    - name: dns-udp
+      port: 53
+      targetPort: 53
+      protocol: UDP
+    - name: dns-tcp
+      port: 53
+      targetPort: 53
+      protocol: TCP
+    - name: p80
+      port: 80
+      targetPort: 80
+      protocol: TCP
+    - name: p443
+      port: 443
+      targetPort: 443
+      protocol: TCP
+    - name: p9091
+      port: 9091
+      targetPort: 9091
+      protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: within-pod
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector: {}
+  egress:
+    - to:
+        - podSelector: {}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: from-front-door
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values:
+          - net
+          - lab
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: local-system
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cluster-dns
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values:
+          - egress
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: way-out
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values:
+          - net
+          - egress
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 169.254.0.0/16
+        - ipBlock:
+            cidr: ::/0
+            except:
+              - fd00:ec2::254/128
+              - fe80::/10
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: tailscale-state
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+  annotations:
+    pulumi.com/skipAwait: "true"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pod-state
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+  annotations:
+    pulumi.com/skipAwait: "true"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pod-requests
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+  annotations:
+    pulumi.com/skipAwait: "true"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: workspace-data
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+  annotations:
+    pulumi.com/skipAwait: "true"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: web-repo-data
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+  annotations:
+    pulumi.com/skipAwait: "true"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: web-postgres-data
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+  annotations:
+    pulumi.com/skipAwait: "true"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: web-ssh-keys
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+  annotations:
+    pulumi.com/skipAwait: "true"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: web-docker-data
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+  annotations:
+    pulumi.com/skipAwait: "true"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: lab-repo-data
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+  annotations:
+    pulumi.com/skipAwait: "true"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: lab-postgres-data
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+  annotations:
+    pulumi.com/skipAwait: "true"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: lab-ssh-keys
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+  annotations:
+    pulumi.com/skipAwait: "true"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: lab-docker-data
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+  annotations:
+    pulumi.com/skipAwait: "true"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: net-env
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+type: Opaque
+stringData:
+  FACTORY_USER: alice
+  FACTORY_EGRESS_PROXY_IP: 10.96.7.2
+  FACTORY_EGRESS_SUBNET: 10.96.7.2/32
+  FACTORY_POD_JUMP_TARGETS: 10.96.7.10:2202
+  FACTORY_EGRESS_MANAGEMENT_URL: http://10.96.7.2:9091
+  FACTORY_EGRESS_MANAGEMENT_PORT: "9091"
+  FACTORY_EGRESS_MANAGEMENT_KEY: kkkkkkkkkkkkkkkkkkkkkkkk
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: net-files
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+type: Opaque
+stringData:
+  container.json: |
+    # /opt/factory/containers/dev-alice/container.json
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: web-env
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+type: Opaque
+stringData:
+  FACTORY_USER: alice
+  FROM_WEB: "1"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: web-files
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+type: Opaque
+stringData:
+  manifest.json: |
+    # /opt/factory/containers/dev-alice/web/manifest.json
+  env.txt: |
+    # in /opt/factory/containers/dev-alice/web/env
+  container.json: |
+    # /opt/factory/containers/dev-alice/container.json
+  ca.crt: |
+    # /opt/factory/containers/dev-alice/_egress/ca.crt
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: net
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+    app.kubernetes.io/name: net
+    app.kubernetes.io/component: net
+spec:
+  replicas: 1
+  serviceName: net
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: dev-alice
+      app.kubernetes.io/name: net
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/managed-by: hq
+        app.kubernetes.io/part-of: local
+        app.kubernetes.io/instance: dev-alice
+        app.kubernetes.io/name: net
+        app.kubernetes.io/component: net
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      dnsPolicy: None
+      dnsConfig:
+        nameservers:
+          - 10.96.7.2
+      securityContext:
+        sysctls:
+          - name: net.ipv4.ip_forward
+            value: "0"
+      initContainers:
+        - name: net
+          image: ghcr.io/clankerlabs/factory-base:1
+          imagePullPolicy: Always
+          env:
+            - name: FACTORY_POD_ROLE
+              value: net
+            - name: FACTORY_POD_FILE
+              value: /opt/factory/pod.json
+            - name: FACTORY_SUDO
+              value: none
+            - name: FACTORY_TAILNET
+              value: deny
+          envFrom:
+            - secretRef:
+                name: net-env
+          resources:
+            requests:
+              memory: 256Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+              add:
+                - NET_ADMIN
+                - NET_RAW
+                - CHOWN
+                - DAC_OVERRIDE
+                - FOWNER
+                - FSETID
+                - KILL
+                - SETGID
+                - SETUID
+                - SYS_CHROOT
+                - AUDIT_WRITE
+                - NET_BIND_SERVICE
+          volumeMounts:
+            - name: tailscale-state
+              mountPath: /var/lib/tailscale
+            - name: pod-state
+              mountPath: /opt/factory/pod/state
+            - name: pod-requests
+              mountPath: /opt/factory/pod/requests
+            - name: host-opt-factory-containers-dev-alice
+              mountPath: /opt/factory/pod/host
+            - name: host-opt-factory-dynamic
+              mountPath: /opt/factory/pod/dynamic
+            - name: host-opt-factory-containers-dev-alice-lock
+              mountPath: /opt/factory/pod/.dev-alice.lock
+            - name: net-files
+              mountPath: /opt/factory/pod.json
+              subPath: container.json
+              readOnly: true
+            - name: dev-dev-net-tun
+              mountPath: /dev/net/tun
+          restartPolicy: Always
+          startupProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - test -f /opt/factory/pod/state/hostkeys/ssh_host_ed25519_key
+                  && test -f /opt/factory/pod/state/front-door.applied
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - test -f /opt/factory/pod/state/hostkeys/ssh_host_ed25519_key
+                  && test -f /opt/factory/pod/state/front-door.applied
+            periodSeconds: 5
+            failureThreshold: 36
+      containers:
+        - name: web
+          image: ghcr.io/acme/web:factory
+          imagePullPolicy: Always
+          env:
+            - name: FACTORY_MANIFEST
+              value: /opt/factory/manifest.json
+            - name: FACTORY_ENV_FILE
+              value: /opt/factory/env
+            - name: FACTORY_POD_ROLE
+              value: repo
+            - name: FACTORY_POD_FILE
+              value: /opt/factory/pod.json
+            - name: FACTORY_SSH_PORT
+              value: "2201"
+            - name: FACTORY_SUDO
+              value: none
+            - name: FACTORY_TAILNET
+              value: deny
+          envFrom:
+            - secretRef:
+                name: web-env
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+              add:
+                - CHOWN
+                - DAC_OVERRIDE
+                - FOWNER
+                - FSETID
+                - KILL
+                - SETGID
+                - SETUID
+                - SYS_CHROOT
+                - AUDIT_WRITE
+                - NET_BIND_SERVICE
+          volumeMounts:
+            - name: web-repo-data
+              mountPath: /home/developer/web
+            - name: web-postgres-data
+              mountPath: /var/lib/postgresql
+            - name: web-ssh-keys
+              mountPath: /home/developer/.ssh
+            - name: web-docker-data
+              mountPath: /var/lib/docker
+            - name: workspace-data
+              mountPath: /workspace
+            - name: web-repo-data
+              mountPath: /workspace/web
+            - name: lab-repo-data
+              mountPath: /workspace/lab
+            - name: pod-state
+              mountPath: /opt/factory/pod/state
+              readOnly: true
+            - name: pod-requests
+              mountPath: /opt/factory/pod/requests
+            - name: web-files
+              mountPath: /opt/factory/manifest.json
+              subPath: manifest.json
+              readOnly: true
+            - name: web-files
+              mountPath: /opt/factory/env/env.txt
+              subPath: env.txt
+              readOnly: true
+            - name: web-files
+              mountPath: /opt/factory/pod.json
+              subPath: container.json
+              readOnly: true
+            - name: web-files
+              mountPath: /opt/factory/egress-ca.crt
+              subPath: ca.crt
+              readOnly: true
+      volumes:
+        - name: tailscale-state
+          persistentVolumeClaim:
+            claimName: tailscale-state
+        - name: pod-state
+          persistentVolumeClaim:
+            claimName: pod-state
+        - name: pod-requests
+          persistentVolumeClaim:
+            claimName: pod-requests
+        - name: host-opt-factory-containers-dev-alice
+          emptyDir: {}
+        - name: host-opt-factory-dynamic
+          emptyDir: {}
+        - name: host-opt-factory-containers-dev-alice-lock
+          emptyDir: {}
+        - name: net-files
+          secret:
+            secretName: net-files
+        - name: dev-dev-net-tun
+          hostPath:
+            path: /dev/net/tun
+            type: CharDevice
+        - name: web-repo-data
+          persistentVolumeClaim:
+            claimName: web-repo-data
+        - name: web-postgres-data
+          persistentVolumeClaim:
+            claimName: web-postgres-data
+        - name: web-ssh-keys
+          persistentVolumeClaim:
+            claimName: web-ssh-keys
+        - name: web-docker-data
+          persistentVolumeClaim:
+            claimName: web-docker-data
+        - name: workspace-data
+          persistentVolumeClaim:
+            claimName: workspace-data
+        - name: lab-repo-data
+          persistentVolumeClaim:
+            claimName: lab-repo-data
+        - name: web-files
+          secret:
+            secretName: web-files
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: lab-env
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+type: Opaque
+stringData:
+  FACTORY_USER: alice
+  FROM_LAB: "1"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: lab-files
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+type: Opaque
+stringData:
+  manifest.json: |
+    # /opt/factory/containers/dev-alice/lab/manifest.json
+  env.txt: |
+    # in /opt/factory/containers/dev-alice/lab/env
+  container.json: |
+    # /opt/factory/containers/dev-alice/container.json
+  ca.crt: |
+    # /opt/factory/containers/dev-alice/_egress/ca.crt
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: lab
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+    app.kubernetes.io/name: lab
+    app.kubernetes.io/component: member
+spec:
+  replicas: 1
+  serviceName: lab
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: dev-alice
+      app.kubernetes.io/name: lab
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/managed-by: hq
+        app.kubernetes.io/part-of: local
+        app.kubernetes.io/instance: dev-alice
+        app.kubernetes.io/name: lab
+        app.kubernetes.io/component: member
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      dnsPolicy: None
+      dnsConfig:
+        nameservers:
+          - 10.96.7.2
+      containers:
+        - name: lab
+          image: ghcr.io/acme/lab:factory
+          imagePullPolicy: Always
+          env:
+            - name: FACTORY_MANIFEST
+              value: /opt/factory/manifest.json
+            - name: FACTORY_ENV_FILE
+              value: /opt/factory/env
+            - name: FACTORY_POD_ROLE
+              value: repo
+            - name: FACTORY_POD_FILE
+              value: /opt/factory/pod.json
+            - name: FACTORY_SSH_PORT
+              value: "2202"
+            - name: FACTORY_SUDO
+              value: none
+            - name: FACTORY_TAILNET
+              value: deny
+          envFrom:
+            - secretRef:
+                name: lab-env
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+              add:
+                - CHOWN
+                - DAC_OVERRIDE
+                - FOWNER
+                - FSETID
+                - KILL
+                - SETGID
+                - SETUID
+                - SYS_CHROOT
+                - AUDIT_WRITE
+                - NET_BIND_SERVICE
+          volumeMounts:
+            - name: lab-repo-data
+              mountPath: /home/developer/lab
+            - name: lab-postgres-data
+              mountPath: /var/lib/postgresql
+            - name: lab-ssh-keys
+              mountPath: /home/developer/.ssh
+            - name: lab-docker-data
+              mountPath: /var/lib/docker
+            - name: workspace-data
+              mountPath: /workspace
+            - name: web-repo-data
+              mountPath: /workspace/web
+            - name: lab-repo-data
+              mountPath: /workspace/lab
+            - name: pod-state
+              mountPath: /opt/factory/pod/state
+              readOnly: true
+            - name: pod-requests
+              mountPath: /opt/factory/pod/requests
+            - name: lab-files
+              mountPath: /opt/factory/manifest.json
+              subPath: manifest.json
+              readOnly: true
+            - name: lab-files
+              mountPath: /opt/factory/env/env.txt
+              subPath: env.txt
+              readOnly: true
+            - name: lab-files
+              mountPath: /opt/factory/pod.json
+              subPath: container.json
+              readOnly: true
+            - name: lab-files
+              mountPath: /opt/factory/egress-ca.crt
+              subPath: ca.crt
+              readOnly: true
+      volumes:
+        - name: lab-repo-data
+          persistentVolumeClaim:
+            claimName: lab-repo-data
+        - name: lab-postgres-data
+          persistentVolumeClaim:
+            claimName: lab-postgres-data
+        - name: lab-ssh-keys
+          persistentVolumeClaim:
+            claimName: lab-ssh-keys
+        - name: lab-docker-data
+          persistentVolumeClaim:
+            claimName: lab-docker-data
+        - name: workspace-data
+          persistentVolumeClaim:
+            claimName: workspace-data
+        - name: web-repo-data
+          persistentVolumeClaim:
+            claimName: web-repo-data
+        - name: pod-state
+          persistentVolumeClaim:
+            claimName: pod-state
+        - name: pod-requests
+          persistentVolumeClaim:
+            claimName: pod-requests
+        - name: lab-files
+          secret:
+            secretName: lab-files
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: egress-env
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+type: Opaque
+stringData:
+  FACTORY_USER: alice
+  FROM_EGRESS: "1"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: egress-files
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+type: Opaque
+stringData:
+  proxy.yaml: |
+    dns:
+      listen: :53
+      proxy_ip: 10.96.7.2
+      passthrough:
+        - tailscale.com
+        - "*.tailscale.com"
+        - "*.tailscale.io"
+    proxy:
+      http_listen: :80
+      https_listen: :443
+      upstream_deny_cidrs:
+        - 169.254.169.254/32
+        - fd00:ec2::254/128
+        - fd20:ce::254/128
+        - 127.0.0.0/8
+        - ::1/128
+        - 0.0.0.0/8
+        - 169.254.0.0/16
+        - fe80::/10
+        - 10.0.0.0/8
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+        - 100.64.0.0/10
+        - fc00::/7
+    tls:
+      ca_cert: /etc/iron-proxy/ca.crt
+      ca_key: /etc/iron-proxy/ca.key
+    transforms:
+      - name: allowlist
+        config:
+          domains:
+            - github.com
+            - registry.example.test
+    management:
+      listen: 0.0.0.0:9091
+      api_key_env: IRON_MANAGEMENT_API_KEY
+    log:
+      level: info
+  ca.crt: |
+    # /opt/factory/containers/dev-alice/_egress/ca.crt
+  ca.key: |
+    # /opt/factory/containers/dev-alice/_egress/ca.key
+  secrets.txt: |
+    # in /opt/factory/containers/dev-alice/_egress/secrets
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: egress
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+    app.kubernetes.io/name: egress
+    app.kubernetes.io/component: egress
+spec:
+  replicas: 1
+  serviceName: egress
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: dev-alice
+      app.kubernetes.io/name: egress
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/managed-by: hq
+        app.kubernetes.io/part-of: local
+        app.kubernetes.io/instance: dev-alice
+        app.kubernetes.io/name: egress
+        app.kubernetes.io/component: egress
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: egress
+          image: ironsh/iron-proxy:0.52.0@sha256:004fdc067dc4cc47cebfc0dab3c63ab9a5e21a3230c965e69775a565df99efc6
+          imagePullPolicy: IfNotPresent
+          args:
+            - -config
+            - /etc/iron-proxy/proxy.yaml
+          envFrom:
+            - secretRef:
+                name: egress-env
+          resources:
+            requests:
+              memory: 256Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+              add:
+                - CHOWN
+                - DAC_OVERRIDE
+                - FOWNER
+                - SETGID
+                - SETUID
+          volumeMounts:
+            - name: egress-files
+              mountPath: /etc/iron-proxy/proxy.yaml
+              subPath: proxy.yaml
+              readOnly: true
+            - name: egress-files
+              mountPath: /etc/iron-proxy/ca.crt
+              subPath: ca.crt
+              readOnly: true
+            - name: egress-files
+              mountPath: /etc/iron-proxy/ca.key
+              subPath: ca.key
+              readOnly: true
+            - name: egress-files
+              mountPath: /etc/iron-proxy/secrets/secrets.txt
+              subPath: secrets.txt
+              readOnly: true
+      volumes:
+        - name: egress-files
+          secret:
+            secretName: egress-files
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: web-web
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: hq
+      namespace: local-system
+  hostnames:
+    - dev-alice.acme.example
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: net
+          port: 3000
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: lab-lab
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: hq
+      namespace: local-system
+  hostnames:
+    - dev-alice.acme.example
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: lab
+          port: 4321
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: lab-docs
+  namespace: local-dev-alice
+  labels:
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+    app.kubernetes.io/instance: dev-alice
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: hq
+      namespace: local-system
+  hostnames:
+    - docs-dev-alice.acme.example
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: lab
+          port: 4400

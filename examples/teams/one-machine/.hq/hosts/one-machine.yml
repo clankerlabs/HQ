@@ -1,0 +1,75 @@
+# One computer, a gateway for the people who work on it, a pod for each.
+# Every credential is a `secret:NAME` in the host's own store; the tailnet
+# name is a placeholder.
+id: one-machine
+namePrefix: one-machine
+
+machine:
+  provider: existing
+  # The share of this computer that pods may use; the rest is the owner's.
+  # Stated, it replaces what the engine would read from the machine, so
+  # `plan host --pods` gives the same answer on every computer.
+  capacity:
+    cpus: 8
+    memoryGb: 16
+    diskGb: 200
+
+runtime: compose
+
+transport:
+  provider: local
+  local:
+    runAs: self
+
+ingress:
+  # Traefik answers on this computer's loopback alone. The gateway and the app are served to
+  # the tailnet over HTTPS by one device of their own: no public port, no zone.
+  provider: tailnet
+  tailnet:
+    domain: tail0000.ts.net
+    tag: tag:dev-env
+
+dns:
+  # Every name under `localhost` already is this machine: no record to write.
+  provider: manual
+  zones: [localhost]
+
+access:
+  provider: none
+
+secrets:
+  provider: orchestrator
+
+state:
+  provider: orchestrator
+  orchestrator:
+    # A folder on this computer: back it up.
+    backend: file
+    app: one-machine-host
+
+# At most four pods. Their memory ceilings (3 GiB a member and the pod's own
+# containers: 3.5 GiB a pod, 14 GiB for four) may not pass the 16 GiB above. A
+# new pod past either number is refused before anything is written.
+pods:
+  max: 4
+  memoryOvercommit: 1
+
+gateway:
+  host: one-machine-gateway.tail0000.ts.net
+  imageTag: "v1.24.0"
+  app:
+    serve: host
+  # A person of `acme` may sign in.
+  githubOrg: acme
+  # The board of the team, and one the team shares with a guest.
+  boardTeams:
+    team: acme/engineering
+    shared: acme/engineering
+  # One person from outside `acme` (a login of another organisation), on the
+  # board `shared` and nothing else.
+  boardGuests:
+    shared: guest-ada
+
+image:
+  # Built on this computer by `hq host images`, never pulled.
+  namespace: localhost/hq

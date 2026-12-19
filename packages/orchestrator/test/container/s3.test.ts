@@ -1,14 +1,13 @@
 import { spawnSync } from "node:child_process";
 import * as yaml from "yaml";
 import { provision, provisionPod } from "../../src/container/lifecycle.js";
+import { composeDocument, podComposeDocument } from "../helpers/compose.js";
 import {
-  composeDocument,
-  podComposeDocument,
   S3_IMAGE,
   S3_INIT_IMAGE,
   s3InitScript,
   s3ServerScript,
-} from "../../src/container/compose.js";
+} from "../../src/pod/build.js";
 import {
   renderS3EnvFile,
   s3Endpoint,
@@ -45,7 +44,7 @@ import {
  * developer. versitygw is Apache-2.0, one
  * listener, S3 over the POSIX tree on the `s3-data` volume — with the AWS CLI
  * as the bucket-creating one-shot, because the gateway ships no client.
- * `compose.ts` `S3_IMAGE` carries the evaluation. What this suite pins is the
+ * `pod/build.ts` `S3_IMAGE` carries the evaluation. What this suite pins is the
  * contract, not the vendor: loopback :9000, path-style, the buckets, the two
  * 0600 files, and the secret nowhere else.
  */
@@ -417,6 +416,7 @@ describe("services.s3", () => {
     const doc = podComposeDocument({
       pod,
       paths,
+      netEnvNames: ["FACTORY_USER"],
       members: pod.members.map((m) => {
         const r = read.repos.find((x) => x.slug === m.slug)!;
         if (r.kind !== "container" || r.devcontainer.status !== "resolved")

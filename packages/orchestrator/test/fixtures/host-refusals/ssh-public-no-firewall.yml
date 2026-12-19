@@ -1,0 +1,27 @@
+# HOST REFUSAL FIXTURE — transport ssh with access.provider: none, without machine.firewall.ssh: true.
+id: acme-hel1
+namePrefix: acme-dev
+machine:
+  provider: hetzner
+  hetzner:
+    serverType: cpx22
+    location: hel1
+
+runtime: compose
+
+transport:
+  provider: ssh
+ingress:
+  provider: cloudflare-tunnel
+  accountId: acmeacct
+dns:
+  zones: [acme.example]
+access:
+  provider: none
+secrets:
+  provider: orchestrator
+state:
+  provider: orchestrator
+  orchestrator:
+    accountId: 1234567890abcdef1234567890abcdef
+    app: acme-hosts

@@ -1,20 +1,25 @@
+import type { ContainerEngineId } from "../schema/host.js";
+import { storageRootProbe } from "../runtime/compose/engine.js";
+
 /**
  * Disk, seen and floored: the free space of the disk that holds the pods' volumes
- * (`DISK_FREE_PROBE`, read by every `provision` so `pods.minFreeGib` can refuse a new pod) and
+ * (`diskFreeProbe`, read by every `provision` so `pods.minFreeGib` can refuse a new pod) and
  * each pod's volume usage (`diskScript`, read once by `fleet sync` and shown in its summary).
  * A quota that stops one pod from filling the disk for the others is a measured decision of its
  * own; until then the floor and the report are what there is.
  */
 
 /** `disk-free-gib=<n>`: whole GiB free where docker keeps its volumes; nothing printed when it cannot be read. */
-export const DISK_FREE_PROBE = `ROOT=$(docker info -f '{{.DockerRootDir}}' 2>/dev/null || echo /var/lib/docker); free=$(df -BG --output=avail "$ROOT" 2>/dev/null | tail -1 | tr -dc 0-9); [ -z "$free" ] || echo "disk-free-gib=$free"`;
+export function diskFreeProbe(engine?: ContainerEngineId): string {
+  return `${storageRootProbe(engine)}; free=$(df -BG --output=avail "$ROOT" 2>/dev/null | tail -1 | tr -dc 0-9); [ -z "$free" ] || echo "disk-free-gib=$free"`;
+}
 
 /**
  * What the sync reads: the free space and the size of every volume, one `disk-volume=<name>:<KiB>`
  * line each. Read-only, niced so it does not compete with the pods, and never a reason to fail.
  */
-export function diskScript(): string {
-  return `${DISK_FREE_PROBE}
+export function diskScript(engine?: ContainerEngineId): string {
+  return `${diskFreeProbe(engine)}
 for d in "$ROOT"/volumes/*/_data; do
   [ -d "$d" ] || continue
   kb=$(nice -n 19 du -sxk "$d" 2>/dev/null | cut -f1)

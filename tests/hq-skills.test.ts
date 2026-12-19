@@ -429,11 +429,13 @@ describe("the commands the skills show are the CLI's own", () => {
         `import * as v from ${JSON.stringify(
           `file://${path.join(ROOT, "packages/coordinator/src/verbs.mjs")}`,
         )};\n` +
-        "console.log(JSON.stringify({ engine: h.ENGINE_VERBS, own: h.HQ_VERBS, top: v.TOP_WORDS, verbs: Object.fromEntries(Object.entries(v.VERBS).map(([k, e]) => [k, { options: Object.keys(e.options), passthrough: !!e.passthrough }])) }));",
+        "console.log(JSON.stringify({ engine: h.ENGINE_VERBS, paths: h.ENGINE_PATHS, own: h.HQ_VERBS, top: v.TOP_WORDS, verbs: Object.fromEntries(Object.entries(v.VERBS).map(([k, e]) => [k, { options: Object.keys(e.options), passthrough: !!e.passthrough }])) }));",
     ]);
     if (r.status !== 0) throw new Error(r.stderr);
     return JSON.parse(r.stdout) as {
       engine: string[];
+      /** The engine's verbs under a coordinator word (`pod run`), which hq routes to the engine. */
+      paths: string[];
       own: string[];
       top: string[];
       verbs: Record<string, { options: string[]; passthrough: boolean }>;
@@ -517,7 +519,11 @@ describe("the commands the skills show are the CLI's own", () => {
     // What follows a bare `--` is the wrapped command's own (`fleet exec -- git status --short`).
     const flags = line.split(/\s--(?:\s|$)/)[0]!.match(/--[a-z][a-z-]*/g) ?? [];
     // The engine's verbs, and `doctor`, whose options are the engine doctor's.
-    if (HQ.engine.includes(first) || first === "doctor") {
+    if (
+      HQ.engine.includes(first) ||
+      first === "doctor" ||
+      HQ.paths.includes(`${first} ${second}`)
+    ) {
       const name = verbOf(line).join(" ");
       // An arriving verb is checked whole the day the usage text names it.
       if (ARRIVING.includes(name) && !usageVerbs.has(name)) return null;
@@ -582,6 +588,7 @@ describe("the commands the skills show are the CLI's own", () => {
       "token --name ci",
       "board task frobnicate",
       "status --all",
+      "pod run --frobnicate -- pnpm test",
     ])
       expect({ bad, refused: refusal(bad) !== null }).toEqual({
         bad,
@@ -598,6 +605,8 @@ describe("the commands the skills show are the CLI's own", () => {
       "login",
       "status --json",
       "version",
+      "pod run --host h --user u --plan --json",
+      "pod runs --json",
     ])
       expect({ ok, refusal: refusal(ok) }).toEqual({ ok, refusal: null });
   });

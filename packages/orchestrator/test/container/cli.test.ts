@@ -145,4 +145,26 @@ repos:
     );
     expect(findScript(f, "pod-selected=")).toContain("factory-pod-front");
   });
+
+  it.each(["teardown", "purge"])(
+    "%s --dry-run on a pod is refused before anything is called: it has no preview, so it never runs for real",
+    async (verb) => {
+      const file = podFleet();
+      const f = await containerFake({ github: GITHUB, frontDoor: 2201 });
+      const a = io();
+      a.io.containerDeps = f.deps;
+      expect(
+        await run(
+          ["container", verb, "--repo", file, "--user", "alice", "--dry-run"],
+          a.io,
+        ),
+      ).toBe(1);
+      expect(a.err.join("\n")).toContain(
+        `container ${verb} --dry-run: pod dev-alice runs its members with compose, which has no preview of a removal; run the verb without --dry-run`,
+      );
+      // Nothing reached the host: no script, no stack.
+      expect(f.sshScripts).toEqual([]);
+      expect(a.out).toEqual([]);
+    },
+  );
 });

@@ -104,7 +104,7 @@ export function initWorkflow(opts: InitWorkflowOptions): InitWorkflowResult {
     );
   if (!fs.existsSync(path.join(hq, "hosts", `${host}.yml`)))
     next.push(
-      `create the host spec it names, \`${path.join(FLEET_DIR, "hosts", `${host}.yml`)}\`: \`hq init host --id ${host} --profile own-server|aws|hetzner --zone <dns zone> --dir ${FLEET_DIR}\``,
+      `create the host spec it names, \`${path.join(FLEET_DIR, "hosts", `${host}.yml`)}\`: \`hq init host --id ${host} --profile ssh|hetzner|aws --zone <dns zone> --dir ${FLEET_DIR}\``,
     );
   if (!fs.existsSync(path.join(hq, FLEET_FILE)))
     next.push(

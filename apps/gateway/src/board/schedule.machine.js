@@ -1,0 +1,53 @@
+// A scheduled message (src/board/schedules.js; the row of `board_schedules` holds its data), as one
+// machine. Its fields `next` (when the next send is due, or null) and `canceled` (who ended it and
+// why, or null) say together whether it is over; this machine is where that is decided.
+//
+//   pending   it has a send due (`next` is a time); a send that failed is still pending, with a later
+//             `next` and one more `failures`
+//   done      its last send landed (`next` is null, nothing ended it)
+//   canceled  somebody or something ended it before its last send (`next` is null, `canceled` says
+//             who and why: canceled, thread_deleted, revoked, dropped, failed)
+//
+// Done and canceled are over: a send, a cancel or an end that finds the schedule over is refused, which
+// is how "once, whatever raced" and "canceling twice is a no-op" are held. The state is DERIVED from the
+// row (`scheduleState`), so there is nothing to keep in step; the writes that move it name the event.
+//
+//   sent               a send landed: the next one is armed while there is one (`ctx.more`), else done
+//   send_failed        the send failed for its own reasons: tried again later, and canceled with the
+//                      reason `failed` at the last allowed try (`ctx.failures`, counted with this one)
+//   access_unreadable  what the send needs (its creator's access) could not be read: waits, and the
+//                      wait is never counted against the schedule
+//   cancel             its creator, or whoever manages the channel
+//   end                the board ended it: its thread is gone, its creator lost access, or the board
+//                      dropped the message
+//
+// The table test is test/schedule.machine.test.mjs.
+import { defineMachine } from "../../lib/machine-kit.mjs";
+
+export const scheduleMachine = defineMachine({
+  name: "schedule",
+  initial: "pending",
+  events: ["sent", "send_failed", "access_unreadable", "cancel", "end"],
+  states: {
+    pending: {
+      on: {
+        sent: [
+          { to: "pending", guard: (ctx) => ctx.more === true, effects: ["arm-next", "clear-failures"] },
+          { to: "done", effects: ["clear-next", "clear-failures"] },
+        ],
+        send_failed: [
+          { to: "canceled", guard: (ctx) => ctx.failures >= ctx.tries, effects: ["clear-next", "record-cancel"] },
+          { to: "pending", effects: ["count-failure", "back-off"] },
+        ],
+        access_unreadable: { to: "pending", effects: ["wait-for-access"] },
+        cancel: { to: "canceled", effects: ["clear-next", "record-cancel"] },
+        end: { to: "canceled", effects: ["clear-next", "record-cancel"] },
+      },
+    },
+    done: { terminal: true },
+    canceled: { terminal: true },
+  },
+});
+
+/** Which state a stored schedule is in: `canceled` says it was ended, a missing `next` that it is over. */
+export const scheduleState = (row) => (row.canceled ? "canceled" : row.next === null ? "done" : "pending");

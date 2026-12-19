@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { classifyStage, isPreviewStage } from "../app.js";
 import { engineRangeProblem } from "../engine-range.js";
 import { parseFleetText } from "../fleet/read.js";
+import { phase } from "../host/phase.js";
 import { toolkitVersion } from "../init.js";
 import { maskInCi } from "../providers/secrets/types.js";
 import type { FleetPolicy } from "../schema/fleet.js";
@@ -10,6 +11,7 @@ import { readStdin } from "../verb-deps.js";
 import { commaList, flagString, type VerbContext } from "../verb-io.js";
 import { detectDrift, renderDrift, renderDriftSummary } from "./drift.js";
 import { writeEnvFile, writeSecretFile } from "./env-file.js";
+import { infraPlanMachine } from "./infra.machine.js";
 import { encodeSecretName } from "./names.js";
 import { planDigest, planStepLine } from "./plan-digest.js";
 import { assertNoSecretOutputs, renderViolations } from "./policy.js";
@@ -431,13 +433,17 @@ async function infraPlan(ctx: VerbContext, key: PlanKey): Promise<number> {
     ...(io.infraRun ? { run: io.infraRun } : {}),
     ...(io.fetch ? { fetch: io.fetch } : {}),
   });
+  // The order of a plan and a deploy is the machine's (`infra.machine.ts`).
+  const run = phase(infraPlanMachine);
   // The preflight: every secret the repository declares as required is held, or nothing is planned.
   if (key === "infra diff" || key === "infra deploy") {
     const pre = await preflightSecrets(infra, { config, stage });
     if (!pre.ok) {
+      run.fire("secrets_missing");
       io.err(`error: ${pre.message}`);
       return 1;
     }
+    run.fire("secrets_held");
   }
   const allow = commaList(flags["allow-destroy"]);
   // `--import name=id,name=id`: adopt live resources the program declares
@@ -488,6 +494,8 @@ async function infraPlan(ctx: VerbContext, key: PlanKey): Promise<number> {
     policy,
     ...(importMap ? { imports: importMap } : {}),
   });
+  // A removal is `removeStage`'s machine (`remove.ts`); this one is the plan of a diff or a deploy.
+  if (key !== "infra remove") run.fire("diff_read");
   for (const e of events) {
     // The properties whose inputs differ, so a reviewer can see what an update changes.
     const props = e.diffs && e.diffs.length ? ` (${e.diffs.join(", ")})` : "";
@@ -495,11 +503,13 @@ async function infraPlan(ctx: VerbContext, key: PlanKey): Promise<number> {
   }
   if (key === "infra diff") {
     if (violations.length) {
+      run.fire("refuse_policy", { violations: violations.length });
       io.err(
         `policy: ${violations.length} violation(s)\n${renderViolations(violations)}`,
       );
       return 1;
     }
+    run.fire("report", { violations: 0 });
     io.out(
       `${infra.definition.name}/${stage}: ${events.length} step(s), policy ok`,
     );
@@ -509,73 +519,81 @@ async function infraPlan(ctx: VerbContext, key: PlanKey): Promise<number> {
     );
     return 0;
   }
-  if (key === "infra deploy") {
-    if (violations.length) {
+  if (key === "infra remove") {
+    try {
+      io.out(
+        await removeStage(infra, allow, {
+          env: io.env,
+          ...(io.fetch ? { fetch: io.fetch } : {}),
+          log: io.out,
+        }),
+      );
+    } catch (e) {
+      if (!(e instanceof ProtectedStageError)) throw e;
+      io.err(`error: ${e.message}`);
+      return 1;
+    }
+    return 0;
+  }
+  // `infra deploy`: the plan, reviewed, applied.
+  if (violations.length) {
+    run.fire("refuse_policy", { violations: violations.length });
+    io.err(
+      `policy: ${violations.length} violation(s), nothing applied\n${renderViolations(violations)}`,
+    );
+    return 1;
+  }
+  // `--approve <digest>`: apply only the plan a person reviewed (the digest `infra diff` printed).
+  const approved = flagString(flags, "approve");
+  if (approved !== undefined) {
+    const now = planDigest(events, { stage, app: infra.definition.name });
+    if (now !== approved.trim()) {
+      run.fire("refuse_plan", { violations: 0, planMatches: false });
+      const first = events[0] ? planStepLine(events[0]) : "no steps";
       io.err(
-        `policy: ${violations.length} violation(s), nothing applied\n${renderViolations(violations)}`,
+        `error: the plan changed since it was approved (approved ${approved.trim()}, now ${now}); the plan now has ${events.length} step(s), first: ${first}\nnothing applied: run \`infra diff\` again and review it`,
       );
       return 1;
     }
-    // `--approve <digest>`: apply only the plan a person reviewed (the digest `infra diff` printed).
-    const approved = flagString(flags, "approve");
-    if (approved !== undefined) {
-      const now = planDigest(events, { stage, app: infra.definition.name });
-      if (now !== approved.trim()) {
-        const first = events[0] ? planStepLine(events[0]) : "no steps";
-        io.err(
-          `error: the plan changed since it was approved (approved ${approved.trim()}, now ${now}); the plan now has ${events.length} step(s), first: ${first}\nnothing applied: run \`infra diff\` again and review it`,
-        );
-        return 1;
-      }
-    }
-    const envOut = flagString(flags, "env-out");
-    if (envOut) infra.driver.clearEnv();
-    const outputs = await infra.driver.deploy(
-      await programEnv(infra, importMap, {
-        policy,
-        ...(envOut ? { envFile: infra.driver.envFile() } : {}),
-      }),
-    );
-    assertNoSecretOutputs(outputs, await infra.credentialValues());
-    // Other apps in this state account may read these (`ctx.output`).
-    await infra.publishOutputs(outputs);
-    if (envOut) {
-      const env = infra.driver.readEnv();
-      const format = flagString(flags, "env-format") ?? "shell";
-      if (format !== "shell" && format !== "docker") {
-        io.err("error: --env-format is `shell` (default) or `docker`");
-        return 2;
-      }
-      writeEnvFile(envOut, env, io.out, format);
-      io.out(`wrote ${Object.keys(env).length} variable(s) to ${envOut}`);
-    }
-    const outputsOut = flagString(flags, "outputs-out");
-    if (outputsOut) {
-      fs.writeFileSync(
-        path.resolve(outputsOut),
-        `${JSON.stringify(outputs, null, 2)}\n`,
-        { mode: 0o600 },
-      );
-      io.out(`wrote the outputs to ${outputsOut}`);
-    }
-    io.out(
-      `${infra.definition.name}/${stage} deployed: ${Object.keys(outputs).join(", ") || "no outputs"}`,
-    );
-    return 0;
   }
-  try {
-    io.out(
-      await removeStage(infra, allow, {
-        env: io.env,
-        ...(io.fetch ? { fetch: io.fetch } : {}),
-        log: io.out,
-      }),
-    );
-  } catch (e) {
-    if (!(e instanceof ProtectedStageError)) throw e;
-    io.err(`error: ${e.message}`);
-    return 1;
+  run.fire("approve", { violations: 0, planMatches: true });
+  const envOut = flagString(flags, "env-out");
+  if (envOut) infra.driver.clearEnv();
+  run.fire("deploy");
+  const outputs = await infra.driver.deploy(
+    await programEnv(infra, importMap, {
+      policy,
+      ...(envOut ? { envFile: infra.driver.envFile() } : {}),
+    }),
+  );
+  run.fire("check_outputs");
+  assertNoSecretOutputs(outputs, await infra.credentialValues());
+  // Other apps in this state account may read these (`ctx.output`).
+  run.fire("publish");
+  await infra.publishOutputs(outputs);
+  if (envOut) {
+    const env = infra.driver.readEnv();
+    const format = flagString(flags, "env-format") ?? "shell";
+    if (format !== "shell" && format !== "docker") {
+      io.err("error: --env-format is `shell` (default) or `docker`");
+      return 2;
+    }
+    writeEnvFile(envOut, env, io.out, format);
+    io.out(`wrote ${Object.keys(env).length} variable(s) to ${envOut}`);
   }
+  const outputsOut = flagString(flags, "outputs-out");
+  if (outputsOut) {
+    fs.writeFileSync(
+      path.resolve(outputsOut),
+      `${JSON.stringify(outputs, null, 2)}\n`,
+      { mode: 0o600 },
+    );
+    io.out(`wrote the outputs to ${outputsOut}`);
+  }
+  run.fire("finish");
+  io.out(
+    `${infra.definition.name}/${stage} deployed: ${Object.keys(outputs).join(", ") || "no outputs"}`,
+  );
   return 0;
 }
 

@@ -1,7 +1,8 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { stateFor } from "../src/infra/state.js";
+import * as yaml from "yaml";
+import { assertStateOutlivesRun, stateFor } from "../src/infra/state.js";
 import { hostDown, hostUp, openState } from "../src/host/engine.js";
 import {
   assumeRoleWithWebIdentity,
@@ -32,7 +33,7 @@ const awsInput = (
     state: {
       provider: "orchestrator",
       orchestrator: {
-        backend: "aws",
+        backend: "s3",
         region: "eu-west-1",
         app: "acme-hosts",
         ...(oidc === null ? {} : { oidc }),
@@ -97,18 +98,18 @@ describe("state.orchestrator.oidc: the schema", () => {
     cloudflare.state = {
       provider: "orchestrator",
       orchestrator: {
-        backend: "cloudflare",
+        backend: "r2",
         accountId: "1234567890abcdef1234567890abcdef",
         oidc: { roleArn: ROLE },
       },
     } as never;
     expect(messages(cloudflare).join("\n")).toContain(
-      "`state.orchestrator.oidc` assumes an AWS role: it belongs to `state.orchestrator.backend: aws`",
+      "`state.orchestrator.oidc` assumes an AWS role: it belongs to `state.orchestrator.backend: s3`",
     );
     const local = awsInput();
     local.state = {
       provider: "orchestrator",
-      orchestrator: { backend: "local", oidc: { roleArn: ROLE } },
+      orchestrator: { backend: "file", oidc: { roleArn: ROLE } },
     } as never;
     expect(messages(local).join("\n")).toContain("belongs to");
   });
@@ -127,7 +128,7 @@ describe("state.orchestrator.oidc: the schema", () => {
     const keyed = awsInput(
       { roleArn: ROLE },
       {
-        compute: {
+        machine: {
           provider: "aws",
           aws: {
             region: "eu-west-1",
@@ -137,8 +138,9 @@ describe("state.orchestrator.oidc: the schema", () => {
             },
           },
           firewall: { web: true },
-          sshKeyFrom: base.compute.sshKeyFrom,
         },
+        runtime: "compose",
+        transport: { provider: "ssh" },
         ingress: { provider: "direct", tls: { email: "ops@acme.example" } },
         dns: {
           provider: "route53",
@@ -148,7 +150,7 @@ describe("state.orchestrator.oidc: the schema", () => {
       },
     );
     expect(messages(keyed).join("\n")).toContain(
-      "drop `compute.aws.credentialsFrom`",
+      "drop `machine.aws.credentialsFrom`",
     );
   });
 });
@@ -377,7 +379,7 @@ describe("the aws state home with a role", () => {
     const local = freshSpec({
       state: {
         provider: "orchestrator",
-        orchestrator: { backend: "local", app: "acme-hosts" },
+        orchestrator: { backend: "file", app: "acme-hosts" },
       },
     } as never);
     const deps = (env: NodeJS.ProcessEnv) =>
@@ -394,7 +396,12 @@ describe("the aws state home with a role", () => {
     ).resolves.toBeDefined();
     // Past the refusal the run opens its stack; a seam that stops there keeps the test off the network.
     const selfHosted = {
-      env: { GITHUB_ACTIONS: "true", RUNNER_ENVIRONMENT: "self-hosted" },
+      env: {
+        GITHUB_ACTIONS: "true",
+        RUNNER_ENVIRONMENT: "self-hosted",
+        // The folder home is made on the way in: one of the test's own, not the user's.
+        XDG_DATA_HOME: fs.mkdtempSync(path.join(os.tmpdir(), "state-oidc-")),
+      },
       fetch: fakeFetch([]).fetch,
       automation: {
         open: async () => {
@@ -407,11 +414,236 @@ describe("the aws state home with a role", () => {
     );
   });
 
+  describe("a host that is the runner itself keeps an ephemeral state", () => {
+    // The example a person writes with `init host --profile docker` (no gateway): the host
+    // the CI job stands up on a hosted runner.
+    const machine = (() => {
+      const raw = yaml.parse(
+        fs.readFileSync(
+          path.join(REPO_ROOT, "examples/.hq/hosts/docker.yml"),
+          "utf8",
+        ),
+      ) as Record<string, unknown>;
+      return HostSpecSchema.parse(raw);
+    })();
+    const withBackend = (backend: "file" | "ephemeral") =>
+      ({
+        ...machine,
+        state: {
+          ...machine.state,
+          orchestrator: { ...machine.state.orchestrator, backend },
+        },
+      }) as never;
+    const hostedEnv = (dir: string) => ({
+      GITHUB_ACTIONS: "true",
+      RUNNER_ENVIRONMENT: "github-hosted",
+      XDG_DATA_HOME: dir,
+      XDG_RUNTIME_DIR: dir,
+      XDG_CONFIG_HOME: path.join(dir, "config"),
+    });
+    // Past the refusal the run reads its store and opens its stack; seams that stop at the first of
+    // them keep the test off the network.
+    const scripts: string[] = [];
+    const stopAtStack = (env: NodeJS.ProcessEnv) =>
+      ({
+        env,
+        // The machine's own transport: what the run asks the machine to do, recorded and answered.
+        ssh: {
+          run: async (_target: unknown, script: string) => {
+            scripts.push(script);
+            return "armed 2026-12-18T14:03:00Z\n";
+          },
+          waitReady: async () => {},
+        },
+        fetch: fakeFetch([]).fetch,
+        log: () => {},
+        infraRun: async () => {
+          throw new Error("stack opened");
+        },
+        automation: {
+          open: async () => {
+            throw new Error("stack opened");
+          },
+        },
+      }) as never;
+    let tmp: string;
+    beforeEach(() => {
+      tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ephemeral-"));
+    });
+    afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+    it("a file state on a hosted runner is refused, and the refusal names the ephemeral state", async () => {
+      await expect(
+        hostUp(withBackend("file"), stopAtStack(hostedEnv(tmp))),
+      ).rejects.toThrow(/GitHub-hosted runner.*backend: ephemeral/);
+    });
+
+    it("an ephemeral state is armed first, for the default life, and the run goes on to its stack", async () => {
+      scripts.length = 0;
+      await expect(
+        hostUp(withBackend("ephemeral"), stopAtStack(hostedEnv(tmp))),
+      ).rejects.toThrow("stack opened");
+      expect(scripts).toHaveLength(1);
+      expect(scripts[0]).toContain("+ 14400 ))");
+      expect(scripts[0]).toContain("setsid sh -c");
+    });
+
+    it("--ttl is the life it is armed for", async () => {
+      scripts.length = 0;
+      await expect(
+        hostUp(withBackend("ephemeral"), stopAtStack(hostedEnv(tmp)), {
+          ttlSeconds: 7200,
+        }),
+      ).rejects.toThrow("stack opened");
+      expect(scripts[0]).toContain("+ 7200 ))");
+    });
+
+    it("a host not asked to be ephemeral is armed with nothing", async () => {
+      scripts.length = 0;
+      const env = {
+        ...hostedEnv(tmp),
+        GITHUB_ACTIONS: "",
+        RUNNER_ENVIRONMENT: "",
+      };
+      await expect(hostUp(machine, stopAtStack(env))).rejects.toThrow(
+        "stack opened",
+      );
+      expect(scripts).toEqual([]);
+    });
+
+    it("a host refused for its state is armed with nothing: the refusal comes first", async () => {
+      scripts.length = 0;
+      await expect(
+        hostUp(machine, stopAtStack(hostedEnv(tmp))),
+      ).rejects.toThrow(/GitHub-hosted runner/);
+      expect(scripts).toEqual([]);
+    });
+
+    it("an ephemeral state is never asked about by the check itself", () => {
+      expect(() =>
+        assertStateOutlivesRun(withBackend("ephemeral"), {
+          GITHUB_ACTIONS: "true",
+        }),
+      ).not.toThrow();
+    });
+
+    it("the command line has no flag that throws a state away", async () => {
+      const err: string[] = [];
+      const io = {
+        out: () => {},
+        err: (s: string) => err.push(s),
+        env: hostedEnv(tmp),
+      };
+      const code = await run(
+        ["host", "up", "--host", "local", "--ephemeral"],
+        io as never,
+      );
+      expect(code).toBe(2);
+      expect(err.join("\n")).toMatch(/--ephemeral/);
+    });
+  });
+
+  describe("--ttl and host down of an ephemeral host", () => {
+    let tmp: string;
+    let specFile: string;
+    let ephemeralFile: string;
+    beforeEach(() => {
+      tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ttl-"));
+      specFile = path.join(tmp, "docker.yml");
+      fs.copyFileSync(
+        path.join(REPO_ROOT, "examples/.hq/hosts/docker.yml"),
+        specFile,
+      );
+      const raw = yaml.parse(fs.readFileSync(specFile, "utf8")) as {
+        state: { orchestrator: { backend: string } };
+      };
+      raw.state.orchestrator.backend = "ephemeral";
+      ephemeralFile = path.join(tmp, "ephemeral.yml");
+      fs.writeFileSync(ephemeralFile, yaml.stringify(raw));
+    });
+    afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+    const cli = async (args: string[]) => {
+      const err: string[] = [];
+      const code = await run(args, {
+        out: () => {},
+        err: (s: string) => err.push(s),
+        env: { XDG_CONFIG_HOME: tmp },
+      } as never);
+      return { code, err: err.join("\n") };
+    };
+
+    it("--ttl on a host whose state is not ephemeral is refused: a host with no end of its own has no life to set", async () => {
+      const r = await cli(["host", "up", "--host", specFile, "--ttl", "2h"]);
+      expect(r.code).toBe(2);
+      expect(r.err).toMatch(/--ttl.*backend: ephemeral/);
+    });
+
+    it("a --ttl that is not a duration, or is over seven days, is refused before anything is read", async () => {
+      for (const ttl of ["soon", "30d"]) {
+        const r = await cli([
+          "host",
+          "up",
+          "--host",
+          ephemeralFile,
+          "--ttl",
+          ttl,
+        ]);
+        expect(r.code).not.toBe(0);
+        expect(r.err).toMatch(/--ttl/);
+      }
+    });
+
+    it("host converge takes no --ttl", async () => {
+      const r = await cli([
+        "host",
+        "converge",
+        "--host",
+        specFile,
+        "--ttl",
+        "1h",
+      ]);
+      expect(r.code).toBe(2);
+    });
+
+    it("host down on a hosted runner is refused for a file state, and for an ephemeral one it goes on", async () => {
+      const spec = HostSpecSchema.parse(
+        yaml.parse(fs.readFileSync(specFile, "utf8")),
+      );
+      const ephemeral = HostSpecSchema.parse(
+        yaml.parse(fs.readFileSync(ephemeralFile, "utf8")),
+      );
+      const env = {
+        GITHUB_ACTIONS: "true",
+        RUNNER_ENVIRONMENT: "github-hosted",
+        XDG_CONFIG_HOME: tmp,
+      };
+      const deps = {
+        env,
+        fetch: fakeFetch([]).fetch,
+        log: () => {},
+        ssh: { run: async () => "", waitReady: async () => {} },
+        infraRun: async () => {
+          throw new Error("stack opened");
+        },
+        automation: {
+          open: async () => {
+            throw new Error("stack opened");
+          },
+        },
+      } as never;
+      await expect(hostDown(spec, deps)).rejects.toThrow(
+        /GitHub-hosted runner.*backend: ephemeral/,
+      );
+      await expect(hostDown(ephemeral, deps)).rejects.toThrow("stack opened");
+    });
+  });
+
   it("host down refuses the same state: a removal from an empty state reports success and removes nothing", async () => {
     const local = freshSpec({
       state: {
         provider: "orchestrator",
-        orchestrator: { backend: "local", app: "acme-hosts" },
+        orchestrator: { backend: "file", app: "acme-hosts" },
       },
     } as never);
     const hosted = {
@@ -438,12 +670,13 @@ describe("the aws state home with a role", () => {
       awsInput(
         { roleArn: ROLE },
         {
-          compute: {
+          machine: {
             provider: "aws",
             aws: { region: "eu-west-1" },
             firewall: { web: true },
-            sshKeyFrom: base.compute.sshKeyFrom,
           },
+          runtime: "compose",
+          transport: { provider: "ssh" },
           ingress: { provider: "direct", tls: { email: "ops@acme.example" } },
           dns: {
             provider: "route53",

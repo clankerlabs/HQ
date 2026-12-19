@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { sizePods } from "./container/admission.js";
-import { podFixedMemoryMib } from "./container/compose.js";
+import { podFixedMemoryMib } from "./pod/build.js";
 import { fetchTextVia } from "./container/fleet-sync.js";
 import { renderDiscoveryLine } from "./fleet/discover.js";
 import { FLEET_FILE, resolveFleetFile } from "./fleet/fleet-file.js";
@@ -139,6 +139,7 @@ export async function planHostVerb(ctx: VerbContext): Promise<number> {
       {
         members,
         memberMemory: parsed.fleet.pod?.limits?.memory,
+        memberCpus: parsed.fleet.pod?.limits?.cpus,
         fixedMib: podFixedMemoryMib([], true),
       },
       n,

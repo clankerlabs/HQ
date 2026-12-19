@@ -5,6 +5,74 @@ What stays the same between releases, and how a removal is announced, is in
 [docs/stability.md](docs/stability.md). To take a release into a copy you run, see
 [UPGRADING.md](UPGRADING.md).
 
+## v3.0.0 (2026-12-19)
+
+- fix(gateway): the relay names the TLS error and its code
+- fix(gateway): a test file that never ends fails by name after 5 minutes
+- test(gateway): a test server never inherits the machine's proxy
+- refactor(gateway): a review's state and a schedule's life as machines
+- refactor(host): the inbox's one-time key as a machine
+- refactor(host): host up as one machine over its steps and applies
+- refactor(host): gateway backup and restore as one machine
+- refactor(container): checkpoint restore as states, not a closure
+- refactor(container): name how a pod run ends and the stream phases
+- refactor(host): host down and resources destroy as explicit machines
+- refactor(container): one machine for the provision and sync read loop
+- fix(docs): keep the merged docs inside the public-copy rules
+- fix(host): host move refuses two hosts on one machine, drops handover
+- feat(host): host move keeps the gateway's tailnet name
+- fix(host): host move keeps the target's data and gets the reader image
+- fix(images): the CA reaches the Features; print the Dockerfile
+- fix(host): name the move machine's table test, give the verb a skill
+- feat(host): hq host move, a resumable move of a host and its pods
+- feat(container): copy a pod's volumes from one host to another
+- fix(images): Feature test harness root; antigravity test runs alone
+- fix(host): keep the expiry timer out of the runner's job cleanup
+- feat(images): the base image becomes Dev Container Features
+- feat(fleet): report pods idle past sync.idleReportDays
+- feat(host): an ephemeral host stops itself at a hard TTL
+- fix(orchestrator): exec deadline, secrets, rekey; pod model pure
+- feat(orchestrator): an exec provider: a program hands over a machine
+- fix(orchestrator): checkpoints keep secrets out, restores are retryable
+- fix(images): the signer pins its branch, every engine image is checked
+- feat(orchestrator): pod checkpoints, container checkpoint and restore
+- fix(orchestrator): pod run: no root, stoppable, installs, cache declared
+- fix(orchestrator): the profiles table reaches no runtime
+- fix(orchestrator): budget covers place, disk and every applying verb
+- fix(orchestrator): the machine's billing type stays in its module
+- fix(images): a checker that cannot be pulled is not a missing signature
+- fix(images): carry publish-images, name the signer in the quickstart
+- feat(orchestrator): hq pod run: the uncommitted tree, its exit code
+- feat(images)!: multi-arch signed images, base pulled from a mirror
+- feat(orchestrator): a money budget on the host spec
+- fix(orchestrator): check gateway archives, refuse old images
+- fix(orchestrator): the docker template runs hq as root for runAs root
+- fix(orchestrator): no readiness probe for a cluster host
+- fix(pod): the git token is one person's machine's, and leaves with it
+- feat(orchestrator): hq gateway backup and hq gateway restore
+- feat(pod): a host with no gateway hands pods the platform's git token
+- fix(orchestrator): cache volumes: uv copy, isolation, booted smoke
+- feat(orchestrator)!: profiles as data, and a doctor per profile
+- fix(coordinator): channel session as its own agent, tag-free content
+- fix(orchestrator): close the gaps the review of the stage runtime found
+- feat(orchestrator): a kind cluster on this machine as a machine step
+- feat(orchestrator): cache volumes keyed by lockfile
+- feat(coordinator): push board events into a session with mcp --channel
+- feat(orchestrator)!: profiles name what you hand HQ
+- fix(coordinator): serve the HQ's .hq/.agents/skills with mcp --skills
+- feat(orchestrator): a machine host's runtime is stage resources
+- fix(orchestrator): server shell path, runtime refusal first, prose
+- feat(coordinator): serve the HQ's skills over MCP with mcp --skills
+- fix(images): keep the library copy until skills are served over MCP
+- feat(orchestrator)!: host spec says machine, runtime and transport
+- feat(images): copy library skills only for harnesses without MCP skills
+- fix(pod): the model names its secrets, its needs and its sizes
+- fix(images): pin Claude Code 2.1.351, which opens MCP by discover
+- feat(coordinator): speak MCP revision 2026-07-28 in coordinator mcp
+- refactor(pod): a portable pod model the compose runtime renders
+- test(host): stop the --ephemeral test at the store, off the network
+- feat(host): host up --ephemeral for a host that is the runner
+
 ## v2.2.0 (2026-12-17)
 
 - test(images): list the machine proxy's sudoers drop-in with its reason

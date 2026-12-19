@@ -1,12 +1,13 @@
 #!/usr/bin/env node
-// Move the Antigravity CLI pin (images/base/antigravity.pin.json) to the version Google's
-// release manifests name now, and show what changes.
+// Move the Antigravity CLI pin (`files.antigravity` of images/features/src/antigravity/sources.json, the
+// pin file of the `antigravity` Feature) to the version Google's release manifests name now, and show
+// what changes.
 //
 //   node scripts/bump-antigravity-pin.mjs            show the change, write nothing
-//   node scripts/bump-antigravity-pin.mjs --write    write the pin file
+//   node scripts/bump-antigravity-pin.mjs --write    write the pin file (that one entry, nothing else)
 //   node scripts/bump-antigravity-pin.mjs --verify   also download each tarball and check its SHA-512
 //
-// The base image installs exactly the file the pin names and checks its SHA-512 (images/base/Dockerfile),
+// The base image installs exactly the file the pin names and checks its SHA-512 (images/features/src/antigravity/install.sh),
 // so a bump is a reviewed change to one file, named in the release notes. This script is run by a
 // person; no workflow calls it. It reads two small manifests (and, with --verify, the tarballs).
 
@@ -18,7 +19,15 @@ export const MANIFEST_BASE =
   "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests";
 /** The image's architectures (`dpkg --print-architecture`) and the manifest platform each one is. */
 export const PLATFORMS = { amd64: "linux_amd64", arm64: "linux_arm64" };
-const PIN_FILE = path.join("images", "base", "antigravity.pin.json");
+const PIN_FILE = path.join(
+  "images",
+  "features",
+  "src",
+  "antigravity",
+  "sources.json",
+);
+/** The entry of the pin file this script owns. */
+const ENTRY = "antigravity";
 
 /** What a manifest must carry; anything else is refused rather than written into the pin. */
 function entryOf(platform, manifest) {
@@ -57,9 +66,25 @@ export function pinFromManifests(manifests) {
   return { version, ...pin };
 }
 
-/** The pin as the file holds it (stable key order, a final newline). */
-export const render = (pin) =>
-  `${JSON.stringify({ version: pin.version, amd64: pin.amd64, arm64: pin.arm64 }, null, 2)}\n`;
+/** The pin file's Antigravity entry. */
+export const pinOf = (sources) => sources.files[ENTRY];
+
+/**
+ * The pin file with `pin` as its Antigravity entry, as the file holds it: every other entry as it
+ * was, the entry's own keys in a stable order, two-space indentation and a final newline.
+ */
+export const render = (sources, pin = pinOf(sources)) =>
+  `${JSON.stringify(
+    {
+      ...sources,
+      files: {
+        ...sources.files,
+        [ENTRY]: { version: pin.version, amd64: pin.amd64, arm64: pin.arm64 },
+      },
+    },
+    null,
+    2,
+  )}\n`;
 
 /** Human-readable lines for what a bump changes; empty when nothing does. */
 export function describeChange(before, after) {
@@ -98,7 +123,8 @@ export async function bump({
   write = false,
   verify = false,
 }) {
-  const before = JSON.parse(readPin());
+  const sources = JSON.parse(readPin());
+  const before = pinOf(sources);
   const manifests = {};
   for (const arch of Object.keys(PLATFORMS))
     manifests[arch] = await fetchJson(
@@ -115,7 +141,7 @@ export async function bump({
     }
   }
   const lines = describeChange(before, after);
-  const text = render(after);
+  const text = render(sources, after);
   const changed = lines.length > 0;
   if (changed && write) writePin(text);
   return { changed, lines, text };
@@ -150,7 +176,7 @@ async function main(argv) {
   console.log(r.lines.join("\n"));
   console.log(
     flags.has("--write")
-      ? `\nwrote ${PIN_FILE}. Name the new version in the release notes; the base-image job builds and runs it.`
+      ? `\nwrote ${PIN_FILE} (files.${ENTRY}). Name the new version in the release notes; the base-image job builds and runs it.`
       : "\nnothing written (--write writes the pin file).",
   );
   return 0;

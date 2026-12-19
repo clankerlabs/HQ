@@ -23,6 +23,7 @@ import {
 } from "./policy.js";
 import {
   engineModule,
+  importedProviderPins,
   prepareWorkdir,
   providerPins,
   workdirFor,
@@ -253,6 +254,8 @@ export async function openRepoInfra(o: RepoInfraOptions): Promise<RepoInfra> {
       exportName: "orchestratorRepo",
       removal: protect ? "retain-all" : "remove",
       providers: providerPins(),
+      // The program imports the runtimes' packages whatever the config declares: they must resolve.
+      installProviders: { ...providerPins(), ...importedProviderPins() },
     },
     {
       configModule: bundled,

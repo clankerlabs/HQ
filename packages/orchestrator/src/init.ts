@@ -161,14 +161,14 @@ export function renderTemplate(
     let line = raw;
     // Each leading `%%?name%%` is a condition and all of them must hold: `%%?a%%%%?b%%` needs both.
     let kept = true;
-    for (let cond = /^%%\?([A-Za-z]+)%%/.exec(line); cond; ) {
+    for (let cond = /^%%\?([A-Za-z][A-Za-z0-9]*)%%/.exec(line); cond; ) {
       if (!values[cond[1]!]) kept = false;
       line = line.slice(cond[0].length);
-      cond = /^%%\?([A-Za-z]+)%%/.exec(line);
+      cond = /^%%\?([A-Za-z][A-Za-z0-9]*)%%/.exec(line);
     }
     if (!kept) continue;
     out.push(
-      line.replace(/%%([A-Za-z]+)%%/g, (_, k: string) => {
+      line.replace(/%%([A-Za-z][A-Za-z0-9]*)%%/g, (_, k: string) => {
         const v = values[k];
         if (v === undefined)
           throw new Error(`template value \`${k}\` is not set`);

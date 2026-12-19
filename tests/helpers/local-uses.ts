@@ -12,6 +12,7 @@ export const LOCAL_USES: readonly string[] = [
   "./.factory/.github/actions/drift",
   "./.factory/.github/actions/npm-publish",
   "./.factory/.github/actions/previews",
+  "./.factory/.github/actions/publish-images",
   "./.factory/.github/actions/release-infra",
   "./.factory/.github/actions/release-static",
   "./.factory/.github/actions/release-validate",

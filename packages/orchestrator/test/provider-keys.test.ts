@@ -19,15 +19,18 @@ describe("hostProviderKeys", () => {
   const base = freshSpec();
   const vendorFree = HostSpecSchema.parse({
     ...JSON.parse(JSON.stringify(base)),
-    compute: {
-      provider: "existing-host",
-      existingHost: { address: "198.51.100.7", sshUser: "ubuntu" },
-      firewall: { ssh: true },
-      sshKeyFrom: base.compute.sshKeyFrom,
+    machine: { provider: "existing", firewall: { ssh: true } },
+    runtime: "compose",
+    transport: {
+      provider: "ssh",
+      ssh: {
+        address: "198.51.100.7",
+        user: "ubuntu",
+      },
     },
     ingress: { provider: "none" },
     dns: { provider: "manual", zones: base.dns.zones },
-    access: { provider: "ssh-direct" },
+    access: { provider: "none" },
   });
 
   it("the reference host (Hetzner, tunnel, Cloudflare DNS) uses hcloud, cloudflare and random", () => {
@@ -71,10 +74,10 @@ describe("hostProviderKeys", () => {
     const example = loadSpec(
       path.join(REPO_ROOT, "examples", ".hq", "hosts", "vendor-free.yml"),
     );
-    expect(example.compute.provider).toBe("existing-host");
+    expect(example.machine.provider).toBe("existing");
     expect(example.ingress.provider).toBe("direct");
     expect(example.dns.provider).toBe("manual");
-    expect(example.state.orchestrator?.backend).toBe("local");
+    expect(example.state.orchestrator?.backend).toBe("file");
     expect(hostProviderKeys(example)).toEqual([]);
     expect(requiredSecrets(example).map((r) => r.name)).toEqual([
       "hostSshPrivateKey",

@@ -1,0 +1,13 @@
+{
+  "id": "tsx",
+  "version": "1.0.0",
+  "name": "tsx",
+  "description": "tsx, which runs TypeScript files directly. The version is the repository's own pin (package.json), not whatever the registry serves.",
+  "options": {
+    "version": {
+      "type": "string",
+      "default": "4.20.6",
+      "description": "The exact version of tsx."
+    }
+  }
+}

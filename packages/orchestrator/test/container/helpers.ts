@@ -1,7 +1,8 @@
 import { createHash, generateKeyPairSync } from "node:crypto";
+import { answerSignedImages } from "../helpers/signed-images.js";
 import * as path from "node:path";
 import type { StackHandle } from "../../src/host/engine.js";
-import type { SshTarget } from "../../src/host/ssh.js";
+import type { SshTarget } from "../../src/transport/ssh.js";
 import type { ContainerDeps } from "../../src/container/deps.js";
 import { podInputFromRead } from "../../src/container/input.js";
 import {
@@ -431,6 +432,8 @@ export async function containerFake(opts: FakeOptions = {}): Promise<Fake> {
         sshScripts.push({ target, script });
         const hooked = opts.sshHook?.(script, n);
         if (hooked !== undefined) return hooked;
+        const signed = answerSignedImages(script);
+        if (signed !== undefined) return signed;
         if (script === RUNTIME_PROBE) return `${JSON.stringify(runtimes)}\n`;
         if (
           script.includes("container.json") &&
@@ -864,7 +867,7 @@ export function isolationAnswer(
       );
     }
   }
-  const net = /docker network inspect '([^']+)-front'/.exec(script)?.[1];
+  const net = /docker ps --filter network='([^']+)-front'/.exec(script)?.[1];
   const project = net ?? "dev-alice";
   const container = script.includes("iptables -C")
     ? `${project}-net-1`

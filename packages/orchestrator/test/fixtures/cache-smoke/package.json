@@ -1,0 +1,9 @@
+{
+  "name": "cache-smoke",
+  "version": "1.0.0",
+  "private": true,
+  "packageManager": "pnpm@10.28.0",
+  "dependencies": {
+    "express": "4.21.2"
+  }
+}

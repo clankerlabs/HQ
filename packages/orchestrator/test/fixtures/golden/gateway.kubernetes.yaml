@@ -1,0 +1,274 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-env
+  namespace: local-system
+  labels:
+    app.kubernetes.io/name: gateway
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+data:
+  GATEWAY_GITHUB_REPOS: acme/hello
+  GATEWAY_PUBLIC_ORIGIN: http://gateway.localhost
+  GATEWAY_DEFAULT_WORKSPACE: hello
+  GATEWAY_POD_ZONE: localhost
+  GATEWAY_APP_ORIGIN: http://app.localhost
+  GATEWAY_APP_DIR: /app/web
+  GATEWAY_APP_PORT: "8788"
+  GATEWAY_CONNECT_SERVERS: "[]"
+  GATEWAY_TOKEN_TTL_DAYS: "30"
+  GATEWAY_ACCESS_RECHECK_S: "600"
+  GATEWAY_BROKER_TOKEN_TTL_DAYS: "7"
+  GATEWAY_GITHUB_APP_ID: "1234567"
+  GATEWAY_GITHUB_CLIENT_ID: Iv1.client-id
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: gateway-secrets
+  namespace: local-system
+  labels:
+    app.kubernetes.io/name: gateway
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+type: Opaque
+stringData:
+  gateway_github_client_secret: client-secret-LEAK-CANARY
+  gateway_github_app_key: app-key-LEAK-CANARY
+  gateway_broker_secret: broker-key-LEAK-CANARY-abcdefghijklmnop
+  gateway_broker_secret_previous: ""
+  gateway_connect_key: ""
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: gateway-data
+  namespace: local-system
+  labels:
+    app.kubernetes.io/name: gateway
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+  namespace: local-system
+  labels:
+    app.kubernetes.io/name: gateway
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: gateway
+  ports:
+    - name: api
+      port: 8787
+      targetPort: api
+      protocol: TCP
+    - name: app
+      port: 8788
+      targetPort: app
+      protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gateway
+  namespace: local-system
+  labels:
+    app.kubernetes.io/name: gateway
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: gateway
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - protocol: TCP
+          port: 8787
+        - protocol: TCP
+          port: 8788
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              app.kubernetes.io/part-of: local
+      ports:
+        - protocol: TCP
+          port: 8787
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: gateway
+  namespace: local-system
+  labels:
+    app.kubernetes.io/name: gateway
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+spec:
+  replicas: 1
+  serviceName: gateway
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gateway
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gateway
+        app.kubernetes.io/component: gateway
+        app.kubernetes.io/managed-by: hq
+        app.kubernetes.io/part-of: local
+      annotations:
+        net.clanker.factory/env-sha256: ef815036c4b518098b0395c49920dfbc1b136887c19a5c9ca78052f732a23b28
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: gateway
+          image: ghcr.io/acme/factory-gateway:v1.0.0
+          ports:
+            - name: api
+              containerPort: 8787
+            - name: app
+              containerPort: 8788
+          envFrom:
+            - configMapRef:
+                name: gateway-env
+          env:
+            - name: GATEWAY_GITHUB_CLIENT_SECRET_FILE
+              value: /run/secrets/gateway_github_client_secret
+            - name: GATEWAY_GITHUB_APP_KEY_FILE
+              value: /run/secrets/gateway_github_app_key
+            - name: GATEWAY_BROKER_SECRET_FILE
+              value: /run/secrets/gateway_broker_secret
+            - name: GATEWAY_BROKER_SECRET_PREVIOUS_FILE
+              value: /run/secrets/gateway_broker_secret_previous
+            - name: GATEWAY_CONNECT_KEY_FILE
+              value: /run/secrets/gateway_connect_key
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: credentials
+              mountPath: /run/secrets
+              readOnly: true
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: api
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 12
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: api
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: api
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 100m
+              memory: 512Mi
+            limits:
+              memory: 2048Mi
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: gateway-data
+        - name: credentials
+          secret:
+            secretName: gateway-secrets
+            defaultMode: 288
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: gateway
+  namespace: local-system
+  labels:
+    app.kubernetes.io/name: gateway
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: hq
+      namespace: local-system
+  hostnames:
+    - gateway.localhost
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: gateway
+          port: 8787
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: gateway-app
+  namespace: local-system
+  labels:
+    app.kubernetes.io/name: gateway
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/managed-by: hq
+    app.kubernetes.io/part-of: local
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: hq
+      namespace: local-system
+  hostnames:
+    - app.localhost
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: gateway
+          port: 8788

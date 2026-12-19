@@ -11,22 +11,28 @@
 id: acme-dev
 namePrefix: acme-dev
 
-compute:
+machine:
   provider: hetzner
   hetzner:
     serverType: cpx32
     location: hel1
     image: ubuntu-24.04
     tokenFrom: secret:hetznerToken
-  # Minted on the runner by the first `host up` and stored under these two
-  # names; nothing seeds them.
-  sshKeyFrom:
-    privateKey: secret:hostSshPrivateKey
-    publicKey: secret:hostSshPublicKey
   # No `firewall.ssh`, no `firewall.mosh`: the cloud firewall carries ICMP and
   # nothing else. The converge reaches the host over the tailnet, web traffic
   # arrives through the outbound tunnel, and a developer reaches their pod on
   # the pod's own tailnet device.
+
+runtime: compose
+
+transport:
+  provider: ssh
+  ssh:
+    # Minted on the runner by the first `host up` and stored under these two
+    # names; nothing seeds them.
+    keyFrom:
+      privateKey: secret:hostSshPrivateKey
+      publicKey: secret:hostSshPublicKey
 
 ingress:
   provider: cloudflare-tunnel

@@ -149,18 +149,26 @@ export function policyEnv(data: FleetPolicy | undefined): NodeJS.ProcessEnv {
   };
 }
 
+/**
+ * What a violation says beside its name when it carries no detail of its own: one entry per rule, so a
+ * rule added to `PolicyRule` is a compile error here until it says what it needs to.
+ */
+const RULE_NOTE: Readonly<Record<PolicyRule, string>> = {
+  "data-loss": "",
+  "durable-object":
+    " (a Worker with Durable Objects: their storage goes with it)",
+  dns: "",
+  "protected-stage": " (this stage is protected)",
+  "protected-kind": "",
+  "stage-count": "",
+};
+
 export function renderViolations(v: readonly PolicyViolation[]): string {
   return v
     .map(
       (x) =>
         `  ${x.rule}: ${x.op} ${x.type} \`${x.name}\`${
-          x.detail
-            ? ` (${x.detail})`
-            : x.rule === "protected-stage"
-              ? " (this stage is protected)"
-              : x.rule === "durable-object"
-                ? " (a Worker with Durable Objects: their storage goes with it)"
-                : ""
+          x.detail ? ` (${x.detail})` : RULE_NOTE[x.rule]
         }`,
     )
     .join("\n");

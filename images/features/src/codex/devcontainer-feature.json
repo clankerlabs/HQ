@@ -1,0 +1,18 @@
+{
+  "id": "codex",
+  "version": "1.0.0",
+  "name": "Codex",
+  "description": "Codex (`codex`) and the Agent Client Protocol adapter `codex-acp`. Pinned to exact versions; the sign-in is the developer's own and no credential is baked.",
+  "options": {
+    "version": {
+      "type": "string",
+      "default": "0.155.1",
+      "description": "The exact version of @openai/codex."
+    },
+    "acpVersion": {
+      "type": "string",
+      "default": "2.5.0",
+      "description": "The exact version of @agentclientprotocol/codex-acp."
+    }
+  }
+}

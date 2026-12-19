@@ -1,11 +1,16 @@
 # The host owner's spec, vendored into the caller repo.
 id: acme
 namePrefix: acme-dev
-compute:
+machine:
   provider: hetzner
   hetzner:
     serverType: cpx22
     location: hel1
+
+runtime: compose
+
+transport:
+  provider: ssh
 ingress:
   provider: cloudflare-tunnel
   accountId: acmeacct

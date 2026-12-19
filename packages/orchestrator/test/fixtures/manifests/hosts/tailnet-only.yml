@@ -1,11 +1,16 @@
 # Fixture host: `ingress: none` — reachable over Tailscale only.
 id: tailnet-only
 namePrefix: acme-dev
-compute:
+machine:
   provider: hetzner
   hetzner:
     serverType: cpx22
     location: hel1
+
+runtime: compose
+
+transport:
+  provider: ssh
 ingress:
   provider: none
 dns:

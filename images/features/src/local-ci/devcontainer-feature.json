@@ -1,0 +1,13 @@
+{
+  "id": "local-ci",
+  "version": "1.0.0",
+  "name": "run-local-ci",
+  "description": "run-local-ci (`local-ci`), which runs a repository's GitHub Actions workflows in the pod's own Docker. Inert without the inner-docker Feature.",
+  "options": {
+    "version": {
+      "type": "string",
+      "default": "0.18.0",
+      "description": "The exact version of run-local-ci."
+    }
+  }
+}

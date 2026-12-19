@@ -21,7 +21,7 @@
   },
   "scripts": {
     "start": "node bin/gateway-server.mjs serve",
-    "test": "node scripts/build.mjs && node --test --test-concurrency=4 \"test/**/*.test.mjs\"",
+    "test": "node scripts/build.mjs && node --test --test-timeout=300000 --test-concurrency=4 \"test/**/*.test.mjs\"",
     "build": "node scripts/build.mjs",
     "knip": "knip"
   },

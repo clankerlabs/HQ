@@ -11,7 +11,7 @@ import { tailscaleHostname } from "./layout.js";
  * The RUNNER'S side of the tailnet: how `host converge`,
  * `host diagnostics` and every container verb reach a host whose spec says
  * `access.provider: tailscale` — over the tailnet, so the host's TCP/22 is
- * closed to the world (providers/compute/hetzner.ts `firewallRules`).
+ * closed to the world (providers/machine/hetzner.ts `firewallRules`).
  *
  * Where the engine runs decides what happens:
  *   - a machine already on the tailnet (an operator's laptop, a runner a
@@ -28,7 +28,7 @@ import { tailscaleHostname } from "./layout.js";
  *     peer (not joined yet — `host up`'s first converge —, or a tailnet ACL
  *     that does not let the host's tag reach itself): the caller falls back
  *     to the public address and says why. That is a USABILITY fallback, not
- *     a security one: with `compute.firewall.ssh` unset the public 22 is
+ *     a security one: with `machine.firewall.ssh` unset the public 22 is
  *     closed and the ssh fails by name.
  *
  * The key never touches argv: `tailscale up --auth-key=file:<0600 temp file>`

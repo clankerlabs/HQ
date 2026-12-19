@@ -107,6 +107,52 @@ export async function mintHostAuthKey(
   return key;
 }
 
+/**
+ * A tagged, single-use, pre-authorised, NON-ephemeral key for ONE device that is none of the host's own
+ * (the gateway's device of `ingress.provider: tailnet`, `providers/ingress/tailnet.ts`): the same request as
+ * the host's, with the tag the caller names. Non-ephemeral for the host's reason: a restart must not
+ * delete the record of a device whose state is kept.
+ */
+export async function mintTaggedAuthKey(
+  c: TailscaleClient,
+  tag: string,
+  description: string,
+): Promise<string> {
+  const token = await accessToken(c);
+  const res = await c.fetch(KEYS_URL, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(preauthKeyRequest(tag, description)),
+  });
+  const text = await res.text();
+  if (!res.ok)
+    throw new Error(
+      `Tailscale key creation failed: HTTP ${res.status} ${text.trim().slice(0, 300)} — the OAuth client must be allowed to mint ${tag} keys (auth_keys write)`,
+    );
+  const key = (JSON.parse(text) as { key?: string }).key;
+  if (!key) throw new Error("Tailscale key creation returned no key");
+  return key;
+}
+
+/** Every device of the tailnet the OAuth client may read (`devices:core` read). */
+export async function readTailnetDevices(
+  c: TailscaleClient,
+): Promise<TailnetDevice[]> {
+  const token = await accessToken(c);
+  const res = await c.fetch(DEVICES_URL, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const text = await res.text();
+  if (!res.ok)
+    throw new Error(
+      `Tailscale device list failed: HTTP ${res.status} — the OAuth client must be allowed to read devices (devices:core read)`,
+    );
+  return devicesOf(text);
+}
+
 /** How long a runner's join key lives: it is used once, seconds after it is minted. */
 const RUNNER_KEY_TTL_SECONDS = 600;
 

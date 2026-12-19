@@ -1,0 +1,13 @@
+{
+  "apt": {
+    "docker": {
+      "key": "https://download.docker.com/linux/debian/gpg",
+      "fingerprint": "9DC858229FC7DD38854AE2D88D81803C0EBFCD88",
+      "source": "https://download.docker.com/linux/debian bookworm stable"
+    }
+  },
+  "tools": {
+    "http://deb.debian.org/debian": "apt-get, from the base image's own sources",
+    "http://deb.debian.org/debian-security": "apt-get: the security updates the same sources name"
+  }
+}

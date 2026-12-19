@@ -1,19 +1,19 @@
 import type { HostSpec } from "./host.js";
 import {
-  computeProvider,
+  machineProvider,
   type HostCapacity,
   type ServerSize,
-} from "../providers/compute/index.js";
+} from "../providers/machine/index.js";
 
-export { HETZNER_SERVER_TYPES } from "../providers/compute/hetzner-sizes.js";
+export { HETZNER_SERVER_TYPES } from "../providers/machine/hetzner-sizes.js";
 
 /**
- * What the host can hold: what the SPEC states (`compute.capacity`, any
- * provider) wins; otherwise what the compute provider knows about the size the
+ * What the host can hold: what the SPEC states (`machine.capacity`, any
+ * provider) wins; otherwise what the machine provider knows about the size the
  * spec names. Unknown: undefined, and the check says "cannot verify".
  */
 function hostCapacity(host: HostSpec): HostCapacity | undefined {
-  const stated = host.compute.capacity;
+  const stated = host.machine.capacity;
   if (stated)
     return {
       size: {
@@ -23,12 +23,17 @@ function hostCapacity(host: HostSpec): HostCapacity | undefined {
       },
       label: "stated capacity",
     };
-  return computeProvider(host).capacity(host);
+  return machineProvider(host).capacity(host);
 }
 
-/** The host's memory in GiB, from its stated capacity or what its compute provider knows; `undefined` when neither does. */
+/** The host's memory in GiB, from its stated capacity or what its machine provider knows; `undefined` when neither does. */
 export function hostCapacityGib(host: HostSpec): number | undefined {
   return hostCapacity(host)?.size.memory;
+}
+
+/** The host's processor count, from its stated capacity or what its machine provider knows (this machine reads its own); `undefined` when neither does. */
+export function hostCapacityCpus(host: HostSpec): number | undefined {
+  return hostCapacity(host)?.size.cpus;
 }
 
 /**
@@ -39,7 +44,7 @@ export function hostCapacityGib(host: HostSpec): number | undefined {
  * `{cores, memory}`).
  *
  * The host's size comes from `hostCapacity`: the spec's own
- * `compute.capacity` (any provider), else what the compute provider knows
+ * `machine.capacity` (any provider), else what the machine provider knows
  * about the size the spec names. It is deliberately a WARNING, not a refusal,
  * when the size is unknown: a stale table must never refuse a container that
  * would have fit, so an unknown size says "cannot verify" and the provision
@@ -122,7 +127,7 @@ export function checkHostRequirements(
 
   if (req.gpu === true || (typeof req.gpu === "object" && req.gpu !== null))
     errors.push(
-      `\`hostRequirements.gpu\` is refused: the factory's compute providers have no GPU hosts (\`"optional"\` is accepted and ignored)`,
+      `\`hostRequirements.gpu\` is refused: the factory's machine providers have no GPU hosts (\`"optional"\` is accepted and ignored)`,
     );
 
   const wants = {
@@ -142,8 +147,8 @@ export function checkHostRequirements(
   const cap = hostCapacity(host);
   if (!cap) {
     warnings.push(
-      computeProvider(host).capacityHint(host) ??
-        `hostRequirements cannot be verified against host \`${host.id}\`: \`compute.provider: ${host.compute.provider}\` names no server size the engine knows — state it under \`compute.capacity\``,
+      machineProvider(host).capacityHint(host) ??
+        `hostRequirements cannot be verified against host \`${host.id}\`: \`machine.provider: ${host.machine.provider}\` names no server size the engine knows — state it under \`machine.capacity\``,
     );
     return { errors, warnings };
   }

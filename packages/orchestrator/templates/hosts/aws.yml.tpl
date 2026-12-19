@@ -3,24 +3,32 @@
 # One AWS account holds everything: the instance, its firewall, a static
 # address, one wildcard DNS record, and the state. The engine uses the
 # credentials your shell or runner already has (a role or a profile); no key
-# is stored unless you add `compute.aws.credentialsFrom`.
+# is stored unless you add `machine.aws.credentialsFrom`.
 id: %%id%%
 namePrefix: %%id%%
 
-compute:
+# What the engine creates (an instance), how pods run on it (Compose on its
+# Docker) and how the engine reaches it (ssh).
+machine:
   provider: aws
   aws:
     region: %%region%%
     instanceType: %%instanceType%%
   firewall:
-    # The first setup logs in over ssh on the public address.
+    # The engine logs in over ssh on the public address.
     ssh: true
     # 80 and 443, for the web names and their certificates.
     web: true
-  # Created by the first `host up` and stored under these two names.
-  sshKeyFrom:
-    privateKey: secret:hostSshPrivateKey
-    publicKey: secret:hostSshPublicKey
+
+runtime: compose
+
+transport:
+  provider: ssh
+  ssh:
+    # Created by the first `host up` and stored under these two names.
+    keyFrom:
+      privateKey: secret:hostSshPrivateKey
+      publicKey: secret:hostSshPublicKey
 
 ingress:
   provider: direct
@@ -36,7 +44,9 @@ dns:
     hostedZoneId: %%hostedZone%%
 
 access:
-  provider: ssh-direct
+  # Nobody else reaches the pods over a network of the host's; a pod is
+  # reached with the ssh line `container provision` prints.
+  provider: none
 
 secrets:
   provider: orchestrator
@@ -44,7 +54,7 @@ secrets:
 state:
   provider: orchestrator
   orchestrator:
-    backend: aws
+    backend: s3
     region: %%region%%
     app: %%app%%
 %%?gateway%%
@@ -61,6 +71,8 @@ image:
   # The registry namespace of the images this host pulls: the one your own image pipeline pushes to.
   # `gateway.image` and `image.netImage` default from it.
   namespace: %%imageNamespace%%
+  # The repository whose `images.yml` builds and signs them: the host runs an image only with its signature.
+  signedBy: %%imageSigner%%
 %%?privateImages%%  # The images this host pulls are private: a registry read token, stored under this name.
 %%?privateImages%%  pull:
 %%?privateImages%%    tokenFrom: secret:ghcrPullToken

@@ -1,6 +1,3 @@
-import * as crypto from "node:crypto";
-import * as http from "node:http";
-import type { AddressInfo } from "node:net";
 import type { HostSpec } from "../schema/host.js";
 import { podGateDefaults } from "../schema/gateway-config.js";
 import { secretName } from "../schema/refs.js";
@@ -16,13 +13,19 @@ import {
 
 /**
  * `orchestrator setup github-app`: create the ONE GitHub App a host's gateway
- * acts as, from the host spec, with one approval in a browser.
+ * acts as, from the host spec, with one approval in a browser on ANY device.
  *
  * GitHub's manifest flow: a page posts a JSON manifest to the owner's
  * "new app" page, the owner confirms, GitHub sends the browser back with a
  * one-time code, and that code is exchanged (once, within the hour) for the
- * App's id, private key and its sign-in client. Nothing is typed into a form
- * and no credential passes through a clipboard.
+ * App's id, private key and its sign-in client. Nothing is typed into a form.
+ *
+ * The page is the project's static App page, never a listener on the machine
+ * that runs the engine (`host/github-app-setup.ts` `signInAppLink`): the person
+ * opens one link on a phone or a laptop, the page seals the code to the host's
+ * inbox key, and the sealed text comes back on standard input (`--sealed`). So
+ * the same two steps work from a laptop, a server and an agent's sandbox, none
+ * of which needs a browser of its own, and the code never travels in the open.
  *
  * The App is the gateway's whole GitHub identity:
  *   - installation tokens for the pod broker and the repository gate
@@ -75,6 +78,14 @@ function appOrigin(spec: HostSpec): string {
   return podGateDefaults(spec).appOrigin;
 }
 
+/**
+ * The one sign-in callback this host's App must list: the gateway's app origin and GitHub's callback
+ * path. A host moved to another name needs this one added to the App (`host move`'s handover prints it).
+ */
+export function appCallbackUrl(spec: HostSpec): string {
+  return `${appOrigin(spec)}/auth/callback/github`;
+}
+
 /** The App's name when `--name` gives none. */
 export function defaultAppName(spec: HostSpec): string {
   return `${spec.id}-orchestrator`.slice(0, APP_NAME_MAX);
@@ -82,7 +93,7 @@ export function defaultAppName(spec: HostSpec): string {
 
 /**
  * The manifest for this host. `redirectUrl` is where GitHub sends the browser
- * with the one-time code (this machine, for the local hand-off).
+ * with the one-time code: the App page, which seals it to the host's inbox.
  */
 export function buildManifest(
   spec: HostSpec,
@@ -103,7 +114,7 @@ export function buildManifest(
     url: origin,
     redirect_url: o.redirectUrl,
     // Where GitHub returns a person after "Continue with GitHub" in the app.
-    callback_urls: [`${origin}/auth/callback/github`],
+    callback_urls: [appCallbackUrl(spec)],
     description: `Signs people in to ${spec.gateway.host} and hands its developer containers short-lived, one-repository tokens.`,
     public: false,
     default_permissions: {
@@ -135,42 +146,6 @@ export function newAppUrl(
     ? `/organizations/${encodeURIComponent(owner.org)}/settings/apps/new`
     : "/settings/apps/new";
   return `${webBase}${path}?state=${encodeURIComponent(state)}`;
-}
-
-const esc = (s: string): string =>
-  s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-
-/** The page a person opens: what will be created, and one button. No script. */
-export function manifestPage(
-  manifest: AppManifest,
-  action: string,
-  owner: GithubAppOwner,
-): string {
-  const perms = Object.entries(manifest.default_permissions)
-    .map(([k, v]) => `<li><code>${esc(k)}</code>: ${esc(v)}</li>`)
-    .join("");
-  return `<!doctype html>
-<meta charset="utf-8">
-<title>Create the GitHub App</title>
-<style>body{font:16px/1.5 system-ui,sans-serif;max-width:40rem;margin:3rem auto;padding:0 1rem}button{font:inherit;padding:.6rem 1rem}code{font-size:.95em}</style>
-<h1>Create the GitHub App</h1>
-<p>This creates a private GitHub App named <strong>${esc(manifest.name)}</strong> in ${
-    owner.org
-      ? `the <strong>${esc(owner.org)}</strong> organisation`
-      : "your own account"
-  }. GitHub shows you the same details before anything is created.</p>
-<p>It asks for:</p>
-<ul>${perms}</ul>
-<p>It subscribes to no event and has no webhook.</p>
-<form method="post" action="${esc(action)}">
-<input type="hidden" name="manifest" value="${esc(JSON.stringify(manifest))}">
-<button type="submit">Continue on GitHub</button>
-</form>
-`;
 }
 
 /** What GitHub returns for the one-time code. */
@@ -287,7 +262,7 @@ export function storeFailure(
  * machine names (`host/app-setup.machine.ts`): the record of the App (`signinAppIntent`, no secret),
  * the client secret, the key, the client id, then the id. The id goes LAST: the gateway signs as the
  * id with the key, so an id is never stored before its key, and a run that stops partway leaves a
- * state the next `setup github-app --link` finishes or names.
+ * state the next `setup github-app` finishes or names.
  */
 export async function storeApp(
   spec: HostSpec,
@@ -320,7 +295,7 @@ export async function storeApp(
         written,
         app,
         written.includes(names.privateKey),
-        "`setup github-app --link`",
+        "`setup github-app`",
       );
     }
     if (mine) written.push(name);
@@ -427,6 +402,15 @@ export async function checkInstallations(
   return report;
 }
 
+/**
+ * What `--check` adds after the installations: the callback the App's settings must list for this
+ * host. GitHub does not report an App's callback URLs, so it is stated, never read; only the App's
+ * owner can add one.
+ */
+export function renderCallbackNote(spec: HostSpec): string {
+  return `Sign-in callback this host needs in the App's settings (GitHub does not report it, so this check cannot read it; only the App's owner can add one): ${appCallbackUrl(spec)}`;
+}
+
 export function renderInstallations(r: InstallationReport): string {
   return [
     ...r.installed.map((s) => `installed  ${s}`),
@@ -438,100 +422,4 @@ export function renderInstallations(r: InstallationReport): string {
         ]
       : []),
   ].join("\n");
-}
-
-// ── the local hand-off ────────────────────────────────────────────────────────
-
-export interface HandoffOptions {
-  spec: HostSpec;
-  owner: GithubAppOwner;
-  name?: string | undefined;
-  /** The port to listen on; 0 (the default) takes a free one. */
-  port?: number | undefined;
-  /** Give up after this long without an approval. */
-  timeoutMs?: number | undefined;
-  /** GitHub's web address (default github.com). */
-  webBase?: string | undefined;
-  /** Told the link to open, once the listener is up. */
-  onReady: (url: string) => void;
-}
-
-/**
- * Serve the page on this machine only, wait for GitHub to send the browser
- * back, and return the one-time code. The `state` value ties the answer to
- * this run: a request without it is refused and changes nothing.
- */
-export function waitForManifestCode(o: HandoffOptions): Promise<string> {
-  const state = crypto.randomBytes(16).toString("hex");
-  const webBase = o.webBase ?? GITHUB_WEB;
-  return new Promise<string>((resolve, reject) => {
-    let done = false;
-    const finish = (fn: () => void) => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      server.close();
-      // A browser keeps its connection open; the listener must not outlive its answer.
-      server.closeAllConnections();
-      fn();
-    };
-    const server = http.createServer((req, res) => {
-      const url = new URL(req.url ?? "/", "http://127.0.0.1");
-      const send = (status: number, body: string) => {
-        res.writeHead(status, {
-          "content-type": "text/html; charset=utf-8",
-          "cache-control": "no-store",
-          "referrer-policy": "no-referrer",
-        });
-        res.end(body);
-      };
-      if (req.method !== "GET") return send(405, "<p>Not allowed.</p>");
-      if (url.pathname === "/") {
-        const { port } = server.address() as AddressInfo;
-        const manifest = buildManifest(o.spec, {
-          name: o.name,
-          redirectUrl: `http://127.0.0.1:${port}/callback`,
-        });
-        return send(
-          200,
-          manifestPage(manifest, newAppUrl(webBase, o.owner, state), o.owner),
-        );
-      }
-      if (url.pathname === "/callback") {
-        const code = url.searchParams.get("code") ?? "";
-        const given = url.searchParams.get("state") ?? "";
-        const same =
-          given.length === state.length &&
-          crypto.timingSafeEqual(Buffer.from(given), Buffer.from(state));
-        if (!same || !code)
-          return send(
-            400,
-            "<p>This answer does not belong to the setup that is running. Nothing was changed.</p>",
-          );
-        send(
-          200,
-          "<p>The App is created. You can close this tab and go back to the terminal.</p>",
-        );
-        return finish(() => resolve(code));
-      }
-      return send(404, "<p>Not found.</p>");
-    });
-    const timer = setTimeout(
-      () =>
-        finish(() =>
-          reject(
-            new Error(
-              "nobody approved the App in time — run the setup again when you are at a browser",
-            ),
-          ),
-        ),
-      o.timeoutMs ?? 15 * 60_000,
-    );
-    server.on("error", (e) => finish(() => reject(e)));
-    // This machine only: the page and the code never cross the network.
-    server.listen(o.port ?? 0, "127.0.0.1", () => {
-      const { port } = server.address() as AddressInfo;
-      o.onReady(`http://127.0.0.1:${port}/`);
-    });
-  });
 }

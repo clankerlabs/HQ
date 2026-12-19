@@ -1,0 +1,13 @@
+{
+  "id": "inner-docker",
+  "version": "1.0.0",
+  "name": "Inner Docker",
+  "description": "The Docker engine, for a container that runs its OWN dockerd and never bind-mounts the host's socket: one shared box, one container per engineer, interactive coding agents inside, and a mounted socket is root on the host for every one of them. An unprivileged inner daemon needs sysbox-runc (the container engine sets the runtime when the host has it); under plain runc these binaries are inert and the entrypoint says so. It is what the standard docker-in-docker Feature's id asks for here. The repository key is checked against Docker's published fingerprint before apt is told to trust it.",
+  "options": {},
+  "customizations": {
+    "orchestrator": {
+      "engineFlag": "innerDocker",
+      "standardIds": ["ghcr.io/devcontainers/features/docker-in-docker"]
+    }
+  }
+}

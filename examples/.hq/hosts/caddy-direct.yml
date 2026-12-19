@@ -12,16 +12,21 @@
 id: cd
 namePrefix: cd
 
-compute:
-  provider: existing-host
-  existingHost:
-    address: 203.0.113.10
-    sshUser: root
+machine:
+  provider: existing
   firewall:
     ssh: true
-  sshKeyFrom:
-    privateKey: secret:hostSshPrivateKey
-    publicKey: secret:hostSshPublicKey
+
+runtime: compose
+
+transport:
+  provider: ssh
+  ssh:
+    address: 203.0.113.10
+    user: root
+    keyFrom:
+      privateKey: secret:hostSshPrivateKey
+      publicKey: secret:hostSshPublicKey
 
 ingress:
   provider: caddy-direct
@@ -33,7 +38,7 @@ dns:
   zones: [dev.example.com]
 
 access:
-  provider: ssh-direct
+  provider: none
 
 secrets:
   provider: orchestrator
@@ -41,5 +46,5 @@ secrets:
 state:
   provider: orchestrator
   orchestrator:
-    backend: local
+    backend: file
     app: cd-host

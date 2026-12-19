@@ -1,9 +1,13 @@
 /**
- * No file outside `providers/` branches on WHICH compute vendor a host uses.
- * What the engine needs from "where the VM comes from" is the `ComputeProvider`
- * interface (`packages/orchestrator/src/providers/compute/index.ts`); a vendor's name
- * in a conditional anywhere else is a hole in that seam, and the day a second
- * cloud arrives it is the line that silently treats it as the first.
+ * No file outside `providers/` branches on WHICH machine vendor a host uses.
+ * What the engine needs from "where the machine comes from" is the
+ * `MachineProvider` interface (`packages/orchestrator/src/providers/machine/index.ts`);
+ * a vendor's name in a conditional anywhere else is a hole in that seam, and the
+ * day a second cloud arrives it is the line that silently treats it as the first.
+ *
+ * And the RUNTIME (how pods run: compose, kubernetes, in-place): only
+ * `src/runtime/` reads `runtime` and compares it with a value; every other file
+ * asks the runtime seam.
  *
  * The same holds for the STATE home (a bucket in one vendor's account, or a
  * folder): `StateBackend.home` (`providers/state/types.ts`, chosen by
@@ -23,7 +27,8 @@
  * its seam and collected in `providers/program-env.ts`; the host engine names
  * none.
  *
- * Scanned: the engine's sources outside `providers/`. Allowed: the schema
+ * Scanned: the engine's sources outside `providers/` (and `runtime/` for the
+ * runtime check). Allowed: the schema
  * (it DECLARES the enum and refuses a block that does not fit its provider) and
  * the server-size table (`host-requirements.ts`, data per provider, a named
  * follow-up).
@@ -48,7 +53,16 @@ function walk(dir: string): string[] {
   });
 }
 
-describe("compute vendors are chosen only inside providers/", () => {
+/** Every source file, `providers/` included: the runtime is read in one place only. */
+function walkAll(dir: string): string[] {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const full = path.join(dir, e.name);
+    if (e.isDirectory()) return walkAll(full);
+    return e.name.endsWith(".ts") ? [full] : [];
+  });
+}
+
+describe("machine vendors and runtimes are chosen only inside their seams", () => {
   const files = walk(SRC);
 
   it("finds its files at all", () => {
@@ -56,7 +70,7 @@ describe("compute vendors are chosen only inside providers/", () => {
     expect(files.some((f) => f.endsWith("host/engine.ts"))).toBe(true);
   });
 
-  it("no conditional compares compute.provider with a vendor name outside the seam", () => {
+  it("no conditional compares machine.provider with a vendor name outside the seam", () => {
     const hits: string[] = [];
     for (const f of files) {
       const rel = path.relative(SRC, f).split(path.sep).join("/");
@@ -65,7 +79,7 @@ describe("compute vendors are chosen only inside providers/", () => {
         .split("\n")
         .forEach((line, i) => {
           if (
-            /compute\.provider\s*[!=]==?\s*["'](hetzner|existing-host)["']/.test(
+            /machine\.provider\s*[!=]==?\s*["'](hetzner|aws|existing|kind|exec)["']/.test(
               line,
             )
           )
@@ -101,11 +115,28 @@ describe("compute vendors are chosen only inside providers/", () => {
         .split("\n")
         .forEach((line, i) => {
           if (
-            /access\.provider\s*[!=]==?\s*["'](tailscale|ssh-direct)["']/.test(
-              line,
-            )
+            /access\.provider\s*[!=]==?\s*["'](tailscale|none)["']/.test(line)
           )
             hits.push(`${rel}:${i + 1}  ${line.trim()}`);
+        });
+    }
+    expect(hits).toEqual([]);
+  });
+
+  it("nothing outside src/runtime/ branches on the runtime (it asks the runtime seam)", () => {
+    const RUNTIME =
+      /\bruntime\s*[!=]==?|[!=]==?\s*[\w.]*\bruntime\b|switch\s*\([^)]*\bruntime\b/;
+    const all = walkAll(SRC);
+    expect(all.some((f) => f.endsWith("runtime/index.ts"))).toBe(true);
+    const hits: string[] = [];
+    for (const f of all) {
+      const rel = path.relative(SRC, f).split(path.sep).join("/");
+      if (rel.startsWith("runtime/") || rel === "schema/host.ts") continue;
+      fs.readFileSync(f, "utf8")
+        .split("\n")
+        .forEach((line, i) => {
+          if (/^\s*(\*|\/\/|\/\*)/.test(line)) return;
+          if (RUNTIME.test(line)) hits.push(`${rel}:${i + 1}  ${line.trim()}`);
         });
     }
     expect(hits).toEqual([]);
@@ -127,7 +158,7 @@ describe("compute vendors are chosen only inside providers/", () => {
         rel.startsWith("schema/") ||
         rel === "secrets-import.ts" ||
         rel === "init-host.ts" ||
-        rel === "container/compose.ts"
+        rel === "pod/build.ts"
       )
         continue;
       fs.readFileSync(f, "utf8")
@@ -162,15 +193,21 @@ describe("compute vendors are chosen only inside providers/", () => {
     expect(hits).toEqual([]);
   });
 
-  it("no host verb names the state home: it asks `state.home` (a repository's own environments, infra/repo.ts, still do and are the named exception)", () => {
+  it("no host verb names the state home or backend: it asks `state.home` (a repository's own environments, infra/repo.ts, still do and are the named exception)", () => {
     const hits: string[] = [];
     for (const f of files) {
       const rel = path.relative(SRC, f).split(path.sep).join("/");
       if (rel === "infra/repo.ts" || rel === "infra/state.ts") continue;
+      // The schema declares the backends and refuses a block that does not
+      // fit one; experimental.ts lists the one that has not run live.
+      const declares = rel === "schema/host.ts" || rel === "experimental.ts";
       fs.readFileSync(f, "utf8")
         .split("\n")
         .forEach((line, i) => {
-          if (/\bhome:\s*["'](cloudflare|aws|local)["']/.test(line))
+          if (
+            /\bhome:\s*["'](cloudflare|aws|local)["']/.test(line) ||
+            (!declares && /backend\s*[!=]==?\s*["'](file|s3|r2)["']/.test(line))
+          )
             hits.push(`${rel}:${i + 1}  ${line.trim()}`);
         });
     }

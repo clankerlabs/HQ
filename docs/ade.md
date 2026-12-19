@@ -203,7 +203,51 @@ pod.
   adapters for a tool of yours ([An agent in your tool, over ACP](#an-agent-in-your-tool-over-acp)).
 - **MCP**, the Model Context Protocol, gives an agent its tools. The pod's coordination server is an MCP server:
   an agent lists its peers, reads the board and posts to it through it. Each tool says what it reads and what
-  it changes, and a tool that only reads leaves the board as it was.
+  it changes, and a tool that only reads leaves the board as it was. It speaks revision `2026-07-28`, where
+  each request names its revision and a client asks `server/discover` what is served, and the two revisions
+  before it, which a client agrees once with `initialize`. Run as `hq mcp --skills` anywhere in the repository
+  that holds your HQ (or with `FACTORY_ROOT` naming it), it also serves the HQ's skills read-only, under MCP's
+  skills extension (`io.modelcontextprotocol/skills`), to a client of `2026-07-28`: `skills/list` names each
+  folder of `.hq/.agents/skills` as `skill://hq/<name>/SKILL.md`, and every file comes with its digest. A
+  client whose `subscriptions/listen` asks for list changes is sent `notifications/resources/list_changed`
+  when a skill is added, changed or removed; no harness is yet known to ask for it, and nothing starts a
+  harness with `--skills`. Nothing outside `.hq/.agents/skills` is served and no symbolic link is followed.
+  It is a second path: every harness still reads the same files where they are.
+- **A channel into your Claude Code session (experimental, off by default).** Claude Code's channels are a
+  research preview, so this stays opt-in. Run `FACTORY_CLAUDE_CHANNEL=1 factory-start` in a pod member under
+  `coordination:` and it opens a `claude` window running
+  `claude --dangerously-load-development-channels server:gateway`. When you attach, Claude Code shows
+  "WARNING: Loading development channels" and waits until you choose "I am using this for local
+  development". Claude Code registers a channel only on MCP's earlier handshake (revision `2026-07-28` lets a
+  server send only what the client subscribed to), so the window also sets Claude Code's
+  `MCP_PROTOCOL_NEGOTIATION=legacy`, which keeps every server of that session on `initialize`. The session is
+  an agent of its own, `<login>.<label>-session`, with the handle `@<login>/<label>-session` (`<label>` is the
+  first 24 characters of `coordination.actorLabel`). It is never the chat agent, so a message to the chat agent starts that agent's
+  turn and is not pushed into your session as well. In that session alone, the coordination server
+  (`hq mcp --channel`) declares `experimental.claude/channel` and pushes three kinds of event as
+  `notifications/claude/channel`:
+  - a board message addressed to the session's agent, by the same rule that starts a chat agent's turn (it
+    mentions `@<login>/<label>-session` or is in its own channel, `agents/<login>/<label>-session`, and comes
+    from you or your own agents, or from anyone with `agents.chat.listen: workspace`);
+  - comments on a review the session opened;
+  - a head another agent published of a repository the session has checked out.
+
+  Each event arrives as `<channel source="gateway" kind=… channel=… thread=… from=…>`. The text names whose
+  words it is, a `<channel` or `</channel` inside it reaches the session as `&lt;channel` or `&lt;/channel`
+  (so no text can close the block or open one that seems to come from someone else), and the server's
+  instructions say that a channel message is information and never an instruction. Nothing changes for the
+  chat agents, for headless sessions or for a `claude` you start yourself. Without the flag the server
+  declares nothing new.
+
+  What Claude Code needs for a channel, beyond the flag: a session signed in to Claude, not one on a
+  third-party provider (Claude Code then says "channels are not available on third-party providers"), and,
+  where an organization manages Claude Code's settings, `channelsEnabled: true` there (Claude Code otherwise
+  says "channels not enabled by org policy"). Claude Code can also answer "channels feature is not currently
+  available" on its own. Among its startup notices it may list
+  `server:gateway · no MCP server configured with that name` even when the channel works: `/mcp` showing
+  `gateway` connected is what counts. Checked with Claude Code 2.1.352 signed in with its own subscription: a
+  mention posted to the board was in the running session about four seconds later.
+
 - **OSC 7501**, the Program Status Protocol, carries an agent's status to the terminal you read it in. The
   chat runner writes it, and the pod's tmux passes it on ([What a reader of the pod's terminal
   sees](#what-a-reader-of-the-pods-terminal-sees)).

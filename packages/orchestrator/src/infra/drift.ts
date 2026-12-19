@@ -1,4 +1,6 @@
+import { phase } from "../host/phase.js";
 import type { DiffEvent, ExportedState } from "./driver.js";
+import { infraDriftMachine } from "./infra.machine.js";
 import { programEnv, type RepoInfra } from "./repo.js";
 import type { PolicyOptions } from "./policy.js";
 
@@ -137,10 +139,16 @@ export async function detectDrift(
   const env = await programEnv(infra, o.imports, {
     ...(o.policy ? { policy: o.policy } : {}),
   });
+  // The order is the machine's (`infra.machine.ts`): the checkpoint before, the refresh, the one after, the diff.
+  const run = phase(infraDriftMachine);
+  run.fire("snapshot");
   const before = await infra.driver.exportState();
+  run.fire("refresh");
   await infra.driver.refresh(env);
+  run.fire("reread");
   const after = await infra.driver.exportState();
   const changed = stateChanges(before, after);
+  run.fire("diff");
   const differs = stepsOf(await infra.driver.diff(env));
   return {
     app: infra.definition.name,

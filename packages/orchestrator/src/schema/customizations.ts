@@ -26,6 +26,7 @@ import {
   Sync,
   Teardown,
 } from "./container-config.js";
+import { Cache, CACHE_DESCRIPTION } from "./cache.js";
 import { EnvName, Slug, UrlPath } from "./refs.js";
 import {
   EnvValue,
@@ -37,6 +38,7 @@ import {
 } from "./safe.js";
 import { BASE_IMAGE_REF, schemaId } from "../replica.js";
 import { isEngineRange } from "../engine-range.js";
+import { parseFeatures } from "../features/catalog.js";
 import { FLEET_FILE } from "../fleet/fleet-file.js";
 
 /**
@@ -238,18 +240,7 @@ export const HqCustomizationsSchema = z
     sync: Sync.optional(),
     teardown: Teardown.optional(),
     egress: Egress.optional().describe(EGRESS_DESCRIPTION),
-    features: z
-      .object({
-        mosh: z
-          .boolean()
-          .optional()
-          .describe("Open mosh (the image ships it)."),
-      })
-      .strict()
-      .optional()
-      .describe(
-        "Image-provided features the spec's `features` cannot switch on (those install at build time). Inner Docker is the spec's `ghcr.io/devcontainers/features/docker-in-docker`.",
-      ),
+    cache: Cache.optional().describe(CACHE_DESCRIPTION),
   })
   .strict();
 
@@ -277,8 +268,8 @@ export const CUSTOMIZATIONS_REFUSED: Readonly<Record<string, string>> = {
     "`customizations.orchestrator.hooks.provision` is refused: it is the spec's `postCreateCommand` (per-command `fatal: false` is `lifecycle.bestEffort`)",
   "hooks.sync":
     "`customizations.orchestrator.hooks.sync` is refused: it is the spec's `updateContentCommand`",
-  "features.innerDocker":
-    "`customizations.orchestrator.features.innerDocker` is refused: declare `ghcr.io/devcontainers/features/docker-in-docker` under the spec's `features` instead",
+  features:
+    "`customizations.orchestrator.features` is refused: a tool a container carries is a Dev Container Feature, declared under the spec's `features` (`ghcr.io/<owner>/features/mosh`, and `ghcr.io/devcontainers/features/docker-in-docker` for inner Docker)",
   "image.ref":
     "`customizations.orchestrator.image.ref` is refused: the image that runs is the spec's `image`",
   "services.procfile":
@@ -389,21 +380,12 @@ export const SPEC_FIELDS: Readonly<Record<string, SpecFieldDisposition>> = {
     "`waitFor` is refused: hooks run in order and a failing fatal hook ends the provision; there is nothing to wait for",
   ),
   initializeCommand: refuse(
-    "`initializeCommand` is refused: it runs on the LOCAL machine before the container exists, and there is no local machine",
+    "`initializeCommand` is refused: it runs on the machine of whoever opens the container, before the container exists, and nobody opens a pod from their own machine",
   ),
   secrets: refuse(
     "`secrets` is refused: secrets are delivered by NAME from the host's provider — list them under `customizations.orchestrator.env.secrets`",
   ),
 };
-
-/** The `features` the reader understands, by id without its version tag. */
-export const FEATURE_DOCKER_IN_DOCKER =
-  "ghcr.io/devcontainers/features/docker-in-docker";
-const FEATURE_SSHD = "ghcr.io/devcontainers/features/sshd";
-
-function featureRefusal(id: string): string {
-  return `\`features\`: \`${id}\` is refused — features install at build time and the image is prebuilt; bake it into \`image\` (the only ones understood are \`${FEATURE_DOCKER_IN_DOCKER}\`, which switches on inner Docker, and \`${FEATURE_SSHD}\`, which the base image already ships)`;
-}
 
 /** The spec's variable forms in `containerEnv`/`remoteEnv` that have no meaning here. */
 const LOCAL_ENV_VARIABLE = /\$\{localEnv:[^}]*\}/;
@@ -415,7 +397,7 @@ function envVariableRefusal(
   value: string,
 ): string | undefined {
   if (LOCAL_ENV_VARIABLE.test(value))
-    return `\`${block}.${name}\` uses \`\${localEnv:…}\`: there is no local machine — write the value, or deliver it by name through \`customizations.orchestrator.env.secrets\``;
+    return `\`${block}.${name}\` uses \`\${localEnv:…}\`: nobody opens a pod from their own machine, so there is no environment to read — write the value, or deliver it by name through \`customizations.orchestrator.env.secrets\``;
   if (CONTAINER_ENV_VARIABLE.test(value))
     return `\`${block}.${name}\` uses \`\${containerEnv:…}\`: that is an editor-side expansion; every shell sources the env file, so write \`$NAME\` in the command that needs it`;
   return undefined;
@@ -467,21 +449,7 @@ export function devcontainerRefusals(raw: Record<string, unknown>): {
       `unknown top-level field(s) ignored: ${unknown.map((k) => `\`${k}\``).join(", ")} — not in the Dev Containers spec this engine knows (schema/customizations.ts SPEC_FIELDS)`,
     );
 
-  const features = raw.features;
-  if (features !== undefined) {
-    if (
-      typeof features !== "object" ||
-      features === null ||
-      Array.isArray(features)
-    )
-      errors.push("`features` must be an object keyed by feature id");
-    else
-      for (const id of Object.keys(features)) {
-        const bare = id.replace(/:[^/]*$/, "");
-        if (bare !== FEATURE_DOCKER_IN_DOCKER && bare !== FEATURE_SSHD)
-          errors.push(featureRefusal(id));
-      }
-  }
+  errors.push(...parseFeatures(raw.features).errors);
 
   for (const block of ["containerEnv", "remoteEnv"] as const) {
     const env = raw[block];

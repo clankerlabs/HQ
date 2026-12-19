@@ -10,8 +10,8 @@ import { REPO_ROOT } from "./helpers/specs.js";
  *  - organisation membership: one lookup per login (`/orgs/<org>/members/<login>`), no listing;
  *  - DNS records: by exact name (`dns_records?name=`), one record or none;
  *  - tailnet devices: the API returns every device in one answer and has no paging;
- *  - the accounts a token opens (`infra/state.ts`), a repository list (`fleet/discover.ts`), a run's jobs (`ci/audit.ts`) and the state bucket
- *    (`infra/state-list.ts`): `per_page` with a loop to the last page.
+ *  - the accounts a token opens (`infra/state.ts`), a repository list (`fleet/discover.ts`), a run's jobs (`ci/audit.ts`), the state bucket
+ *    (`infra/state-list.ts`) and the bucket a state is carried through (`providers/state/objects.ts`): `per_page` with a loop to the last page.
  */
 const SRC = path.join(REPO_ROOT, "packages/orchestrator/src");
 
@@ -47,6 +47,7 @@ describe("every listing is by name or paged to its end", () => {
       "fleet/team-membership.ts",
       "infra/state-list.ts",
       "infra/state.ts",
+      "providers/state/objects.ts",
     ]);
     for (const f of paged)
       expect(read(f)).toMatch(/page|cursor|continuation|marker|offset/i);

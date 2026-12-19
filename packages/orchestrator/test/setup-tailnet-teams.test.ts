@@ -206,9 +206,9 @@ describe("setup tailnet-policy for several teams: the fragment", () => {
       ...acme,
       specs: [
         freshSpec({
-          access: { provider: "ssh-direct" },
-          compute: {
-            ...freshSpec().compute,
+          access: { provider: "none" },
+          machine: {
+            ...freshSpec().machine,
             firewall: { ssh: true, mosh: false },
           },
         } as never),

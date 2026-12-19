@@ -1,5 +1,5 @@
-import { HETZNER_IGNORED_INPUTS } from "./compute/hetzner.js";
-import { AWS_IGNORED_INPUTS } from "./compute/aws.js";
+import { HETZNER_IGNORED_INPUTS } from "./machine/hetzner.js";
+import { AWS_IGNORED_INPUTS } from "./machine/aws.js";
 import { TUNNEL_IGNORED_INPUTS } from "./ingress/cloudflare-tunnel.js";
 
 /**

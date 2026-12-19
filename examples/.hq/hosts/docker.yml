@@ -1,0 +1,62 @@
+# Written by `orchestrator init host --profile docker`.
+#
+# The machine you run hq on is the host: no server, no DNS zone, no ssh key
+# and no registry. The engine checks Docker and installs nothing, builds the
+# images here (`orchestrator host images`), and serves every name on this
+# machine's loopback only, under `localhost` (`http://<pod>.localhost`).
+# Nobody else can reach it; that is stage B (a tailnet), and moving to a
+# server later is a second host spec.
+#
+# Nobody signs in and nothing is stored: a container clones a public
+# repository. The sign-in is a host spec written with `--gateway`.
+#
+# What you provide: Docker Engine with the compose plugin, usable by the user
+# who runs hq (or `runAs: root` below, with hq itself run as root).
+id: local
+namePrefix: local
+
+# The engine creates nothing (`existing`: this machine is yours), runs pods
+# with Compose on this machine's Docker, and runs its scripts here (`local`).
+machine:
+  provider: existing
+
+runtime: compose
+
+transport:
+  provider: local
+  local:
+    runAs: self
+
+ingress:
+  # Nothing is published: Traefik answers on 127.0.0.1 alone.
+  provider: none
+
+dns:
+  # Every name under `localhost` already is this machine: no record to write.
+  provider: manual
+  zones: [localhost]
+
+access:
+  # Nobody else reaches it: you are at the machine, and
+  # `orchestrator container shell` opens a pod.
+  provider: none
+
+secrets:
+  provider: orchestrator
+
+state:
+  provider: orchestrator
+  orchestrator:
+    # A folder of this machine ($XDG_DATA_HOME/hq/state): back it up, and carry
+    # it to another place with `hq state export` (docs/state.md).
+    backend: file
+    app: local-host
+
+image:
+  # Built on this machine by `orchestrator host images`, never pulled:
+  # Docker reads `localhost/` as a registry that is this machine.
+  namespace: localhost/hq
+  # Where the build pulls its pinned base image from. Docker Hub unless you
+  # name a mirror that serves the same digest, when Docker Hub is out of reach
+  # or rate-limited (an agent's sandbox): the digest never changes.
+  # baseRegistry: mirror.gcr.io/library

@@ -40,11 +40,17 @@ const ITEMS: { name: string; tokens: string[] }[] = [
     tokens: ["gateway.identity", "gateway.peers", "gateway.boardPeers"],
   },
   { name: "pod.isolated", tokens: ["pod.isolated"] },
-  { name: "the AWS state provider", tokens: ["backend: aws"] },
+  { name: "the S3 state backend", tokens: ["backend: s3"] },
   { name: "aws-secrets-manager", tokens: ["aws-secrets-manager"] },
   { name: "caddy-direct", tokens: ["caddy-direct"] },
-  { name: "existing-host", tokens: ["existing-host"] },
-  { name: "local compute and access", tokens: ["local"] },
+  { name: "tailnet", tokens: ["tailnet"] },
+  { name: "a machine the engine does not create", tokens: ["existing"] },
+  { name: "a machine a program hands over", tokens: ["exec"] },
+  { name: "the local transport (this machine)", tokens: ["local"] },
+  {
+    name: "Podman as the container engine",
+    tokens: ["containerEngine: podman"],
+  },
   { name: "replicas", tokens: ["replicas", "hq replicator"] },
 ];
 
@@ -60,24 +66,26 @@ describe("the experimental list", () => {
     },
   );
 
-  it("names the AWS state provider with and without oidc, as `orchestrator validate` does", () => {
-    const aws = { backend: "aws", region: "eu-west-1" };
+  it("names the S3 state backend with and without oidc, as `orchestrator validate` does", () => {
+    const aws = { backend: "s3", region: "eu-west-1" };
     const host = (oidc: boolean) =>
       ({
-        compute: { provider: "hetzner" },
+        machine: { provider: "hetzner" },
+        runtime: "compose",
+        transport: { provider: "ssh" },
         ingress: { provider: "cloudflare-tunnel" },
         access: { provider: "tailscale" },
         secrets: { provider: "orchestrator" },
         state: { orchestrator: oidc ? { ...aws, oidc: {} } : aws },
       }) as never;
     expect(experimentalHostNotes(host(false)).join("\n")).toContain(
-      "state.orchestrator.backend: aws",
+      "state.orchestrator.backend: s3",
     );
     expect(experimentalHostNotes(host(true)).join("\n")).toContain(
-      "state.orchestrator.backend: aws",
+      "state.orchestrator.backend: s3",
     );
     // So neither list may say that only the `oidc` form is experimental.
-    expect(stability).not.toMatch(/backend: aws`,?\s*with `oidc`/);
+    expect(stability).not.toMatch(/backend: s3`,?\s*with `oidc`/);
     expect(stability).not.toMatch(/state provider with `oidc`/);
   });
 

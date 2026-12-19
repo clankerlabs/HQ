@@ -38,6 +38,8 @@
 
 import { TEXT_MAX } from "./board/support.js";
 import { boardCall, boardOfWorkspace, boardsAvailable, profileOf } from "./boards.js";
+import { DECIDE, REVIEW_STATES, SAID, review } from "./review.machine.js";
+import { step } from "../lib/machine-kit.mjs";
 
 const REVIEWS_SCHEMA = `
 CREATE TABLE IF NOT EXISTS reviews (
@@ -94,7 +96,7 @@ export const REVIEW_MAX = {
   comments: 2000,
   prUrl: 500,
 };
-const STATES = new Set(["open", "changes_requested", "approved", "closed"]);
+const STATES = new Set(REVIEW_STATES);
 /** The board channel each review's thread is in. */
 const REVIEW_CHANNEL = "reviews";
 
@@ -406,7 +408,7 @@ export class Reviews {
     const head = `Review: ${title} (${repo} ${rev.base}..${short(rev.head)}, ${rev.files.length} files, +${t.added} -${t.removed})`;
     const thread = await this.note(ws, me, { channel: REVIEW_CHANNEL, text: mention ? `${head}\n${mention}` : head, labels: { review: id } });
     this.q(
-      "INSERT INTO reviews (id, repo, title, author, author_agent, reviewers, pr_url, state, channel, thread, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)",
+      "INSERT INTO reviews (id, repo, title, author, author_agent, reviewers, pr_url, state, channel, thread, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       id,
       repo,
       title,
@@ -414,6 +416,7 @@ export class Reviews {
       me.person ? null : me.id,
       JSON.stringify(reviewers),
       pr,
+      review.initial,
       thread ? REVIEW_CHANNEL : null,
       thread,
       now,
@@ -458,7 +461,8 @@ export class Reviews {
     const r = this.row(id);
     if (!r) return noReview();
     if (!me.person && me.id !== r.author_agent) return fail(403, "not_author", "a new revision comes from the review's author agent, or from a person");
-    if (r.state === "closed") return fail(409, "closed", "the review is closed");
+    const revised = step(review, r.state, "revise");
+    if (!revised.ok) return fail(409, "closed", "the review is closed");
     const last = this.latest(id);
     if (last.n >= REVIEW_MAX.revisions) return fail(409, "too_many", `a review has at most ${REVIEW_MAX.revisions} revisions: open a new one`);
     const rev = revisionOf(body, last.base);
@@ -469,7 +473,7 @@ export class Reviews {
     const made = this.q("INSERT OR IGNORE INTO review_revisions (review_id, n, base, head, patch, files, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING n", id, n, rev.base, rev.head, rev.patch, JSON.stringify(rev.files), now);
     if (!made.length) return fail(409, "conflict", "another revision landed at the same time; read the review again");
     // A new head is new work: a decision on the old one does not carry over.
-    this.q("UPDATE reviews SET updated_at = ?, state = 'open' WHERE id = ?", now, id);
+    this.q("UPDATE reviews SET updated_at = ?, state = ? WHERE id = ?", now, revised.state, id);
     const t = totals(rev.files);
     this.ws.emit("review.revised", { review: id, revision: n, head: rev.head, by: me.id, files: rev.files.length, ...t });
     await this.reply(ws, me, r, `Revision ${n}: ${short(rev.head)} (${rev.files.length} files, +${t.added} -${t.removed})`, this.audience(r));
@@ -557,12 +561,13 @@ export class Reviews {
     if (!r) return noReview();
     if (!me.person) return fail(403, "person_only", "a review's state is set by a person, never by an agent's token");
     if (!STATES.has(body.state)) throw new Bad("bad_state", "state is open, changes_requested, approved or closed");
-    if (body.state !== r.state) {
+    const decided = step(review, r.state, DECIDE[body.state]);
+    if (!decided.ok) return fail(409, "refused", `a ${r.state} review cannot be set to ${body.state}`);
+    if (decided.state !== r.state) {
       const now = this.ws.now();
-      this.q("UPDATE reviews SET state = ?, updated_at = ? WHERE id = ?", body.state, now, id);
-      this.ws.emit("review.state", { review: id, state: body.state, previous: r.state, by: me.login });
-      const said = { open: "Reopened", changes_requested: "Changes requested", approved: "Approved", closed: "Closed" }[body.state];
-      await this.reply(ws, me, r, `${said} by ${me.login}.`, this.audience(r));
+      this.q("UPDATE reviews SET state = ?, updated_at = ? WHERE id = ?", decided.state, now, id);
+      this.ws.emit("review.state", { review: id, state: decided.state, previous: r.state, by: me.login });
+      await this.reply(ws, me, r, `${SAID[decided.state]} by ${me.login}.`, this.audience(r));
     }
     return json(this.summary(this.row(id), me));
   }

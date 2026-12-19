@@ -16,14 +16,18 @@ and [CONTRIBUTING.md](../CONTRIBUTING.md) says how to send a change.
 
 ## Describe your fleet
 
-| Page                              | What it covers                                                                                          |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| [Hosts](hosts.md)                 | The host spec and the providers it can name                                                             |
-| [Fleet](fleet.md)                 | `.hq/factory.yml`: which repositories a host runs, and who may hold them                                |
-| [Devcontainer](devcontainer.md)   | The standard dev-container file and the orchestrator's settings in it                                   |
-| [DNS ownership](dns-ownership.md) | Which names the orchestrator may write and which it must leave alone                                    |
-| [Several teams](teams.md)         | Multiplayer teams, two teams on one account, one person in two teams, boards and a cluster to grow into |
-| [The HQ](hq.md)                   | Where your agents start: your own copy of `hq`, cloned next to your projects. Fleet, hosts, rules.      |
+| Page                               | What it covers                                                                                          |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| [Hosts](hosts.md)                  | The host spec and the providers it can name                                                             |
+| [Moving a host](moving-hosts.md)   | From this machine to a server: what a move is today, and what does not move                             |
+| [Sandboxes](sandboxes.md)          | One setup script for an agent's cloud sandbox, a locked-down CI or a plain VM, where no container runs  |
+| [State](state.md)                  | Where a host's state and secrets live, and carrying them to another machine as one sealed file          |
+| [Pods on a cluster](kubernetes.md) | What a pod becomes on Kubernetes, how it is declared, and what is not built yet                         |
+| [Fleet](fleet.md)                  | `.hq/factory.yml`: which repositories a host runs, and who may hold them                                |
+| [Devcontainer](devcontainer.md)    | The standard dev-container file and the orchestrator's settings in it                                   |
+| [DNS ownership](dns-ownership.md)  | Which names the orchestrator may write and which it must leave alone                                    |
+| [Several teams](teams.md)          | Multiplayer teams, two teams on one account, one person in two teams, boards and a cluster to grow into |
+| [The HQ](hq.md)                    | Where your agents start: your own copy of `hq`, cloned next to your projects. Fleet, hosts, rules.      |
 
 ## Work in it
 

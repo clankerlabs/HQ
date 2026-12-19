@@ -9,7 +9,7 @@ import {
   optionalHostSecretNames,
 } from "../src/host/engine.js";
 import { credentialFor } from "../src/setup/credential-catalog.js";
-import { setupPlan } from "../src/setup/plan.js";
+import { renderSetupPlan, setupPlan } from "../src/setup/plan.js";
 import { fakeDeps } from "./helpers/fake-engine.js";
 import { fakeSecretStore } from "./helpers/fake-store.js";
 
@@ -23,7 +23,7 @@ const ACCOUNT = "0123456789abcdef0123456789abcdef";
 const LEAK = "plan-LEAK-CANARY-0123456789";
 
 const PROFILES: Record<string, Record<string, unknown>> = {
-  "own-server": { address: "203.0.113.10", email: "a@b.co" },
+  ssh: { address: "203.0.113.10", email: "a@b.co" },
   aws: {
     region: "eu-west-1",
     hostedZone: "Z0123456789ABCDEFGHIJ",
@@ -87,14 +87,14 @@ describe("every profile's credentials have a row", () => {
   }
 
   it("a name no field accounts for gets the generic line, never a throw", () => {
-    const { spec } = write("own-server", "h1");
+    const { spec } = write("ssh", "h1");
     const c = credentialFor(spec, "someOtherName");
     expect(c.method).toBe("console");
     expect(c.how).toContain("secrets set someOtherName --host h1");
   });
 
   it("a server the engine creates mints its own key; one you run needs yours", () => {
-    const own = write("own-server", "h1").spec;
+    const own = write("ssh", "h1").spec;
     const aws = write("aws", "h2").spec;
     expect(credentialFor(own, "hostSshPrivateKey").method).toBe("ssh-keypair");
     expect(credentialFor(own, "hostSshPublicKey").how).toContain(
@@ -104,7 +104,7 @@ describe("every profile's credentials have a row", () => {
   });
 
   it("classifies by the field that names a secret, not by a fixed name", () => {
-    const { dir } = write("own-server", "h1");
+    const { dir } = write("ssh", "h1");
     const file = path.join(dir, "hosts", "h1.yml");
     fs.writeFileSync(
       file,
@@ -151,7 +151,7 @@ describe("setupPlan", () => {
   });
 
   it("an unreadable store is reported, every credential is unknown, and ok is false", async () => {
-    const { spec } = write("own-server", "h1");
+    const { spec } = write("ssh", "h1");
     const deps = fakeDeps();
     deps.infraRun = async () => ({
       code: 1,
@@ -164,6 +164,43 @@ describe("setupPlan", () => {
     expect(new Set(report.rows.map((r) => r.state))).toEqual(
       new Set(["unknown"]),
     );
+  });
+});
+
+describe("a host that reads no stored credential", () => {
+  function docker() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "setup-plan-"));
+    const r = initHost({ dir, profile: "docker", id: "local" } as never);
+    expect(r.errors).toEqual([]);
+    return loadHostSpec("local", dir);
+  }
+
+  it("never opens the store: nothing is listed, installed or run, so no network is needed", async () => {
+    const spec = docker();
+    expect(hostSecretNames(spec)).toEqual([]);
+    const ran: string[][] = [];
+    const deps = fakeDeps();
+    deps.infraRun = async (args) => {
+      ran.push([...args]);
+      return { code: 1, stdout: "", stderr: "must not be reached" };
+    };
+    const report = await setupPlan(spec, deps);
+    expect(ran).toEqual([]);
+    expect(report).toEqual({ host: "local", rows: [], ok: true });
+    expect(renderSetupPlan(report)).toContain("nothing to do");
+  });
+
+  it("is still ok when the store could not be read, because nothing was asked of it", async () => {
+    const spec = docker();
+    const deps = fakeDeps();
+    deps.infraRun = async () => {
+      throw new Error(
+        "installing the providers failed: network is unreachable",
+      );
+    };
+    const report = await setupPlan(spec, deps);
+    expect(report.storeError).toBeUndefined();
+    expect(report.ok).toBe(true);
   });
 });
 
@@ -205,7 +242,7 @@ describe("the verb", () => {
   });
 
   it("--json is the report and carries no value", async () => {
-    const { dir } = write("own-server", "h1");
+    const { dir } = write("ssh", "h1");
     const h = harness(dir, { hostSshPrivateKey: LEAK });
     const code = await run(["setup", "plan", "--host", "h1", "--json"], h.io);
     const body = h.out.join("\n");

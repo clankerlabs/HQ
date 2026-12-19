@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url";
 import { createClient, clientOptions, githubBase, githubDeviceFlow, listSignIns, savedCredential, saveCredential, scopeProblem, short, GatewayError } from "../src/client.mjs";
 import { cleartextProblem, originOf } from "../src/gateways.mjs";
 import { runMcp } from "../src/mcp.mjs";
+import { hqSkills } from "../src/skills.mjs";
 import { runBoard } from "../src/board-cli.mjs";
 import { clear as clearReport, openTerminal, segment, stripControls, terminalEmitter, wrapForTmux } from "../src/status-osc.mjs";
 import { UsageError, findVerb, helpText, parseVerb, usageOf, verbsOf } from "../src/verbs.mjs";
@@ -281,9 +282,23 @@ async function main() {
       return;
     case "token revoke":
       return out(flags.all ? await client.revokeAgentTokens() : await client.revokeToken(args[0]));
-    case "mcp":
-      await runMcp({ client, version: VERSION, log });
+    case "mcp": {
+      // --skills: the HQ's skills (`.hq/.agents/skills`), the HQ found the way the engine finds it.
+      let skills = null;
+      if (flags.skills) {
+        const found = hqSkills(process.cwd(), process.env);
+        if (found.problem) die(`--skills: ${found.problem}`);
+        skills = found.dir;
+      }
+      // --channel (experimental): push what is addressed to this agent into the running session as a
+      // Claude Code channel. The session that wants it sets GATEWAY_MCP_CHANNEL=1 in its own environment,
+      // which the harness hands to the servers it starts (images/bin/factory-start): the flag in the
+      // shared server entry would turn it on for every session, headless ones too. Whose messages count
+      // is the agent's `listen`, the same variable `agent run` reads.
+      const channel = flags.channel || process.env.GATEWAY_MCP_CHANNEL === "1" ? { listen: process.env.GATEWAY_AGENT_LISTEN === "workspace" ? "workspace" : "owner" } : null;
+      await runMcp({ client, version: VERSION, log, skills, channel });
       process.exit(0);
+    }
     case "agent clear": {
       // Removes the status records an agent left in this terminal (the restart loop of a pod runs it
       // after a runner that could not clear for itself). With no terminal there is nothing to clear: not an error.

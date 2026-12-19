@@ -84,6 +84,33 @@ describe("no secret outputs", () => {
         file: "providers/ingress/cloudflare-tunnel.ts",
         line: "const tunnelSecret = pulumi.secret(secret.base64);",
       },
+      // The images stage (runtime/compose/images.ts): the machine's proxy address may carry a password and
+      // the CA build's script names the proxy, so both are secret INPUTS of the stage, never exports.
+      {
+        file: "runtime/compose/images.ts",
+        line: "create: pulumi.secret(script),",
+      },
+      {
+        file: "runtime/compose/images.ts",
+        line: "update: pulumi.secret(script),",
+      },
+      {
+        file: "runtime/compose/images.ts",
+        line: "if (name in vars) proxyArgs[name] = pulumi.secret(vars[name]!);",
+      },
+      // A pod's stage (runtime/compose/program.ts): a container's environment holds the pod's
+      // secrets, so the INPUT is secret in the state. The stage exports names only.
+      {
+        file: "runtime/compose/program.ts",
+        line: "envs: secret ? pulumi.secret(envs) : envs,",
+      },
+      // A pod's stage on a cluster (runtime/kubernetes/program.ts): every Secret's data is the pod's
+      // secrets (env files, references, files), so the INPUT is secret in the state. The stage
+      // exports names only.
+      {
+        file: "runtime/kubernetes/program.ts",
+        line: "const data = pulumi.secret(args.stringData as Record<string, string>);",
+      },
     ]);
   });
 

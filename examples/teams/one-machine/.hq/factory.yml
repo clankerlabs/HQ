@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=../../../../schemas/factory-fleet.v1.json
+#
+# A few people and their pods on one machine. Each person holds one pod on this
+# computer; the gateway on it is the sign-in and the boards. See the README.
+version: 1
+
+host: ./hosts/one-machine.yml
+
+pod:
+  default: acme/app
+  # What a pod may take of this computer. A host that is this machine requires
+  # both numbers: they are the ceiling on each container of a pod, and they land
+  # in the pod's compose file. One repository, so one container a pod.
+  limits: { memory: 3g, cpus: 2 }
+
+repos:
+  - url: acme/app
+    ref: main
+    access:
+      github:
+        org: acme

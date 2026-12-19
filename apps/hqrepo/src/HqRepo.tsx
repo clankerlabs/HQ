@@ -1,9 +1,38 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowUpRight, Bell, BookOpen, CircleDot, GitFork, Lock, MessageCircle, Network, Scale, ShieldCheck, Star, Tag, UserCheck } from "lucide-react";
+import { useEffect, useReducer, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { ArrowUpRight, Bell, BookOpen, Check, CircleDot, Copy, GitFork, Lock, MessageCircle, Network, Scale, ShieldCheck, Star, Tag, UserCheck } from "lucide-react";
 import Wordmark from "./Wordmark";
 import Stage from "./Stage";
 import RepoMap from "./RepoMap";
+import { DELAY_MS, WAITING, nextTyping, position, type Typing, type TypingEvent } from "./setup-typing.machine";
 import { OWNER_NAME, OWNER_URL, REPO, REPO_URL, formatCount, useRepoStats, type StatsState } from "./useRepoStats";
+
+// The clone command on one line with a copy button. On a narrow screen the line scrolls sideways
+// instead of breaking, so the command reads as one command; the button copies it either way.
+function CloneLine({ command }: { command: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const t = setTimeout(() => setCopied(false), 1800);
+    return () => clearTimeout(t);
+  }, [copied]);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(command);
+      setCopied(true);
+    } catch {
+      // No clipboard (an old browser or an insecure origin): the command stays selectable.
+    }
+  };
+  return (
+    <div className="hq-clone">
+      <code><span aria-hidden="true">$</span> {command}</code>
+      <button type="button" className="hq-clone-copy" onClick={copy} aria-label={copied ? "Copied" : "Copy the clone command"}>
+        {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+      </button>
+      <span className="hq-sr" role="status">{copied ? "Copied" : ""}</span>
+    </div>
+  );
+}
 
 // The landing page of the open-source hq, on one page. It is published with a new version of hq. The words
 // are plain, friendly and dash-free; the page describes what is in the repository, how a version reaches
@@ -19,12 +48,38 @@ const ISSUES_URL = `${REPO_URL}/issues`;
 const NEW_ISSUE_URL = `${REPO_URL}/issues/new`;
 const RELEASES_URL = `${REPO_URL}/releases`;
 
-const SETUP: { comment: string; command: string }[] = [
-  { comment: "describe a machine you own", command: "pnpm hq init host --profile own-server --id dev --zone example.com --address 203.0.113.7 --email you@example.com --gateway" },
-  { comment: "list your repositories and who works on them", command: "pnpm hq init fleet --host dev --repo you/app --users you" },
-  { comment: "see every credential still missing, by name", command: "pnpm hq setup plan --host dev" },
-  { comment: "bring the host up", command: "pnpm hq host up --host dev --fleet .hq/factory.yml" },
-  { comment: "your pod: every repository, one name, ready for your agent", command: "pnpm hq container provision --host dev --user you --repo .hq/factory.yml" },
+type Step = { comment: string; command: string };
+
+/**
+ * Where the host runs, and the five commands for each. A server you own is the path that has run live; this
+ * machine is the alternative, experimental until it has run in CI and moved to a server once. Each command of
+ * this machine is the quickstart's, word for word, with a login and a repository filled in.
+ */
+const HOSTS: { id: string; label: string; note: string; steps: Step[] }[] = [
+  {
+    id: "server",
+    label: "A server you own",
+    note: "A server you own, a DNS zone and the sign-in. Before host up, your HQ builds its two images once in your own registry.",
+    steps: [
+      { comment: "describe a machine you own", command: "pnpm hq init host --profile ssh --id dev --zone example.com --address 203.0.113.7 --email you@example.com --gateway" },
+      { comment: "list your repositories and who works on them", command: "pnpm hq init fleet --host dev --repo you/app --users you" },
+      { comment: "see every credential still missing, by name", command: "pnpm hq setup plan --host dev" },
+      { comment: "bring the host up", command: "pnpm hq host up --host dev --fleet .hq/factory.yml" },
+      { comment: "your pod: every repository, one name, ready for your agent", command: "pnpm hq container provision --host dev --user you --repo .hq/factory.yml" },
+    ],
+  },
+  {
+    id: "docker",
+    label: "This machine",
+    note: "Experimental. No server, no zone and no token. On Linux with Docker Engine, the machine builds its image itself and answers only on localhost, for you alone. What has run is one container of a public repository, with no sign-in.",
+    steps: [
+      { comment: "describe the machine you are at", command: "pnpm hq init host --profile docker" },
+      { comment: "build the base image here, with no registry", command: "pnpm hq host images --host local" },
+      { comment: "bring the host up on localhost", command: "pnpm hq host up --host local" },
+      { comment: "a container of one public repository", command: "pnpm hq container provision --host local --user you --repo ../app/.devcontainer/devcontainer.json" },
+      { comment: "open a shell in it", command: "pnpm hq container shell --host local --user you --repo ../app/.devcontainer/devcontainer.json" },
+    ],
+  },
 ];
 
 const DEFAULTS = [
@@ -55,46 +110,80 @@ const SHIPS = [
 
 const SKILLS = ["setup", "write-skill"];
 
-/** The setup commands, typed one after another once the block is on screen. */
+/** The commands that type, in order: the first tab's. */
+const TYPED_LENGTHS = HOSTS[0]!.steps.map(step => step.command.length);
+/** A move the machine refuses leaves the block as it is. */
+const typingReducer = (state: Typing, event: TypingEvent): Typing => {
+  const move = nextTyping(state, event, TYPED_LENGTHS);
+  return move.ok ? move.state : state;
+};
+
+/**
+ * The setup commands, typed one after another once the block is on screen. A tab picks where the host runs;
+ * picking one stops the typing and shows its five commands whole (src/setup-typing.machine.ts).
+ */
 function SetupTerminal() {
   const ref = useRef<HTMLDivElement>(null);
-  // The line being typed and how much of it; every line before it is whole.
-  const [at, setAt] = useState({ row: 0, col: 0 });
+  const [host, setHost] = useState(0);
+  const [typing, send] = useReducer(typingReducer, WAITING);
+  const steps = HOSTS[host]!.steps;
+  const at = position(typing, steps.length);
 
+  // On screen (or at once, for reduced motion) the typing starts; a pick ends it.
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return setAt({ row: SETUP.length, col: 0 });
-    let timer = 0;
-    let row = 0;
-    let col = 0;
-    const tick = () => {
-      if (row >= SETUP.length) return;
-      col += 2;
-      const done = col >= SETUP[row]!.command.length;
-      if (done) { row += 1; col = 0; }
-      setAt({ row, col });
-      timer = window.setTimeout(tick, done ? 650 : 18);
-    };
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return send("pick");
     const observer = new IntersectionObserver(([entry]) => {
-      if (entry?.isIntersecting) { observer.disconnect(); timer = window.setTimeout(tick, 300); }
+      if (entry?.isIntersecting) { observer.disconnect(); send("seen"); }
     }, { threshold: 0.4 });
     observer.observe(el);
-    return () => { observer.disconnect(); window.clearTimeout(timer); };
+    return () => observer.disconnect();
   }, []);
+  // One timer for the move being waited for: leaving the typing state (a pick) clears it.
+  useEffect(() => {
+    if (typing.phase !== "typing") return;
+    const timer = window.setTimeout(() => send("tick"), DELAY_MS[typing.after]);
+    return () => window.clearTimeout(timer);
+  }, [typing]);
+
+  const pick = (i: number) => {
+    setHost(i);
+    send("pick");
+  };
+  /** Arrow keys move between the tabs, as a tab list does. */
+  const onKey = (event: KeyboardEvent) => {
+    const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+    if (!step) return;
+    event.preventDefault();
+    const next = (host + step + HOSTS.length) % HOSTS.length;
+    pick(next);
+    document.getElementById(`hq-host-${HOSTS[next]!.id}`)?.focus();
+  };
 
   return (
     <div className="hq-terminal" ref={ref}>
-      <div className="hq-terminal-bar" aria-hidden="true"><span /><span /><span /><em>~/hq</em></div>
-      <pre aria-label="The setup commands">
-        {SETUP.map((step, i) => (
-          <span key={step.command} className={i <= at.row ? "is-on" : undefined}>
-            <span className="hq-comment"># {step.comment}</span>{"\n"}
-            <span className="hq-dollar">$ </span>{i < at.row ? step.command : i === at.row ? step.command.slice(0, at.col) : ""}{i === at.row ? <span className="hq-caret" aria-hidden="true" /> : null}{"\n"}
-            {i < SETUP.length - 1 ? "\n" : null}
-          </span>
-        ))}
-      </pre>
+      <div className="hq-terminal-bar"><span aria-hidden="true" /><span aria-hidden="true" /><span aria-hidden="true" />
+        <div className="hq-tabs" role="tablist" aria-label="Where the host runs" onKeyDown={onKey}>
+          {HOSTS.map((h, i) => (
+            <button key={h.id} id={`hq-host-${h.id}`} type="button" role="tab" aria-selected={i === host} aria-controls="hq-setup-panel" tabIndex={i === host ? 0 : -1} onClick={() => pick(i)}>
+              {h.label}{h.id === "docker" ? <em> experimental</em> : null}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div id="hq-setup-panel" role="tabpanel" aria-labelledby={`hq-host-${HOSTS[host]!.id}`}>
+        <pre aria-label="The setup commands">
+          {steps.map((step, i) => (
+            <span key={step.command} className={i <= at.row ? "is-on" : undefined}>
+              <span className="hq-comment"># {step.comment}</span>{"\n"}
+              <span className="hq-dollar">$ </span>{i < at.row ? step.command : i === at.row ? step.command.slice(0, at.col) : ""}{i === at.row ? <span className="hq-caret" aria-hidden="true" /> : null}{"\n"}
+              {i < steps.length - 1 ? "\n" : null}
+            </span>
+          ))}
+        </pre>
+        <p className="hq-terminal-note">{HOSTS[host]!.note}</p>
+      </div>
     </div>
   );
 }
@@ -243,7 +332,7 @@ export default function HqRepo() {
                 <BookOpen aria-hidden="true" /> Get started
               </a>
             </div>
-            <p className="hq-clone"><span aria-hidden="true">$</span> git clone https://github.com/{REPO}.git</p>
+            <CloneLine command={`git clone https://github.com/${REPO}.git`} />
             </div>
             <div className="hq-unit" aria-hidden="true">
               {/* The stage draws the mark here, with no frame; the flat mark stands in without WebGL. */}
@@ -281,9 +370,9 @@ export default function HqRepo() {
         <section className="hq-section hq-reveal hq-split" id="start">
           <Heading n="02" kicker="setup" title="Five commands to your first pod.">
             <p>
-              The first three only write files and list what is missing. <code>host up</code> creates the server's resources, and you run it
-              yourself. Before it, your HQ builds its two images once in your own registry; the quickstart has every step. Or hand it to your
-              agent: the <code>setup</code> skill runs the same steps and asks before it creates anything.
+              Pick where the host runs: a server you own, or this machine to try it first. On a server, the first three only write files and
+              list what is missing. <code>host up</code> creates the server's resources, and you run it yourself. The quickstart has every
+              step. Or hand it to your agent: the <code>setup</code> skill runs the same steps and asks before it creates anything.
             </p>
             <p className="hq-prompt-label">Or tell your agent to set it up. Paste this into the agent you already use, in the folder where your projects are cloned:</p>
             <pre className="hq-prompt"><code>{setupPrompt()}</code></pre>
@@ -367,7 +456,7 @@ export default function HqRepo() {
           <div className="hq-outro-copy">
             <p className="hq-kicker"><b>08</b>your turn</p>
             <h2>Go build your HQ.</h2>
-            <p>Clone it, point it at a server you own, and give your agents a home.</p>
+            <p>Clone it, point it at a server you own or try it on this machine, and give your agents a home.</p>
             <div className="hq-actions">
               {starButton}
               <a className="hq-button hq-button-ghost" href={QUICKSTART_URL} target="_blank" rel="noreferrer">

@@ -1,6 +1,6 @@
 import * as pulumi from "@pulumi/pulumi";
 import type { ProviderContext } from "../context.js";
-import { AWS_PROVIDER_VERSION } from "../compute/aws.js";
+import { AWS_PROVIDER_VERSION } from "../machine/aws.js";
 import { RawResource } from "../raw.js";
 
 /**

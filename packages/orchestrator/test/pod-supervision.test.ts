@@ -63,6 +63,8 @@ function rig(
     hooksSync?: unknown[];
     restart?: string[];
     procfile?: string;
+    coordination?: object | null;
+    agents?: object;
   } = {},
 ): Rig {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pod-supervision-"));
@@ -90,8 +92,8 @@ function rig(
       },
       hooks: { sync: opts.hooksSync ?? [] },
       ports: opts.ports ?? [],
-      coordination: null,
-      agents: {},
+      coordination: opts.coordination ?? null,
+      agents: opts.agents ?? {},
     }),
   );
   const env = (extra: Record<string, string> = {}) => ({
@@ -202,6 +204,95 @@ maybe("two creators of one window make ONE window", () => {
     expect(a.out + b.out).toContain("started: web");
   });
 });
+
+maybe(
+  "the board's channel window (experimental): only when the person asks for it",
+  () => {
+    const CHANNEL_CMD =
+      "FACTORY_GATEWAY_LABEL=pod-session GATEWAY_MCP_CHANNEL=1 GATEWAY_AGENT_LISTEN=owner MCP_PROTOCOL_NEGOTIATION=legacy claude --dangerously-load-development-channels server:gateway";
+    const start = (r: Rig, extra: Record<string, string> = {}) =>
+      spawnSync("bash", [path.join(BIN, "factory-start")], {
+        env: r.env(extra),
+        encoding: "utf8",
+      });
+
+    it("off by default: the boot pass, and any start without FACTORY_CLAUDE_CHANNEL=1, open no claude window", () => {
+      const r = rig({ coordination: { space: "hello" } });
+      expect(start(r).status).toBe(0);
+      expect(r.windows()).not.toContain("claude");
+      expect(fakeLog(r.tmux).join("\n")).not.toContain("development-channels");
+    });
+
+    it("FACTORY_CLAUDE_CHANNEL=1 under coordination: one claude window with the flag for the gateway entry and the channel turned on in its environment only", () => {
+      const r = rig({ coordination: { space: "hello" } });
+      const first = start(r, { FACTORY_CLAUDE_CHANNEL: "1" });
+      expect(first.status).toBe(0);
+      expect(first.stdout).toContain("started: claude");
+      expect(count(r.windows(), "claude")).toBe(1);
+      const sends = fakeLog(r.tmux).filter((l) =>
+        l.startsWith("send-keys -t dev:claude "),
+      );
+      expect(sends).toHaveLength(1);
+      expect(sends[0]).toContain(`set +a && ${CHANNEL_CMD} Enter`);
+      // No other window carries the channel: the chat agents keep their own command.
+      expect(
+        fakeLog(r.tmux).filter((l) => l.includes("GATEWAY_MCP_CHANNEL")),
+      ).toHaveLength(1);
+      const again = start(r, { FACTORY_CLAUDE_CHANNEL: "1" });
+      expect(again.status).toBe(0);
+      expect(again.stdout).toContain("already up: claude");
+      expect(count(r.windows(), "claude")).toBe(1);
+    });
+
+    // The agent label each window runs as: the one its line sets, else the env file's (the pod's
+    // own, `coordination.actorLabel`).
+    const labels = (r: Rig, podLabel: string) =>
+      new Map(
+        fakeLog(r.tmux)
+          .map((l) => /^send-keys -t dev:(\S+) (.*)$/.exec(l))
+          .filter((m): m is RegExpExecArray => m !== null)
+          .map((m): [string, string] => [
+            m[1] ?? "",
+            /FACTORY_GATEWAY_LABEL=([A-Za-z0-9_-]+) /.exec(m[2] ?? "")?.[1] ??
+              podLabel,
+          ]),
+      );
+
+    it.each([
+      ["one chat agent", ["claude"], ["chat"]],
+      [
+        "several chat agents",
+        ["claude", "codex", "antigravity"],
+        ["chat-claude", "chat-codex", "chat-antigravity"],
+      ],
+    ])(
+      "the session is an agent of its own, never a chat agent (%s): a message to a chat agent is not pushed into it",
+      (_, harnesses, chatWindows) => {
+        const r = rig({
+          coordination: { space: "hello", actorLabel: "pod" },
+          agents: { chat: { harnesses } },
+        });
+        expect(start(r, { FACTORY_CLAUDE_CHANNEL: "1" }).status).toBe(0);
+        const byWindow = labels(r, "pod");
+        for (const w of [...chatWindows, "claude"])
+          expect(byWindow.has(w)).toBe(true);
+        expect(byWindow.get("claude")).toBe("pod-session");
+        for (const w of chatWindows)
+          expect(byWindow.get(w)).not.toBe(byWindow.get("claude"));
+      },
+    );
+
+    it("FACTORY_CLAUDE_CHANNEL=1 without coordination: no window, and the reason", () => {
+      const r = rig();
+      const out = start(r, { FACTORY_CLAUDE_CHANNEL: "1" });
+      expect(out.status).toBe(0);
+      expect(out.stderr).toContain(
+        "FACTORY_CLAUDE_CHANNEL=1 needs coordination:",
+      );
+      expect(r.windows()).not.toContain("claude");
+    });
+  },
+);
 
 maybe("a restart waits for the old process to exit", () => {
   const session = (r: Rig) => {

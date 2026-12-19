@@ -8,6 +8,17 @@ import {
   podStartAbandoned,
   type PodStartingIntent,
 } from "./pod-member-start.machine.js";
+import {
+  newRestoreTrack,
+  restoreAdvance,
+  type RestoreTrack,
+} from "./checkpoint-restore.machine.js";
+import {
+  POD_GUARD_ATTEMPTS,
+  podRecordReadNext,
+  podRecordReadStart,
+} from "./pod-record-read.machine.js";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -29,11 +40,12 @@ import {
   githubSubject,
   type BrokerPerson,
 } from "./broker.js";
+import { podGitToken } from "./git-token.js";
 import { secretName } from "../schema/refs.js";
+import { POD_NET_SERVICE } from "../pod/names.js";
 import {
   planContainer,
   planPod,
-  POD_NET_SERVICE,
   type ContainerPlan,
   type PodMemberPlan,
   type PodPlan,
@@ -48,7 +60,8 @@ import {
   allowViolations,
   type FleetAllow,
 } from "../schema/allow.js";
-import type { SshTarget } from "../host/ssh.js";
+import type { SshRunner, SshTarget } from "../transport/ssh.js";
+import { resolveSignedImages } from "../host/signed-images.js";
 import {
   openHostStack,
   resolveSshTarget,
@@ -73,6 +86,7 @@ import {
   renderEnvFile,
   renderManagementEnvFile,
   renderNetEnvFile,
+  envFileNames,
   renderRedisEnvFile,
   renderS3EnvFile,
   reservedEnv,
@@ -102,26 +116,49 @@ import {
   type EgressConnectServer,
   type EgressPlan,
 } from "./egress.js";
-import { DISK_FREE_PROBE } from "./disk.js";
+import { diskFreeProbe } from "./disk.js";
+import type { ContainerEngineId } from "../schema/host.js";
 import { admitNewPod } from "./admission.js";
 import {
+  buildContainerModel,
+  buildPodModel,
   POD_NET_IMAGE,
   podFixedMemoryMib,
-  renderCompose,
-  renderPodCompose,
   wantsRedisRest,
-} from "./compose.js";
-import { frontNetwork, TRAEFIK_CONTAINER } from "./front-network.js";
+} from "../pod/build.js";
+import { portAuth } from "../pod/routes.js";
+import { containerName, renderCompose } from "../runtime/compose/render.js";
+import {
+  ARCH_PROBE,
+  memberCacheVolumes,
+  parseArch,
+  repoFileAt,
+  type CacheVolume,
+} from "./cache.js";
+import { declaresComposeRuntime } from "../runtime/compose/host-spec.js";
+import { applyPod, removePod } from "../runtime/compose/stage.js";
+import type { Step } from "../host/dns-gate.js";
+import { ActionNeededError } from "../action-needed.js";
+import {
+  frontNetwork,
+  podGatewayFrontPorts,
+  TRAEFIK_CONTAINER,
+} from "./front-network.js";
 import { usernsHelper, usernsOwnCall } from "./userns.js";
 import {
   containerRoutesGated,
   podPublicHostnames,
   renderMemberRoutes,
   renderRoutes,
-  portAuth,
   ungatedPorts,
   ungatedPortsMessage,
 } from "./routes.js";
+import {
+  machineEgressScript,
+  provisionMachineEgress,
+  type ProvisionMachineEgress,
+} from "./machine-egress.js";
+import { dq, heredoc } from "./script-text.js";
 import {
   concurrencyKey,
   containerPaths,
@@ -175,6 +212,13 @@ import {
   renderTeardownSummary,
 } from "./summary.js";
 import { reachFor } from "./shell.js";
+import {
+  discardRestore,
+  restoreCheckpoint,
+  runningCheckpointImages,
+  type CheckpointRestore,
+  type Registry,
+} from "./checkpoint.js";
 
 /**
  * The four container verbs: `provision`, `sync`, `teardown`, `purge`.
@@ -357,8 +401,6 @@ interface ContainerContext {
   key: string;
 }
 
-const EOF_MARK = "FACTORY_FILE_EOF";
-
 /** One shell word: left bare when it is plainly safe, single-quoted otherwise (a second fence behind the schema). */
 function word(value: string): string {
   return /^[A-Za-z0-9_.-]+$/.test(value) ? value : shellQuote(value);
@@ -379,27 +421,6 @@ function passthroughWords(names: readonly string[]): string {
       return `${n}="$${n}"`;
     })
     .join(" ");
-}
-
-/**
- * Text for the inside of a DOUBLE-quoted shell string (an `echo "…"` message):
- * every character the shell would still read there (`\`, `"`, `$`, a backtick)
- * escaped and every line break folded to a blank, so a repository name, a
- * branch or a path a member chose can print but never run. Anything that is
- * not a constant of the engine goes through this or `shellQuote`, nothing else.
- */
-function dq(value: string): string {
-  return value.replace(/[\r\n]+/g, " ").replace(/[\\"$`]/g, "\\$&");
-}
-
-function heredoc(file: string, content: string, mode: string): string {
-  if (content.includes(EOF_MARK))
-    throw new Error(`${file} contains the heredoc delimiter ${EOF_MARK}`);
-  return `cat > ${shellQuote(file)} <<'${EOF_MARK}'
-${content.replace(/\n$/, "")}
-${EOF_MARK}
-chmod ${mode} ${shellQuote(file)}
-`;
 }
 
 function lockPreamble(
@@ -613,21 +634,32 @@ export interface ProvisionResult {
   concurrencyKey: string;
 }
 
-/** The remote provision script: files, registry login, `compose up`. Exported so a test pins it. */
+/**
+ * The remote provision script: files, registry login, `compose up`. Exported so a test pins it.
+ *
+ * On a host whose runtime is declared as stage resources (`runtime/compose/`), the containers, networks and volumes are
+ * the pod's stage and the script writes the container's files alone: no compose file, no compose env
+ * (its values are the stage's secrets), no `compose up` and no Traefik join (the stage joins it).
+ */
 export function provisionScript(c: {
   paths: ContainerPaths;
   project: string;
   files: {
-    compose: string;
     routes: string;
     manifest: string;
     envFile: string;
-    composeEnv: string;
     record: string;
-  };
+    /** The git token of a host with no gateway (`git.tokenEnv`); absent: no token file, and a stale one is removed. */
+    gitToken?: string | undefined;
+  } & (
+    | { compose: string; composeEnv: string; declared?: undefined }
+    | { declared: true }
+  );
   /** The repo URL this provision is for — refused if the project's record names another. */
   repoUrl: string;
   registry?: { host: string; user: string; token: string } | undefined;
+  /** The machine's proxy and CA (`provisionMachineEgress`), written beside the container's files. */
+  machine?: ProvisionMachineEgress | undefined;
 }): string {
   const { paths, files } = c;
   const parts = [
@@ -647,12 +679,20 @@ fi
 `);
   parts.push(`umask 077\n`);
   parts.push(heredoc(paths.envFile, files.envFile, "0600"));
-  parts.push(heredoc(paths.composeEnv, files.composeEnv, "0600"));
+  if (!files.declared)
+    parts.push(heredoc(paths.composeEnv, files.composeEnv, "0600"));
+  parts.push(
+    files.gitToken !== undefined
+      ? heredoc(paths.gitToken, files.gitToken, "0600")
+      : `rm -f ${shellQuote(paths.gitToken)}\n`,
+  );
   parts.push(`umask 022\n`);
   parts.push(heredoc(paths.manifest, files.manifest, "0644"));
-  parts.push(heredoc(paths.compose, files.compose, "0644"));
+  if (!files.declared)
+    parts.push(heredoc(paths.compose, files.compose, "0644"));
   parts.push(heredoc(paths.routes, files.routes, "0644"));
   parts.push(heredoc(paths.record, files.record, "0644"));
+  parts.push(machineEgressScript(c.machine));
   if (c.registry) {
     // Token over stdin, never on the command line (readable in `ps`).
     parts.push(
@@ -660,6 +700,7 @@ fi
     );
   }
   parts.push(usernsOwnCall(paths));
+  if (files.declared) return parts.join("");
   parts.push(`# --force-recreate: the env file changed (tokens are fresh on every provision);
 # over a project the legacy compose created this prints Recreating, not Creating,
 # and the named volumes are untouched.
@@ -707,9 +748,56 @@ function brokerPerson(
   };
 }
 
+/**
+ * Takes back what the checkpoint restore made, after a failed provision
+ * (checkpoint-restore.machine.ts decides whether anything is owed).
+ */
+async function takeBackRestore(
+  track: RestoreTrack,
+  deps: Pick<ContainerDeps, "log">,
+  id: string,
+): Promise<void> {
+  const effects = restoreAdvance(track, "provision_failed");
+  if (!effects.includes("discard")) return;
+  try {
+    const removed = await track.discard!();
+    restoreAdvance(track, removed ? "discard_removed" : "discard_kept");
+    deps.log(
+      removed
+        ? `checkpoint ${id}: the provision failed, so the image and the volumes the restore made are removed again; run it again`
+        : `checkpoint ${id}: the provision failed after the container was created, so its image and volumes stay; run the same command again to go on`,
+    );
+  } catch (error) {
+    restoreAdvance(track, "discard_failed");
+    deps.log(
+      `checkpoint ${id}: the provision failed and what the restore made could not be removed (${error instanceof Error ? error.message : String(error)}); run the same command again to go on`,
+    );
+  }
+}
+
 export async function provision(
   input: ContainerInput,
   deps: ContainerDeps,
+  /** A checkpoint to start the container from (`--from-checkpoint`): its image and volumes go in first. */
+  opts: { checkpoint?: CheckpointRestore | undefined } = {},
+): Promise<ProvisionResult> {
+  const track = newRestoreTrack();
+  try {
+    const result = await provisionContainer(input, deps, opts, track);
+    restoreAdvance(track, "provision_ok");
+    return result;
+  } catch (error) {
+    if (opts.checkpoint)
+      await takeBackRestore(track, deps, opts.checkpoint.meta.id);
+    throw error;
+  }
+}
+
+async function provisionContainer(
+  input: ContainerInput,
+  deps: ContainerDeps,
+  opts: { checkpoint?: CheckpointRestore | undefined },
+  track: RestoreTrack,
 ): Promise<ProvisionResult> {
   assertNotOffboarding(input, "provision");
   assertMemberAllowed(input.manifest, input.fleet);
@@ -717,9 +805,16 @@ export async function provision(
     throw new Error(
       "egress.proxy is a pod feature (the proxy shares the pod's network namespace and DNS) — a single container has no pod; declare the repository as a member of a pod fleet",
     );
+  if (input.manifest.cache?.length)
+    throw new Error(
+      "`cache` is a pod feature (its volume is shared by the pods on the host that hold the repository) — a single container has no pod; declare the repository as a member of a pod fleet",
+    );
   const ctx = await openContainer(input, deps);
   const { manifest, spec } = input;
   const { plan, paths, secrets, target } = ctx;
+  // The pod's git credential: the broker's exchange on a host with a gateway (below), the token the
+  // platform set on one with none (git-token.ts). Read first, so a missing one changes nothing.
+  const gitToken = podGitToken(spec, deps.env);
 
   // Runner-side resolution: computed scripts, resource exports, the env file.
   // A fleet-provisioned repo has no checkout on the runner: its computed
@@ -782,26 +877,67 @@ export async function provision(
     manifest,
     await deps.ssh.run(target, RUNTIME_PROBE),
     deps.log,
+    { engine: target.containerEngine },
   );
 
+  // A container started from a checkpoint keeps that image: the one this provision restores, else
+  // the one it already runs (a provision of its own, or the sync's, never recreates it from the
+  // repository's image).
+  const container = containerName(plan.project);
+  const checkpointImage =
+    opts.checkpoint?.image ??
+    (await runningCheckpointImages(deps, target, [container])).get(container);
+  if (checkpointImage && !opts.checkpoint)
+    deps.log(
+      `provision: ${container} runs ${checkpointImage}, the image of a checkpoint; it keeps it (tear the container down to go back to the repository's image)`,
+    );
+
   const resolvedManifest = resolvedManifestFor(manifest, plan);
-  const files = {
-    compose: renderCompose({
-      manifest,
-      plan,
-      containerDir: paths.dir,
-      runtime,
-      reservedNames: reserved.map((e) => e.name),
-    }),
+  // The engine's image this container runs (its `image.base`, run directly) is pulled and its
+  // signature checked on the host first; the compose file names it by the digest that was checked.
+  const pinnedImages = await signedEngineImages(
+    spec,
+    secrets,
+    ctx.identity.login,
+    [manifest],
+    { member: input.fleet !== undefined },
+    { ssh: deps.ssh, target, log: deps.log },
+  );
+  const engineImage = engineImageOf(manifest);
+  const machine = provisionMachineEgress(spec, deps.env);
+  const model = buildContainerModel({
+    manifest,
+    plan,
+    containerDir: paths.dir,
+    runtime,
+    reservedNames: reserved.map((e) => e.name),
+    ...(checkpointImage
+      ? { image: checkpointImage }
+      : engineImage !== undefined
+        ? { image: pinnedImages.get(engineImage)! }
+        : {}),
+    ...(gitToken !== undefined ? { gitTokenFile: paths.gitToken } : {}),
+    machine: machine?.model,
+  });
+  const own = {
     routes: renderRoutes(manifest, plan, {
       ingress: ingressProvider(spec).routers(spec),
       gated: containerRoutesGated(spec, plan.zone),
     }),
     manifest: resolvedManifestText(resolvedManifest),
     envFile: renderEnvFile(fileEnv),
-    composeEnv: renderComposeEnvFile(reserved),
     record: `${JSON.stringify(containerRecord(input, plan), null, 2)}\n`,
+    ...(gitToken !== undefined ? { gitToken } : {}),
   };
+  // Where the runtime is declared as stage resources, the containers are the pod's stage (below); elsewhere, compose.
+  const declared = declaresComposeRuntime(spec);
+  const files = declared
+    ? { ...own, declared: true as const }
+    : {
+        ...own,
+        compose: renderCompose(model),
+        composeEnv: renderComposeEnvFile(reserved),
+      };
   const pullRef = pullTokenRef(
     manifest,
     spec,
@@ -816,8 +952,21 @@ export async function provision(
       }
     : undefined;
 
+  // A checkpoint's image and volumes are on the host before compose creates the container.
+  if (opts.checkpoint) {
+    const checkpoint = opts.checkpoint;
+    const { made } = await restoreCheckpoint(
+      spec,
+      deps,
+      target,
+      checkpoint,
+      registry,
+    );
+    restoreAdvance(track, made ? "restore_made" : "restore_reused");
+    if (made) track.discard = () => discardRestore(deps, target, checkpoint);
+  }
   deps.log(
-    `provision: writing ${paths.dir} and ${paths.routes}, then compose up`,
+    `provision: writing ${paths.dir} and ${paths.routes}, then ${declared ? "the pod's stage" : "compose up"}`,
   );
   await deps.ssh.run(
     target,
@@ -827,9 +976,19 @@ export async function provision(
       files,
       repoUrl: containerRecord(input, plan).repo.url,
       registry,
+      machine,
     }),
     { log: deps.log },
   );
+  if (declared)
+    await applyPod(spec, deps, {
+      model,
+      // The files the container reads at start: a change is a new container, as `--force-recreate` was.
+      inputs: createHash("sha256").update(JSON.stringify(own)).digest("hex"),
+      keepVolumes: manifest.teardown.preserveVolumes,
+      secrets: Object.fromEntries(reserved.map((e) => [e.name, e.value])),
+      traefik: TRAEFIK_CONTAINER,
+    });
 
   // Tailscale: the state volume keeps the node key across recreates, so a
   // still-valid device reconnects as ITSELF (stable URL). Only when it does
@@ -912,29 +1071,22 @@ async function fetchComputedScripts(
   deps: Pick<ContainerDeps, "fetch" | "env" | "log">,
 ): Promise<string> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "factory-computed-"));
-  const id = normaliseRepoUrl(fleet.url);
-  if (!id) throw new Error(`fleet entry ${fleet.slug}: not a GitHub URL`);
+  if (!normaliseRepoUrl(fleet.url))
+    throw new Error(`fleet entry ${fleet.slug}: not a GitHub URL`);
   for (const entry of manifest.env.computed) {
     const rel = path.posix.normalize(entry.script);
     if (rel.startsWith("..") || path.posix.isAbsolute(rel))
       throw new Error(
         `env.computed script \`${entry.script}\` must be a path inside the repository`,
       );
-    const url = `https://api.github.com/repos/${encodeURIComponent(id.owner)}/${encodeURIComponent(id.name)}/contents/${rel.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(fleet.sha)}`;
-    const headers: Record<string, string> = {
-      Accept: "application/vnd.github.raw+json",
-      "X-GitHub-Api-Version": "2022-11-28",
-    };
-    if (deps.env.FACTORY_GITHUB_TOKEN)
-      headers.Authorization = `Bearer ${deps.env.FACTORY_GITHUB_TOKEN}`;
-    const res = await deps.fetch(url, { headers });
-    if (res.status !== 200)
+    const file = await repoFileAt(fleet.url, fleet.sha, rel, deps);
+    if (file.text === undefined)
       throw new Error(
-        `env.computed script \`${entry.script}\` at ${fleet.slug}@${fleet.sha.slice(0, 12)}: HTTP ${res.status}${res.status === 404 ? " (private repo? FACTORY_GITHUB_TOKEN)" : ""}`,
+        `env.computed script \`${entry.script}\` at ${fleet.slug}@${fleet.sha.slice(0, 12)}: HTTP ${file.status}${file.status === 404 ? " (private repo? FACTORY_GITHUB_TOKEN)" : ""}`,
       );
     const target = path.join(dir, rel);
     fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, await res.text(), { mode: 0o755 });
+    fs.writeFileSync(target, file.text, { mode: 0o755 });
     deps.log(`computed: fetched ${rel} at ${fleet.sha.slice(0, 12)}`);
   }
   return dir;
@@ -1192,7 +1344,7 @@ export function syncScript(c: {
   const passthrough = passthroughWords(c.hooksEnv);
   const inner = `exec env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/home/${word(c.repoUser)} USER=${word(c.repoUser)} LOGNAME=${word(c.repoUser)} FACTORY_MANIFEST=/opt/factory/manifest.json ${passthrough} factory-sync ${shellQuote(c.branch)}`;
   return `${lockPreamble(c.paths, "sync")}
-if ! ${composeCmd(c.paths, c.project)} ps --quiet 2>/dev/null | grep -q .; then
+if ! docker ps --quiet --filter ${shellQuote(`name=^${container}$`)} 2>/dev/null | grep -q .; then
   echo "::error::no running environment for project ${dq(c.project)} — run provision first" >&2
   exit 3
 fi
@@ -1256,6 +1408,8 @@ export interface TeardownResult {
   volumesRemoved: boolean;
   summary: string;
   concurrencyKey: string;
+  /** What the removal of the pod's stage does, or would do (`--dry-run`), by name. */
+  steps?: Step[] | undefined;
 }
 
 /**
@@ -1269,9 +1423,17 @@ function teardownScript(c: {
   paths: ContainerPaths;
   project: string;
   removeVolumes: boolean;
+  /** The pod's stage held the containers and is removed already: only the files are left. */
+  declared?: boolean;
 }): string {
   const v = c.removeVolumes ? " -v" : "";
   const { paths } = c;
+  const files = `rm -f ${shellQuote(paths.routes)} ${shellQuote(paths.envFile)} ${shellQuote(paths.composeEnv)} ${shellQuote(paths.manifest)} ${shellQuote(paths.compose)} ${shellQuote(paths.gitToken)} ${shellQuote(paths.record)}
+rmdir ${shellQuote(paths.dir)} 2>/dev/null || true
+`;
+  if (c.declared)
+    return `${lockPreamble(paths, c.removeVolumes ? "purge" : "teardown")}
+${files}`;
   return `${lockPreamble(paths, c.removeVolumes ? "purge" : "teardown")}
 ${traefikLeaveScript(c.project)}
 if [ -f ${shellQuote(paths.compose)} ]; then
@@ -1281,25 +1443,50 @@ elif docker ps -a --filter ${shellQuote(`label=com.docker.compose.project=${c.pr
 else
   echo "no environment found for project ${dq(c.project)}"
 fi
-rm -f ${shellQuote(paths.routes)} ${shellQuote(paths.envFile)} ${shellQuote(paths.composeEnv)} ${shellQuote(paths.manifest)} ${shellQuote(paths.compose)} ${shellQuote(paths.record)}
-rmdir ${shellQuote(paths.dir)} 2>/dev/null || true
-`;
+${files}`;
 }
 
 async function down(
   input: ContainerInput,
   deps: ContainerDeps,
   removeVolumes: boolean,
+  opts: { dryRun?: boolean } = {},
 ): Promise<TeardownResult> {
   const ctx = await openContainer(input, deps);
   const { plan } = ctx;
   const { spec } = input;
+  const declared = declaresComposeRuntime(spec);
+  if (opts.dryRun === true) {
+    if (!declared)
+      throw new ActionNeededError(
+        `host ${spec.id} runs its containers with compose over ssh, which has no preview of a removal: run the verb without --dry-run`,
+      );
+    const steps = await removePod(spec, deps, plan.project, {
+      removeVolumes,
+      dryRun: true,
+    });
+    return {
+      plan,
+      volumesRemoved: false,
+      summary: "",
+      concurrencyKey: ctx.key,
+      steps,
+    };
+  }
   deps.log(
     `${removeVolumes ? "purge" : "teardown"}: ${plan.project} (volumes ${removeVolumes ? "REMOVED" : "kept"})`,
   );
+  const steps = declared
+    ? await removePod(spec, deps, plan.project, { removeVolumes })
+    : undefined;
   await deps.ssh.run(
     ctx.target,
-    teardownScript({ paths: ctx.paths, project: plan.project, removeVolumes }),
+    teardownScript({
+      paths: ctx.paths,
+      project: plan.project,
+      removeVolumes,
+      declared,
+    }),
     { log: deps.log },
   );
   await removeContainerDns({
@@ -1332,6 +1519,7 @@ async function down(
     volumesRemoved: removeVolumes,
     summary: renderTeardownSummary({ plan, volumesRemoved: removeVolumes }),
     concurrencyKey: ctx.key,
+    steps,
   };
 }
 
@@ -1339,16 +1527,18 @@ async function down(
 export function teardown(
   input: ContainerInput,
   deps: ContainerDeps,
+  opts: { dryRun?: boolean } = {},
 ): Promise<TeardownResult> {
-  return down(input, deps, !input.manifest.teardown.preserveVolumes);
+  return down(input, deps, !input.manifest.teardown.preserveVolumes, opts);
 }
 
 /** `purge` removes the volumes regardless — the database, the clone, the keys. */
 export function purge(
   input: ContainerInput,
   deps: ContainerDeps,
+  opts: { dryRun?: boolean } = {},
 ): Promise<TeardownResult> {
-  return down(input, deps, true);
+  return down(input, deps, true, opts);
 }
 
 // ── the pod ────────────────────────────────────────────────────
@@ -2097,9 +2287,6 @@ export interface PodHostState {
   digest: string;
 }
 
-/** How many times a verb reads the record again after the host said it moved. */
-const POD_GUARD_ATTEMPTS = 4;
-
 /**
  * The shell function that digests a pod record — ONE text for the read-back and for the guard, so
  * the two can never disagree. `absent` for no file; `unreadable` when the file does not parse.
@@ -2154,7 +2341,10 @@ export class PodGoneError extends Error {
 function podStateScript(
   paths: PodPaths,
   services: readonly string[],
-  opts: { egressSlotFor?: string | undefined } = {},
+  opts: {
+    egressSlotFor?: string | undefined;
+    engine?: ContainerEngineId | undefined;
+  } = {},
 ): string {
   const lines = [
     `set -u`,
@@ -2180,7 +2370,7 @@ function podStateScript(
   const containers = paths.dir.replace(/\/[^/]+$/, "");
   lines.push(
     `n=0; for f in ${shellQuote(containers)}/*/container.json; do [ -f "$f" ] || continue; [ "$f" = ${shellQuote(paths.record)} ] && continue; n=$((n+1)); done; echo "pod-count=$n"`,
-    DISK_FREE_PROBE,
+    diskFreeProbe(opts.engine),
   );
   return `${lines.join("\n")}\n`;
 }
@@ -2328,6 +2518,8 @@ interface PodMemberFiles {
   redisEnv?: string | undefined;
   /** Only with `services.s3`: the object store sidecars' `env_file`. */
   s3Env?: string | undefined;
+  /** Only on a host with `git.tokenEnv`: the token, mounted read-only at GIT_TOKEN_PATH. */
+  gitToken?: string | undefined;
   /** `routes/<svc>.yml` — pre-rendered for every member; the switch copies one. */
   routes: string;
 }
@@ -2442,6 +2634,8 @@ export function provisionPodScript(c: {
    * the host (an `_egress/` left by an earlier provision is removed).
    */
   egress?: PodEgressFiles | undefined;
+  /** The machine's proxy and CA (`provisionMachineEgress`): the host-wide files, written before \`up\`. */
+  machine?: ProvisionMachineEgress | undefined;
 }): string {
   const { paths, pod, files } = c;
   const project = pod.project;
@@ -2450,7 +2644,7 @@ export function provisionPodScript(c: {
   const parts: string[] = [
     lockPreamble(paths, "provision"),
     // Everything a pod's containers bind-mount is under the pod's directory, the switch's
-    // route directory and the lock file (compose.ts `podComposeDocument`).
+    // route directory and the lock file (pod/build.ts `buildPodModel`).
     usernsHelper(paths, {
       tree: [paths.dir],
       entries: [paths.dynamicDir, paths.lock],
@@ -2486,6 +2680,7 @@ fi
       `${m.paths.composeEnv}.tmp`,
       ...(m.files.redisEnv !== undefined ? [`${m.paths.redisEnv}.tmp`] : []),
       ...(m.files.s3Env !== undefined ? [`${m.paths.s3Env}.tmp`] : []),
+      ...(m.files.gitToken !== undefined ? [`${m.paths.gitToken}.tmp`] : []),
       `${m.paths.manifest}.tmp`,
       `${m.paths.routes}.tmp`,
     ]),
@@ -2523,6 +2718,8 @@ mkdir -p ${q(paths.routesDir)} ${c.members.map((m) => q(m.paths.dir)).join(" ")}
       parts.push(heredoc(`${m.paths.redisEnv}.tmp`, m.files.redisEnv, "0600"));
     if (m.files.s3Env !== undefined)
       parts.push(heredoc(`${m.paths.s3Env}.tmp`, m.files.s3Env, "0600"));
+    if (m.files.gitToken !== undefined)
+      parts.push(heredoc(`${m.paths.gitToken}.tmp`, m.files.gitToken, "0600"));
   }
   if (c.egress) {
     // The proxy's directory is 0700 (umask 077); the CA is made once, here,
@@ -2564,6 +2761,7 @@ mkdir -p ${q(paths.routesDir)} ${c.members.map((m) => q(m.paths.dir)).join(" ")}
     parts.push(heredoc(`${m.paths.routes}.tmp`, m.files.routes, "0644"));
   }
   parts.push(heredoc(`${paths.record}.tmp`, files.record, "0644"));
+  parts.push(machineEgressScript(c.machine));
 
   // The registry logins.
   for (const r of c.registries) {
@@ -2642,6 +2840,11 @@ ${
   m.files.s3Env !== undefined
     ? `install_mv ${q(m.paths.s3Env)} && M=1`
     : `if [ -f ${q(m.paths.s3Env)} ]; then rm -f ${q(m.paths.s3Env)}; M=1; fi`
+}
+${
+  m.files.gitToken !== undefined
+    ? `install_mv ${q(m.paths.gitToken)} && M=1`
+    : `if [ -f ${q(m.paths.gitToken)} ]; then rm -f ${q(m.paths.gitToken)}; M=1; fi`
 }
 install_mv ${q(m.paths.routes)} || true
 if [ "$M" = 1 ] && ID=$(docker container inspect -f '{{.Id}}' ${q(m.container)} 2>/dev/null); then CHANGED="$CHANGED ${m.service}"; BEFORE="$BEFORE ${m.service}=$ID"; fi
@@ -2853,6 +3056,8 @@ export interface PodProvisionOptions {
   unattended?: boolean | undefined;
   /** A select starting an on-demand member: the intent the record is written with (pod-member-start.machine.ts). */
   start?: PodStartingIntent | undefined;
+  /** A checkpoint to start one member from (`--from-checkpoint`): its image and volumes go in first. */
+  checkpoint?: CheckpointRestore | undefined;
 }
 
 /**
@@ -2887,16 +3092,111 @@ export async function checkPodBrokerAccess(
   };
 }
 
+/** `net`'s image as the pod runs it: `<ref>@<digest>` once the host has checked its signature. */
+async function signedNetImage(
+  spec: HostSpec,
+  secrets: Record<string, string>,
+  user: string,
+  run: { ssh: SshRunner; target: SshTarget; log: (line: string) => void },
+): Promise<string> {
+  const ref = hostNetImage(spec);
+  const tokenFrom = spec.image?.pull?.tokenFrom;
+  const login = tokenFrom
+    ? { host: registryHost(ref), user, token: secrets[secretName(tokenFrom)]! }
+    : undefined;
+  const pinned = await resolveSignedImages(spec, [ref], run, login);
+  return pinned.get(ref)!;
+}
+
+/**
+ * The engine's own image a member or a single container runs: its `image.base` when it runs that
+ * directly (no `image.ref`). A repo's own `image.ref` is built by that repo's own pipeline, which the
+ * host's signer (`image.signedBy`, the HQ's image pipeline) does not sign, so it is not checked here.
+ */
+function engineImageOf(manifest: ResolvedManifest): string | undefined {
+  return manifest.image.ref === undefined ? manifest.image.base : undefined;
+}
+
+/**
+ * Each of `manifests`' engine images (`engineImageOf`), pulled and its signature checked on the host,
+ * as `<ref>@<digest>` (an image built on the machine as it is). A refusal rejects before anything of
+ * the caller's is written. One check per registry login: an image whose pull token differs is
+ * checked with its own.
+ */
+async function signedEngineImages(
+  spec: HostSpec,
+  secrets: Record<string, string>,
+  user: string,
+  manifests: readonly ResolvedManifest[],
+  opts: { member: boolean },
+  run: { ssh: SshRunner; target: SshTarget; log: (line: string) => void },
+  known: ReadonlyMap<string, string> = new Map(),
+): Promise<Map<string, string>> {
+  const groups = new Map<string, { tokenFrom?: string; refs: Set<string> }>();
+  for (const manifest of manifests) {
+    const ref = engineImageOf(manifest);
+    if (ref === undefined || known.has(ref)) continue;
+    const tokenFrom = pullTokenRef(manifest, spec, ref, opts);
+    const key = `${registryHost(ref)}\n${tokenFrom ?? ""}`;
+    const group = groups.get(key) ?? {
+      ...(tokenFrom !== undefined ? { tokenFrom } : {}),
+      refs: new Set<string>(),
+    };
+    group.refs.add(ref);
+    groups.set(key, group);
+  }
+  const out = new Map(known);
+  for (const group of groups.values()) {
+    const refs = [...group.refs];
+    const login = group.tokenFrom
+      ? {
+          host: registryHost(refs[0]!),
+          user,
+          token: secrets[secretName(group.tokenFrom)]!,
+        }
+      : undefined;
+    for (const [ref, pinned] of await resolveSignedImages(
+      spec,
+      refs,
+      run,
+      login,
+    ))
+      out.set(ref, pinned);
+  }
+  return out;
+}
+
 export async function provisionPod(
   input: PodInput,
   deps: ContainerDeps,
   options: PodProvisionOptions = {},
+): Promise<PodProvisionResult> {
+  const track = newRestoreTrack();
+  try {
+    const result = await provisionPodOn(input, deps, options, track);
+    restoreAdvance(track, "provision_ok");
+    return result;
+  } catch (error) {
+    if (options.checkpoint)
+      await takeBackRestore(track, deps, options.checkpoint.meta.id);
+    throw error;
+  }
+}
+
+async function provisionPodOn(
+  input: PodInput,
+  deps: ContainerDeps,
+  options: PodProvisionOptions,
+  track: RestoreTrack,
 ): Promise<PodProvisionResult> {
   assertNotOffboarding(input, "provision");
   const ctx = await openPod(input, deps, { verb: "provision" });
   const { paths, secrets, target } = ctx;
   const { spec } = input;
   let { pod, members } = ctx;
+  // The members' git credential on a host with no gateway (git-token.ts): read first, so a missing
+  // one changes nothing. One person's pod: every member holds the same token.
+  const gitToken = podGitToken(spec, deps.env);
 
   // No public hostname without the sign-in gate (validate refuses it too;
   // this is the same rule for a caller that provisions without validating),
@@ -2906,6 +3206,56 @@ export async function provisionPod(
   );
   if (ungated.length) throw new Error(ungatedPortsMessage(spec.id, ungated));
 
+  // A checkpoint's member: its image and volumes are on the host before compose creates it. The
+  // member must be one this provision runs (a member the person may not hold was dropped above).
+  const restored = options.checkpoint;
+  if (restored) {
+    if (!members.some((m) => m.plan.service === restored.subject.service))
+      throw new Error(
+        `pod ${pod.project}: checkpoint ${restored.meta.id} is of ${restored.subject.repo.slug ?? restored.subject.repo.name}, which is not a member this provision runs; nothing was changed`,
+      );
+    const member = members.find(
+      (m) => m.plan.service === restored.subject.service,
+    )!;
+    const ref = member.manifest.image.ref ?? member.manifest.image.base;
+    const pullRef = pullTokenRef(member.manifest, spec, ref, { member: true });
+    const registry: Registry | undefined = pullRef
+      ? {
+          host: registryHost(ref),
+          user: member.identity.login,
+          token: secrets[secretName(pullRef)]!,
+        }
+      : undefined;
+    const { made } = await restoreCheckpoint(
+      spec,
+      deps,
+      target,
+      restored,
+      registry,
+    );
+    restoreAdvance(track, made ? "restore_made" : "restore_reused");
+    if (made) track.discard = () => discardRestore(deps, target, restored);
+  }
+  // A member started from a checkpoint keeps that image: this provision's restore, else the one its
+  // container runs (a provision for any other reason, or the unattended sync, never recreates it
+  // from the repository's image).
+  const running = await runningCheckpointImages(
+    deps,
+    target,
+    ctx.planned.kept.map((m) => m.plan.container),
+  );
+  for (const [container, image] of running)
+    deps.log(
+      `provision: ${container} runs ${image}, the image of a checkpoint; it keeps it (tear the container down to go back to the repository's image)`,
+    );
+  const imageOf = (m: PodMember) =>
+    restored && m.plan.service === restored.subject.service
+      ? restored.image
+      : (running.get(m.plan.container) ??
+        (engineImageOf(m.manifest) !== undefined
+          ? pinnedMemberImages.get(engineImageOf(m.manifest)!)!
+          : m.manifest.image.ref!));
+
   // The pod's record is read where it is applied: what is planned from
   // a read is installed only if, under the host's flock, the record still is
   // that one (`pod-guard`); a record that moved is read again and the plan is
@@ -2913,12 +3263,40 @@ export async function provisionPod(
   let state: PodHostState = parsePodState("");
   let out = "";
   let pendingNames: string[] = [];
-  let leftoverDone = false;
+  // Each member image the host has checked, by the ref it was asked for (`signedEngineImages`).
+  let pinnedMemberImages: ReadonlyMap<string, string> = new Map();
   // An isolated member's sshd address on the pod's egress network (`pod.isolated`), for the card.
   const isolatedAddresses = new Map<string, string>();
   const verifyMembers: { plan: PodMemberPlan; manifest: ResolvedManifest }[] =
     [];
-  for (let attempt = 1; ; attempt++) {
+  // The members' cache volumes (container/cache.ts): each lockfile read once per run at the
+  // commit the member runs, the host's architecture probed once, only when a member keeps one.
+  let cacheArch: ReturnType<typeof parseArch> | undefined;
+  const cacheMemo = new Map<string, Promise<CacheVolume[]>>();
+  const cachesOf = (
+    m: (typeof ctx.members)[number],
+  ): Promise<CacheVolume[]> => {
+    if (!m.manifest.cache?.length) return Promise.resolve([]);
+    let hit = cacheMemo.get(m.plan.slug);
+    if (!hit) {
+      hit = (async () => {
+        cacheArch ??= parseArch(await deps.ssh.run(target, ARCH_PROBE));
+        return memberCacheVolumes(m.manifest.cache, m.fleet, cacheArch, deps);
+      })();
+      cacheMemo.set(m.plan.slug, hit);
+    }
+    return hit;
+  };
+  // `net`'s image, pulled and its signature checked on the host before anything is planned: the
+  // compose file names it by the digest that was checked (host/signed-images.ts). One built on the
+  // machine is run as it is.
+  const netImage = await signedNetImage(spec, secrets, input.user, {
+    ssh: deps.ssh,
+    target,
+    log: deps.log,
+  });
+  let loop = podRecordReadStart();
+  for (;;) {
     verifyMembers.length = 0;
     // What the host holds: the previous record and the members' REST tokens.
     state = parsePodState(
@@ -2935,6 +3313,7 @@ export async function provisionPod(
             )
               ? pod.project
               : undefined,
+            engine: target.containerEngine,
           },
         ),
       ),
@@ -2956,14 +3335,14 @@ export async function provisionPod(
     // plan is made: verified and promoted, or reverted. The cron runs beside a developer's
     // select, so it leaves a start younger than any run could be alone and carries its intent.
     const leftover = startingFromRecord(state.record);
-    if (
-      leftover &&
-      !leftoverDone &&
-      (!options.unattended || podStartAbandoned(leftover, deps.now()))
-    ) {
-      leftoverDone = true;
+    loop = podRecordReadNext(loop, "read", {
+      leftoverPending:
+        leftover !== undefined &&
+        (!options.unattended || podStartAbandoned(leftover, deps.now())),
+    });
+    if (loop.state === "finishing-leftover") {
       await finishLeftoverStart(ctx, state.record, deps, "provision");
-      attempt--;
+      loop = podRecordReadNext(loop, "leftover_finished");
       continue;
     }
     // A NEW pod is admitted against what the host says it holds (`pods` in the
@@ -2975,6 +3354,7 @@ export async function provisionPod(
         {
           members: kept.length,
           memberMemory: pod.limits.memory,
+          memberCpus: pod.limits.cpus,
           fixedMib: podFixedMemoryMib(
             kept.map((m) => m.manifest),
             podWantsEgress(kept.map((m) => m.manifest)),
@@ -2989,6 +3369,18 @@ export async function provisionPod(
     // on-demand members already started — decides the ports and the running
     // set: plan again with them (a pod with no record keeps the plan it has).
     ({ pod, members } = replanForHost(ctx, state.record, deps));
+    // The engine's image each member runs (its `image.base`, run directly) is pulled and its signature
+    // checked on the host, as `net`'s is: the compose names it by the digest that was checked. A
+    // member's own `image.ref` is its repo's own build and is not checked. Before anything is written.
+    pinnedMemberImages = await signedEngineImages(
+      spec,
+      secrets,
+      input.user,
+      members.map((m) => m.manifest),
+      { member: true },
+      { ssh: deps.ssh, target, log: deps.log },
+      pinnedMemberImages,
+    );
     // The runtime is PROBED once (never assumed); a pod member never gets one
     // (chooseRuntime warns), so the probe only feeds the warning.
     const runtimes = await deps.ssh.run(target, RUNTIME_PROBE);
@@ -3009,6 +3401,8 @@ export async function provisionPod(
     // REAL values, so a secret it swaps that did not resolve is an error here,
     // not an empty file on the host.
     const wantsEgress = podWantsEgress(members.map((m) => m.manifest));
+    // The machine's proxy and CA: the pod's proxy chains to them, or, with none, the members.
+    const machine = provisionMachineEgress(spec, deps.env);
     if (wantsEgress && typeof state.egressSlot !== "number")
       throw new Error(
         state.egressSlot === "full"
@@ -3020,6 +3414,8 @@ export async function provisionPod(
       members.map((m) => m.manifest),
       {
         gatewayHost: spec.gateway?.host,
+        hostAllow: spec.egress?.allow,
+        upstream: machine?.model.proxy,
         slot:
           typeof state.egressSlot === "number" ? state.egressSlot : undefined,
       },
@@ -3194,7 +3590,9 @@ export async function provisionPod(
       const isolated = m.plan.netns === "isolated";
       const memberRuntime = chooseRuntime(manifest, runtimes, deps.log, {
         pod: !isolated,
+        engine: target.containerEngine,
       });
+      const caches = await cachesOf(m);
       rendered.push({
         ...(isolated ? { isolated: true as const } : {}),
         service: m.plan.service,
@@ -3202,7 +3600,7 @@ export async function provisionPod(
         url: m.plan.url,
         sha: m.fleet.sha,
         container: m.plan.container,
-        image: manifest.image.ref ?? manifest.image.base,
+        image: imageOf(m),
         volumes: m.plan.volumes,
         paths: m.paths,
         files: {
@@ -3215,6 +3613,7 @@ export async function provisionPod(
           ...(s3SecretAccessKey !== undefined
             ? { s3Env: renderS3EnvFile(s3SecretAccessKey) }
             : {}),
+          ...(gitToken !== undefined ? { gitToken } : {}),
           routes: renderMemberRoutes(
             pod,
             m.plan,
@@ -3235,6 +3634,9 @@ export async function provisionPod(
         paths: m.paths,
         reservedNames: reserved.map((e) => e.name),
         ...(memberRuntime ? { runtime: memberRuntime } : {}),
+        image: imageOf(m),
+        ...(gitToken !== undefined ? { gitTokenFile: m.paths.gitToken } : {}),
+        ...(caches.length ? { caches } : {}),
       });
       verifyMembers.push({ plan: m.plan, manifest });
       addRegistry(
@@ -3252,7 +3654,6 @@ export async function provisionPod(
     }
     // net's image is the base float of the host's own namespace unless the host
     // spec names a mirror: the host-level pull token, if any.
-    const netImage = hostNetImage(spec);
     addRegistry(netImage, spec.image?.pull?.tokenFrom, input.user);
 
     // The names this plan drops are written into the record BEFORE DNS is called.
@@ -3271,28 +3672,34 @@ export async function provisionPod(
     ).includes("write-pending-prune")
       ? departed
       : [];
+    const netEnv = renderNetEnvFile(
+      input.user,
+      egressPlan,
+      egress && managementKey
+        ? {
+            managementUrl: egressManagementUrl(egress.plan),
+            managementPort: EGRESS_MANAGEMENT_PORT,
+            managementKey,
+            // The capability only where net has something to read with it.
+            broker: connect.length ? broker : undefined,
+          }
+        : undefined,
+      jumpTargets,
+      podGatewayFrontPorts(spec),
+    );
     const files = {
-      netEnv: renderNetEnvFile(
-        input.user,
-        egressPlan,
-        egress && managementKey
-          ? {
-              managementUrl: egressManagementUrl(egress.plan),
-              managementPort: EGRESS_MANAGEMENT_PORT,
-              managementKey,
-              // The capability only where net has something to read with it.
-              broker: connect.length ? broker : undefined,
-            }
-          : undefined,
-        jumpTargets,
+      netEnv,
+      compose: renderCompose(
+        buildPodModel({
+          pod,
+          members: composeMembers,
+          paths,
+          egress: presentPlan,
+          machine: machine?.model,
+          netImage,
+          netEnvNames: envFileNames(netEnv),
+        }),
       ),
-      compose: renderPodCompose({
-        pod,
-        members: composeMembers,
-        paths,
-        egress: presentPlan,
-        netImage,
-      }),
       record: `${JSON.stringify(
         podRecord({
           pod,
@@ -3313,7 +3720,7 @@ export async function provisionPod(
     // teardown had none yet: the hooks failed with a 502 from the egress proxy.
     // So the names the plan holds are published BEFORE the containers start
     // (add only: a departed name is pruned after the pod is verified, below).
-    if (attempt === 1)
+    if (loop.attempt === 1)
       await publishContainerDns({
         spec,
         pod: { project: pod.project, zone: pod.zone, hostnames: unionNames },
@@ -3348,16 +3755,19 @@ export async function provisionPod(
         registries: [...registries.values()],
         ...(options.unattended ? { unattended: true } : {}),
         ...(egress ? { egress } : {}),
+        ...(machine ? { machine } : {}),
       }),
       { log: deps.log },
     );
-    if (!podGuardChanged(out)) break;
-    if (attempt >= POD_GUARD_ATTEMPTS)
+    const read = loop.attempt;
+    loop = podRecordReadNext(loop, podGuardChanged(out) ? "moved" : "applied");
+    if (loop.state === "done") break;
+    if (loop.state === "exhausted")
       throw new Error(
-        `pod ${pod.project}: its record on the host kept changing while it was provisioned (${attempt} reads) — another verb is writing it; nothing was changed by this run, run it again`,
+        `pod ${pod.project}: its record on the host kept changing while it was provisioned (${read} reads) — another verb is writing it; nothing was changed by this run, run it again`,
       );
     deps.log(
-      `pod ${pod.project}: the record moved between the read and the lock — reading it again (${attempt}/${POD_GUARD_ATTEMPTS})`,
+      `pod ${pod.project}: the record moved between the read and the lock — reading it again (${read}/${POD_GUARD_ATTEMPTS})`,
     );
   }
   // The host's choice wins over the plan's (a concurrent select, the record's own selected).
@@ -3930,11 +4340,11 @@ export async function syncPod(
   let pod = ctx.pod;
   let members: { member: PodMember; branch: string }[] = [];
   let held: PodHostState = parsePodState("");
-  let leftoverDone = false;
   // Read where it is applied: the plan comes from the host's record
   // (its ssh ledger, its started on-demand members), and the script checks
   // under the pod's flock that the record is still that one.
-  for (let attempt = 1; ; attempt++) {
+  let loop = podRecordReadStart();
+  for (;;) {
     held = parsePodState(
       await deps.ssh.run(
         target,
@@ -3946,12 +4356,12 @@ export async function syncPod(
     );
     assertPodVerb(podStateOf(held), "sync", ctx.pod.project);
     // A start a run left in the record is finished first, then the record is read again.
-    if (
-      !leftoverDone &&
-      (await finishLeftoverStart(ctx, held.record, deps, "sync"))
-    ) {
-      leftoverDone = true;
-      attempt--;
+    loop = podRecordReadNext(loop, "read", {
+      leftoverPending: startingFromRecord(held.record) !== undefined,
+    });
+    if (loop.state === "finishing-leftover") {
+      await finishLeftoverStart(ctx, held.record, deps, "sync");
+      loop = podRecordReadNext(loop, "leftover_finished");
       continue;
     }
     const replanned = replanForHost(ctx, held.record, deps);
@@ -3989,13 +4399,15 @@ export async function syncPod(
       }),
       { log: deps.log },
     );
-    if (!podGuardChanged(out)) break;
-    if (attempt >= POD_GUARD_ATTEMPTS)
+    const read = loop.attempt;
+    loop = podRecordReadNext(loop, podGuardChanged(out) ? "moved" : "applied");
+    if (loop.state === "done") break;
+    if (loop.state === "exhausted")
       throw new Error(
-        `pod ${pod.project}: its record on the host kept changing while it was synced (${attempt} reads) — another verb is writing it; nothing was synced, run it again`,
+        `pod ${pod.project}: its record on the host kept changing while it was synced (${read} reads) — another verb is writing it; nothing was synced, run it again`,
       );
     deps.log(
-      `pod ${pod.project}: the record moved between the read and the lock — reading it again (${attempt}/${POD_GUARD_ATTEMPTS})`,
+      `pod ${pod.project}: the record moved between the read and the lock — reading it again (${read}/${POD_GUARD_ATTEMPTS})`,
     );
   }
   if (ctx.tailscale) {

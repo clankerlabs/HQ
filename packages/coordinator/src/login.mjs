@@ -11,7 +11,7 @@
 // OWNER pasted in the app (apps/gateway/src/chat.js holds it in memory, read once).
 //
 // What the CLIs print is recorded in test/fixtures/login-transcripts/ for the
-// versions pinned in images/base/Dockerfile; a version bump re-records it. The
+// versions pinned in images/features/src/; a version bump re-records it. The
 // Antigravity CLI's is not recorded yet (it needs a real login): its paste prompt is matched by
 // the words the binary carries ("Paste the authorization code"), a URL and a quiet terminal
 // still show the card after the fallback, and it has no status command.
@@ -21,6 +21,8 @@
 // carry it is masked first.
 
 import { spawn } from "node:child_process";
+import { LOGIN_CLI } from "./login-cli.machine.mjs";
+import { step } from "./machine-kit.mjs";
 
 const LOGIN_TIMEOUT_MS = 15 * 60 * 1000;
 // The CLI is ready for the person when it has printed its own marker: the paste prompt (Claude's) or
@@ -172,13 +174,17 @@ export function runLogin(spec, { env, cwd, onPrompt, readSecret, signal, timeout
       detached: true,
     });
     let out = "";
-    let prompted = false;
+    // Where the run is (src/login-cli.machine.mjs): every end, whichever comes first, is one event, and
+    // an event that finds the run over is refused.
+    let at = LOGIN_CLI.initial;
+    const happen = (event, ctx) => {
+      const r = step(LOGIN_CLI, at, event, ctx);
+      if (r.ok) at = r.state;
+      return r;
+    };
     let secret = null;
     let settle = null;
-    let done = false;
-    const finish = (ok, detail) => {
-      if (done) return;
-      done = true;
+    const conclude = (ok, detail) => {
       clearTimeout(timer);
       clearTimeout(settle);
       try {
@@ -188,27 +194,33 @@ export function runLogin(spec, { env, cwd, onPrompt, readSecret, signal, timeout
       }
       resolve({ ok, detail: mask(detail, secret) });
     };
-    const timer = setTimeout(() => finish(false, "the sign-in took too long; start it again"), timeoutMs);
+    /** The run ends by `event`, once: a second end finds it over and says nothing. */
+    const finish = (event, ok, detail) => {
+      if (happen(event).ok) conclude(ok, detail);
+    };
+    const timer = setTimeout(() => finish("timeout", false, "the sign-in took too long; start it again"), timeoutMs);
     timer.unref?.();
-    signal?.addEventListener?.("abort", () => finish(false, "the sign-in was stopped"));
+    signal?.addEventListener?.("abort", () => finish("stopped", false, "the sign-in was stopped"));
     // A signal that was aborted before this call never fires again.
-    if (signal?.aborted) finish(false, "the sign-in was stopped");
+    if (signal?.aborted) finish("stopped", false, "the sign-in was stopped");
     // The CLI can end between its prompt and our paste: that is a failed sign-in, not a crash.
-    child.stdin.on("error", (e) => finish(false, `the sign-in ended before the code was typed (${e.message})`));
+    child.stdin.on("error", (e) => finish("stdin_error", false, `the sign-in ended before the code was typed (${e.message})`));
 
     const prompt = async (fallback = false) => {
-      if (prompted || done) return;
+      if (at !== "starting") return;
       const p = readPrompt(out);
       if (!p.url) return;
-      prompted = true;
+      happen("prompt_found");
       // A CLI that printed no marker we know (the fallback) is the flow its spec says it is.
       const needsSecret = p.wantsPaste || (fallback && spec.pastes === true);
       try {
         await onPrompt({ url: p.url, userCode: p.userCode, needsSecret });
       } catch (e) {
-        finish(false, `could not show the sign-in: ${e.message}`);
+        finish("card_failed", false, `could not show the sign-in: ${e.message}`);
         return;
       }
+      // The run may have ended while the card was going up: then there is no one to ask.
+      if (!happen("card_shown", { needsSecret }).ok) return;
       if (!needsSecret) return; // a device flow: the CLI finishes when the person approves
       // `null` is the person giving up; a read that FAILED is something else, and is said so.
       let unread = null;
@@ -216,15 +228,15 @@ export function runLogin(spec, { env, cwd, onPrompt, readSecret, signal, timeout
         unread = e;
         return null;
       });
-      if (done) return;
       if (unread) {
-        finish(false, `could not read the code: ${unread.message}`);
+        finish("secret_unread", false, `could not read the code: ${unread.message}`);
         return;
       }
       if (!s) {
-        finish(false, "the sign-in was cancelled");
+        finish("secret_none", false, "the sign-in was cancelled");
         return;
       }
+      if (!happen("secret_typed").ok) return;
       secret = s;
       child.stdin.write(`${s}\r`);
     };
@@ -233,7 +245,7 @@ export function runLogin(spec, { env, cwd, onPrompt, readSecret, signal, timeout
       // terminal echoes the secret, so nothing more is read for the card.
       if (secret === null) out += d.toString("utf8");
       else out += mask(d.toString("utf8"), secret);
-      if (!prompted) {
+      if (at === "starting") {
         clearTimeout(settle);
         const p = readPrompt(out);
         // Wait for the prompt to finish printing (the URL first, the paste
@@ -244,13 +256,14 @@ export function runLogin(spec, { env, cwd, onPrompt, readSecret, signal, timeout
     };
     child.stdout.on("data", onData);
     child.stderr.on("data", onData);
-    child.on("error", (e) => finish(false, `could not start the sign-in (${e.message})`));
+    child.on("error", (e) => finish("spawn_error", false, `could not start the sign-in (${e.message})`));
     child.on("exit", (code) => {
-      if (done) return;
+      const ended = happen("exited");
+      if (!ended.ok) return;
       const tail = plain(out).trim().split("\n").slice(-3).join(" ").slice(0, 400);
       log(`sign-in CLI exited ${code}`);
-      if (!prompted) finish(false, `the sign-in did not start: ${tail || `exit ${code}`}`);
-      else finish(code === 0, code === 0 ? "signed in" : `the sign-in failed: ${tail || `exit ${code}`}`);
+      if (ended.effects.includes("end-not-started")) conclude(false, `the sign-in did not start: ${tail || `exit ${code}`}`);
+      else conclude(code === 0, code === 0 ? "signed in" : `the sign-in failed: ${tail || `exit ${code}`}`);
     });
   });
 }

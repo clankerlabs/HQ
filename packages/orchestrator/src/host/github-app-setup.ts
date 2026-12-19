@@ -72,7 +72,7 @@ import {
   type AppPurpose,
   type PermissionAccess,
 } from "./github-app-purposes.js";
-import { assertHttpsPage, burnInbox, openInbox, readSealed } from "./inbox.js";
+import { assertHttpsPage, openInbox, readSealed } from "./inbox.js";
 
 export {
   APP_PURPOSE_NAMES,
@@ -658,12 +658,11 @@ export async function setupAppAccept(
   now?: () => number,
 ): Promise<AcceptOutcome> {
   parseRepository(o.repository);
-  const { provider, value: sealed } = await readSealed(
-    spec,
-    "accept",
-    sealedCode,
-    deps,
-  );
+  const {
+    provider,
+    value: sealed,
+    burn,
+  } = await readSealed(spec, "accept", sealedCode, deps);
   const code = sealed.trim();
   try {
     assertManifestCode(code);
@@ -691,7 +690,7 @@ export async function setupAppAccept(
     // `key_stored`: the run that stopped had the key stored; store its id and finish.
     const intent = seen.intent as Extract<AppIntent, { phase: "exchanged" }>;
     await provider.set!(n.appId, String(intent.id));
-    await burnInbox(provider);
+    await burn();
     deps.log(
       `secrets ${n.privateKey}, ${n.appId} set in ${provider.describe()}`,
     );
@@ -742,7 +741,7 @@ export async function setupAppAccept(
   await write(n.privateKey, app.pem);
   appSetupEffects("key_stored", "store_id");
   await write(n.appId, String(app.id));
-  await burnInbox(provider);
+  await burn();
   deps.log(`secrets ${written.join(", ")} set in ${provider.describe()}`);
   return {
     stored: written,
@@ -768,7 +767,7 @@ async function finishSignInApp(
 }
 
 /**
- * `setup github-app --link`: the App a host's gateway signs people in with (`setup/github-app.ts`), made
+ * `setup github-app`: the App a host's gateway signs people in with (`setup/github-app.ts`), made
  * with no browser on the machine that runs the engine. An App already in the store is left alone (a second
  * one would orphan the first). A run that stopped with the key stored is finished here; one that lost the
  * key names its App once. Otherwise the inbox is opened and the link carries the host's manifest to the
@@ -823,12 +822,11 @@ export async function signInAppAccept(
   deps: Deps,
   webBase: string = GITHUB_WEB,
 ): Promise<StoredApp> {
-  const { provider, value: sealed } = await readSealed(
-    spec,
-    "accept",
-    sealedCode,
-    deps,
-  );
+  const {
+    provider,
+    value: sealed,
+    burn,
+  } = await readSealed(spec, "accept", sealedCode, deps);
   const code = sealed.trim();
   try {
     assertManifestCode(code);
@@ -866,7 +864,7 @@ export async function signInAppAccept(
     sharedMasker.add([app.pem, app.client_secret]);
     stored = await storeApp(spec, provider, app, webBase);
   }
-  await burnInbox(provider);
+  await burn();
   deps.log(`secrets ${stored.stored.join(", ")} set in ${provider.describe()}`);
   return stored;
 }

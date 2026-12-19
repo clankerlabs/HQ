@@ -37,7 +37,7 @@ factory-base installs these from the npm registry, and the Antigravity CLI from 
   SDK (Apache-2.0). The other dependencies of the two adapters are zod (MIT) and diff (BSD-3-Clause).
 - The Antigravity CLI (`agy`, Google): not installed from the npm registry. It is the release tarball
   Google publishes in its public release bucket, fetched at the version and SHA-512 named in
-  images/base/antigravity.pin.json (one entry per architecture) and checked at build time before it is
+  images/sources.json (one entry per architecture) and checked at build time before it is
   installed, unmodified, as /usr/local/bin/agy. It is proprietary software under Google's terms and is not
   under Apache-2.0; this repository grants no licence to it. Using it is a matter between you and its
   publisher. A person signs in to it with their own account inside the container; no key of the project is in the
@@ -49,8 +49,8 @@ factory-base installs these from the npm registry, and the Antigravity CLI from 
 - run-local-ci: Functional Source License 1.1 with an MIT future licence (FSL-1.1-MIT). It may be used,
   copied and redistributed for any purpose except a competing use, as its licence file defines it.
 
-factory-base also holds overmind (MIT), downloaded as a release asset whose checksum is pinned in the
-Dockerfile, and the apt packages it installs (including Docker Engine, PostgreSQL, Tailscale and mosh). Each package
+factory-base also holds overmind (MIT), downloaded as a release asset whose checksum is pinned in
+images/sources.json, and the apt packages it installs (including Docker Engine, PostgreSQL, Tailscale and mosh). Each package
 states its licence inside the image, normally in /usr/share/doc/<package>/copyright.
 
 The web app

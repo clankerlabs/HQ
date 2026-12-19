@@ -1,0 +1,7 @@
+{
+  "id": "overmind",
+  "version": "1.0.0",
+  "name": "overmind",
+  "description": "overmind, a Procfile runner for developers who prefer it to tmux windows. The release publishes no checksum file; the sha256 in sources.json is each architecture's asset as downloaded over TLS, so the install fails if the asset ever changes under the tag. It needs tmux, which the base image carries.",
+  "options": {}
+}

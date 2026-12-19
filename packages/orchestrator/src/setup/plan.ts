@@ -38,17 +38,23 @@ export async function setupPlan(
   spec: HostSpec,
   deps: HostEngineDeps,
 ): Promise<SetupPlanReport> {
-  let held: Set<string> | undefined;
-  let storeError: string | undefined;
-  try {
-    held = new Set(await secretsList(spec, deps));
-  } catch (e) {
-    storeError = e instanceof Error ? e.message.split("\n")[0]! : String(e);
-  }
   const required = hostSecretNames(spec);
   const optional = storableOptionalSecretNames(spec).filter(
     (n) => !required.includes(n),
   );
+  // A host that reads no stored credential has nothing to look up: the store is not opened, because
+  // opening it can need the network (the binary fetches its own tools on first use) and "nothing to do"
+  // must be the answer on a machine with none.
+  let held: Set<string> | undefined = new Set();
+  let storeError: string | undefined;
+  if (required.length + optional.length > 0) {
+    try {
+      held = new Set(await secretsList(spec, deps));
+    } catch (e) {
+      held = undefined;
+      storeError = e instanceof Error ? e.message.split("\n")[0]! : String(e);
+    }
+  }
   const rows: PlanRow[] = [
     ...required.map((n) => ({ n, required: true })),
     ...optional.map((n) => ({ n, required: false })),

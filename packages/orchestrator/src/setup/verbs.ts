@@ -61,14 +61,12 @@ import {
   appSecretNames,
   buildManifest,
   checkInstallations,
-  exchangeManifestCode,
   GITHUB_WEB,
   githubApiBase,
   newAppUrl,
+  renderCallbackNote,
   renderInstallations,
   renderStored,
-  storeApp,
-  waitForManifestCode,
 } from "./github-app.js";
 import { renderSetupPlan, setupPlan } from "./plan.js";
 import {
@@ -83,12 +81,17 @@ import {
  * `setup tailnet-policy` and `bootstrap`, from nothing to a host's credentials.
  */
 
-/** `setup github-app`: the ONE GitHub App the host's gateway acts as, created from the host spec. */
+/**
+ * `setup github-app`: the ONE GitHub App the host's gateway acts as, created from the host spec in two
+ * halves that need no browser on this machine. The first prints one link a person opens on any device
+ * (a phone will do); the page it leads to shows the one-time code sealed to the host's inbox, and
+ * `--sealed` takes that text on stdin, exchanges the code and stores the App.
+ */
 export async function setupGithubAppVerb(ctx: VerbContext): Promise<number> {
   const { flags, io } = ctx;
   const { id, deps, spec } = hostVerb(
     ctx,
-    "setup github-app needs --host <id> [--org <organisation>] [--name <app name>] [--print | --code <code>] [--port <n>] [--github-url <https://…>]",
+    "setup github-app needs --host <id> [--org <organisation>] [--name <app name>] [--page <https url>] [--print | --sealed | --check] [--github-url <https://…>]",
   );
   if (flags.check === true) {
     // Is the App installed on every repository the fleet lists? Reads the stored App; changes nothing.
@@ -127,6 +130,7 @@ export async function setupGithubAppVerb(ctx: VerbContext): Promise<number> {
       ),
     );
     io.out(`${renderInstallations(report)}\n`);
+    io.out(`${renderCallbackNote(spec)}\n`);
     return report.missing.length ? 1 : 0;
   }
   const webBase = (flagString(flags, "github-url") ?? GITHUB_WEB).replace(
@@ -135,12 +139,10 @@ export async function setupGithubAppVerb(ctx: VerbContext): Promise<number> {
   );
   const owner = { org: flagString(flags, "org") };
   const name = flagString(flags, "name");
+  const page = flagString(flags, "page") ?? APP_PAGE_DEFAULT;
   if (flags.print === true) {
     // What would be asked for, and of whom: nothing is created or stored.
-    const manifest = buildManifest(spec, {
-      name,
-      redirectUrl: "http://127.0.0.1:<port>/callback",
-    });
+    const manifest = buildManifest(spec, { name, redirectUrl: page });
     io.out(
       JSON.stringify(
         {
@@ -159,32 +161,6 @@ export async function setupGithubAppVerb(ctx: VerbContext): Promise<number> {
   }
   // The key is the App's only copy: a state a GitHub-hosted runner throws away would lose it with the run.
   assertStateOutlivesRun(spec, io.env);
-  if (flags.link === true) {
-    // From a phone, or any machine with no browser: one link to the project's App page, which returns
-    // the one-time code sealed to the host's inbox. `--sealed` is the second half.
-    const out = await signInAppLink(
-      spec,
-      {
-        page: flagString(flags, "page") ?? APP_PAGE_DEFAULT,
-        org: owner.org,
-        name,
-        webBase,
-      },
-      deps,
-    );
-    if (out.kind === "stored") {
-      io.out(
-        `app stored: host ${id} already holds its App (${out.names.join(", ")}). \`setup github-app --host ${id} --check\` says where it is installed.`,
-      );
-      return 0;
-    }
-    io.out(`inbox public key: ${out.publicKey}`);
-    io.out(`app setup link: ${out.link}`);
-    io.out(
-      "Next: open the link, approve the App on GitHub, copy the sealed code the page shows, then run this verb again with `--sealed` and that text on stdin. The link works once.",
-    );
-    return 0;
-  }
   if (flags.sealed === true) {
     const stored = await signInAppAccept(
       spec,
@@ -197,35 +173,24 @@ export async function setupGithubAppVerb(ctx: VerbContext): Promise<number> {
     io.out(renderStored(spec, stored));
     return 0;
   }
-  // The store is opened BEFORE the code is spent: GitHub's code is single-use and its answer holds the
-  // only copy of the key, so a store that cannot be reached must stop the run while nothing is lost.
-  const provider = secretsProvider(spec, deps, await openState(spec, deps));
-  if (!provider.set)
-    throw new Error(
-      `${provider.describe()} has no write path the engine owns — store the four values yourself`,
-    );
-  await provider.list();
-  const port = flagString(flags, "port");
-  const code =
-    flagString(flags, "code") ??
-    (await (io.githubAppHandoff ?? waitForManifestCode)({
-      spec,
-      owner,
-      name,
-      webBase,
-      ...(port ? { port: Number(port) } : {}),
-      onReady: (url) =>
-        io.err(
-          `Open this link in a browser on this machine and approve the App: ${url}\n(waiting; nothing is stored until GitHub answers)`,
-        ),
-    }));
-  const app = await exchangeManifestCode(
-    code,
-    deps.fetch,
-    githubApiBase(webBase),
+  // One link to the project's App page, opened on any device: it returns the one-time code sealed to
+  // the host's inbox, and `--sealed` is the second half.
+  const out = await signInAppLink(
+    spec,
+    { page, org: owner.org, name, webBase },
+    deps,
   );
-  const stored = await storeApp(spec, provider, app, webBase);
-  io.out(renderStored(spec, stored));
+  if (out.kind === "stored") {
+    io.out(
+      `app stored: host ${id} already holds its App (${out.names.join(", ")}). \`setup github-app --host ${id} --check\` says where it is installed.`,
+    );
+    return 0;
+  }
+  io.out(`inbox public key: ${out.publicKey}`);
+  io.out(`app setup link: ${out.link}`);
+  io.out(
+    "Next: open the link on any device (a phone will do), approve the App on GitHub, copy the sealed code the page shows, then run this verb again with `--sealed` and that text on stdin. The link works once.",
+  );
   return 0;
 }
 
@@ -240,11 +205,11 @@ export async function bootstrapVerb(ctx: VerbContext): Promise<number> {
   const deps = engineDeps(io);
   const hostFlags = flagString(flags, "profile")
     ? await withAccountFromToken(
-        hostInitOptions(flags, deps.root),
+        hostInitOptions(flags, deps.root, io.env),
         io,
         deps.fetch,
       )
-    : hostInitOptions(flags, deps.root);
+    : hostInitOptions(flags, deps.root, io.env);
   const fleetFlags = fleetInitOptions(flags, id);
   const summary = (r: {
     ok: boolean;

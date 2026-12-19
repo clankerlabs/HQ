@@ -20,9 +20,9 @@ own gateway. One person (here, Alice) is in both teams, and the two teams share 
 
 | File                           | What it is                                                                         |
 | ------------------------------ | ---------------------------------------------------------------------------------- |
-| `acme/.hq/factory.yml`              | The first team's fleet file.                                                       |
+| `acme/.hq/factory.yml`         | The first team's fleet file.                                                       |
 | `acme/.hq/hosts/acme-hel1.yml` | The first team's host spec, with the gateway and the guests of the board `shared`. |
-| `beta/.hq/factory.yml`              | The second team's fleet file.                                                      |
+| `beta/.hq/factory.yml`         | The second team's fleet file.                                                      |
 | `beta/.hq/hosts/beta-hel1.yml` | The second team's host spec and gateway.                                           |
 
 ## Check it

@@ -11,7 +11,7 @@ export const EXPERIMENTAL_BASIS =
 
 /**
  * A description with the label appended: about the whole key, or, given `subject`, about one value of it
- * (`` `existing-host` is experimental: ... ``).
+ * (`` `existing` is experimental: ... ``).
  */
 export function experimental(description: string, subject?: string): string {
   return `${description} ${
@@ -26,8 +26,9 @@ export function experimental(description: string, subject?: string): string {
  * same words, and `orchestrator validate` tests membership here instead of comparing a provider with a name.
  */
 export const EXPERIMENTAL_PROVIDERS = {
-  compute: new Set<string>(["existing-host", "local"]),
-  access: new Set<string>(["local"]),
-  ingress: new Set<string>(["caddy-direct"]),
+  machine: new Set<string>(["existing", "exec"]),
+  transport: new Set<string>(["local"]),
+  access: new Set<string>([]),
+  ingress: new Set<string>(["caddy-direct", "tailnet"]),
   secrets: new Set<string>(["aws-secrets-manager"]),
 } as const;

@@ -1,0 +1,10 @@
+{
+  "id": "antigravity",
+  "version": "1.0.0",
+  "name": "Antigravity CLI",
+  "description": "The Antigravity CLI (`agy`), Google's coding agent: interactive `agy`, headless `agy -p` and the Agent Client Protocol server `agy acp`. Google ships a tarball whose installer follows \"latest\", so this Feature does not run the installer: it downloads the exact file its sources.json names, refuses one whose SHA-512 differs and installs the one binary. Its sign-in is the developer's own.",
+  "options": {},
+  "containerEnv": {
+    "AGY_CLI_DISABLE_AUTO_UPDATE": "true"
+  }
+}

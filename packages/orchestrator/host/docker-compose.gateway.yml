@@ -25,6 +25,7 @@ services:
     mem_limit: 2g
     memswap_limit: 2g
     # @@GATEWAY_CLUSTER_PORTS@@
+    # @@GATEWAY_MACHINE_EGRESS@@
     # @@GATEWAY_ENVIRONMENT@@
     # @@GATEWAY_SERVICE_SECRETS@@
     volumes:

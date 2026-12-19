@@ -10,9 +10,11 @@ import { freshSpec } from "./helpers/specs.js";
 describe("ingressProvider", () => {
   const tunnel = freshSpec();
   const none = freshSpec({
-    compute: {
-      provider: "existing-host",
-      existingHost: { address: "198.51.100.7", sshUser: "ubuntu" },
+    machine: { provider: "existing" },
+    runtime: "compose",
+    transport: {
+      provider: "ssh",
+      ssh: { address: "198.51.100.7", user: "ubuntu" },
     },
     ingress: { provider: "none" },
   } as never);

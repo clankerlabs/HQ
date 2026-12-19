@@ -21,7 +21,7 @@ joins that board.
 
 | File                     | What it is                                                                        |
 | ------------------------ | --------------------------------------------------------------------------------- |
-| `.hq/factory.yml`             | The fleet file: one repository of each organisation, in one pod.                  |
+| `.hq/factory.yml`        | The fleet file: one repository of each organisation, in one pod.                  |
 | `.hq/hosts/acme-dev.yml` | The host spec: a 16 GB server for up to 16 pods, and the gateway with the boards. |
 
 ## Check it
@@ -38,10 +38,14 @@ one.
 
 ```sh
 pnpm hq setup github-app --host examples/teams/shared-boards/.hq/hosts/acme-dev.yml --org acme
+pnpm hq setup github-app --host examples/teams/shared-boards/.hq/hosts/acme-dev.yml --sealed < sealed.txt
 pnpm hq host up --host examples/teams/shared-boards/.hq/hosts/acme-dev.yml --fleet examples/teams/shared-boards/.hq/factory.yml
 pnpm hq container provision --host examples/teams/shared-boards/.hq/hosts/acme-dev.yml --user alice \
   --repo examples/teams/shared-boards/.hq/factory.yml
 ```
+
+`setup github-app` prints a link: open it on any device (a phone will do), approve the App on GitHub, and save
+the sealed code the page shows as `sealed.txt`. The `--sealed` run stores the App's credentials; `host up` needs them.
 
 Install the GitHub App on **both** organisations and accept the organisation permission "Members: read" on each:
 without it the gateway cannot read a team and answers `team_unavailable` instead of guessing. To change who is on a

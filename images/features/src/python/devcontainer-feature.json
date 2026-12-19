@@ -1,0 +1,7 @@
+{
+  "id": "python",
+  "version": "1.0.0",
+  "name": "Python 3",
+  "description": "Python 3 with venv and pip, from Debian bookworm.",
+  "options": {}
+}

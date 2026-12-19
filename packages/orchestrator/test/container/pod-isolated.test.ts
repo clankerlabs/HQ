@@ -6,7 +6,7 @@ import {
   podComposeDocument,
   renderPodCompose,
   type PodComposeInput,
-} from "../../src/container/compose.js";
+} from "../helpers/compose.js";
 import {
   egressIsolatedIp,
   EGRESS_OUT_NETWORK,
@@ -126,6 +126,7 @@ function isolatedPod(
   const input: PodComposeInput = {
     pod,
     paths,
+    netEnvNames: ["FACTORY_USER"],
     members,
     egress: podEgress(
       pod.project,
@@ -556,6 +557,7 @@ describe("the pod compose with an isolated member", () => {
     const doc = podComposeDocument({
       pod,
       paths,
+      netEnvNames: ["FACTORY_USER"],
       members: pod.members.map((m) => {
         const r = read.repos.find((x) => x.slug === m.slug)!;
         if (r.kind !== "container" || r.devcontainer.status !== "resolved")
@@ -605,7 +607,7 @@ describe("the pod compose with an isolated member", () => {
   it("refuses to render an isolated member with no proxy (its only exit), and past the addresses a pod holds", () => {
     const { input } = isolatedPod();
     expect(() => podComposeDocument({ ...input, egress: undefined })).toThrow(
-      "podComposeDocument: acme/lab is `pod.isolated`, which needs the egress proxy (its only exit) — the pod runs none",
+      "pod model: acme/lab is `pod.isolated`, which needs the egress proxy (its only exit) — the pod runs none",
     );
     expect(() =>
       egressIsolatedIp({ subnet: "172.16.7.0/24" }, 0),

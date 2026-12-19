@@ -13,7 +13,7 @@ import {
 import { RESOURCE_CLOUDFLARE_TOKEN } from "./resource-token.js";
 import { reconcileContainerDns } from "./cloudflare-records.js";
 import { declareRoute53Wildcards } from "./route53.js";
-import { AWS_PROVIDER_KEY } from "../compute/aws.js";
+import { AWS_PROVIDER_KEY } from "../machine/aws.js";
 import {
   CUSTOM_NAME_PREFIX,
   customEnv,

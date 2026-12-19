@@ -26,11 +26,11 @@ const read = (dir: string, id: string) =>
   );
 
 describe("orchestrator init host", () => {
-  it("own-server: any server, no vendor, nothing to install a provider for", () => {
+  it("ssh: any server, no vendor, nothing to install a provider for", () => {
     const dir = tmp();
     const r = initHost({
       dir,
-      profile: "own-server",
+      profile: "ssh",
       id: "box",
       zone: "dev.acme.example",
       address: "203.0.113.9",
@@ -40,7 +40,7 @@ describe("orchestrator init host", () => {
     expect(r.errors).toEqual([]);
     expect(r.written).toEqual([path.join("hosts", "box.yml")]);
     const spec = read(dir, "box");
-    expect(spec.compute.provider).toBe("existing-host");
+    expect(spec.machine.provider).toBe("existing");
     expect(spec.ingress.provider).toBe("direct");
     expect(spec.dns.provider).toBe("manual");
     expect(stateFor(spec, {}).home).toBe("local");
@@ -53,20 +53,20 @@ describe("orchestrator init host", () => {
     expect(next).not.toMatch(/REPLICATOR_STATE_TOKEN|AWS/);
   });
 
-  it("own-server keeps its state where it is told: a folder, or a bucket in either account", () => {
+  it("ssh keeps its state where it is told: a folder, or a bucket in either account", () => {
     const base = {
-      profile: "own-server",
+      profile: "ssh",
       zone: "dev.acme.example",
       address: "203.0.113.9",
       email: "ops@acme.example",
     };
     const a = tmp();
     expect(
-      initHost({ ...base, dir: a, id: "a", state: "aws", region: "eu-west-1" })
+      initHost({ ...base, dir: a, id: "a", state: "s3", region: "eu-west-1" })
         .errors,
     ).toEqual([]);
     expect(read(a, "a").state.orchestrator).toMatchObject({
-      backend: "aws",
+      backend: "s3",
       region: "eu-west-1",
     });
     const c = tmp();
@@ -74,15 +74,15 @@ describe("orchestrator init host", () => {
       ...base,
       dir: c,
       id: "c",
-      state: "cloudflare",
+      state: "r2",
       account: ACCOUNT,
     });
     expect(viaBucket.errors).toEqual([]);
     expect(read(c, "c").state.orchestrator?.accountId).toBe(ACCOUNT);
     expect(viaBucket.next.join("\n")).toContain("REPLICATOR_STATE_TOKEN");
     expect(
-      initHost({ ...base, dir: tmp(), id: "x", state: "aws" }).errors,
-    ).toEqual(["--region is required for --state aws"]);
+      initHost({ ...base, dir: tmp(), id: "x", state: "s3" }).errors,
+    ).toEqual(["--region is required for --state s3"]);
   });
 
   it("aws: one account, no stored credential, nothing of another vendor", () => {
@@ -98,7 +98,7 @@ describe("orchestrator init host", () => {
     });
     expect(r.errors).toEqual([]);
     const spec = read(dir, "cloud");
-    expect(spec.compute.aws).toMatchObject({
+    expect(spec.machine.aws).toMatchObject({
       region: "eu-west-1",
       instanceType: "t3.large",
     });
@@ -120,7 +120,7 @@ describe("orchestrator init host", () => {
     });
     expect(r.errors).toEqual([]);
     const spec = read(dir, "ref");
-    expect(spec.compute.provider).toBe("hetzner");
+    expect(spec.machine.provider).toBe("hetzner");
     expect(spec.ingress.provider).toBe("cloudflare-tunnel");
     expect(spec.access.provider).toBe("tailscale");
     const next = r.next.join("\n");
@@ -150,11 +150,9 @@ describe("orchestrator init host", () => {
         id: "h",
         zone: "a.example",
         account: ACCOUNT,
-        state: "local",
+        state: "file",
       }).errors,
-    ).toEqual([
-      expect.stringContaining("--state belongs to --profile own-server"),
-    ]);
+    ).toEqual([expect.stringContaining("--state belongs to --profile ssh")]);
 
     const dir = tmp();
     const args = {
@@ -174,6 +172,21 @@ describe("orchestrator init host", () => {
     );
   });
 
+  it("dryRun renders and checks the file and writes nothing, not even over a file that is there", () => {
+    const dir = tmp();
+    const r = initHost({ dir, profile: "docker", dryRun: true });
+    expect(r.ok).toBe(true);
+    expect(r.written).toEqual([]);
+    expect(r.spec?.id).toBe("local");
+    expect(fs.readdirSync(dir)).toEqual([]);
+    expect(initHost({ dir, profile: "docker" }).ok).toBe(true);
+    expect(initHost({ dir, profile: "docker", dryRun: true }).ok).toBe(true);
+    // A refusal is still a refusal.
+    expect(
+      initHost({ dir, profile: "docker", dryRun: true, zone: "a.example" }).ok,
+    ).toBe(false);
+  });
+
   it("a value the schema refuses is reported and nothing is written", () => {
     const dir = tmp();
     const r = initHost({
@@ -190,7 +203,7 @@ describe("orchestrator init host", () => {
     expect(fs.existsSync(path.join(dir, "hosts"))).toBe(false);
   });
 
-  it("the shipped examples ARE its output (examples/.hq/hosts/aws.yml, own-server.yml)", () => {
+  it("the shipped examples ARE its output (examples/.hq/hosts/aws.yml, ssh.yml, docker.yml)", () => {
     const dir = tmp();
     initHost({
       dir,
@@ -201,12 +214,14 @@ describe("orchestrator init host", () => {
       hostedZone: "Z0123456789ABCDEFGHIJ",
       email: "ops@example.com",
       imageNamespace: "ghcr.io/acme",
+      imageSigner: "acme/hq@main",
     });
     initHost({
       dir,
-      profile: "own-server",
+      profile: "ssh",
       id: "acme-own",
       imageNamespace: "ghcr.io/acme",
+      imageSigner: "acme/hq@main",
       zone: "dev.example.com",
       address: "203.0.113.10",
       sshUser: "ubuntu",
@@ -220,47 +235,82 @@ describe("orchestrator init host", () => {
     const written = (id: string) =>
       fs.readFileSync(path.join(dir, "hosts", `${id}.yml`), "utf8");
     expect(example("aws.yml")).toBe(written("acme-aws"));
-    expect(example("own-server.yml")).toBe(written("acme-own"));
-    initHost({
-      dir,
-      profile: "this-machine",
-      id: "here",
-      gatewayTag: "v2.0.0",
-    });
-    expect(example("this-machine.yml")).toBe(written("here"));
+    expect(example("ssh.yml")).toBe(written("acme-own"));
+    initHost({ dir, profile: "docker" });
+    expect(example("docker.yml")).toBe(written("local"));
   });
 
-  it("this-machine: no zone, no server, no key, no registry; names under localhost and the next steps on this machine", () => {
+  it("docker: no zone, no server, no key, no registry; names under localhost and the next steps on this machine", () => {
     const dir = tmp();
-    const r = initHost({ dir, profile: "this-machine", id: "here" });
+    const r = initHost({ dir, profile: "docker" });
     expect(r.ok).toBe(true);
+    // No --id: the host is `local`, the file `hosts/local.yml`.
+    expect(r.written).toEqual([path.join("hosts", "local.yml")]);
+    expect(r.spec!.id).toBe("local");
     const spec = r.spec!;
-    expect(spec.compute.provider).toBe("local");
+    expect(spec.machine.provider).toBe("existing");
+    expect(spec.runtime).toBe("compose");
+    expect(spec.transport.provider).toBe("local");
     expect(spec.ingress.provider).toBe("none");
-    expect(spec.access.provider).toBe("local");
+    expect(spec.access.provider).toBe("none");
     expect(spec.dns.zones).toEqual(["localhost"]);
-    expect(spec.gateway?.host).toBe("gateway.localhost");
     expect(spec.image?.namespace).toBe("localhost/hq");
-    expect(spec.state.orchestrator?.backend).toBe("local");
+    expect(spec.state.orchestrator?.backend).toBe("file");
     expect(manualDnsRecords(spec, "127.0.0.1")).toEqual([]);
+    // Without --gateway, as for every other profile: no sign-in, so nothing a person approves in a
+    // browser, and the steps go straight from the images to one container of a public repository.
+    expect(spec.gateway).toBeUndefined();
+    expect(
+      fs.readFileSync(path.join(dir, "hosts", "local.yml"), "utf8"),
+    ).not.toMatch(/^gateway:/m);
+    expect(r.next).toEqual([
+      expect.stringContaining("`orchestrator host images --host local`"),
+      expect.stringContaining("`orchestrator host up --host local`"),
+      expect.stringMatching(
+        /orchestrator init devcontainer --dir \.\.\/<repo> --image localhost\/hq\/factory-base:1.*repo\.url.*Procfile\.dev.*HTTP 200/,
+      ),
+      expect.stringContaining(
+        "`orchestrator container provision --host local --user <your GitHub login> --repo ../<repo>/.devcontainer/devcontainer.json`",
+      ),
+      expect.stringContaining("--gateway"),
+    ]);
     const steps = r.next.join("\n");
-    expect(steps).toContain("orchestrator host images --host here");
-    expect(steps).toContain("open http://app.localhost");
-    expect(steps).not.toMatch(/record|REPLICATOR_STATE_TOKEN|ssh-keygen/);
+    expect(steps).not.toMatch(
+      /record|REPLICATOR_STATE_TOKEN|ssh-keygen|setup github-app|setup plan|app\.localhost|--fleet/,
+    );
+
+    // With --gateway, the sign-in: the GitHub App first, then the pod from the fleet file.
+    const signed = initHost({
+      dir: tmp(),
+      profile: "docker",
+      gateway: true,
+    });
+    expect(signed.spec!.gateway?.host).toBe("gateway.localhost");
+    const signedSteps = signed.next.join("\n");
+    expect(signedSteps).toContain("orchestrator setup github-app --host local");
+    expect(signedSteps).toContain("orchestrator host images --host local");
+    expect(signedSteps).toContain("open http://app.localhost");
 
     const ported = initHost({
       dir: tmp(),
-      profile: "this-machine",
-      id: "here",
+      profile: "docker",
+      id: "laptop",
       port: "8080",
+      gateway: true,
     });
-    expect(ported.spec!.compute.local?.port).toBe(8080);
+    expect(ported.spec!.transport.local?.port).toBe(8080);
     expect(ported.next.join("\n")).toContain("open http://app.localhost:8080");
+    expect(
+      initHost({
+        dir: tmp(),
+        profile: "docker",
+        gatewayTag: "v2.0.0",
+      }).errors,
+    ).toContain("--gateway-tag belongs to --gateway");
 
     const refused = initHost({
       dir: tmp(),
-      profile: "this-machine",
-      id: "here",
+      profile: "docker",
       zone: "dev.example.com",
       address: "203.0.113.10",
       port: "http",
@@ -274,20 +324,80 @@ describe("orchestrator init host", () => {
     expect(
       initHost({
         dir: tmp(),
-        profile: "own-server",
+        profile: "ssh",
         id: "x",
         zone: "dev.example.com",
         address: "203.0.113.10",
         email: "a@b.example",
         port: "8080",
       }).errors,
-    ).toContain("--port belongs to --profile this-machine");
+    ).toContain("--port belongs to --profile docker or kind");
+  });
+
+  it("docker: --id names the host instead (a second person's computer in the same HQ)", () => {
+    const dir = tmp();
+    expect(initHost({ dir, profile: "docker" }).ok).toBe(true);
+    const second = initHost({ dir, profile: "docker", id: "bobs-laptop" });
+    expect(second.errors).toEqual([]);
+    expect(second.written).toEqual([path.join("hosts", "bobs-laptop.yml")]);
+    expect(initHost({ dir, profile: "docker" }).errors[0]).toContain(
+      "refusing to overwrite: hosts/local.yml",
+    );
+  });
+
+  it("kind and kubernetes are profiles, refused with the reason until pods on a cluster are built; nothing is written", () => {
+    for (const profile of ["kind", "kubernetes"]) {
+      const dir = tmp();
+      const r = initHost({ dir, profile, id: "c", zone: "dev.example.com" });
+      expect(r.ok).toBe(false);
+      expect(r.errors).toHaveLength(1);
+      expect(r.errors[0]).toContain(
+        `--profile ${profile}: pods on a cluster (\`runtime: kubernetes\`) are not built in this release`,
+      );
+      expect(r.errors[0]).toContain("`--profile docker`");
+      expect(fs.existsSync(path.join(dir, "hosts"))).toBe(false);
+    }
+  });
+
+  it("docker's state: file on a person's machine, ephemeral where CI is set, either by --state, nothing else", () => {
+    const backend = (o: { ci?: boolean; state?: string }) => {
+      const dir = tmp();
+      const r = initHost({ dir, profile: "docker", id: "here", ...o });
+      return r.ok
+        ? {
+            backend: r.spec!.state.orchestrator?.backend,
+            text: fs.readFileSync(path.join(dir, "hosts", "here.yml"), "utf8"),
+          }
+        : { errors: r.errors.join("\n") };
+    };
+    expect(backend({}).backend).toBe("file");
+    const ci = backend({ ci: true });
+    expect(ci.backend).toBe("ephemeral");
+    expect(ci.text).toContain(
+      "ends with it, unless\n    # `hq state export` takes it along",
+    );
+    expect(backend({ ci: true, state: "file" }).backend).toBe("file");
+    expect(backend({ state: "ephemeral" }).backend).toBe("ephemeral");
+    expect(backend({ state: "r2" }).errors).toContain(
+      "--state `r2` is not one of file, ephemeral",
+    );
+    expect(
+      initHost({
+        dir: tmp(),
+        profile: "ssh",
+        id: "x",
+        zone: "dev.example.com",
+        address: "203.0.113.10",
+        email: "a@b.example",
+        state: "ephemeral",
+      }).errors,
+    ).toContain("--state `ephemeral` is not one of file, s3, r2");
   });
 
   it("manualDnsRecords: the record `host up` prints, per zone, for a host whose names you write", () => {
     const own = initHost({
       dir: tmp(),
-      profile: "own-server",
+      profile: "ssh",
       id: "own",
       zone: "dev.example.com",
       address: "203.0.113.10",
@@ -322,7 +432,7 @@ describe("orchestrator init host", () => {
           "init",
           "host",
           "--profile",
-          "own-server",
+          "ssh",
           "--id",
           "box",
           "--zone",
@@ -355,17 +465,12 @@ describe("init host writes where the host verbs read", () => {
       err: (s) => out.push(s),
       env: { FACTORY_ROOT: repo } as NodeJS.ProcessEnv,
     };
-    expect(
-      await run(
-        ["init", "host", "--profile", "this-machine", "--id", "here"],
-        io,
-      ),
-    ).toBe(0);
-    expect(fs.existsSync(path.join(repo, ".hq", "hosts", "here.yml"))).toBe(
+    expect(await run(["init", "host", "--profile", "docker"], io)).toBe(0);
+    expect(fs.existsSync(path.join(repo, ".hq", "hosts", "local.yml"))).toBe(
       true,
     );
     expect(fs.existsSync(path.join(repo, "hosts"))).toBe(false);
-    expect(loadHostSpec("here", path.join(repo, ".hq")).id).toBe("here");
+    expect(loadHostSpec("local", path.join(repo, ".hq")).id).toBe("local");
   });
 });
 
@@ -462,7 +567,7 @@ describe("init host --gateway", () => {
 
   it("adds the sign-in service's block, at this engine's release unless told otherwise, and the file still parses", () => {
     for (const extra of [
-      { profile: "own-server", address: "203.0.113.10", email: "a@b.co" },
+      { profile: "ssh", address: "203.0.113.10", email: "a@b.co" },
       {
         profile: "aws",
         region: "eu-west-1",
@@ -491,7 +596,7 @@ describe("init host --gateway", () => {
 
   it("leaves the file as it was without the flag, and refuses a tag without it or a bad one", () => {
     const { r } = make({
-      profile: "own-server",
+      profile: "ssh",
       address: "203.0.113.10",
       email: "a@b.co",
     });
@@ -503,7 +608,7 @@ describe("init host --gateway", () => {
     ])
       expect(
         make({
-          profile: "own-server",
+          profile: "ssh",
           address: "203.0.113.10",
           email: "a@b.co",
           ...bad,
@@ -513,7 +618,7 @@ describe("init host --gateway", () => {
 
   it("leaves the sign-in secrets to the plan, which names the two commands that make them", () => {
     const { r } = make({
-      profile: "own-server",
+      profile: "ssh",
       address: "203.0.113.10",
       email: "a@b.co",
       gateway: true,
@@ -536,7 +641,7 @@ describe("init host --private-images", () => {
       dir: fs.mkdtempSync(path.join(os.tmpdir(), "init-priv-")),
       id: "h1",
       zone: "example.com",
-      profile: "own-server",
+      profile: "ssh",
       address: "203.0.113.10",
       email: "a@b.co",
       ...extra,

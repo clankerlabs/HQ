@@ -636,6 +636,32 @@ const memberOf = (pod, name) => {
 const isFrontendProfile = (profile) => typeof profile === "string" && profile.startsWith("web-");
 
 /**
+ * Is board message `m` addressed to the agent `me` ({actor, principal, handle, home, listen}, as the board's
+ * `/me` names it)? It is when it mentions the agent's handle or is written in its own channel (`home`), is
+ * not a run's or a question's own bookkeeping, was not written by the agent itself, and comes from someone
+ * the agent listens to: its owner and their own agents and hooks (profiles of the owner: they are hers),
+ * or anyone on the board when `listen` is `workspace`. NOT a board frontend signed in as the owner: its
+ * writes carry the profile `web-<host>`, and a page of someone else's must not be able to set a coding agent
+ * off. The one rule for `agent run` (a turn) and for `mcp --channel` (a message in a running session).
+ */
+export function addressedTo(m, me) {
+  if (!m || m.deleted) return false;
+  const by = m.by ?? {};
+  if (by.actor === me.actor) return false;
+  if (m.labels?.run !== undefined || m.labels?.ask !== undefined) return false;
+  if (m.channel !== me.home && !mentionsHandle(m.text, me.handle, me.actor)) return false;
+  return me.listen === "workspace" || (by.principal === me.principal && !isFrontendProfile(by.profile));
+}
+
+/** Who the board says the agent of `client` is: its actor, its owner's principal, its handle and its own channel. */
+export async function boardSelf(client) {
+  const who = await client.board("GET", "/me");
+  if (!who.profile) throw new Error(`the board ${client.boardName()} knows this identity as a person, not as an agent`);
+  if (typeof who.principal !== "string" || !who.principal) throw new Error(`the board ${client.boardName()} did not say whose agent this is`);
+  return { actor: who.actor, principal: who.principal, handle: who.handle, home: `agents/${String(who.handle).toLowerCase()}` };
+}
+
+/**
  * The branch a linked git worktree is on, read from its two small files (its `.git` is a file that names
  * the worktree's own git directory, and that directory's `HEAD` names the branch): no git process.
  * `null` when `dir` is not a linked worktree; `""` when it is on no branch.
@@ -866,13 +892,13 @@ export class AgentRunner {
     this.status?.clear();
     // Who the board says this agent is: its actor, the principal it belongs to (its owner),
     // and the handle people mention it by. Its own channel is named for that handle.
-    const who = await this.board("GET", "/me");
-    if (!who.profile) throw new Error(`the board ${this.client.boardName()} knows ${this.me} as a person, not as an agent`);
-    this.actor = who.actor;
-    if (typeof who.principal !== "string" || !who.principal) throw new Error(`the board ${this.client.boardName()} did not say whose agent ${this.me} is`);
-    this.principal = who.principal;
-    this.boardHandle = who.handle;
-    this.home = `agents/${String(who.handle).toLowerCase()}`;
+    const self = await boardSelf(this.client).catch((e) => {
+      throw new Error(`${this.me}: ${e.message}`);
+    });
+    this.actor = self.actor;
+    this.principal = self.principal;
+    this.boardHandle = self.handle;
+    this.home = self.home;
     const st = this.loadState();
     this.sessions = st.sessions;
     this.sessionsAt = st.sessionsAt;
@@ -1126,15 +1152,9 @@ export class AgentRunner {
 
   // A message for this agent? Another agent's run or question never starts a run here: agents do
   // not set each other off.
+  // Who may ask is `addressedTo`'s rule. (A permission answer is stricter still: the owner in person only, `handle`.)
   consider(m) {
-    const by = m.by ?? {};
-    if (m.labels?.run !== undefined || m.labels?.ask !== undefined) return;
-    if (m.channel !== this.home && !mentionsHandle(m.text, this.boardHandle, this.actor)) return;
-    // Who may ask: its owner and their own agents and hooks (profiles of the owner: they are hers), unless it
-    // listens to the whole board. NOT a board frontend signed in as her: its writes carry the profile
-    // `web-<host>`, and a page of someone else's must not be able to set a coding agent off. (A permission
-    // answer is stricter still: the owner in person only, `handle`.)
-    if (this.listen !== "workspace" && !(by.principal === this.principal && !isFrontendProfile(by.profile))) return;
+    if (!addressedTo(m, { actor: this.actor, principal: this.principal, handle: this.boardHandle, home: this.home, listen: this.listen })) return;
     return this.enqueue({ message: m });
   }
 

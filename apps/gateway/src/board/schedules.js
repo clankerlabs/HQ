@@ -2,7 +2,9 @@
 // alarm. A send posts as the schedule's creator through board() (so the middleware sees it as any
 // post), under an id derived from the schedule and the send, so one that lands twice posts once.
 import { BoardError, duration, HttpError } from "@vercel/board";
+import { step } from "../../lib/machine-kit.mjs";
 import { authorView, indexOf, ref, scheduleRef, viaOfRecord } from "./model.js";
+import { scheduleMachine, scheduleState } from "./schedule.machine.js";
 import { badRequest, blindText, deploymentIdentity, derivedId, notFound, authorize, wroteAs } from "./support.js";
 
 /** A timer that fires this early counts as on time. */
@@ -63,7 +65,7 @@ const scheduleView = (schedule, actors) => {
     sent: schedule.sent,
     next: schedule.next === null ? null : new Date(schedule.next).toISOString(),
     last: schedule.last === null ? null : ref(schedule.last),
-    state: schedule.canceled ? "canceled" : schedule.next === null ? "done" : "pending",
+    state: scheduleState(schedule),
     canceled: schedule.canceled && { ...schedule.canceled, by: authorView(schedule.canceled.by) },
     by: authorView(schedule.as.author),
     author: { kind: author.kind, handle: author.handle, name: author.name, avatar: author.avatar, ...(via ? { via } : {}) },
@@ -94,7 +96,7 @@ export function createSchedules(ctx) {
     const actors = ctx.actorMap(all().map((schedule) => schedule.as.actor.id));
     return all()
       .filter(visible)
-      .filter((s) => (query.all ? true : s.next !== null))
+      .filter((s) => (query.all ? true : scheduleState(s) === "pending"))
       .filter((s) => (query.root === undefined ? true : s.re === query.root))
       .filter((s) => (query.channel === undefined ? true : s.channel === query.channel))
       .filter((s) => (query.by === undefined ? true : s.as.actor.id === query.by || s.as.actor.handle.toLowerCase() === query.by.toLowerCase()))
@@ -105,7 +107,7 @@ export function createSchedules(ctx) {
   function end(id, reason) {
     return ctx.writing(() => {
       const schedule = load(id);
-      if (!schedule || schedule.next === null) return;
+      if (!schedule || !step(scheduleMachine, scheduleState(schedule), "end").ok) return;
       schedule.next = null;
       schedule.canceled = { by: SYSTEM.author, reason };
       save(schedule);
@@ -115,7 +117,7 @@ export function createSchedules(ctx) {
   /** Makes the send of schedule `id` that is due, as its creator. */
   async function fire(id) {
     const schedule = load(id);
-    if (!schedule || schedule.next === null) return;
+    if (!schedule || scheduleState(schedule) !== "pending") return;
     const n = schedule.sent;
     const at = schedule.next;
     if (clock() < at - EARLY_MS) return;
@@ -148,7 +150,7 @@ export function createSchedules(ctx) {
     };
     // The creator (or a manager) may have cancelled while access was being read: a cancelled schedule posts nothing.
     const live = load(id);
-    if (!live || live.next === null || live.sent !== n) return;
+    if (!live || scheduleState(live) !== "pending" || live.sent !== n) return;
     let posted;
     try {
       const handle = ctx.handle(as);
@@ -161,10 +163,12 @@ export function createSchedules(ctx) {
     const next = nextSend(schedule, n, at, clock());
     ctx.writing(() => {
       const current = load(id);
-      if (!current || current.next === null || current.sent !== n) return;
+      if (!current || current.sent !== n) return;
+      const landed = step(scheduleMachine, scheduleState(current), "sent", { more: next !== null });
+      if (!landed.ok) return;
       current.sent += 1;
       current.last = posted;
-      current.next = next;
+      current.next = landed.state === "pending" ? next : null;
       current.failures = 0;
       save(current);
     });
@@ -234,7 +238,7 @@ export function createSchedules(ctx) {
       const missing = () => notFound(`schedule not found: s${id}`, "schedule_not_found");
       if (!schedule) throw missing();
       if (!createdBy(schedule, identity)) authorize(identity.principal.access, "manage", schedule.channel, missing);
-      const canceled = schedule.next !== null;
+      const canceled = step(scheduleMachine, scheduleState(schedule), "cancel").ok;
       if (canceled) {
         schedule.next = null;
         schedule.canceled = { by: identity.author, reason: "canceled" };
@@ -261,10 +265,17 @@ export function createSchedules(ctx) {
           failure ??= error;
           ctx.writing(() => {
             const schedule = load(id);
-            if (!schedule || schedule.next === null) return;
-            if (error instanceof AccessUnreadable) return save(schedule, clock() + OUTAGE_RETRY_MS);
-            schedule.failures = (schedule.failures ?? 0) + 1;
-            if (schedule.failures >= SEND_TRIES) {
+            if (!schedule) return;
+            const state = scheduleState(schedule);
+            if (error instanceof AccessUnreadable) {
+              if (step(scheduleMachine, state, "access_unreadable").ok) save(schedule, clock() + OUTAGE_RETRY_MS);
+              return;
+            }
+            const failures = (schedule.failures ?? 0) + 1;
+            const failed = step(scheduleMachine, state, "send_failed", { failures, tries: SEND_TRIES });
+            if (!failed.ok) return;
+            schedule.failures = failures;
+            if (failed.state === "canceled") {
               schedule.next = null;
               schedule.canceled = { by: SYSTEM.author, reason: "failed" };
               save(schedule);

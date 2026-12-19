@@ -7,7 +7,7 @@ import type { ResolvedManifest } from "../src/schema/resolved.js";
 
 /**
  * The required-secrets list is DERIVED from the specs, so a provider that is
- * not in use asks for nothing (an `existing-host` needs no Hetzner token) and
+ * not in use asks for nothing (an `existing` machine needs no Hetzner token) and
  * every name a manifest lists under env.secrets is demanded by name.
  */
 const HOST = yaml.parse(
@@ -38,15 +38,13 @@ describe("requiredSecrets", () => {
     ]);
   });
 
-  it("an existing-host with ssh-direct needs no hetzner or tailscale credential", () => {
+  it("an existing server reached over ssh with no tailnet needs no hetzner or tailscale credential", () => {
     const h = {
       ...HOST,
-      compute: {
-        provider: "existing-host",
-        existingHost: { address: "10.0.0.1" },
-        firewall: { ssh: true },
-      },
-      access: { provider: "ssh-direct" },
+      machine: { provider: "existing", firewall: { ssh: true } },
+      runtime: "compose",
+      transport: { provider: "ssh", ssh: { address: "10.0.0.1" } },
+      access: { provider: "none" },
     };
     const n = names(h);
     expect(n).not.toContain("hetznerToken");

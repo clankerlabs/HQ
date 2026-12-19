@@ -45,10 +45,13 @@ export interface ProviderContext {
   /** Cloudflare zone name → zone id, resolved on the runner (dns/cloudflare.ts). */
   zoneIds: Readonly<Record<string, string>>;
   options: ProgramOptions;
-  /** The owner's own provider modules, already loaded (`provider: custom`, providers/custom.ts). */
-  custom?: Partial<
-    Record<"compute" | "dns", import("../index.js").HostProvider>
-  >;
+  /** The owner's own DNS provider module, already loaded (`dns.provider: custom`, providers/custom.ts). */
+  custom?: Partial<Record<"dns", import("../index.js").HostProvider>>;
+  /**
+   * The machine a program handed over (`machine.provider: exec`), as the runner asked for it before the
+   * program ran; absent while the program holds none (a preview, a removal).
+   */
+  machine?: { address: string };
 }
 
 export function buildContext(

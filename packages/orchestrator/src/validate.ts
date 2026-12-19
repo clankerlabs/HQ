@@ -67,6 +67,10 @@ import { tailnetPolicyWarnings } from "./setup/tailnet-policy.js";
 import { ungatedPorts, ungatedPortsMessage } from "./container/routes.js";
 import { ISOLATED_MEMBERS_MAX } from "./container/egress.js";
 import {
+  localHostFleetWarnings,
+  localHostLimitErrors,
+} from "./container/admission.js";
+import {
   POD_RESERVED_SERVICE_NAMES,
   POD_ROOT_FILE_NAMES,
   podWorkspacePath,
@@ -74,6 +78,7 @@ import {
 import { FLEET_FILE } from "./fleet/fleet-file.js";
 import { isLoopbackName } from "./schema/origin.js";
 import { isMachineImage } from "./schema/safe.js";
+import { ISOLATED_CACHE_REFUSAL } from "./schema/cache.js";
 
 /**
  * `orchestrator validate` — the whole thing, in one call, so the CLI, the reusable
@@ -159,7 +164,7 @@ export function crossCheck(
     const pub = manifest.ports.filter((p) => p.public).map((p) => p.name);
     if (pub.length)
       warnings.push(
-        `ports [${pub.join(", ")}] are \`public: true\` but host \`${host.id}\` has \`ingress.provider: none\` — they will be reachable only over ${host.access.provider}`,
+        `ports [${pub.join(", ")}] are \`public: true\` but host \`${host.id}\` has \`ingress.provider: none\` — they will be reachable only ${usesPrivateNetwork(host) ? `over ${host.access.provider}` : "through the engine (no ingress and no private network)"}`,
       );
   }
 
@@ -167,11 +172,11 @@ export function crossCheck(
   // only a host reached on its public address needs the range.
   if (
     manifest.features.mosh &&
-    host.compute.firewall.mosh === false &&
+    host.machine.firewall.mosh === false &&
     !usesPrivateNetwork(host)
   ) {
     warnings.push(
-      `features.mosh is on but host \`${host.id}\` has \`compute.firewall.mosh: false\` and \`access.provider: ${host.access.provider}\` — mosh has no public port to connect to`,
+      `features.mosh is on but host \`${host.id}\` has \`machine.firewall.mosh: false\` and \`access.provider: ${host.access.provider}\` — mosh has no public port to connect to`,
     );
   }
 
@@ -575,6 +580,7 @@ async function validateFleetParsed(
     }
     warnings.push(...gatewayFleetWarnings(fleet, host));
     if (host) warnings.push(...tailnetPolicyWarnings(host));
+    if (host) warnings.push(...localHostFleetWarnings(host, fleet));
     return {
       ok: true,
       errors: [],
@@ -645,6 +651,7 @@ async function validateFleetParsed(
   warnings.push(...podFleetWarnings(read.fleet));
   warnings.push(...gatewayFleetWarnings(read.fleet, read.host.spec));
   warnings.push(...tailnetPolicyWarnings(read.host.spec));
+  warnings.push(...localHostFleetWarnings(read.host.spec, read.fleet));
   for (const d of read.discovery ?? [])
     if (d.status === "unreachable")
       warnings.push(
@@ -704,7 +711,7 @@ export function fleetCrossCheck(read: FleetRead, warnings: string[]): string[] {
  * namespace, so one of each).
  *
  * 9001 was here too while the store was MinIO, whose console was a second
- * listener: the gateway that replaced it (compose.ts `S3_IMAGE`)
+ * listener: the gateway that replaced it (pod/build.ts `S3_IMAGE`)
  * binds exactly one port, so 9001 is a developer's to use again. A reserved
  * port nothing binds is a refusal with no failure behind it.
  */
@@ -751,7 +758,8 @@ function podCrossCheck(
   pod: FleetPod,
   warnings: string[],
 ): string[] {
-  const errors: string[] = [];
+  // A host that is this machine needs the fleet's ceilings (`pod.limits`); a server may leave them out.
+  const errors: string[] = localHostLimitErrors(read.host.spec, pod.limits);
   const host = read.host.spec;
   const zone = host.dns.zones[0]!;
   const names = new Map<string, string>(); // service/workspace name → slug
@@ -820,6 +828,7 @@ function podCrossCheck(
         errors.push(
           `${r.slug}: \`pod.isolated\` needs the egress proxy — an isolated member's only way out is the pod's proxy, so \`egress.proxy.enabled: false\` cannot be combined with it`,
         );
+      if (m.cache?.length) errors.push(`${r.slug}: ${ISOLATED_CACHE_REFUSAL}`);
       if (m.features.mosh)
         errors.push(
           `${r.slug}: \`features.mosh\` needs the pod's tailnet device, which an isolated member (\`pod.isolated\`) does not have — reach it with ssh through the pod's jump host, or drop \`pod.isolated\``,

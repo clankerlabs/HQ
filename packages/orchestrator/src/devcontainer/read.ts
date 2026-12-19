@@ -6,7 +6,6 @@ import {
   pickCustomizations,
   CUSTOMIZATIONS_SCHEMA_ID,
   devcontainerRefusals,
-  FEATURE_DOCKER_IN_DOCKER,
   type HqCustomizations,
 } from "../schema/customizations.js";
 import {
@@ -24,6 +23,11 @@ import type { ResolvedManifest } from "../schema/resolved.js";
 import { issuePath } from "../issues.js";
 import { parseJsonc } from "./jsonc.js";
 import { BASE_IMAGE_REF } from "../replica.js";
+import {
+  featureFlags as engineFeatureFlags,
+  parseFeatures,
+  type FeatureName,
+} from "../features/catalog.js";
 import {
   applyBestEffort,
   LIFECYCLE_FIELDS,
@@ -57,7 +61,7 @@ import {
  * translated back into devcontainer.json terms (`env.static.X` →
  * `containerEnv.X`), because the user never wrote an internal config path.
  */
-export const DEFAULT_BASE_IMAGE = BASE_IMAGE_REF;
+const DEFAULT_BASE_IMAGE = BASE_IMAGE_REF;
 const REPO_USER = "developer";
 const DEFAULT_HOSTNAMES = {
   default: "{user}-{repo}.{zone}",
@@ -249,13 +253,49 @@ function devcontainerToManifestInput(
       "`image` is required: a prebuilt image the repo's own CI publishes (`build` is refused — images are prebuilt)",
     );
 
-  // ── features → innerDocker ─────────────────────────────────────────────
-  const featureIds = Object.keys(
-    (raw.features as Record<string, unknown> | undefined) ?? {},
-  );
-  const innerDocker = featureIds.some(
-    (id) => id.replace(/:[^/]*$/, "") === FEATURE_DOCKER_IN_DOCKER,
-  );
+  // ── features → the switches the engine reads ───────────────────────────
+  const featureRequests = parseFeatures(raw.features).features;
+  const featureFlags = engineFeatureFlags(featureRequests);
+
+  // `features` installs nothing on its own: it turns the engine's switches on and names what an image
+  // built by `hq features build` carries. A file whose `image.base` is the SLIM image (no tool a
+  // developer chooses) is on the slim-plus-Features model, so what the file asks for must be among
+  // the Features it names. (Any other base is the default image or one built on it: every Feature is there.)
+  if (
+    typeof image === "string" &&
+    /(?:^|\/)factory-slim(?=[:@]|$)/.test(cn.image?.base ?? "")
+  ) {
+    const named = new Set(featureRequests.map((f) => f.name));
+    const needs: [boolean, FeatureName, string][] = [
+      [cn.services?.postgres !== undefined, "postgres", "`services.postgres`"],
+      ...(
+        [
+          ["claude", "claude-code"],
+          ["codex", "codex"],
+          ["antigravity", "antigravity"],
+        ] as const
+      ).map(
+        ([h, f]) =>
+          [
+            cn.coordination !== undefined &&
+              cn.agents?.chat.enabled !== false &&
+              (
+                cn.agents?.chat.harnesses ??
+                (cn.agents?.chat.harness
+                  ? [cn.agents.chat.harness]
+                  : ["claude"])
+              ).includes(h),
+            f,
+            `the \`${h}\` chat agent`,
+          ] as [boolean, FeatureName, string],
+      ),
+    ];
+    for (const [asked, feature, what] of needs)
+      if (asked && !named.has(feature))
+        warnings.push(
+          `${what} needs the \`${feature}\` Feature in the image, and \`features\` does not list it: \`features\` installs nothing by itself (\`hq features build --devcontainer <file>\` builds the image of the ones it names), so the image \`${image}\` (built on the slim base) does not carry it`,
+        );
+  }
 
   // ── ports ──────────────────────────────────────────────────────────────
   const forwardPorts = (raw.forwardPorts as number[] | undefined) ?? [];
@@ -412,14 +452,12 @@ function devcontainerToManifestInput(
       ...(cn.hooks?.env ? { env: cn.hooks.env } : {}),
     },
     ...(cn.agents ? { agents: cn.agents } : {}),
-    features: {
-      innerDocker,
-      ...(cn.features?.mosh !== undefined ? { mosh: cn.features.mosh } : {}),
-    },
+    features: featureFlags,
     ...(cn.coordination ? { coordination: cn.coordination } : {}),
     ...(cn.sync ? { sync: cn.sync } : {}),
     ...(cn.teardown ? { teardown: cn.teardown } : {}),
     ...(cn.egress ? { egress: cn.egress } : {}),
+    ...(cn.cache ? { cache: cn.cache } : {}),
   };
   return { input, errors, warnings, hostRequirements };
 }
@@ -441,6 +479,7 @@ export function translateIssuePath(path: readonly PropertyKey[]): string {
     [/^repo\.path/, "workspaceFolder"],
     [/^repo\.user/, "remoteUser"],
     [/^features\.innerDocker/, "features (docker-in-docker)"],
+    [/^features\.mosh/, "features (mosh)"],
     [/^access/, "access (fleet entry)"],
     [/^host\.ref/, "host (--host / fleet)"],
     [/^services\.procfile/, `customizations.${CUSTOMIZATIONS_KEY}.procfile`],
@@ -448,7 +487,7 @@ export function translateIssuePath(path: readonly PropertyKey[]): string {
   ];
   for (const [re, to] of rules) if (re.test(p)) return p.replace(re, to);
   if (
-    /^(hostnames|services|resources|env|hooks\.env|agents|features|coordination|sync|teardown|egress)/.test(
+    /^(hostnames|services|resources|env|hooks\.env|agents|features|coordination|sync|teardown|egress|cache)/.test(
       p,
     )
   )

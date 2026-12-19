@@ -8,14 +8,16 @@ import {
   MANIFEST_BASE,
   bump,
   pinFromManifests,
+  pinOf,
   render,
 } from "./bump-antigravity-pin.mjs";
 
 const pinText = readFileSync(
-  new URL("../images/base/antigravity.pin.json", import.meta.url),
+  new URL("../images/features/src/antigravity/sources.json", import.meta.url),
   "utf8",
 );
-const pin = JSON.parse(pinText);
+const sources = JSON.parse(pinText);
+const pin = pinOf(sources);
 const sha = (c) => c.repeat(128);
 const manifest = (version, c, dir, file) => ({
   version,
@@ -33,7 +35,23 @@ const serve = (m) => async (url) => {
 };
 
 test("the pin file is exactly what the script writes (stable key order, one final newline)", () => {
-  assert.equal(render(pin), pinText);
+  assert.equal(render(sources), pinText);
+});
+
+test("a write changes the Antigravity entry and nothing else of the pin file", async () => {
+  const writes = [];
+  await bump({
+    readPin: () => pinText,
+    writePin: (t) => writes.push(t),
+    fetchJson: serve(manifests("9.9.9")),
+    write: true,
+  });
+  const after = JSON.parse(writes[0]);
+  assert.equal(pinOf(after).version, "9.9.9");
+  const { antigravity: _was, ...otherFiles } = sources.files;
+  const { antigravity: _is, ...otherAfter } = after.files;
+  assert.deepEqual(otherAfter, otherFiles);
+  assert.deepEqual({ ...after, files: null }, { ...sources, files: null });
 });
 
 test("a new version is shown and nothing is written without --write", async () => {
@@ -48,7 +66,7 @@ test("a new version is shown and nothing is written without --write", async () =
   assert.match(r.lines.join("\n"), /amd64 sha512/);
   assert.match(r.lines.join("\n"), /arm64 url/);
   assert.deepEqual(writes, []);
-  assert.equal(JSON.parse(r.text).version, "9.9.9");
+  assert.equal(pinOf(JSON.parse(r.text)).version, "9.9.9");
 });
 
 test("--write writes the new pin, and a second run writes nothing", async () => {
@@ -61,7 +79,7 @@ test("--write writes the new pin, and a second run writes nothing", async () => 
   });
   assert.equal(moved.changed, true);
   assert.equal(writes.length, 1);
-  assert.equal(JSON.parse(writes[0]).amd64.sha512, sha("a"));
+  assert.equal(pinOf(JSON.parse(writes[0])).amd64.sha512, sha("a"));
   const same = await bump({
     readPin: () => writes[0],
     writePin: (t) => writes.push(t),

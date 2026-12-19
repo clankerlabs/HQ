@@ -818,12 +818,12 @@
             },
             "allow": {
               "default": [],
-              "description": "Domains the pod may reach; everything else is refused by the proxy. Union across the pod's members.",
+              "description": "Domains the pod may reach, or named lists of them (`github`, `npm`, `pypi`, `docker`); everything else is refused by the proxy. Union across the pod's members.",
               "type": "array",
               "items": {
                 "type": "string",
                 "maxLength": 253,
-                "pattern": "^(\\*\\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+                "pattern": "^(?:github|npm|pypi|docker)$|^(\\*\\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
               }
             },
             "secrets": {
@@ -881,13 +881,51 @@
       },
       "additionalProperties": false
     },
-    "features": {
-      "description": "Image-provided features the spec's `features` cannot switch on (those install at build time). Inner Docker is the spec's `ghcr.io/devcontainers/features/docker-in-docker`.",
+    "cache": {
+      "description": "Package-manager caches kept on a volume of the host, keyed by the repository, the architecture, the manager and the lockfile's content, and mounted outside the clone at `/var/cache/hq/<manager>` (a POD only, never an isolated member, and only when the fleet entry grants `allow.cache`). Every pod on the host that holds the repository at the same lockfile shares it, so the second one installs from what the first downloaded. The volume is writable from every one of those pods and the managers install from it without checking it again, so whoever holds one can put code in it that runs in the others. Holds no work, secret or result: safe to delete (`container cache prune`).",
       "type": "object",
       "properties": {
-        "mosh": {
-          "description": "Open mosh (the image ships it).",
-          "type": "boolean"
+        "pnpm": {
+          "description": "Keep pnpm's cache on a volume keyed by `pnpm-lock.yaml` (`{}` for the default lockfile).",
+          "type": "object",
+          "properties": {
+            "lockfile": {
+              "description": "The lockfile whose content keys the volume, relative to the repository (default: the manager's own, at the root).",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512,
+              "pattern": "^(?!\\/)(?!.*(?:^|\\/)\\.\\.(?:\\/|$))[A-Za-z0-9._~%+@:/*?[\\]{},=-]+$"
+            }
+          },
+          "additionalProperties": false
+        },
+        "npm": {
+          "description": "Keep npm's cache on a volume keyed by `package-lock.json` (`{}` for the default lockfile).",
+          "type": "object",
+          "properties": {
+            "lockfile": {
+              "description": "The lockfile whose content keys the volume, relative to the repository (default: the manager's own, at the root).",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512,
+              "pattern": "^(?!\\/)(?!.*(?:^|\\/)\\.\\.(?:\\/|$))[A-Za-z0-9._~%+@:/*?[\\]{},=-]+$"
+            }
+          },
+          "additionalProperties": false
+        },
+        "uv": {
+          "description": "Keep uv's cache on a volume keyed by `uv.lock` (`{}` for the default lockfile).",
+          "type": "object",
+          "properties": {
+            "lockfile": {
+              "description": "The lockfile whose content keys the volume, relative to the repository (default: the manager's own, at the root).",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512,
+              "pattern": "^(?!\\/)(?!.*(?:^|\\/)\\.\\.(?:\\/|$))[A-Za-z0-9._~%+@:/*?[\\]{},=-]+$"
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false

@@ -5,25 +5,28 @@ import type { ResolvedManifest } from "../schema/resolved.js";
 import type { HostSpec } from "../schema/host.js";
 import { assessKeyExchange } from "./key-exchange.js";
 import { shellQuote } from "../host/converge.js";
-import type { SshRunner, SshTarget } from "../host/ssh.js";
+import type { SshRunner, SshTarget } from "../transport/ssh.js";
 import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.js";
 import type { ContainerPlan, PodMemberPlan, PodPlan } from "../plan.js";
 import type { ContainerPaths } from "./layout.js";
+import { containerName } from "../runtime/compose/render.js";
 import {
-  containerName,
   REDIS_REST_SERVICE,
   REDIS_SERVICE,
   S3_SERVICE,
   wantsRedisRest,
-} from "./compose.js";
+} from "../pod/build.js";
 import { POD_STATE_DIR } from "./env.js";
 import { frontNetwork, TRAEFIK_CONTAINER } from "./front-network.js";
 import { podEgress, podWantsEgress } from "./egress.js";
 import { POD_FRONT_DOOR_PORT } from "../schema/fleet.js";
-import { portAuth } from "./routes.js";
+import { portAuth } from "../pod/routes.js";
 import { podGateDefaults } from "../schema/gateway-config.js";
 import { isLoopbackName, webOrigin } from "../schema/origin.js";
-import { computeProvider } from "../providers/compute/index.js";
+import { servesOnTailnet } from "../schema/tailnet.js";
+import { machineProvider } from "../providers/machine/index.js";
+import type { ContainerEngineId } from "../schema/host.js";
+import { sysboxRefusal } from "../runtime/compose/engine.js";
 import { URL_PATH_MESSAGE, URL_PATH_PATTERN } from "../schema/safe.js";
 
 /**
@@ -40,7 +43,7 @@ import { URL_PATH_MESSAGE, URL_PATH_PATTERN } from "../schema/safe.js";
  *      404/000 after the window FAILS.
  *   2. Tailscale + sshd, via `docker exec`: the device must be online under
  *      the rendered name and sshd must listen on :22, or nobody can reach the
- *      box. A FAIL on a Tailscale host; skipped on `ssh-direct`.
+ *      box. A FAIL on a Tailscale host; skipped on a host with `access.provider: none`.
  *   3. The public probe, from the runner through the tunnel, AFTER the
  *      container's DNS is published (`verifyPublicRoute`, a separate step
  *      because the hostname does not resolve before then):
@@ -139,13 +142,28 @@ function probePath(healthPath: string): string {
   return path;
 }
 
+/**
+ * Where the host's Traefik answers, as the host itself reaches it: `localhost:80` on a server, and the
+ * loopback port a machine host names (`transport.local.port`) on one.
+ */
+export function traefikOrigin(spec: HostSpec): string {
+  const bind = machineProvider(spec).webBind(spec);
+  if (!bind) return "localhost:80";
+  const port = bind.slice(bind.lastIndexOf(":") + 1);
+  return `localhost:${port}`;
+}
+
 /** Prints `traefik-code=<http code>` once a router answers, or after the window. */
-export function traefikProbeScript(hostname: string, healthPath = "/"): string {
+export function traefikProbeScript(
+  hostname: string,
+  healthPath = "/",
+  origin = "localhost:80",
+): string {
   const path = probePath(healthPath);
   // The Host header and the URL are each ONE single-quoted word: a health path
   // is a member's text, and nothing in it may be read by the host's shell.
   const hostHeader = shellQuote(`Host: ${hostname}`);
-  const url = shellQuote(`http://localhost:80${path}`);
+  const url = shellQuote(`http://${origin}${path}`);
   return `set -u
 CODE=000
 for i in $(seq 1 ${TRAEFIK_PROBE_ATTEMPTS}); do
@@ -562,9 +580,16 @@ export function chooseRuntime(
   manifest: ResolvedManifest,
   runtimesJson: string,
   log: (line: string) => void,
-  opts: { pod?: boolean } = {},
+  opts: { pod?: boolean; engine?: ContainerEngineId | undefined } = {},
 ): string | undefined {
   if (!manifest.features.innerDocker) return undefined;
+  const refusal = sysboxRefusal(opts.engine);
+  if (refusal) {
+    log(
+      `::warning::features.innerDocker is on in ${manifest.repo.name} but ${refusal}; running under the engine's own runtime, the inner Docker daemon will not start`,
+    );
+    return undefined;
+  }
   if (opts.pod) {
     log(
       `::warning::features.innerDocker is on in ${manifest.repo.name} but it is a pod member — no inner Docker in a pod (one shared network namespace); running under runc, the inner Docker daemon will not start`,
@@ -1038,9 +1063,9 @@ export function parseIsolationProbe(output: string): IsolationProbe {
   return probe;
 }
 
-/** Prints `endpoints=<container names>` for a project's front network. */
-function frontEndpointsLine(frontNetworkName: string): string {
-  return `echo "endpoints=$(docker network inspect ${shellQuote(frontNetworkName)} -f '{{range .Containers}}{{.Name}} {{end}}' 2>/dev/null || true)"`;
+/** Prints `endpoints=<container names>` for a project's front network (`ps --filter network=`: `network inspect` has no `.Containers` on Podman). */
+export function frontEndpointsLine(frontNetworkName: string): string {
+  return `echo "endpoints=$(docker ps --filter network=${shellQuote(frontNetworkName)} --format '{{.Names}}' 2>/dev/null | tr '\\n' ' ' || true)"`;
 }
 
 /** A project's front network holds its container and Traefik, and nothing else. */
@@ -1249,6 +1274,7 @@ export async function verifyContainer(c: {
       traefikProbeScript(
         plan.hostname,
         manifest.ports.find((p) => p.default)?.health ?? "/",
+        traefikOrigin(spec),
       ),
       {
         log: deps.log,
@@ -1358,13 +1384,14 @@ export function selectedMember(
  * `verifySelect`.
  */
 async function verifyApex(c: {
+  spec: HostSpec;
   pod: PodPlan;
   member: PodVerifyMember;
   paths: Pick<ContainerPaths, "routes">;
   target: SshTarget;
   deps: Pick<VerifyDeps, "ssh" | "log">;
 }): Promise<{ traefikCode: string; apexTarget: string }> {
-  const { pod, member, paths, target, deps } = c;
+  const { spec, pod, member, paths, target, deps } = c;
   const apex = podApexTarget(pod, member);
   const traefik = parseTraefikProbe(
     await deps.ssh.run(
@@ -1372,6 +1399,7 @@ async function verifyApex(c: {
       traefikProbeScript(
         pod.apex,
         member.manifest.ports.find((p) => p.default)?.health ?? "/",
+        traefikOrigin(spec),
       ),
       { log: deps.log },
     ),
@@ -1596,7 +1624,14 @@ export async function verifyPod(c: {
   );
 
   // 2. Traefik: the apex, and the file behind it.
-  const apex = await verifyApex({ pod, member: selected, paths, target, deps });
+  const apex = await verifyApex({
+    spec,
+    pod,
+    member: selected,
+    paths,
+    target,
+    deps,
+  });
 
   // 3. The pod's one device — net's, and no sshd there.
   const result: PodVerifyResult = {
@@ -1901,7 +1936,7 @@ export async function verifySelect(c: {
   deps: VerifyDeps;
 }): Promise<SelectVerifyResult> {
   const { spec, pod, member, paths, target, deps } = c;
-  const apex = await verifyApex({ pod, member, paths, target, deps });
+  const apex = await verifyApex({ spec, pod, member, paths, target, deps });
   const frontDoor = await verifyFrontDoor({ pod, member, target, deps });
   const result: SelectVerifyResult = {
     traefikCode: apex.traefikCode,
@@ -1936,7 +1971,7 @@ export type PublicRouteArgs = {
 function servedOnLoopback(spec: HostSpec, hostname: string): boolean {
   return (
     isLoopbackName(hostname) &&
-    computeProvider(spec).webBind(spec) !== undefined
+    machineProvider(spec).webBind(spec) !== undefined
   );
 }
 
@@ -2002,7 +2037,7 @@ export async function verifyPublicRoute<R extends PublicRouteArgs["result"]>(
  * itself is up, and the app is a separate deployment.
  */
 export async function checkAppSignIn(
-  spec: Pick<HostSpec, "dns" | "ingress" | "compute">,
+  spec: Pick<HostSpec, "dns" | "ingress" | "transport" | "gateway">,
   deps: Pick<VerifyDeps, "fetch" | "log">,
 ): Promise<boolean> {
   // Nothing public answers on a host with no ingress, unless its names are this machine's loopback.
@@ -2011,6 +2046,8 @@ export async function checkAppSignIn(
     !(spec.dns.zones[0] && isLoopbackName(spec.dns.zones[0]))
   )
     return true;
+  // The app of a tailnet device answers on the tailnet only, and the runner need not be on it.
+  if (servesOnTailnet(spec)) return true;
   const { appOrigin } = podGateDefaults(spec);
   const url = `${appOrigin}/login`;
   let answer: string;

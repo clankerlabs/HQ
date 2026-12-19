@@ -10,7 +10,8 @@
     "src/index.js"
   ],
   "ignoreBinaries": [
-    "script"
+    "script",
+    "openssl"
   ],
   "ignoreUnresolved": [
     "\\./_worker\\.js"

@@ -4,10 +4,11 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { testServer, client, waitFor, git, makeRemote, commitAndPush, tmp, sleep } from "./helpers.mjs";
-import { mcpClient as startMcp, LATEST } from "./mcp-harness.mjs";
+import { testServer, client, waitFor, git, makeRemote, commitAndPush, tmp, sleep, projectRoot } from "./helpers.mjs";
+import { mcpClient as startMcp, LATEST, PER_REQUEST, requestMeta } from "./mcp-harness.mjs";
+import { official } from "./mcp-spec.mjs";
 
 const WS = "mcp-" + Date.now().toString(36);
 let srv;
@@ -19,7 +20,7 @@ let c0;
 let alice;
 let bob;
 
-const mcpClient = (agent, root, env = {}) => startMcp({ server: srv.url, workspace: WS, agent, root, env });
+const mcpClient = (agent, root, env = {}, revision) => startMcp({ server: srv.url, workspace: WS, agent, root, env, revision });
 
 before(async () => {
   srv = await testServer();
@@ -44,13 +45,112 @@ test("initialize: protocol version negotiation, capabilities, instructions", asy
   assert.match(r.result.serverInfo.version, /^\d+\.\d+\.\d+$/);
   assert.match(r.result.instructions, /Call status first/);
   // The revisions the server does not follow are not claimed: `2025-03-26` requires batches, which it refuses.
-  for (const notClaimed of ["2025-03-26", "2024-11-05", "1999-01-01", "2026-07-28"]) {
+  // `2026-07-28` is claimed, but it has no handshake: asked at initialize, it gets the newest that has one.
+  for (const notClaimed of ["2025-03-26", "2024-11-05", "1999-01-01", PER_REQUEST]) {
     const other = await alice.request("initialize", { protocolVersion: notClaimed });
-    assert.equal(other.result.protocolVersion, LATEST, `${notClaimed} gets the newest claimed revision`);
+    assert.equal(other.result.protocolVersion, LATEST, `${notClaimed} gets the newest claimed revision with a handshake`);
   }
   assert.equal(LATEST, "2025-11-25");
   assert.equal((await alice.init()).result.protocolVersion, LATEST, "the newest claimed revision is echoed");
   await bob.init();
+});
+
+test("2026-07-28: no handshake, server/discover says what is served, and both eras share one process", async () => {
+  const c = mcpClient("gina.mcp", path.join(dir, "G"), {}, PER_REQUEST);
+  try {
+    // Before the client is known to speak a revision whose errors may leave the id out, an unreadable
+    // line is only logged.
+    c.raw("{not json");
+    const found = await c.init();
+    assert.equal(c.lines.length, 1, "the discovery answer and nothing for the unreadable line");
+    assert.match(c.stderr, /Parse error: not answered/);
+    const r = found.result;
+    assert.equal(r.resultType, "complete");
+    assert.deepEqual(r.supportedVersions, [PER_REQUEST, "2025-11-25", "2025-06-18"]);
+    assert.deepEqual(r.capabilities, { tools: { listChanged: false } });
+    assert.match(r.instructions, /Call status first/);
+    assert.deepEqual([r.ttlMs, r.cacheScope], [3_600_000, "public"]);
+    assert.equal(r._meta["io.modelcontextprotocol/serverInfo"].name, "gateway");
+    assert.match(r._meta["io.modelcontextprotocol/serverInfo"].version, /^\d+\.\d+\.\d+$/);
+    assert.equal(r.protocolVersion, undefined, "nothing is agreed");
+    // The same tools as with a handshake, with caching hints, and a call that works.
+    const listed = (await c.request("tools/list", {})).result;
+    assert.equal(listed.tools.length, 21);
+    assert.deepEqual([listed.resultType, listed.ttlMs, listed.cacheScope], ["complete", 3_600_000, "public"]);
+    const status = (await c.request("tools/call", { name: "status", arguments: {} })).result;
+    assert.equal(status.isError, undefined, status.content[0].text);
+    assert.equal(status.resultType, "complete");
+    // Each request stands on its own: one that names no revision is of the era with a handshake.
+    assert.deepEqual((await c.request("ping", { _meta: { progressToken: 1 } })).result, {});
+    assert.equal((await c.request("ping", {})).error.code, -32601, "ping is not of 2026-07-28");
+    const unsupported = await c.request("tools/list", { _meta: requestMeta("2099-01-01") });
+    assert.deepEqual(unsupported.error, { code: -32022, message: "Unsupported protocol version", data: { supported: r.supportedVersions, requested: "2099-01-01" } });
+    // Now that the client speaks such a revision, an unreadable line is answered with an error with no id.
+    const n = c.lines.length;
+    c.raw("[]");
+    await waitFor(() => c.lines.length > n, { what: "the answer to an unreadable line" });
+    assert.equal(c.lines.at(-1), JSON.stringify({ jsonrpc: "2.0", error: { code: -32600, message: "Invalid Request" } }));
+    // A client of an older revision on the same process still agrees one with initialize.
+    const init = await c.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "0" }, _meta: { progressToken: 2 } });
+    assert.equal(init.result.protocolVersion, "2025-06-18");
+    assert.equal(init.result.resultType, undefined, "a result of a revision with a handshake has no resultType");
+    assert.equal((await c.request("server/discover", {})).result.resultType, "complete", "and a request that names its revision is still answered as such");
+  } finally {
+    assert.equal(await c.close(), 0);
+  }
+});
+
+test("2026-07-28: what Claude Code really sends (test/fixtures/mcp-clients/claude-code.jsonl) is answered, byte for byte as it sent it", async () => {
+  // Recorded from the Claude Code the pod image pins (the `version` option of images/features/src/claude-code): its
+  // probe has a string id, its next request id 0, and neither is written the way this file's harness writes.
+  const sent = readFileSync(path.join(projectRoot, "test", "fixtures", "mcp-clients", "claude-code.jsonl"), "utf8").split("\n").filter(Boolean);
+  const [probe, list] = sent.map((l) => JSON.parse(l));
+  assert.deepEqual(
+    sent.map((l) => JSON.parse(l).method),
+    ["server/discover", "tools/list"],
+    "a probe, then the list: never initialize",
+  );
+  assert.deepEqual([probe.id, list.id], ["server-discover-probe-1", 0]);
+  for (const m of [probe, list]) assert.equal(m.params._meta["io.modelcontextprotocol/protocolVersion"], PER_REQUEST);
+  const spec = official(PER_REQUEST);
+  const c = mcpClient("ivy.mcp", path.join(dir, "I"));
+  try {
+    for (const [i, line] of sent.entries()) {
+      c.raw(line);
+      await waitFor(() => c.lines.length > i, { what: `the answer to ${JSON.parse(line).method}` });
+    }
+    const [found, listed] = c.lines.map((l) => JSON.parse(l));
+    for (const l of [found, listed]) assert.equal(spec.line(l), null, JSON.stringify(l).slice(0, 200));
+    assert.equal(found.id, "server-discover-probe-1");
+    assert.equal(spec.check("DiscoverResult", found.result), null);
+    assert.ok(found.result.supportedVersions.includes(PER_REQUEST));
+    assert.equal(listed.id, 0);
+    assert.equal(spec.check("ListToolsResult", listed.result), null);
+    assert.equal(listed.result.resultType, "complete");
+    assert.equal(listed.result.tools.length, 21);
+  } finally {
+    assert.equal(await c.close(), 0);
+  }
+});
+
+test("2026-07-28: subscriptions/listen is acknowledged with nothing honoured, stays quiet, and ends when cancelled or at shutdown", async () => {
+  const c = mcpClient("hana.mcp", path.join(dir, "H"), {}, PER_REQUEST);
+  const acks = () => c.lines.map((l) => JSON.parse(l)).filter((m) => m.method === "notifications/subscriptions/acknowledged");
+  const open = c.request("subscriptions/listen", { notifications: { toolsListChanged: true, promptsListChanged: true, resourceSubscriptions: ["skill://hq/verify/SKILL.md"] } }, "sub-1");
+  await waitFor(() => acks().length === 1, { what: "the acknowledgement" });
+  assert.deepEqual(acks()[0], { jsonrpc: "2.0", method: "notifications/subscriptions/acknowledged", params: { _meta: { "io.modelcontextprotocol/subscriptionId": "sub-1" }, notifications: {} } });
+  c.request("subscriptions/listen", { notifications: {} }, 7);
+  await waitFor(() => acks().length === 2, { what: "the second acknowledgement" });
+  c.notify("notifications/cancelled", { requestId: 7 });
+  await waitFor(() => /request 7 cancelled/.test(c.stderr), { what: "the cancellation" });
+  // Other requests are answered while both are open, and neither stream writes anything.
+  assert.equal((await c.request("tools/list", {})).result.tools.length, 21);
+  await sleep(200);
+  assert.equal(c.lines.length, 3, "two acknowledgements and the list");
+  assert.equal(await c.close(), 0);
+  const end = await open;
+  assert.deepEqual(end, { jsonrpc: "2.0", id: "sub-1", result: { resultType: "complete", _meta: { "io.modelcontextprotocol/serverInfo": end.result._meta["io.modelcontextprotocol/serverInfo"], "io.modelcontextprotocol/subscriptionId": "sub-1" } } });
+  assert.ok(!c.lines.some((l) => JSON.parse(l).id === 7), "the cancelled subscription is never answered");
 });
 
 test("tools/list: the board's tools first, then reviews, then the pod's workspace tools, each with an object schema", async () => {
@@ -60,6 +160,7 @@ test("tools/list: the board's tools first, then reviews, then the pod's workspac
     ...["board_channels", "board_read", "board_thread", "board_post", "board_reply", "board_tasks", "board_task_create", "board_task_claim", "board_task_complete", "board_task_release"],
     ...["review_open", "review_revise"],
     ...["status", "sync", "publish", "repo_add", "repo_remove", "peers", "events"],
+    ...["pod_run", "pod_status"],
   ]);
   for (const t of r.result.tools) {
     assert.equal(t.inputSchema.type, "object", t.name);
@@ -73,7 +174,7 @@ test("tools/list: the board's tools first, then reviews, then the pod's workspac
   // Reading the workspace and the board is marked read-only, and nothing else is.
   assert.deepEqual(
     where((a) => a.readOnlyHint),
-    ["board_channels", "board_read", "board_thread", "board_tasks", "status", "peers", "events"],
+    ["board_channels", "board_read", "board_thread", "board_tasks", "status", "peers", "events", "pod_status"],
   );
   // What can take something away for everyone: removing a repository, and changing its tracked branch.
   assert.deepEqual(
@@ -87,7 +188,7 @@ test("tools/list: the board's tools first, then reviews, then the pod's workspac
   // The results a later call needs fields from say so.
   assert.deepEqual(
     r.result.tools.filter((t) => t.outputSchema).map((t) => t.name),
-    ["board_read", "board_post", "board_reply", "board_task_create", "board_task_claim", "review_open", "review_revise", "events"],
+    ["board_read", "board_post", "board_reply", "board_task_create", "board_task_claim", "review_open", "review_revise", "events", "pod_run", "pod_status"],
   );
   // No schema has a combinator at its top level: several model APIs refuse a tool that has one.
   for (const t of r.result.tools) for (const k of ["anyOf", "oneOf", "allOf", "not"]) assert.equal(k in t.inputSchema, false, `${t.name} ${k}`);
@@ -115,7 +216,7 @@ test("protocol errors: parse, invalid request, unknown method, unknown tool; not
   // (-32602), not the server's (-32603). No parameters at all, or null, is fine where none are needed.
   assert.deepEqual((await alice.request("ping", null)).result, {});
   assert.deepEqual((await alice.request("ping")).result, {});
-  assert.equal((await alice.request("tools/list", null)).result.tools.length, 19);
+  assert.equal((await alice.request("tools/list", null)).result.tools.length, 21);
   for (const [method, params] of [
     ["tools/call", null],
     ["tools/call", { arguments: {} }],
@@ -365,6 +466,54 @@ test("the board's tools: a thread, a reply, and a task claimed and completed", a
   assert.equal(back.structured.task.task.state, "ready");
 });
 
+test("pod_run and pod_status wrap the engine's pod run and pod runs; the summary goes to the board, the output comes back", async () => {
+  // A stand-in for the engine: it writes down its arguments, streams the command's output on stderr
+  // and prints the record on stdout, as `pod run --json` does, with the command's exit code.
+  const fake = path.join(dir, "fake-engine.mjs");
+  const seen = path.join(dir, "fake-engine.args");
+  const record = { version: 1, id: "20261217T120000Z-abcd", member: "acme/app", command: ["pnpm", "test"], exitCode: 3, junit: { tests: 4, failures: 1, errors: 0, skipped: 0, failed: ["suite.adds"] }, summary: "pod run 20261217T120000Z-abcd in acme/app (host h): `pnpm test` exited 3. JUnit (1 file): 4 tests, 1 failed, 0 errors, 0 skipped, 0.1 s. Failed: suite.adds." };
+  writeFileSync(
+    fake,
+    `import { appendFileSync } from "node:fs";
+const a = process.argv.slice(2);
+appendFileSync(${JSON.stringify(seen)}, JSON.stringify({ a, cwd: process.cwd() }) + "\\n");
+if (a.includes("refuse")) { process.stderr.write("error: pod run: the tree is 80.0 MiB, over the limit\\n"); process.exit(1); }
+if (a[1] === "runs") { console.log(JSON.stringify(a.includes("--run") ? ${JSON.stringify(record)} : [${JSON.stringify(record)}])); process.exit(0); }
+process.stderr.write("> test\\nnot ok 1 adds\\n");
+console.log(JSON.stringify(${JSON.stringify(record)}));
+process.exit(3);
+`,
+  );
+  const erin = mcpClient("erin.mcp", path.join(dir, "E"), { HQ_ORCHESTRATOR: fake });
+  await erin.init();
+  const r = await erin.call("pod_run", { host: "h", user: "erin", entry: "acme/app", command: ["pnpm", "test"], env: ["API_*"], junit: ["junit.xml"], post: "dev" });
+  assert.equal(r.isError, false, r.text);
+  assert.equal(r.structured.exitCode, 3, "the command's exit code is the answer, not a tool error");
+  assert.match(r.structured.output, /not ok 1 adds/);
+  const call = JSON.parse(readFileSync(seen, "utf8").trim().split("\n")[0]);
+  assert.deepEqual(call.a, ["pod", "run", "--host", "h", "--user", "erin", "--entry", "acme/app", "--dir", path.join(dir, "E"), "--env", "API_*", "--junit", "junit.xml", "--json", "--", "pnpm", "test"]);
+  // The summary, counts and failed names only, is a thread on the board.
+  const thread = (await erin.call("board_thread", { id: r.structured.posted })).json;
+  assert.equal(thread.message.text, record.summary);
+  assert.doesNotMatch(thread.message.text, /<testsuite|<testcase/);
+  // A refusal before the command ran is a tool error with the engine's reason.
+  const refused = await erin.call("pod_run", { host: "refuse", user: "erin", command: ["true"] });
+  assert.equal(refused.isError, true);
+  assert.match(refused.text, /over the limit/);
+  assert.equal((await erin.call("pod_run", { host: "h", user: "erin", command: [] })).isError, true);
+  const runs = await erin.call("pod_status");
+  assert.deepEqual(runs.structured.runs.map((x) => x.id), [record.id]);
+  assert.equal((await erin.call("pod_status", { run: record.id })).structured.runs[0].exitCode, 3);
+  // Without an engine (a pod) both say where they run.
+  const inPod = mcpClient("erin.pod", path.join(dir, "F"), { HQ_ORCHESTRATOR: path.join(dir, "absent.mjs") });
+  await inPod.init();
+  const none = await inPod.call("pod_status");
+  assert.equal(none.isError, true);
+  assert.match(none.text, /the engine is not here/);
+  assert.equal(await inPod.close(), 0);
+  assert.equal(await erin.close(), 0);
+});
+
 test("repo_remove, and a server that is down comes back as a tool error", async () => {
   assert.equal((await alice.call("repo_remove", { name: "demo" })).json.ok, true);
   assert.equal((await alice.call("repo_remove", { name: "demo" })).isError, true);
@@ -393,7 +542,7 @@ test("signed out or unreachable: the server still starts, and each tool call say
   try {
     // The protocol is answered whatever the sign-in says.
     assert.equal((await frank.init()).result.protocolVersion, LATEST);
-    assert.equal((await frank.request("tools/list", {})).result.tools.length, 19);
+    assert.equal((await frank.request("tools/list", {})).result.tools.length, 21);
     await waitFor(() => asked >= 1, { what: "the first question at start" });
     assert.deepEqual(seen, ["GET /auth/whoami"], "no heartbeat and no call before the identity holds");
     const refused = await frank.call("status");
@@ -435,7 +584,7 @@ test("marked an agent's tool (GATEWAY_ROLE=agent, as the pod's wrapper does): th
   const hugo = mcpClient("hugo.mcp", path.join(dir, "H"), { GATEWAY_SERVER: `http://127.0.0.1:${stub.address().port}`, GATEWAY_TOKEN: "t-hugo", GATEWAY_ROLE: "agent" });
   try {
     assert.equal((await hugo.init()).result.serverInfo.name, "gateway");
-    assert.equal((await hugo.request("tools/list", {})).result.tools.length, 19);
+    assert.equal((await hugo.request("tools/list", {})).result.tools.length, 21);
     const refused = await hugo.call("status");
     assert.equal(refused.isError, true);
     assert.match(refused.text, /token expired/);

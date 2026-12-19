@@ -1,0 +1,75 @@
+{
+  "machine": {
+    "os": "darwin",
+    "arch": "arm64",
+    "imageArch": "arm64",
+    "distribution": null,
+    "unprivilegedPortStart": null
+  },
+  "engines": [
+    {
+      "engine": "docker",
+      "status": "absent"
+    },
+    {
+      "engine": "podman",
+      "status": "absent"
+    }
+  ],
+  "kubernetes": {
+    "status": "reachable",
+    "file": "/home/dev/.kube/config",
+    "context": "prod",
+    "server": "https://203.0.113.7:6443",
+    "answered": 401
+  },
+  "egress": {
+    "status": "ok",
+    "proxy": null,
+    "noProxy": false,
+    "ca": null
+  },
+  "hosts": {
+    "status": "skipped",
+    "reason": "--skip-hosts"
+  },
+  "home": {
+    "survives": "yes",
+    "marker": null
+  },
+  "browser": {
+    "status": "here",
+    "why": "a darwin desktop"
+  },
+  "recommendation": {
+    "place": "none",
+    "why": "nothing here fits a place this release builds",
+    "next": [
+      "use a server you have: `hq init host --id <id> --profile ssh --address <ip> --email <contact> --zone <zone>`",
+      "or a machine with Docker Engine and its compose plugin, or a Debian or Ubuntu sandbox for `hq sandbox setup`"
+    ],
+    "notes": [],
+    "options": [
+      {
+        "place": "docker",
+        "status": "not-here",
+        "reason": "no `docker` command, and no other container engine answers"
+      },
+      {
+        "place": "kind",
+        "status": "not-here",
+        "reason": "a kind cluster is made in Docker, and Docker does not run containers here"
+      },
+      {
+        "place": "kubernetes",
+        "status": "not-built",
+        "reason": "the context prod answers at https://203.0.113.7:6443; pods on a cluster (`runtime: kubernetes`) are not built in this release: a pod's objects are declared as its stage and the `kube` transport (exec, logs, attach and waits over the cluster's API) is built, but no verb provisions a pod on a cluster yet; use `runtime: compose` on a machine with Docker"
+      },
+      {
+        "place": "in-place",
+        "status": "not-here",
+        "reason": "the setup script needs a Debian or Ubuntu system with apt, and this is darwin"
+      }
+    ]
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "id": "board-cli",
+  "version": "1.0.0",
+  "name": "Board CLI",
+  "description": "The board CLI (`vb`) that `coordinator board <verb>` hands its verbs to, so a person or an agent in a pod reads and writes the gateway's boards. Pinned to the version the gateway runs (tests/board-pin.test.ts holds the three equal).",
+  "options": {
+    "version": {
+      "type": "string",
+      "default": "0.64.0",
+      "description": "The exact version of @vercel/board."
+    }
+  }
+}

@@ -69,7 +69,7 @@ export async function initHostVerb(ctx: VerbContext): Promise<number> {
   const { io } = ctx;
   const r = initHost(
     await withAccountFromToken(
-      hostInitOptions(ctx.flags, engineDeps(io).root),
+      hostInitOptions(ctx.flags, engineDeps(io).root, io.env),
       io,
       engineDeps(io).fetch,
     ),
@@ -166,7 +166,7 @@ export async function withAccountFromToken(
   io: Io,
   fetch: FetchLike,
 ): Promise<InitHostOptions> {
-  const needsAccount = o.profile === "hetzner" || o.state === "cloudflare";
+  const needsAccount = o.profile === "hetzner" || o.state === "r2";
   if (o.account || !needsAccount) return o;
   const found = await edgeAccountFromEnv(io.env, fetch);
   if (!found) return o;
@@ -180,8 +180,10 @@ export async function withAccountFromToken(
 export function hostInitOptions(
   flags: VerbContext["flags"],
   root: string,
+  env: NodeJS.ProcessEnv,
 ): InitHostOptions {
   const str = (n: string) => flagString(flags, n);
+  const ci = (env.CI ?? "").trim().toLowerCase();
   return {
     // The HQ folder (`root`): every host verb reads `hosts/<id>.yml` there.
     dir: str("dir") ?? root,
@@ -200,10 +202,18 @@ export function hostInitOptions(
     location: str("location"),
     tag: str("tag"),
     gateway: flags.gateway === true,
+    tailnet: str("tailnet"),
     gatewayTag: str("gateway-tag"),
     imageNamespace: str("image-namespace"),
+    imageSigner: str("image-signer"),
     privateImages: flags["private-images"] === true,
     port: str("port"),
+    context: str("context"),
+    allowExecPlugins: flags["allow-exec-plugins"] === true,
+    loadBalancer: flags["load-balancer"] === true,
+    tlsSecret: str("tls-secret"),
+    certIssuer: str("cert-issuer"),
+    ci: ci !== "" && ci !== "false" && ci !== "0",
   };
 }
 

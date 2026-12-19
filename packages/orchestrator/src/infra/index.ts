@@ -4,6 +4,7 @@ import type { StateBackend } from "../providers/state/types.js";
 import { InfraDriver, type SstRunner } from "./driver.js";
 import {
   engineModule,
+  importedProviderPins,
   prepareWorkdir,
   providerPins,
   workdirFor,
@@ -50,6 +51,10 @@ export function infraForHost(
       exportName: "orchestratorHost",
       removal: "remove",
       providers: folder ? {} : providerPins(),
+      // The program the folder bundles imports the runtimes' packages: they must resolve.
+      installProviders: folder
+        ? {}
+        : { ...providerPins(), ...importedProviderPins() },
     },
     { spec },
     { inert: folder },

@@ -13,14 +13,17 @@ import * as yaml from "yaml";
 import {
   HostSpecSchema,
   isExistingUpstash,
+  sshSettings,
   type HostSpec,
 } from "../schema/host.js";
 import { requiredSecrets } from "../schema/preflight.js";
+import { assertWithinBudget } from "./cost.js";
 import { formatIssues } from "../issues.js";
 import { secretName } from "../schema/refs.js";
 import { checkStackOutputs, describeVerdict } from "../outputs-gate.js";
-import { renderConverge, USERNS_INFO_PROBE } from "./converge.js";
+import { renderConverge } from "./converge.js";
 import { FRONT_LABEL, TRAEFIK_CONTAINER } from "../container/front-network.js";
+import { provisionMachineEgress } from "../container/machine-egress.js";
 import {
   hostFirewallEnabled,
   parseHostFirewall,
@@ -30,7 +33,18 @@ import {
   HOST_FIREWALL_TABLE,
   HOST_FIREWALL_UNIT,
 } from "./host-firewall.js";
-import { computeProvider } from "../providers/compute/index.js";
+import { machineProvider } from "../providers/machine/index.js";
+import {
+  execAcquire,
+  execDoctor,
+  execList,
+  execRelease,
+  execResolve,
+  sameIdentity,
+  type ExecContext,
+  type ExecIdentity,
+  type ExecMachine,
+} from "../providers/machine/exec.js";
 import { assertNoDnsDeletions, type Step } from "./dns-gate.js";
 import {
   gatewayConnectServers,
@@ -42,21 +56,31 @@ import {
 import { coordinationRepo, type Fleet } from "../schema/fleet.js";
 import { ActionNeededError } from "../action-needed.js";
 import { engineRoot, factoryRoot, readHostFiles } from "./files.js";
+import { hostDownMachine } from "./down.machine.js";
+import { phase } from "./phase.js";
+import { hostUpMachine } from "./up.machine.js";
+import { resourceDestroy } from "./resource-destroy.machine.js";
 import {
   gatewayTunnelName,
   logicalNames,
   programLogicalNames,
   tailscaleHostname,
 } from "./layout.js";
+import {
+  DEFAULT_TTL_SECONDS,
+  armExpiry,
+  disarmExpiry,
+  hasExpiry,
+} from "./expiry.js";
+import { machineDown, removeTailnetDevice } from "./machine-down.js";
 import { ownerDownRefusal, replicasOf, tunnelRole } from "./gateway-tunnel.js";
 import {
   defaultSshRunner,
   type HostKeyPolicy,
   type SshRunner,
   type SshTarget,
-} from "./ssh.js";
-import { hostRunner } from "./local-runner.js";
-import { machineDown } from "./machine-down.js";
+} from "../transport/ssh.js";
+import { hostRunner } from "../transport/local.js";
 import {
   HOST_KEY_SECRET,
   HostKeyError,
@@ -104,6 +128,15 @@ import { defaultProbeTcp, type ProbeTcp } from "./probe.js";
 export { ExposureError };
 import type { ProgramOptions } from "../providers/context.js";
 import { emptyR2Bucket } from "../providers/resources/empty-r2.js";
+import {
+  assertRuntimeRunnable,
+  declaresComposeRuntime,
+  composeHostFacts,
+  machineTarget,
+  podsOnHostScript,
+} from "../runtime/compose/host-spec.js";
+import { composeHostNames } from "../runtime/compose/names.js";
+import { removeImages } from "../runtime/compose/stage.js";
 import type { StateBackend, StateHome } from "../providers/state/types.js";
 import {
   infraForHost,
@@ -134,12 +167,21 @@ import {
   gatewayFieldValue,
   gatewayRefEntries,
   gatewayRefEntriesFor,
+  appRoutedByTraefik,
   hostServesApp,
   podGateDefaults,
 } from "../schema/gateway-config.js";
 import { defaultKeygen, type Keygen } from "./keygen.js";
 import { FLEET_FILE } from "../fleet/fleet-file.js";
 import { engineFetch } from "./loopback-fetch.js";
+import {
+  assertEngineFits,
+  containerEngineOf,
+  usernsProbe,
+} from "../runtime/compose/engine.js";
+import type { ContainerEngineId } from "../schema/host.js";
+import { kubeTransport, type KubeTransport } from "../transport/kube.js";
+import type { KubeTarget } from "../transport/kubeconfig.js";
 
 /**
  * The HOST ENGINE — `orchestrator host up|down|converge`, `orchestrator resources
@@ -167,6 +209,11 @@ export interface StackHandle {
     unchanged?: boolean;
   }>;
   up(): Promise<Record<string, unknown>>;
+  /**
+   * Read the resources back into the state (a refresh). A stage of the compose runtime does this
+   * before each preview: a container or network removed by hand on the machine is then made again.
+   */
+  refresh?(): Promise<void>;
   destroy(opts?: { previewOnly?: boolean }): Promise<{ steps: Step[] }>;
   outputs(): Promise<Record<string, unknown>>;
   /** The host id the stack is kept for, if it records one. */
@@ -204,14 +251,14 @@ interface StackEntry {
   secrets?: Record<string, string>;
   /** Provider keys (of `providerPins`) to initialise; absent: every pinned provider. */
   providerKeys?: string[];
-  /** By-token providers the spec uses (`OPTIONAL_PROVIDER_PINS`): initialised even when `providerKeys` is absent. */
+  /** By-token providers the spec uses (`optionalProviderPins`): initialised even when `providerKeys` is absent. */
   optionalProviderKeys?: string[];
   /** Provider packages of the owner's own module (the spec's `providers`): installed, and initialised with the rest. */
   extraProviders?: Readonly<Record<string, string>>;
   /** Every stage of this app shares ONE work folder (providers installed once): for an app with a stage per developer, opened one at a time. */
   sharedWorkdir?: boolean;
   /** The owner's own provider modules to bundle beside the entry, by kind; the entry's input gains `customModules`. */
-  bundles?: Partial<Record<"compute" | "dns", string>>;
+  bundles?: Partial<Record<"dns", string>>;
 }
 
 export interface Automation {
@@ -225,6 +272,12 @@ export interface HostEngineDeps {
   automation: Automation;
   /** The infrastructure binary's runner (infra/driver.ts); absent, the real one. Tests inject a fake. */
   infraRun?: SstRunner;
+  /**
+   * The `kube` transport (transport/kube.ts) for a cluster's kubeconfig: how a host on
+   * `transport.provider: kube` runs a command, reads a log and waits for a container. Absent, the real
+   * one, which loads the client library on first use. Tests inject one over a fake API server.
+   */
+  kube?: (target: KubeTarget) => KubeTransport;
   /**
    * Mints the host root keypair on the runner (`ssh-keygen -t ed25519`) —
    * reached only by `host up` / `plan host` when the secrets provider holds
@@ -393,7 +446,7 @@ export function storableOptionalSecretNames(spec: HostSpec): string[] {
   return optionalHostSecretNames(spec).filter((n) => !engineWritten.has(n));
 }
 
-/** The OAuth client `resolveSshTarget` mints the runner's join key with — none for ssh-direct. */
+/** The OAuth client `resolveSshTarget` mints the runner's join key with — none for a host with no tailnet. */
 function tailnetClientSecretNames(spec: HostSpec): string[] {
   const ts = usesPrivateNetwork(spec) ? spec.access.tailscale : undefined;
   if (!ts) return [];
@@ -410,10 +463,10 @@ function tailnetClientSecretNames(spec: HostSpec): string[] {
  * closed (host-diagnostics).
  */
 function sshAccessSecretNames(spec: HostSpec): string[] {
-  // A host that is this machine is reached with no key (host/local-runner.ts).
-  if (computeProvider(spec).transport === "local") return [];
+  // A host that is this machine is reached with no key (transport/local.ts).
+  if (spec.transport.provider === "local") return [];
   return [
-    secretName(spec.compute.sshKeyFrom.privateKey),
+    secretName(sshSettings(spec).privateKey),
     ...tailnetClientSecretNames(spec),
   ];
 }
@@ -454,6 +507,8 @@ async function resolveHostSecrets(
 // ── Stack ────────────────────────────────────────────────────────────────────
 
 export interface OpenedStack {
+  /** `machine.provider: exec`: the machine the program holds for this host now; absent when it holds none. */
+  machine?: ExecMachine;
   stack: StackHandle;
   state: StateBackend;
   secrets: Record<string, string>;
@@ -462,14 +517,67 @@ export interface OpenedStack {
   exported: { resources: ExportedResource[] };
 }
 
+/**
+ * What a program that hands over the host's machine (`machine.provider: exec`) is called with: the spec's
+ * own folder for a relative program path, the secrets this run resolved (its `env` and the public key).
+ */
+function execContextOf(
+  spec: HostSpec,
+  deps: HostEngineDeps,
+  secrets: Readonly<Record<string, string>>,
+): ExecContext {
+  return {
+    spec,
+    secrets,
+    cwd: specDirOf(spec, deps.root),
+    log: deps.log,
+  };
+}
+
+/**
+ * The machine of a host a program hands over, asked for before the host's program runs and before any verb
+ * that reaches it. `host up` (`acquire`) makes it, after the program's own `doctor` has said it can reach what
+ * it manages; every other verb reads it as it is now (`resolve`), because its address can change, and a
+ * machine the program does not hold is none: nothing here creates one. Nothing for any other machine.
+ */
+async function settleMachine(
+  spec: HostSpec,
+  deps: HostEngineDeps,
+  secrets: Readonly<Record<string, string>>,
+  acquire: boolean,
+): Promise<ExecMachine | undefined> {
+  if (!machineProvider(spec).handedOver) return undefined;
+  const ctx = execContextOf(spec, deps, secrets);
+  if (!acquire) {
+    const found = await execResolve(ctx);
+    if (!found)
+      deps.log(
+        `host ${spec.id}: the program behind machine.exec holds no machine for this host (\`host up\` makes it)`,
+      );
+    return found;
+  }
+  const ready = await execDoctor(ctx);
+  deps.log(
+    `host ${spec.id}: the program behind machine.exec is ready${ready.message ? `: ${ready.message}` : ""}`,
+  );
+  const machine = await execAcquire(ctx);
+  deps.log(
+    `host ${spec.id}: machine ${machine.identity.cloudId} at ${machine.address}${machine.created ? " (made by this call)" : ""}`,
+  );
+  return machine;
+}
+
 export async function openHostStack(
   spec: HostSpec,
   deps: HostEngineDeps,
-  options: ProgramOptions = {},
+  // `acquire` is `host up` alone and is never part of the program's input.
+  { acquire, ...options }: ProgramOptions & { acquire?: boolean } = {},
 ): Promise<OpenedStack> {
+  assertRuntimeRunnable(spec);
   const state = await openState(spec, deps);
   const provider = secretsProvider(spec, deps, state);
   const secrets = await resolveHostSecrets(provider, spec, deps.log);
+  const machine = await settleMachine(spec, deps, secrets, acquire === true);
 
   const zoneIds = await dnsProvider(spec).resolveZones(
     spec,
@@ -486,7 +594,16 @@ export async function openHostStack(
     state.env(),
   );
   const envVars = split.envVars;
-  const entrySecrets: Record<string, string> = { ...secrets, ...split.secrets };
+  // The program behind `machine.exec` is called with its own credential; the stack's program never uses it.
+  const programOnly = new Set(
+    Object.values(spec.machine.exec?.env ?? {}).map(secretName),
+  );
+  const entrySecrets: Record<string, string> = {
+    ...Object.fromEntries(
+      Object.entries(secrets).filter(([n]) => !programOnly.has(n)),
+    ),
+    ...split.secrets,
+  };
   const stack = await deps.automation.open({
     stackName: state.stackName,
     envVars,
@@ -516,7 +633,15 @@ export async function openHostStack(
         : {}),
       // Programmatic options only: the optional names are a resolver concern,
       // so they never reach the input file on disk.
-      input: { spec, zoneIds, options },
+      input: {
+        spec,
+        zoneIds,
+        options,
+        ...(declaresComposeRuntime(spec)
+          ? { composeHost: composeHostFacts(spec) }
+          : {}),
+        ...(machine ? { machine: { address: machine.address } } : {}),
+      },
       secrets: entrySecrets,
     },
   });
@@ -528,7 +653,55 @@ export async function openHostStack(
   }
   const exported = await stack.export();
   assertStackOwned(spec, state.stackName, exported);
-  return { stack, state, secrets, provider, exported };
+  return {
+    // The state keeps the address of the last apply; the program says where the machine is now.
+    stack: machineProvider(spec).handedOver
+      ? withMachineAddress(stack, machine)
+      : stack,
+    state,
+    secrets,
+    provider,
+    exported,
+    ...(machine ? { machine } : {}),
+  };
+}
+
+/**
+ * The state's outputs of a host whose machine a program hands over, with `serverIp` as the program says it is
+ * now: for the verbs that read the checkpoint and never open the host's program (`host diagnostics`, `host trust`).
+ */
+async function outputsWithMachine(
+  spec: HostSpec,
+  deps: HostEngineDeps,
+  provider: SecretsProvider,
+  outputs: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const seam = machineProvider(spec);
+  if (!seam.handedOver) return outputs;
+  const names = seam
+    .preflightSecrets(spec)
+    .flatMap((s) => (s.ref ? [secretName(s.ref)] : []));
+  const found = await settleMachine(
+    spec,
+    deps,
+    names.length ? await provider.resolve(names) : {},
+    false,
+  );
+  return { ...outputs, serverIp: found?.address ?? "" };
+}
+
+/** The stack as the verbs read it: its `serverIp` is the machine's address as the program says it is now, empty when it holds none. */
+function withMachineAddress(
+  stack: StackHandle,
+  machine: ExecMachine | undefined,
+): StackHandle {
+  return {
+    ...stack,
+    outputs: async () => ({
+      ...(await stack.outputs()),
+      serverIp: machine?.address ?? "",
+    }),
+  };
 }
 
 /** One-time operator cleanup for exact historical Tailscale registrations. */
@@ -600,7 +773,11 @@ export function assertStackOwned(
   stackName: string,
   exported: { resources: ExportedResource[] },
 ): void {
-  const ours = programLogicalNames(spec);
+  // The program's names, and the runtime's where the host's stack declares it (runtime/compose/).
+  const ours = new Set([
+    ...programLogicalNames(spec),
+    ...composeHostNames(spec),
+  ]);
   // A spec with a provider module of the owner's may hold what that module
   // named `custom-…`; no other spec may.
   const custom = usesCustomProvider(spec);
@@ -650,7 +827,7 @@ export function targetFromOutputs(
   outputs: Record<string, unknown>,
 ): ConvergeTarget {
   const serverIp =
-    computeProvider(spec).staticAddress(spec) ?? outputs.serverIp;
+    machineProvider(spec).staticAddress(spec) ?? outputs.serverIp;
   if (typeof serverIp !== "string" || serverIp === "" || serverIp === "0.0.0.0")
     throw new Error(
       `stack output serverIp is empty — did \`host up\` succeed?`,
@@ -697,6 +874,11 @@ export interface HostVerbOptions {
    * Absent = none.
    */
   connect?: readonly GatewayConnectDecl[];
+  /**
+   * How long an ephemeral host lives, in seconds (`--ttl 2h`; the host's state is `ephemeral`): the timer
+   * on the host stops its containers then, even when the job that made it is gone. Default `DEFAULT_TTL_SECONDS`.
+   */
+  ttlSeconds?: number;
 }
 
 /**
@@ -740,19 +922,20 @@ function hostSshTarget(
   target: ConvergeTarget,
   hostKey: HostKeyPolicy,
 ): SshTarget {
-  const compute = computeProvider(spec);
-  if (compute.transport === "local")
+  const machine = machineProvider(spec);
+  if (spec.transport.provider === "local")
     return {
       host: "localhost",
-      user: compute.sshUser(spec),
+      user: machine.sshUser(spec),
       privateKey: "",
       hostKey,
       transport: "local",
+      containerEngine: containerEngineOf(spec).id,
     };
   return {
     host: target.serverIp,
-    user: compute.sshUser(spec),
-    privateKey: secrets[secretName(spec.compute.sshKeyFrom.privateKey)]!,
+    user: machine.sshUser(spec),
+    privateKey: secrets[secretName(sshSettings(spec).privateKey)]!,
     hostKey,
   };
 }
@@ -781,7 +964,7 @@ async function hostKeyPolicy(
   opts: { rekey?: boolean; expect?: string; strictRecord?: boolean } = {},
 ): Promise<HostKeyPolicy> {
   // A host that is this machine has no ssh server to check: nothing is read or recorded.
-  if (computeProvider(spec).transport === "local") return { alias: spec.id };
+  if (spec.transport.provider === "local") return { alias: spec.id };
   const provider = secretsProvider(spec, deps, await openState(spec, deps));
   let recorded: string | undefined;
   if (!opts.rekey) {
@@ -889,10 +1072,10 @@ export interface ResolvedSshTarget {
  * Where ssh goes: a host with `access.provider: tailscale` is
  * reached on its TAILNET address — the runner joins for the length of the
  * job (host/tailnet.ts) — so its public TCP/22 can be closed
- * (providers/compute/hetzner.ts). When the tailnet is not usable from here
+ * (providers/machine/hetzner.ts). When the tailnet is not usable from here
  * the public address is tried and the log says why; with the firewall
  * closed that ssh fails, by name, instead of silently reaching a port that
- * should not exist. `existing-host` and `ssh-direct` keep their address.
+ * should not exist. An existing server and a host with no tailnet keep their address.
  */
 export async function resolveSshTarget(
   spec: HostSpec,
@@ -982,9 +1165,9 @@ export async function resolveSshTarget(
   }
   deps.log(
     `tailnet: ${session.resolution.reason} — trying the public address ${target.serverIp}${
-      spec.compute.firewall.ssh === true
+      spec.machine.firewall.ssh === true
         ? ""
-        : " (compute.firewall.ssh is not true, so TCP/22 is closed there once `host up` has applied the firewall)"
+        : " (machine.firewall.ssh is not true, so TCP/22 is closed there once `host up` has applied the firewall)"
     }`,
   );
   return { target: base, via: "public", leave: session.leave };
@@ -992,11 +1175,11 @@ export async function resolveSshTarget(
 
 /**
  * Does the spec say TCP/22 is closed to the world, on a cloud this engine firewalls? When not
- * (`ssh: true`, `existing-host`, a provider that owns no firewall) there is no exposure to reconcile.
+ * (`ssh: true`, `machine.provider: existing`, a provider that owns no firewall) there is no exposure to reconcile.
  */
 function sshExposureIsManaged(spec: HostSpec): boolean {
   return (
-    computeProvider(spec).ownsFirewall && spec.compute.firewall.ssh !== true
+    machineProvider(spec).ownsFirewall && spec.machine.firewall.ssh !== true
   );
 }
 
@@ -1092,10 +1275,10 @@ function hostFirewallInput(
   via: ResolvedSshTarget["via"],
 ): { hostFirewall?: { apply: string } | { remove: true } } {
   if (!hostFirewallEnabled(spec))
-    return spec.compute.firewall.host === false
+    return spec.machine.firewall.host === false
       ? { hostFirewall: { remove: true } }
       : {};
-  if (via !== "tailnet" && spec.compute.firewall.ssh !== true) return {};
+  if (via !== "tailnet" && spec.machine.firewall.ssh !== true) return {};
   return { hostFirewall: { apply: renderHostNft(spec) } };
 }
 
@@ -1222,7 +1405,12 @@ async function convergeOver(
             : undefined,
         )
       : undefined;
-  if (hostServesApp(spec))
+  if (hostServesApp(spec) && !appRoutedByTraefik(spec))
+    // The tailnet device serves the app: no record, no route.
+    deps.log(
+      `app: this host serves the web app at ${podGateDefaults(spec).appOrigin}, on its tailnet device (${spec.gateway!.host}): there is no record to write`,
+    );
+  else if (hostServesApp(spec))
     // The one thing about the app the engine does not do: its name's record.
     deps.log(
       `app: this host serves the web app at ${podGateDefaults(spec).appOrigin} — ${appHostname(spec)} must resolve to this host the way ${spec.gateway!.host} does; the engine writes no record for the app's name (a wildcard record for the zone covers it)`,
@@ -1235,17 +1423,24 @@ async function convergeOver(
           : {}),
       }
     : {};
+  const machine = gatewayValues
+    ? provisionMachineEgress(spec, deps.env)
+    : undefined;
+  // This machine's own engine is the user's: refuse, with every reason, before anything is created.
+  if (spec.transport.provider === "local")
+    await assertEngineFits(spec, (probe) => deps.ssh.run(sshTarget, probe));
   let script = renderConverge({
     spec,
     ...files,
     ...gateway,
+    ...(machine ? { machine } : {}),
     ...(tunnelToken !== undefined ? { tunnelToken } : {}),
     ...(gatewayTunnelToken !== undefined ? { gatewayTunnelToken } : {}),
     ...(tailscaleAuthKey !== undefined ? { tailscaleAuthKey } : {}),
     ...(opts.sysbox !== undefined ? { sysbox: opts.sysbox } : {}),
     ...hostFirewallInput(spec, via),
   });
-  const firstBoot = computeProvider(spec).firstBootScript;
+  const firstBoot = machineProvider(spec).firstBootScript(spec);
   if (firstBoot) {
     // No cloud-init ran: install what it would have, ahead of the converge body.
     script = script.replace(
@@ -1375,7 +1570,7 @@ async function assertGatewayTunnelExists(
 /**
  * The host root keypair is MINTED ON THE RUNNER by `host up` itself, before
  * the first apply, and stored in the secrets provider under the two names
- * `compute.sshKeyFrom` spells (nothing is seeded from a
+ * `transport.ssh.keyFrom` spells (nothing is seeded from a
  * previous host, and no operator ever handles the private half). A pair
  * that is already there is left alone — rotation is `orchestrator secrets set`
  * on both names, deliberately; and HALF a pair is refused rather than
@@ -1388,9 +1583,9 @@ export async function ensureHostKeypair(
   provider: SecretsProvider,
 ): Promise<"present" | "minted" | "none"> {
   // A host on this machine is reached with no ssh, so it has no key pair to hold.
-  if (computeProvider(spec).transport === "local") return "none";
-  const priv = secretName(spec.compute.sshKeyFrom.privateKey);
-  const pub = secretName(spec.compute.sshKeyFrom.publicKey);
+  if (spec.transport.provider === "local") return "none";
+  const priv = secretName(sshSettings(spec).privateKey);
+  const pub = secretName(sshSettings(spec).publicKey);
   let missing: readonly string[];
   try {
     await provider.resolve([priv, pub]);
@@ -1403,9 +1598,9 @@ export async function ensureHostKeypair(
     throw new ActionNeededError(
       `host ${spec.id}: ${missing[0]} is not set in ${provider.describe()} but its other half is — half a keypair is refused (a minted replacement would not open the host). Set both with \`orchestrator secrets set\`, or unset both to have \`orchestrator host up\` mint a fresh pair.`,
     );
-  if (!computeProvider(spec).createsServer)
+  if (!machineProvider(spec).createsServer)
     throw new ActionNeededError(
-      `host ${spec.id}: compute.provider is ${spec.compute.provider}, so the root key is the one already on your VM — store both halves in ${provider.describe()} first, then run the verb again: \`orchestrator secrets set ${priv} --host <host spec> < private-key-file\` and \`orchestrator secrets set ${pub} --host <host spec> < public-key-file\` (the engine mints keys only for hosts it creates)`,
+      `host ${spec.id}: machine.provider is ${spec.machine.provider}, so the root key is the one already on your machine — store both halves in ${provider.describe()} first, then run the verb again: \`orchestrator secrets set ${priv} --host <host spec> < private-key-file\` and \`orchestrator secrets set ${pub} --host <host spec> < public-key-file\` (the engine mints keys only for hosts it creates)`,
     );
   if (!provider.set)
     throw new Error(
@@ -1428,17 +1623,34 @@ export async function hostUp(
   deps: HostEngineDeps,
   opts: HostVerbOptions = {},
 ): Promise<Record<string, unknown>> {
+  // The order is the machine's (`up.machine.ts`).
+  const run = phase(hostUpMachine);
+  // A machine over its budget is refused before anything is read or created (host/cost.ts).
+  run.fire("check");
+  assertWithinBudget(spec, "host up");
   // Refused BEFORE the stack is opened: a gateway host with no fleet in hand
   // would otherwise apply the whole host and fail at the converge.
   if (spec.gateway && !spec.gateway.remote) gatewayReposFor(spec, opts);
   await assertGatewayTunnelExists(spec, deps);
   assertStateOutlivesRun(spec, deps.env);
+  // Armed BEFORE anything is created, so a run that dies half way through this very call is still
+  // covered: the timer is a program on the host that is not a child of this process (host/expiry.ts).
+  run.fire("arm");
+  if (hasExpiry(spec))
+    await armExpiry(spec, deps, opts.ttlSeconds ?? DEFAULT_TTL_SECONDS);
+  run.fire("key");
   await ensureHostKeypair(
     spec,
     deps,
     secretsProvider(spec, deps, await openState(spec, deps)),
   );
-  const opened = await openHostStack(spec, deps);
+  run.fire("open");
+  const opened = await openHostStack(spec, deps, { acquire: true });
+  // A machine the program made in this call has a ssh host key the engine has never seen.
+  const madeMachine = opened.machine?.created === true;
+  // Recorded NOW, before anything that can fail: `acquire` answers `created` once, and a run that dies in the
+  // preview or the DNS gate would otherwise leave the old key refusing the new machine for good.
+  if (madeMachine) await recordRekeyIntent(spec, deps);
 
   // A CLOSED firewall (the default under `access: tailscale`) can only be
   // applied to a host the runner reaches over the tailnet. A host that is
@@ -1446,9 +1658,9 @@ export async function hostUp(
   // TWO applies: 22 open for the one converge that joins it, then the
   // committed spec, which closes it. An already-reachable host gets one.
   const bootstrapCapable =
-    computeProvider(spec).ownsFirewall &&
+    machineProvider(spec).ownsFirewall &&
     usesPrivateNetwork(spec) &&
-    spec.compute.firewall.ssh !== true;
+    spec.machine.firewall.ssh !== true;
   let reachable = !bootstrapCapable;
   if (bootstrapCapable && hasServer(opened.exported)) {
     const probe = await resolveSshTarget(
@@ -1461,18 +1673,25 @@ export async function hostUp(
     reachable = probe.via === "tailnet";
   }
   if (reachable) {
+    run.fire("direct");
+    run.fire("apply");
+    // The runtime's resources on this machine are read back first: one removed by hand is made again.
+    if (declaresComposeRuntime(spec) && opened.exported.resources.length)
+      await opened.stack.refresh?.();
     const steps = await gatedPreview(opened.stack, deps);
     if (createsOrReplacesServer(steps)) await recordRekeyIntent(spec, deps);
     const outputs = await opened.stack.up();
     assertOutputKeys(outputs);
     const target = targetFromOutputs(spec, outputs);
+    run.fire("converge");
     await convergeHost(
       spec,
       deps,
       opened.secrets,
       target,
-      withRekey(opts, steps, deps),
+      withRekey(opts, steps, deps, madeMachine),
     );
+    run.fire("settle");
     // The committed spec was applied just now; the cloud's firewall may still
     // be taking it, and a port that keeps answering fails the verb.
     await reconcileHostExposure(spec, deps, target, {
@@ -1487,14 +1706,17 @@ export async function hostUp(
   deps.log(
     `host up: ${hasServer(opened.exported) ? `${spec.id} is not reachable over the tailnet` : `${spec.id} is a new host`} — TCP/22 opens for the first converge and the second apply closes it`,
   );
+  run.fire("bootstrap");
   const boot = await openHostStack(spec, deps, {
     sshBootstrap: true,
   });
+  run.fire("apply");
   const bootSteps = await gatedPreview(boot.stack, deps);
   if (createsOrReplacesServer(bootSteps)) await recordRekeyIntent(spec, deps);
   const bootOutputs = await boot.stack.up();
   assertOutputKeys(bootOutputs);
   const bootTarget = targetFromOutputs(spec, bootOutputs);
+  run.fire("converge");
   // The runner can die anywhere from here to the closing apply; whatever
   // happens, the NEXT run finds 22 by looking at it (reconcileHostExposure).
   await convergeHost(
@@ -1507,9 +1729,11 @@ export async function hostUp(
   // Close 22 ONLY once the host answers over the tailnet from here: a
   // closing apply on a host the tailnet cannot reach is a host nothing can
   // manage. Then 22 stays open, and the verb FAILS: it never ends green.
+  run.fire("probe");
   const after = await resolveSshTarget(spec, deps, boot.secrets, bootTarget);
   await after.leave();
   if (after.via !== "tailnet") {
+    run.fire("strand");
     await reconcileHostExposure(spec, deps, bootTarget, {
       verb: "host up",
       tailnetReachable: async () => false,
@@ -1520,11 +1744,14 @@ export async function hostUp(
     // manage 22 has no bootstrap phase, so there is nothing left to close here.
     return bootOutputs;
   }
+  run.fire("close");
   const closed = await openHostStack(spec, deps);
   await gatedPreview(closed.stack, deps);
+  run.fire("apply");
   const outputs = await closed.stack.up();
   assertOutputKeys(outputs);
   deps.log(`host up: firewall applied — TCP/22 is being closed on ${spec.id}`);
+  run.fire("settle");
   await reconcileHostExposure(spec, deps, targetFromOutputs(spec, outputs), {
     verb: "host up",
     tailnetReachable: async () => true,
@@ -1553,10 +1780,13 @@ function withRekey(
   opts: HostVerbOptions,
   steps: readonly Step[],
   deps: Pick<HostEngineDeps, "log">,
+  madeMachine = false,
 ): HostVerbOptions {
-  if (!createsOrReplacesServer(steps)) return opts;
+  if (!createsOrReplacesServer(steps) && !madeMachine) return opts;
   deps.log(
-    "host up: this apply creates or replaces the server — its host key is recorded in place of any earlier one",
+    madeMachine
+      ? "host up: the program made this machine in this call — its host key is recorded in place of any earlier one"
+      : "host up: this apply creates or replaces the server — its host key is recorded in place of any earlier one",
   );
   return { ...opts, rekeyHostKey: true };
 }
@@ -1572,10 +1802,22 @@ export async function hostConverge(
   deps: HostEngineDeps,
   opts: HostVerbOptions = {},
 ): Promise<void> {
+  // The closing apply below builds the program from the spec as it is now (its place, size and
+  // disk), so a machine over its budget is refused before anything is read (host/cost.ts).
+  assertWithinBudget(spec, "host converge");
   if (spec.gateway && !spec.gateway.remote) gatewayReposFor(spec, opts);
   await assertGatewayTunnelExists(spec, deps);
   const opened = await openHostStack(spec, deps);
-  const outputs = await opened.stack.outputs();
+  // Where the runtime is declared as stage resources, Traefik, its network and its file are the
+  // host's stack and no longer the converge's: the converge brings them up to date by applying it,
+  // read back first as `host up` does, so one removed or changed by hand is made again.
+  let outputs: Record<string, unknown>;
+  if (declaresComposeRuntime(spec)) {
+    if (opened.exported.resources.length) await opened.stack.refresh?.();
+    await gatedPreview(opened.stack, deps);
+    outputs = await opened.stack.up();
+    assertOutputKeys(outputs);
+  } else outputs = await opened.stack.outputs();
   const target = targetFromOutputs(spec, outputs);
   const { via } = await convergeHost(spec, deps, opened.secrets, target, opts);
   // Level-triggered: a bootstrap firewall a dead runner left open is closed here,
@@ -1588,208 +1830,217 @@ export async function hostConverge(
   });
 }
 
-export const HOST_DIAGNOSTICS_SCRIPT = [
-  "# orchestrator host diagnostics: read-only; no service changes",
-  "set -uo pipefail",
-  "echo 'Log window: last 24 hours; filtered output; sensitive fields redacted'",
-  // What the host exposes: the kernel knobs the converge pins, every TCP
-  // listener bound to a public address (the Hetzner firewall is not visible
-  // from the box, so this is the list an operator checks the rules against),
-  // and whether the tailnet is up. Addresses only, never a credential.
-  "echo '--- host surface ---'",
-  'echo "mptcp=$(sysctl -n net.mptcp.enabled 2>/dev/null || echo n/a)"',
-  // The root filesystem and what Docker holds on it: a full disk takes the
-  // gateway's SQLite down while /healthz still answers.
-  'df -Pm / 2>/dev/null | awk \'NR==2{print "disk-root-free-mb=" $4 " disk-root-used=" $5}\'',
-  "docker system df 2>/dev/null | sed 's/^/docker-df: /'",
-  // Whether the engine remaps user ids (`security.userns`): `docker info` lists `name=userns` when it does.
-  `echo "docker-userns=$(${USERNS_INFO_PROBE})"`,
-  "echo \"public-tcp-listeners=$(ss -tlnH 2>/dev/null | awk '{print $4}' | grep -E '^(0\\.0\\.0\\.0|\\*|\\[::\\]):' | sed -E 's/^.*://' | sort -un | tr '\\n' ',' | sed 's/,$//')\"",
-  'echo "tailscale=$(tailscale status --json 2>/dev/null | jq -r \'.BackendState // "unknown"\' 2>/dev/null || echo unknown) tailscale-ssh=$(tailscale status --json 2>/dev/null | jq -r \'(.Self.CapMap // {}) | has("ssh") | if . then "on" else "off" end\' 2>/dev/null || echo unknown)"',
-  // What a reboot must bring back with no converge run (the reboot drill): the host's own firewall table and the unit that loads
-  // it, Traefik on every project's own network, and each pod's two chains,
-  // which its `net` container installs again at every start.
-  "echo '--- isolation: what a restart must bring back on its own ---'",
-  'echo "boot=$(uptime -s 2>/dev/null || echo unknown)"',
-  `fw_enabled=$(systemctl is-enabled ${HOST_FIREWALL_UNIT} 2>/dev/null | head -n 1)`,
-  `fw_active=$(systemctl is-active ${HOST_FIREWALL_UNIT} 2>/dev/null | head -n 1)`,
-  `echo "host-firewall unit=\${fw_enabled:-absent}/\${fw_active:-unknown} table-lines=$(nft list table inet ${HOST_FIREWALL_TABLE} 2>/dev/null | wc -l)"`,
-  `traefik_nets=" $(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' ${TRAEFIK_CONTAINER} 2>/dev/null || true)"`,
-  `for n in $(docker network ls --filter label=${FRONT_LABEL}=1 --format '{{.Name}}' 2>/dev/null); do`,
-  '  case "$traefik_nets" in *" $n "*) echo "front-network=$n traefik=joined" ;; *) echo "front-network=$n traefik=MISSING" ;; esac',
-  "done",
-  "for c in $(docker ps -a --format '{{.Names}}' | grep -E -- '-net-1$'); do",
-  "  ssh_rules=$(docker exec \"$c\" iptables -S FACTORY_SSH_IN 2>/dev/null | grep -c -- '-A FACTORY_SSH_IN' || true)",
-  "  egress_rules=$(docker exec \"$c\" iptables -S FACTORY_EGRESS 2>/dev/null | grep -c -- '-A FACTORY_EGRESS' || true)",
-  '  echo "pod-net=$c state=$(docker inspect -f \'{{.State.Status}}\' "$c" 2>/dev/null || echo unknown) started=$(docker inspect -f \'{{.State.StartedAt}}\' "$c" 2>/dev/null || echo unknown) ssh-guard-rules=${ssh_rules:-0} egress-rules=${egress_rules:-0}"',
-  "done",
-  "docker ps -a --format 'container={{.Names}} status={{.Status}}' 2>/dev/null | sort || true",
-  "for c in traefik cloudflared gateway; do",
-  '  docker inspect --format \'container={{.Name}} status={{.State.Status}} restarts={{.RestartCount}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}n/a{{end}}\' "$c" 2>/dev/null || echo "container=$c status=not-found"',
-  "done",
-  "emit_filtered_logs() {",
-  '  c="$1"',
-  '  pattern="$2"',
-  '  if ! docker inspect "$c" >/dev/null 2>&1; then echo "container=$c status=not-found"; return; fi',
-  '  echo "--- $c matching logs (last 24h) ---"',
-  '  docker logs --since 24h --timestamps "$c" 2>&1 | grep -Ei "$pattern" | sed -E \'/\\/broker\\/git-credential\\?(probe=1&)?repo=[^& "]+/{s#(/broker/git-credential)\\?(probe=1&)?repo=([^& "]+)[^ "]* HTTP/#\\1?\\2repo=\\3 HTTP/#g; b redact;}; s#(/broker/git-credential)\\?[^ "]+#\\1?[redacted]#g; :redact; s/"(subject|repo|token|authorization|clientaddr|clienthost)"[[:space:]]*:[[:space:]]*"[^"]*"/"\\1":"[redacted]"/gI; s/^([0-9]{4}-[0-9]{2}-[0-9]{2}T[^ ]+ )[0-9a-fA-F:.]+ /\\1[client-redacted] /; s/(Bearer )[A-Za-z0-9._~+\\/-]+/\\1[redacted]/gI\' | tail -n 80 || true',
-  "}",
-  "emit_filtered_logs traefik 'broker/git-credential|502|error|failed'",
-  "emit_filtered_logs cloudflared 'ERR|error|failed|origin|dial|timeout|502'",
-  "emit_filtered_logs gateway 'broker|app|github|error|failed|502'",
-  "echo '--- gateway broker decisions (repo/scope/outcome only) ---'",
-  'docker logs --since 24h --timestamps gateway 2>&1 | grep -F \'"broker":"credential"\' | sed -nE \'s/^([^ ]+) \\{"broker":"credential","subject":"[^"]*","repo":"([^"]*)","scope":"([^"]*)","outcome":"([^"]*)"\\}$/\\1 broker=credential repo=\\2 scope=\\3 outcome=\\4/p; s/^([^ ]+) \\{"broker":"credential","subject":"[^"]*","repo":null,"scope":"([^"]*)","outcome":"([^"]*)"\\}$/\\1 broker=credential repo=- scope=\\2 outcome=\\3/p\' | tail -n 80 || true',
-  // The egress boundary: per pod, whether net's lockdown chain is
-  // in place, and the proxy's last decisions — hosts and verdicts only; a
-  // proxy token or a bearer in a log line is redacted.
-  "echo '--- pod egress: lockdown chain and the last proxy decisions (last 24h) ---'",
-  "for c in $(docker ps --format '{{.Names}}' | grep -E -- '-net-1$'); do",
-  "  chain=$(docker exec \"$c\" iptables -S FACTORY_EGRESS 2>/dev/null | grep -c -- '-A FACTORY_EGRESS' || true)",
-  '  echo "net=$c egress-lockdown-rules=${chain:-0}"',
-  "done",
-  "for c in $(docker ps -a --format '{{.Names}}' | grep -E -- '-egress-1$'); do",
-  '  echo "--- egress proxy $c ($(docker inspect --format \'{{.State.Status}}\' "$c" 2>/dev/null || echo unknown)) ---"',
-  // Per host, what the proxy decided (allowed / refused / upstream status),
-  // then the last refusals and non-2xx answers in full — the allowed traffic
-  // is the bulk of the log and would push a refusal out of the tail.
-  // The non-JSON lines (startup, errors) follow.
-  "  docker logs --since 24h \"$c\" 2>&1 | grep '^{' | jq -r 'select(.audit != null) | \"\\(.audit.host) \\(.audit.action) \\(.audit.status_code // \"-\")\"' 2>/dev/null | sort | uniq -c | sort -rn | sed 's/^/egress-decisions: /' | head -n 40 || true",
-  "  echo '--- refused or non-2xx (last 40) ---'",
-  '  docker logs --since 24h "$c" 2>&1 | grep \'^{\' | jq -c \'select(.audit != null and ((.audit.action != "allow") or ((.audit.status_code // 0) >= 400))) | {t: .time, host: .audit.host, method: .audit.method, path: (.audit.path // "" | .[0:120]), action: .audit.action, status: .audit.status_code, refused_by: [(.request_transforms // [])[] | select(.action != "allow") | .name]}\' 2>/dev/null | tail -n 40 || true',
-  "  docker logs --since 24h --timestamps \"$c\" 2>&1 | grep -v -E '^[^ ]+ \\{' | grep -Ei 'error|secret|rewrit|fatal' | sed -E 's/proxy-[a-z0-9-]+-[0-9a-f]{24}/proxy-[redacted]/g; s/(Bearer )[A-Za-z0-9._~+\\/-]+/\\1[redacted]/gI' | tail -n 20 || true",
-  "done",
-  "echo '--- signed read-only probes from live pod member broker.env files ---'",
-  "for c in $(docker ps -a --format '{{.Names}}'); do",
-  "  if ! docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' \"$c\" 2>/dev/null | grep '^FACTORY_POD_ROLE=repo$' >/dev/null; then continue; fi",
-  '  service=$(docker inspect --format \'{{index .Config.Labels "com.docker.compose.service"}}\' "$c" 2>/dev/null || echo unknown)',
-  "  state=$(docker inspect --format '{{.State.Status}}' \"$c\" 2>/dev/null || echo unknown)",
-  "  attempts=0",
-  '  while [ "$state" = restarting ] && [ "$attempts" -lt 60 ]; do',
-  "    sleep 1",
-  "    state=$(docker inspect --format '{{.State.Status}}' \"$c\" 2>/dev/null || echo unknown)",
-  "    attempts=$((attempts + 1))",
-  "  done",
-  '  echo "--- pod member service=$service container=$c state=$state ---"',
-  '  if [ "$state" != running ]; then echo broker-probe=skipped-state; continue; fi',
-  "  docker exec -i \"$c\" sh -s 2>/dev/null <<'FACTORY_BROKER_PROBE' || echo 'broker-probe=exec-failed'",
-  "set -eu",
-  'if [ -z "${FACTORY_MANIFEST:-}" ] || [ ! -r "$FACTORY_MANIFEST" ]; then echo broker-env=missing-manifest; exit 0; fi',
-  "repo_user=$(jq -r '.repo.user' \"$FACTORY_MANIFEST\")",
-  'repo_home=$(getent passwd "$repo_user" | cut -d: -f6)',
-  'f="${FACTORY_BROKER_ENV:-${repo_home}/.config/factory/broker.env}"',
-  'if [ ! -r "$f" ]; then echo broker-env=missing; exit 0; fi',
-  '. "$f"',
-  'case "${FACTORY_BROKER_SECRET:-}" in ""|*[!A-Fa-f0-9]*) echo broker-env=invalid-secret; exit 0;; esac',
-  'case "${FACTORY_BROKER_SUBJECT:-}" in ""|*[!A-Za-z0-9._:-]*) echo broker-env=invalid-subject; exit 0;; esac',
-  'case "${FACTORY_BROKER_REPOS:-}" in ""|*[!A-Za-z0-9_./,-]*|,*|*,|*,,*) echo broker-env=invalid-repos; exit 0;; esac',
-  'if [ -z "${FACTORY_BROKER_URL:-}" ]; then echo broker-env=missing-url; exit 0; fi',
-  'case "${FACTORY_BROKER_EXPIRY:-}" in *[!0-9a-f.]*) FACTORY_BROKER_EXPIRY="" ;; esac',
-  'case "${FACTORY_BROKER_ACCESS_ID:-}${FACTORY_BROKER_ACCESS_SECRET:-}" in *[!A-Za-z0-9._-]*) FACTORY_BROKER_ACCESS_ID="" ;; esac',
-  "old_ifs=$IFS; IFS=,; set -- $FACTORY_BROKER_REPOS; IFS=$old_ifs",
-  "body_file=$(mktemp)",
-  "for repo do",
-  ': > "$body_file"',
-  "  if response=$({",
-  '    printf \'header = "authorization: Bearer %s"\\n\' "$FACTORY_BROKER_SECRET"',
-  '    printf \'header = "x-factory-subject: %s"\\n\' "$FACTORY_BROKER_SUBJECT"',
-  '    printf \'header = "x-factory-repos: %s"\\n\' "$FACTORY_BROKER_REPOS"',
-  '    if [ -n "${FACTORY_BROKER_EXPIRY:-}" ]; then printf \'header = "x-factory-expiry: %s"\\n\' "$FACTORY_BROKER_EXPIRY"; fi',
-  '    if [ -n "${FACTORY_BROKER_ACCESS_ID:-}" ] && [ -n "${FACTORY_BROKER_ACCESS_SECRET:-}" ]; then',
-  '      printf \'header = "CF-Access-Client-Id: %s"\\n\' "$FACTORY_BROKER_ACCESS_ID"',
-  '      printf \'header = "CF-Access-Client-Secret: %s"\\n\' "$FACTORY_BROKER_ACCESS_SECRET"',
-  "    fi",
-  '  } | curl -sS -m 10 -D - -o "$body_file" -w \'\\n%{http_code}\\n\' -X POST --config - "${FACTORY_BROKER_URL}?probe=1&repo=${repo}" 2>/dev/null); then',
-  "    status=$(printf '%s\\n' \"$response\" | tail -n 1)",
-  '    stage=$(printf \'%s\\n\' "$response" | awk \'tolower($1) == "x-factory-broker-stage:" { gsub(/\\r/, "", $2); print $2 }\' | tail -n 1)',
-  '    detail=$(printf \'%s\\n\' "$response" | awk \'tolower($1) == "x-factory-broker-detail:" { sub(/^[^:]*: */, ""); gsub(/\\r/, ""); print }\' | tail -n 1)',
-  '    printf \'repo=%s status=%s stage=%s\\n\' "$repo" "$status" "${stage:-none}"',
-  '    if [ -n "$detail" ]; then printf \'  detail=%s\\n\' "$detail"; fi',
-  '    if [ "$status" != 204 ]; then',
-  '      ctype=$(printf \'%s\\n\' "$response" | awk \'tolower($1) == "content-type:" { gsub(/\\r/, "", $2); print $2 }\' | tail -n 1)',
-  "      printf '  content-type=%s body=%s\\n' \"${ctype:-none}\" \"$(head -c 300 \"$body_file\" | tr -c '[:print:]' ' ')\"",
-  "    fi",
-  "  else",
-  "    printf 'repo=%s status=000 stage=none\\n' \"$repo\"",
-  "  fi",
-  "done",
-  "FACTORY_BROKER_PROBE",
-  "done",
-  "echo '--- read-only pod member branch and gateway wiring ---'",
-  "for c in $(docker ps -a --format '{{.Names}}'); do",
-  "  if ! docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' \"$c\" 2>/dev/null | grep '^FACTORY_POD_ROLE=repo$' >/dev/null; then continue; fi",
-  '  service=$(docker inspect --format \'{{index .Config.Labels "com.docker.compose.service"}}\' "$c" 2>/dev/null || echo unknown)',
-  "  state=$(docker inspect --format '{{.State.Status}}' \"$c\" 2>/dev/null || echo unknown)",
-  '  echo "--- pod member service=$service container=$c state=$state ---"',
-  '  if [ "$state" != running ]; then echo member-check=skipped-state; continue; fi',
-  "  docker exec -i \"$c\" sh -s 2>/dev/null <<'FACTORY_COORD_CHECK' || echo 'member-check=exec-failed'",
-  "set -eu",
-  'manifest="${FACTORY_MANIFEST:-}"',
-  'if [ -z "$manifest" ] || [ ! -r "$manifest" ]; then echo member-manifest=missing; exit 0; fi',
-  "repo_name=$(jq -r '.repo.name // empty' \"$manifest\")",
-  "repo_path=$(jq -r '.repo.path // empty' \"$manifest\")",
-  "repo_user=$(jq -r '.repo.user // empty' \"$manifest\")",
-  'manifest_coordination=$(jq -r \'if .coordination? then "enabled" else "disabled" end\' "$manifest")',
-  'if [ -n "$repo_path" ] && [ -n "$repo_user" ] && sudo -u "$repo_user" git -C "$repo_path" rev-parse --is-inside-work-tree >/dev/null 2>&1; then',
-  '  branch=$(sudo -u "$repo_user" git -C "$repo_path" branch --show-current 2>/dev/null || true)',
-  '  [ -n "$branch" ] || branch=detached',
-  '  printf \'member=%s branch=%s manifest-coordination=%s\\n\' "${repo_name:-unknown}" "$branch" "$manifest_coordination"',
-  "else",
-  '  printf \'member=%s branch=missing manifest-coordination=%s\\n\' "${repo_name:-unknown}" "$manifest_coordination"',
-  "fi",
-  'f="${FACTORY_POD_FILE:-}"',
-  'if [ -z "$f" ] || [ ! -r "$f" ]; then echo coordination-record=missing; exit 0; fi',
-  "space=$(jq -r '.coordination.space // empty' \"$f\")",
-  "repo=$(jq -r '.coordination.path // empty' \"$f\")",
-  'if [ -z "$space" ] || [ -z "$repo" ]; then echo coordination=not-configured; exit 0; fi',
-  'if [ ! -d "$repo/.git" ]; then echo coordination-repo=missing; fi',
-  // What the member's agents will start: the gateway server the shared
-  // root's .mcp.json names (never a token: the broker mints one per start).
-  "mcp=$(jq -r '.mcpServers.gateway.command // empty' \"${FACTORY_WORKSPACES_DIR:-/workspace}/.mcp.json\" 2>/dev/null || true)",
-  "if command -v factory-gateway >/dev/null 2>&1; then client=present; else client=absent; fi",
-  'printf \'gateway-workspace=%s mcp=%s client=%s\\n\' "$space" "${mcp:-absent}" "$client"',
-  // The coordination servers and skills the agents will see: the shared
-  // root's .mcp.json, the agent's user scope and the root's skill links.
-  // NAMES only, never a
-  // command line or a value (images/workspace/retired.json is what boot
-  // removes; these lines are how a host shows it did).
-  'root="${FACTORY_WORKSPACES_DIR:-/workspace}"',
-  'home=$(getent passwd "$repo_user" | cut -d: -f6)',
-  'root_servers=$(jq -r \'[(.mcpServers // {}) | keys[]] | join(",")\' "$root/.mcp.json" 2>/dev/null || echo unreadable)',
-  'user_servers=$(jq -r \'[.. | objects | select(has("mcpServers")) | .mcpServers | objects | keys[]] | unique | join(",")\' "$home/.claude.json" 2>/dev/null || echo none)',
-  "skills=$(ls -1 \"$root/.claude/skills\" 2>/dev/null | tr '\\n' ',' || true)",
-  'printf \'root-mcp-servers=%s user-mcp-servers=%s root-skills=%s\\n\' "${root_servers:-none}" "${user_servers:-none}" "${skills%,}"',
-  // The chat agents (factory-start's `chat` window, or `chat-claude`, `chat-codex` and `chat-antigravity`
-  // when a pod answers with several; one set per pod): which are there, and each one's last lines -- the
-  // runner prints its id, what it answers and why it stopped, never a secret; tokens are redacted anyway.
-  "chats=$(sudo -u \"$repo_user\" tmux list-windows -a -F '#S:#W' 2>/dev/null | grep -E ':chat(-claude|-codex|-antigravity)?$' || true)",
-  'if [ -n "$chats" ]; then',
-  "  for chat in $chats; do",
-  "    printf 'chat-window=%s\\n' \"$chat\"",
-  "    sudo -u \"$repo_user\" tmux capture-pane -p -J -S -40 -t \"$chat\" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 15 | sed -E 's/(Bearer )[A-Za-z0-9._~+\\/-]+/\\1[redacted]/gI; s/cbt_[A-Za-z0-9_-]+/cbt_[redacted]/g; s/^/chat| /' || true",
-  "  done",
-  "else",
-  "  echo chat-window=absent",
-  "fi",
-  "FACTORY_COORD_CHECK",
-  "done",
-  "echo '--- filtered coordination startup markers (last 24h) ---'",
-  "for c in $(docker ps -a --format '{{.Names}}'); do",
-  "  if ! docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' \"$c\" 2>/dev/null | grep '^FACTORY_POD_ROLE=repo$' >/dev/null; then continue; fi",
-  "  markers=$(docker logs --since 24h \"$c\" 2>&1 | tr '[:upper:]' '[:lower:]' | grep -Eo 'coordination ready|coordination setup failed|not in this image; skipping coordination|is not a gateway agent label' | sort -u | tr '\\n' ',' || true)",
-  '  if [ -n "$markers" ]; then printf \'container=%s coordination-log-markers=%s\\n\' "$c" "${markers%,}"; else echo "container=$c coordination-log-markers=none"; fi',
-  "done",
-].join("\n");
+/** The read-only report of `host diagnostics`; the one line that differs by engine is the user-id remapping. */
+const hostDiagnosticsScript = (engine: ContainerEngineId | undefined): string =>
+  [
+    "# orchestrator host diagnostics: read-only; no service changes",
+    "set -uo pipefail",
+    "echo 'Log window: last 24 hours; filtered output; sensitive fields redacted'",
+    // What the host exposes: the kernel knobs the converge pins, every TCP
+    // listener bound to a public address (the Hetzner firewall is not visible
+    // from the box, so this is the list an operator checks the rules against),
+    // and whether the tailnet is up. Addresses only, never a credential.
+    "echo '--- host surface ---'",
+    'echo "mptcp=$(sysctl -n net.mptcp.enabled 2>/dev/null || echo n/a)"',
+    // The root filesystem and what Docker holds on it: a full disk takes the
+    // gateway's SQLite down while /healthz still answers.
+    'df -Pm / 2>/dev/null | awk \'NR==2{print "disk-root-free-mb=" $4 " disk-root-used=" $5}\'',
+    "docker system df 2>/dev/null | sed 's/^/docker-df: /'",
+    // Whether the engine remaps user ids (`security.userns`): `docker info` lists `name=userns` when it does.
+    `echo "docker-userns=$(${usernsProbe(engine)})"`,
+    "echo \"public-tcp-listeners=$(ss -tlnH 2>/dev/null | awk '{print $4}' | grep -E '^(0\\.0\\.0\\.0|\\*|\\[::\\]):' | sed -E 's/^.*://' | sort -un | tr '\\n' ',' | sed 's/,$//')\"",
+    'echo "tailscale=$(tailscale status --json 2>/dev/null | jq -r \'.BackendState // "unknown"\' 2>/dev/null || echo unknown) tailscale-ssh=$(tailscale status --json 2>/dev/null | jq -r \'(.Self.CapMap // {}) | has("ssh") | if . then "on" else "off" end\' 2>/dev/null || echo unknown)"',
+    // What a reboot must bring back with no converge run (the reboot drill): the host's own firewall table and the unit that loads
+    // it, Traefik on every project's own network, and each pod's two chains,
+    // which its `net` container installs again at every start.
+    "echo '--- isolation: what a restart must bring back on its own ---'",
+    'echo "boot=$(uptime -s 2>/dev/null || echo unknown)"',
+    `fw_enabled=$(systemctl is-enabled ${HOST_FIREWALL_UNIT} 2>/dev/null | head -n 1)`,
+    `fw_active=$(systemctl is-active ${HOST_FIREWALL_UNIT} 2>/dev/null | head -n 1)`,
+    `echo "host-firewall unit=\${fw_enabled:-absent}/\${fw_active:-unknown} table-lines=$(nft list table inet ${HOST_FIREWALL_TABLE} 2>/dev/null | wc -l)"`,
+    `traefik_nets=" $(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' ${TRAEFIK_CONTAINER} 2>/dev/null || true)"`,
+    `for n in $(docker network ls --filter label=${FRONT_LABEL}=1 --format '{{.Name}}' 2>/dev/null); do`,
+    '  case "$traefik_nets" in *" $n "*) echo "front-network=$n traefik=joined" ;; *) echo "front-network=$n traefik=MISSING" ;; esac',
+    "done",
+    "for c in $(docker ps -a --format '{{.Names}}' | grep -E -- '-net-1$'); do",
+    "  ssh_rules=$(docker exec \"$c\" iptables -S FACTORY_SSH_IN 2>/dev/null | grep -c -- '-A FACTORY_SSH_IN' || true)",
+    "  egress_rules=$(docker exec \"$c\" iptables -S FACTORY_EGRESS 2>/dev/null | grep -c -- '-A FACTORY_EGRESS' || true)",
+    '  echo "pod-net=$c state=$(docker inspect -f \'{{.State.Status}}\' "$c" 2>/dev/null || echo unknown) started=$(docker inspect -f \'{{.State.StartedAt}}\' "$c" 2>/dev/null || echo unknown) ssh-guard-rules=${ssh_rules:-0} egress-rules=${egress_rules:-0}"',
+    "done",
+    "docker ps -a --format 'container={{.Names}} status={{.Status}}' 2>/dev/null | sort || true",
+    "for c in traefik cloudflared gateway; do",
+    '  docker inspect --format \'container={{.Name}} status={{.State.Status}} restarts={{.RestartCount}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}n/a{{end}}\' "$c" 2>/dev/null || echo "container=$c status=not-found"',
+    "done",
+    "emit_filtered_logs() {",
+    '  c="$1"',
+    '  pattern="$2"',
+    '  if ! docker inspect "$c" >/dev/null 2>&1; then echo "container=$c status=not-found"; return; fi',
+    '  echo "--- $c matching logs (last 24h) ---"',
+    '  docker logs --since 24h --timestamps "$c" 2>&1 | grep -Ei "$pattern" | sed -E \'/\\/broker\\/git-credential\\?(probe=1&)?repo=[^& "]+/{s#(/broker/git-credential)\\?(probe=1&)?repo=([^& "]+)[^ "]* HTTP/#\\1?\\2repo=\\3 HTTP/#g; b redact;}; s#(/broker/git-credential)\\?[^ "]+#\\1?[redacted]#g; :redact; s/"(subject|repo|token|authorization|clientaddr|clienthost)"[[:space:]]*:[[:space:]]*"[^"]*"/"\\1":"[redacted]"/gI; s/^([0-9]{4}-[0-9]{2}-[0-9]{2}T[^ ]+ )[0-9a-fA-F:.]+ /\\1[client-redacted] /; s/(Bearer )[A-Za-z0-9._~+\\/-]+/\\1[redacted]/gI\' | tail -n 80 || true',
+    "}",
+    "emit_filtered_logs traefik 'broker/git-credential|502|error|failed'",
+    "emit_filtered_logs cloudflared 'ERR|error|failed|origin|dial|timeout|502'",
+    "emit_filtered_logs gateway 'broker|app|github|error|failed|502'",
+    "echo '--- gateway broker decisions (repo/scope/outcome only) ---'",
+    'docker logs --since 24h --timestamps gateway 2>&1 | grep -F \'"broker":"credential"\' | sed -nE \'s/^([^ ]+) \\{"broker":"credential","subject":"[^"]*","repo":"([^"]*)","scope":"([^"]*)","outcome":"([^"]*)"\\}$/\\1 broker=credential repo=\\2 scope=\\3 outcome=\\4/p; s/^([^ ]+) \\{"broker":"credential","subject":"[^"]*","repo":null,"scope":"([^"]*)","outcome":"([^"]*)"\\}$/\\1 broker=credential repo=- scope=\\2 outcome=\\3/p\' | tail -n 80 || true',
+    // The egress boundary: per pod, whether net's lockdown chain is
+    // in place, and the proxy's last decisions — hosts and verdicts only; a
+    // proxy token or a bearer in a log line is redacted.
+    "echo '--- pod egress: lockdown chain and the last proxy decisions (last 24h) ---'",
+    "for c in $(docker ps --format '{{.Names}}' | grep -E -- '-net-1$'); do",
+    "  chain=$(docker exec \"$c\" iptables -S FACTORY_EGRESS 2>/dev/null | grep -c -- '-A FACTORY_EGRESS' || true)",
+    '  echo "net=$c egress-lockdown-rules=${chain:-0}"',
+    "done",
+    "for c in $(docker ps -a --format '{{.Names}}' | grep -E -- '-egress-1$'); do",
+    '  echo "--- egress proxy $c ($(docker inspect --format \'{{.State.Status}}\' "$c" 2>/dev/null || echo unknown)) ---"',
+    // Per host, what the proxy decided (allowed / refused / upstream status),
+    // then the last refusals and non-2xx answers in full — the allowed traffic
+    // is the bulk of the log and would push a refusal out of the tail.
+    // The non-JSON lines (startup, errors) follow.
+    "  docker logs --since 24h \"$c\" 2>&1 | grep '^{' | jq -r 'select(.audit != null) | \"\\(.audit.host) \\(.audit.action) \\(.audit.status_code // \"-\")\"' 2>/dev/null | sort | uniq -c | sort -rn | sed 's/^/egress-decisions: /' | head -n 40 || true",
+    "  echo '--- refused or non-2xx (last 40) ---'",
+    '  docker logs --since 24h "$c" 2>&1 | grep \'^{\' | jq -c \'select(.audit != null and ((.audit.action != "allow") or ((.audit.status_code // 0) >= 400))) | {t: .time, host: .audit.host, method: .audit.method, path: (.audit.path // "" | .[0:120]), action: .audit.action, status: .audit.status_code, refused_by: [(.request_transforms // [])[] | select(.action != "allow") | .name]}\' 2>/dev/null | tail -n 40 || true',
+    "  docker logs --since 24h --timestamps \"$c\" 2>&1 | grep -v -E '^[^ ]+ \\{' | grep -Ei 'error|secret|rewrit|fatal' | sed -E 's/proxy-[a-z0-9-]+-[0-9a-f]{24}/proxy-[redacted]/g; s/(Bearer )[A-Za-z0-9._~+\\/-]+/\\1[redacted]/gI' | tail -n 20 || true",
+    "done",
+    "echo '--- signed read-only probes from live pod member broker.env files ---'",
+    "for c in $(docker ps -a --format '{{.Names}}'); do",
+    "  if ! docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' \"$c\" 2>/dev/null | grep '^FACTORY_POD_ROLE=repo$' >/dev/null; then continue; fi",
+    '  service=$(docker inspect --format \'{{index .Config.Labels "com.docker.compose.service"}}\' "$c" 2>/dev/null || echo unknown)',
+    "  state=$(docker inspect --format '{{.State.Status}}' \"$c\" 2>/dev/null || echo unknown)",
+    "  attempts=0",
+    '  while [ "$state" = restarting ] && [ "$attempts" -lt 60 ]; do',
+    "    sleep 1",
+    "    state=$(docker inspect --format '{{.State.Status}}' \"$c\" 2>/dev/null || echo unknown)",
+    "    attempts=$((attempts + 1))",
+    "  done",
+    '  echo "--- pod member service=$service container=$c state=$state ---"',
+    '  if [ "$state" != running ]; then echo broker-probe=skipped-state; continue; fi',
+    "  docker exec -i \"$c\" sh -s 2>/dev/null <<'FACTORY_BROKER_PROBE' || echo 'broker-probe=exec-failed'",
+    "set -eu",
+    'if [ -z "${FACTORY_MANIFEST:-}" ] || [ ! -r "$FACTORY_MANIFEST" ]; then echo broker-env=missing-manifest; exit 0; fi',
+    "repo_user=$(jq -r '.repo.user' \"$FACTORY_MANIFEST\")",
+    'repo_home=$(getent passwd "$repo_user" | cut -d: -f6)',
+    'f="${FACTORY_BROKER_ENV:-${repo_home}/.config/factory/broker.env}"',
+    'if [ ! -r "$f" ]; then echo broker-env=missing; exit 0; fi',
+    '. "$f"',
+    'case "${FACTORY_BROKER_SECRET:-}" in ""|*[!A-Fa-f0-9]*) echo broker-env=invalid-secret; exit 0;; esac',
+    'case "${FACTORY_BROKER_SUBJECT:-}" in ""|*[!A-Za-z0-9._:-]*) echo broker-env=invalid-subject; exit 0;; esac',
+    'case "${FACTORY_BROKER_REPOS:-}" in ""|*[!A-Za-z0-9_./,-]*|,*|*,|*,,*) echo broker-env=invalid-repos; exit 0;; esac',
+    'if [ -z "${FACTORY_BROKER_URL:-}" ]; then echo broker-env=missing-url; exit 0; fi',
+    'case "${FACTORY_BROKER_EXPIRY:-}" in *[!0-9a-f.]*) FACTORY_BROKER_EXPIRY="" ;; esac',
+    'case "${FACTORY_BROKER_ACCESS_ID:-}${FACTORY_BROKER_ACCESS_SECRET:-}" in *[!A-Za-z0-9._-]*) FACTORY_BROKER_ACCESS_ID="" ;; esac',
+    "old_ifs=$IFS; IFS=,; set -- $FACTORY_BROKER_REPOS; IFS=$old_ifs",
+    "body_file=$(mktemp)",
+    "for repo do",
+    ': > "$body_file"',
+    "  if response=$({",
+    '    printf \'header = "authorization: Bearer %s"\\n\' "$FACTORY_BROKER_SECRET"',
+    '    printf \'header = "x-factory-subject: %s"\\n\' "$FACTORY_BROKER_SUBJECT"',
+    '    printf \'header = "x-factory-repos: %s"\\n\' "$FACTORY_BROKER_REPOS"',
+    '    if [ -n "${FACTORY_BROKER_EXPIRY:-}" ]; then printf \'header = "x-factory-expiry: %s"\\n\' "$FACTORY_BROKER_EXPIRY"; fi',
+    '    if [ -n "${FACTORY_BROKER_ACCESS_ID:-}" ] && [ -n "${FACTORY_BROKER_ACCESS_SECRET:-}" ]; then',
+    '      printf \'header = "CF-Access-Client-Id: %s"\\n\' "$FACTORY_BROKER_ACCESS_ID"',
+    '      printf \'header = "CF-Access-Client-Secret: %s"\\n\' "$FACTORY_BROKER_ACCESS_SECRET"',
+    "    fi",
+    '  } | curl -sS -m 10 -D - -o "$body_file" -w \'\\n%{http_code}\\n\' -X POST --config - "${FACTORY_BROKER_URL}?probe=1&repo=${repo}" 2>/dev/null); then',
+    "    status=$(printf '%s\\n' \"$response\" | tail -n 1)",
+    '    stage=$(printf \'%s\\n\' "$response" | awk \'tolower($1) == "x-factory-broker-stage:" { gsub(/\\r/, "", $2); print $2 }\' | tail -n 1)',
+    '    detail=$(printf \'%s\\n\' "$response" | awk \'tolower($1) == "x-factory-broker-detail:" { sub(/^[^:]*: */, ""); gsub(/\\r/, ""); print }\' | tail -n 1)',
+    '    printf \'repo=%s status=%s stage=%s\\n\' "$repo" "$status" "${stage:-none}"',
+    '    if [ -n "$detail" ]; then printf \'  detail=%s\\n\' "$detail"; fi',
+    '    if [ "$status" != 204 ]; then',
+    '      ctype=$(printf \'%s\\n\' "$response" | awk \'tolower($1) == "content-type:" { gsub(/\\r/, "", $2); print $2 }\' | tail -n 1)',
+    "      printf '  content-type=%s body=%s\\n' \"${ctype:-none}\" \"$(head -c 300 \"$body_file\" | tr -c '[:print:]' ' ')\"",
+    "    fi",
+    "  else",
+    "    printf 'repo=%s status=000 stage=none\\n' \"$repo\"",
+    "  fi",
+    "done",
+    "FACTORY_BROKER_PROBE",
+    "done",
+    "echo '--- read-only pod member branch and gateway wiring ---'",
+    "for c in $(docker ps -a --format '{{.Names}}'); do",
+    "  if ! docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' \"$c\" 2>/dev/null | grep '^FACTORY_POD_ROLE=repo$' >/dev/null; then continue; fi",
+    '  service=$(docker inspect --format \'{{index .Config.Labels "com.docker.compose.service"}}\' "$c" 2>/dev/null || echo unknown)',
+    "  state=$(docker inspect --format '{{.State.Status}}' \"$c\" 2>/dev/null || echo unknown)",
+    '  echo "--- pod member service=$service container=$c state=$state ---"',
+    '  if [ "$state" != running ]; then echo member-check=skipped-state; continue; fi',
+    "  docker exec -i \"$c\" sh -s 2>/dev/null <<'FACTORY_COORD_CHECK' || echo 'member-check=exec-failed'",
+    "set -eu",
+    'manifest="${FACTORY_MANIFEST:-}"',
+    'if [ -z "$manifest" ] || [ ! -r "$manifest" ]; then echo member-manifest=missing; exit 0; fi',
+    "repo_name=$(jq -r '.repo.name // empty' \"$manifest\")",
+    "repo_path=$(jq -r '.repo.path // empty' \"$manifest\")",
+    "repo_user=$(jq -r '.repo.user // empty' \"$manifest\")",
+    'manifest_coordination=$(jq -r \'if .coordination? then "enabled" else "disabled" end\' "$manifest")',
+    'if [ -n "$repo_path" ] && [ -n "$repo_user" ] && sudo -u "$repo_user" git -C "$repo_path" rev-parse --is-inside-work-tree >/dev/null 2>&1; then',
+    '  branch=$(sudo -u "$repo_user" git -C "$repo_path" branch --show-current 2>/dev/null || true)',
+    '  [ -n "$branch" ] || branch=detached',
+    '  printf \'member=%s branch=%s manifest-coordination=%s\\n\' "${repo_name:-unknown}" "$branch" "$manifest_coordination"',
+    "else",
+    '  printf \'member=%s branch=missing manifest-coordination=%s\\n\' "${repo_name:-unknown}" "$manifest_coordination"',
+    "fi",
+    'f="${FACTORY_POD_FILE:-}"',
+    'if [ -z "$f" ] || [ ! -r "$f" ]; then echo coordination-record=missing; exit 0; fi',
+    "space=$(jq -r '.coordination.space // empty' \"$f\")",
+    "repo=$(jq -r '.coordination.path // empty' \"$f\")",
+    'if [ -z "$space" ] || [ -z "$repo" ]; then echo coordination=not-configured; exit 0; fi',
+    'if [ ! -d "$repo/.git" ]; then echo coordination-repo=missing; fi',
+    // What the member's agents will start: the gateway server the shared
+    // root's .mcp.json names (never a token: the broker mints one per start).
+    "mcp=$(jq -r '.mcpServers.gateway.command // empty' \"${FACTORY_WORKSPACES_DIR:-/workspace}/.mcp.json\" 2>/dev/null || true)",
+    "if command -v factory-gateway >/dev/null 2>&1; then client=present; else client=absent; fi",
+    'printf \'gateway-workspace=%s mcp=%s client=%s\\n\' "$space" "${mcp:-absent}" "$client"',
+    // The coordination servers and skills the agents will see: the shared
+    // root's .mcp.json, the agent's user scope and the root's skill links.
+    // NAMES only, never a
+    // command line or a value (images/workspace/retired.json is what boot
+    // removes; these lines are how a host shows it did).
+    'root="${FACTORY_WORKSPACES_DIR:-/workspace}"',
+    'home=$(getent passwd "$repo_user" | cut -d: -f6)',
+    'root_servers=$(jq -r \'[(.mcpServers // {}) | keys[]] | join(",")\' "$root/.mcp.json" 2>/dev/null || echo unreadable)',
+    'user_servers=$(jq -r \'[.. | objects | select(has("mcpServers")) | .mcpServers | objects | keys[]] | unique | join(",")\' "$home/.claude.json" 2>/dev/null || echo none)',
+    "skills=$(ls -1 \"$root/.claude/skills\" 2>/dev/null | tr '\\n' ',' || true)",
+    'printf \'root-mcp-servers=%s user-mcp-servers=%s root-skills=%s\\n\' "${root_servers:-none}" "${user_servers:-none}" "${skills%,}"',
+    // The chat agents (factory-start's `chat` window, or `chat-claude`, `chat-codex` and `chat-antigravity`
+    // when a pod answers with several; one set per pod): which are there, and each one's last lines -- the
+    // runner prints its id, what it answers and why it stopped, never a secret; tokens are redacted anyway.
+    "chats=$(sudo -u \"$repo_user\" tmux list-windows -a -F '#S:#W' 2>/dev/null | grep -E ':chat(-claude|-codex|-antigravity)?$' || true)",
+    'if [ -n "$chats" ]; then',
+    "  for chat in $chats; do",
+    "    printf 'chat-window=%s\\n' \"$chat\"",
+    "    sudo -u \"$repo_user\" tmux capture-pane -p -J -S -40 -t \"$chat\" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 15 | sed -E 's/(Bearer )[A-Za-z0-9._~+\\/-]+/\\1[redacted]/gI; s/cbt_[A-Za-z0-9_-]+/cbt_[redacted]/g; s/^/chat| /' || true",
+    "  done",
+    "else",
+    "  echo chat-window=absent",
+    "fi",
+    "FACTORY_COORD_CHECK",
+    "done",
+    "echo '--- filtered coordination startup markers (last 24h) ---'",
+    "for c in $(docker ps -a --format '{{.Names}}'); do",
+    "  if ! docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' \"$c\" 2>/dev/null | grep '^FACTORY_POD_ROLE=repo$' >/dev/null; then continue; fi",
+    "  markers=$(docker logs --since 24h \"$c\" 2>&1 | tr '[:upper:]' '[:lower:]' | grep -Eo 'coordination ready|coordination setup failed|not in this image; skipping coordination|is not a gateway agent label' | sort -u | tr '\\n' ',' || true)",
+    '  if [ -n "$markers" ]; then printf \'container=%s coordination-log-markers=%s\\n\' "$c" "${markers%,}"; else echo "container=$c coordination-log-markers=none"; fi',
+    "done",
+  ].join("\n");
+
+/** The report as a Docker host gets it (the tests read it). */
+export const HOST_DIAGNOSTICS_SCRIPT = hostDiagnosticsScript(undefined);
 
 /**
- * Read-only host diagnostics. Unlike openHostStack, this deliberately does
- * not open a stack program or resolve the host's other secrets: it reads the
- * stack's checkpoint and outputs from the state, resolves only the SSH key,
- * then runs docker inspect/logs on the host.
+ * Reach a running host to run scripts on it, for a verb that changes no
+ * resource (diagnostics, the gateway's data). Unlike openHostStack, this
+ * deliberately does not open a stack program or resolve the host's other
+ * secrets: it reads the stack's checkpoint and outputs from the state,
+ * resolves only what reaching the host needs (the ssh key and the tailnet
+ * client), and leaves the tailnet again whatever `fn` does.
  */
-export async function hostDiagnostics(
+export async function withHostShell<T>(
   spec: HostSpec,
   deps: HostEngineDeps,
-): Promise<void> {
+  verb: string,
+  fn: (target: SshTarget) => Promise<T>,
+): Promise<T> {
   const state = await openState(spec, deps);
   const driver = infraForHost(spec, state, {
     ...(deps.infraRun ? { run: deps.infraRun } : {}),
@@ -1801,16 +2052,21 @@ export async function hostDiagnostics(
       type: resource.type,
     })),
   });
-  const outputs = rootOutputs(exported);
-  const target = targetFromOutputs(spec, outputs);
   const provider = secretsProvider(spec, deps, state);
-  const sshKeyName = secretName(spec.compute.sshKeyFrom.privateKey);
+  const outputs = await outputsWithMachine(
+    spec,
+    deps,
+    provider,
+    rootOutputs(exported),
+  );
+  const target = targetFromOutputs(spec, outputs);
+  const sshKeyName = secretName(sshSettings(spec).privateKey);
   // The key AND the tailnet client: reaching the host at all goes through
   // `resolveSshTarget`, which mints the runner's join key with the OAuth
   // client. Resolving the key alone sent `client_id=undefined` to Tailscale
   // (HTTP 401) and the verb fell back to a public 22 that is closed.
   const secrets = await provider.resolve(sshAccessSecretNames(spec));
-  if (computeProvider(spec).transport !== "local") {
+  if (spec.transport.provider !== "local") {
     const privateKey = secrets[sshKeyName];
     if (!privateKey)
       throw new Error(`host ${spec.id}: SSH key ${sshKeyName} is empty`);
@@ -1818,6 +2074,7 @@ export async function hostDiagnostics(
   }
 
   const resolved = await resolveSshTarget(spec, deps, secrets, target);
+  let result: T;
   try {
     deps.log(
       resolved.via === "local"
@@ -1828,17 +2085,28 @@ export async function hostDiagnostics(
       attempts: 3,
       delayMs: 2_000,
     });
-    await deps.ssh.run(resolved.target, HOST_DIAGNOSTICS_SCRIPT, {
-      log: sharedMasker.wrapLog(deps.log),
-    });
+    result = await fn(resolved.target);
   } finally {
     await resolved.leave();
   }
-  // Read-only verb: it reports an open 22 and changes nothing.
+  // A verb that only reads or copies: it reports an open 22 and changes nothing.
   await reconcileHostExposure(spec, deps, target, {
-    verb: "host diagnostics",
+    verb,
     tailnetReachable: async () => resolved.via === "tailnet",
   });
+  return result;
+}
+
+/** Read-only host diagnostics: the script above, its output logged (masked). */
+export async function hostDiagnostics(
+  spec: HostSpec,
+  deps: HostEngineDeps,
+): Promise<void> {
+  await withHostShell(spec, deps, "host diagnostics", (target) =>
+    deps.ssh.run(target, hostDiagnosticsScript(target.containerEngine), {
+      log: sharedMasker.wrapLog(deps.log),
+    }),
+  );
 }
 
 /**
@@ -1859,7 +2127,7 @@ export async function hostTrust(
     throw new Error(
       `--fingerprint takes the OpenSSH form \`SHA256:<43 characters>\` (\`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub\` on the host), not \`${opts.fingerprint}\``,
     );
-  if (computeProvider(spec).transport === "local")
+  if (spec.transport.provider === "local")
     throw new ActionNeededError(
       `host ${spec.id}: this host is the machine the engine runs on, reached with no ssh, so it has no host key to trust`,
     );
@@ -1874,13 +2142,16 @@ export async function hostTrust(
       type: resource.type,
     })),
   });
-  const target = targetFromOutputs(spec, rootOutputs(exported));
   const provider = secretsProvider(spec, deps, state);
+  const target = targetFromOutputs(
+    spec,
+    await outputsWithMachine(spec, deps, provider, rootOutputs(exported)),
+  );
   const secrets = await provider.resolve(sshAccessSecretNames(spec));
-  const privateKey = secrets[secretName(spec.compute.sshKeyFrom.privateKey)];
+  const privateKey = secrets[secretName(sshSettings(spec).privateKey)];
   if (!privateKey)
     throw new Error(
-      `host ${spec.id}: SSH key ${secretName(spec.compute.sshKeyFrom.privateKey)} is empty`,
+      `host ${spec.id}: SSH key ${secretName(sshSettings(spec).privateKey)} is empty`,
     );
   sharedMasker.add([privateKey]);
   const resolved = await resolveSshTarget(spec, deps, secrets, target, {
@@ -1916,6 +2187,7 @@ export async function hostPlan(
   spec: HostSpec,
   deps: HostEngineDeps,
 ): Promise<Step[]> {
+  assertWithinBudget(spec, "plan host");
   await ensureHostKeypair(
     spec,
     deps,
@@ -1976,6 +2248,9 @@ export async function hostDown(
   deps: HostEngineDeps,
   opts: { dryRun?: boolean } = {},
 ): Promise<Step[]> {
+  // The order of what is removed, and the removal's retry, are the machine's (`down.machine.ts`).
+  const run = phase(hostDownMachine);
+  run.fire("check");
   // `existing` databases are not stack resources: nothing of theirs is
   // protected, and `host down` has nothing to refuse over.
   const names = [
@@ -1985,15 +2260,40 @@ export async function hostDown(
       .map((d) => d.name),
   ];
   if (names.length) throw new ProtectedResourcesError(spec, names);
-  // A host that is this machine holds no server in its stack: its removal is the services `host up` started.
-  if (computeProvider(spec).transport === "local")
+  // A host that is this machine and whose runtime is NOT declared as stage resources (its engine is
+  // Podman) holds no server in its stack: its removal is the services `host up` started.
+  const declared = declaresComposeRuntime(spec);
+  if (spec.transport.provider === "local" && !declared)
     return machineDown(spec, deps, opts);
-  await assertNoReplicasUp(spec, deps);
-  if (opts.dryRun !== true) assertStateOutlivesRun(spec, deps.env);
+  // A host whose runtime is declared as stage resources holds its containers in stages: every
+  // pod's stage goes first (`container teardown`), then the images' stage, then the host's stack.
+  if (declared) {
+    const pods = (
+      await deps.ssh.run(machineTarget(spec), podsOnHostScript(spec))
+    )
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (pods.length)
+      throw new ActionNeededError(
+        `host down ${spec.id}: these containers are still provisioned on it; run container teardown for each first: ${[...new Set(pods)].join(", ")}`,
+      );
+  }
   // The host's own protected records (the gateway's name) must be deletable
   // before the removal: one apply that lifts the protection and changes
   // nothing else, on a state that holds anything at all.
-  if (opts.dryRun !== true && dnsProvider(spec).protectsHostRecords(spec)) {
+  const liftFirst =
+    opts.dryRun !== true && dnsProvider(spec).protectsHostRecords(spec);
+  // That apply builds the program from the spec as it is now, so a place, size or disk over the
+  // budget would be applied before the removal: refused before any state is opened (host/cost.ts).
+  // The removal alone builds nothing, so a host with no such apply is removed whatever its budget.
+  if (liftFirst) assertWithinBudget(spec, "host down");
+  await assertNoReplicasUp(spec, deps);
+  if (opts.dryRun !== true) assertStateOutlivesRun(spec, deps.env);
+  run.fire("remove_images");
+  const runtime = declared ? await removeImages(spec, deps, opts) : [];
+  run.fire("lift");
+  if (liftFirst) {
     const first = await openHostStack(spec, deps, { teardown: true });
     if (first.exported.resources.length) {
       deps.log(
@@ -2003,8 +2303,19 @@ export async function hostDown(
     }
   }
   const opened = await openHostStack(spec, deps);
-  if (opts.dryRun === true)
-    return (await opened.stack.destroy({ previewOnly: true })).steps;
+  // The machine a program handed over is the program's to remove, after the stack: the host's own records
+  // and resources are gone first, so nothing still points at it. Only this host's machines are listed.
+  const machines = machineProvider(spec).handedOver
+    ? await execList(execContextOf(spec, deps, opened.secrets))
+    : [];
+  if (opts.dryRun === true) {
+    run.fire("preview");
+    return [
+      ...runtime,
+      ...(await opened.stack.destroy({ previewOnly: true })).steps,
+      ...machines.map(machineStep),
+    ];
+  }
   // A removal that stopped half way is safe to run again (it works from the state): the tunnel
   // is refused while the server it served still counts a connection, and that clears in a
   // minute, so the second apply of the same run finishes what the first began.
@@ -2014,15 +2325,66 @@ export async function hostDown(
   };
   for (let attempt = 1; ; attempt++) {
     try {
-      return (await opened.stack.destroy({ previewOnly: false })).steps;
+      run.fire("destroy");
+      const removed = await opened.stack.destroy({ previewOnly: false });
+      run.fire("release");
+      await releaseMachines(spec, deps, opened.secrets, machines);
+      // The timer of an ephemeral host ends with the host.
+      run.fire("disarm");
+      if (hasExpiry(spec)) await disarmExpiry(spec, deps);
+      // The gateway's tailnet device is a container of the converge, not a resource of the stack.
+      run.fire("drop_device");
+      if (declared && spec.ingress.provider === "tailnet")
+        await removeTailnetDevice(spec, deps);
+      run.fire("finish");
+      return [...runtime, ...removed.steps, ...machines.map(machineStep)];
     } catch (e) {
-      if (attempt >= attempts) throw e;
+      const effects = run.fire("fail", { attempt, attempts });
+      if (effects.includes("rethrow")) throw e;
       deps.log(
         `host down ${spec.id}: the removal stopped (attempt ${attempt} of ${attempts}); trying again in ${Math.round(delayMs / 1000)}s: ${(e as Error).message.split("\n")[0]}`,
       );
       await new Promise((r) => setTimeout(r, delayMs));
     }
   }
+}
+
+/** A machine a program holds, as a step of `host down`: `delete machine <its id>`. */
+function machineStep(identity: ExecIdentity): Step {
+  return [
+    "delete",
+    "exec:index/machine:Machine",
+    `exec:${identity.hostId}::${identity.cloudId}`,
+  ];
+}
+
+/**
+ * Give back every machine of this host the program holds, each by its full identity as the program listed
+ * it, and then ask again: an inventory that still shows one is a removal that did not happen, and the verb
+ * says so rather than reporting the host gone. A run that stopped half way is safe to run again.
+ */
+async function releaseMachines(
+  spec: HostSpec,
+  deps: HostEngineDeps,
+  secrets: Readonly<Record<string, string>>,
+  machines: readonly ExecIdentity[],
+): Promise<void> {
+  if (!machineProvider(spec).handedOver) return;
+  const ctx = execContextOf(spec, deps, secrets);
+  // Asked again first: a retry of a removal that stopped half way must not release what is already gone.
+  const held = await execList(ctx);
+  for (const identity of machines) {
+    if (!held.some((h) => sameIdentity(h, identity))) continue;
+    await execRelease(ctx, identity);
+    deps.log(
+      `host down ${spec.id}: released machine ${identity.cloudId} (${identity.name})`,
+    );
+  }
+  const left = await execList(ctx);
+  if (left.length)
+    throw new ActionNeededError(
+      `host down ${spec.id}: the program behind machine.exec still lists ${left.length} machine(s) of this host after the release: ${left.map((m) => m.cloudId).join(", ")} — the host is not down; run \`host down\` again, or release them in the program's own system`,
+    );
 }
 
 /**
@@ -2036,6 +2398,9 @@ export async function resourcesDestroy(
   name: string,
   deps: HostEngineDeps,
 ): Promise<void> {
+  // Both applies build the program from the spec as it is now (its place, size and disk), so a
+  // machine over its budget is refused before anything is read (host/cost.ts).
+  assertWithinBudget(spec, "resources destroy");
   const bucket = spec.resources.r2.find((b) => b.name === name);
   const db = spec.resources.upstash.find((d) => d.name === name);
   if (!bucket && !db)
@@ -2048,6 +2413,10 @@ export async function resourcesDestroy(
       `resources destroy refuses: \`${name}\` is an EXISTING database (resources.upstash[].existing on host ${spec.id}) — not ours to destroy. The host stack holds no resource for it; remove the entry from hosts/${spec.id}.yml and the containers simply stop receiving its exports.`,
     );
 
+  // The order is the machine's (`resource-destroy.machine.ts`): nothing is emptied before the delete has been read and gated.
+  const kind = bucket ? "bucket" : "database";
+  const run = phase(resourceDestroy);
+  run.fire("unprotect");
   deps.log(`resources destroy ${name}: step 1/3 — unprotect`);
   const step1 = await openHostStack(spec, deps, { unprotect: [name] });
   await gatedPreview(step1.stack, deps);
@@ -2055,10 +2424,12 @@ export async function resourcesDestroy(
 
   // The delete is read (and gated) BEFORE anything is emptied: a diff the gate refuses must not
   // find a bucket that is already empty and a resource that is still declared.
+  run.fire("gate");
   const step3 = await openHostStack(spec, deps, { exclude: [name] });
   await gatedPreview(step3.stack, deps);
 
   if (bucket) {
+    run.fire("empty", { kind });
     deps.log(`resources destroy ${name}: step 2/3 — empty the bucket`);
     const creds = await step1.provider.resolve([
       secretName(bucket.credentialsFrom.accessKeyId),
@@ -2074,12 +2445,14 @@ export async function resourcesDestroy(
       log: deps.log,
     });
   } else {
+    run.fire("nothing_to_empty", { kind });
     deps.log(
       `resources destroy ${name}: step 2/3 — nothing to empty for an upstash database`,
     );
   }
 
   deps.log(`resources destroy ${name}: step 3/3 — delete`);
+  run.fire("delete");
   await step3.stack.up();
   deps.log(
     `resources destroy ${name}: done. Remove it from hosts/${spec.id}.yml, or the next \`host up\` re-creates it.`,
@@ -2393,6 +2766,7 @@ export function defaultDeps(
     ssh: lazySsh(),
     automation: orchestratorAutomation(),
     keygen: defaultKeygen,
+    kube: (target) => kubeTransport(target),
     log: (line) => process.stdout.write(`${line}\n`),
     now: () => new Date(),
     root: factoryRoot(env),

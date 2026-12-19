@@ -17,11 +17,26 @@
 # (a host spec's `gateway.app.serve: host`; lib/serve.mjs "The web app"). An
 # image started without it behaves exactly as one that never carried the app.
 
+# The three stages start from ONE pinned digest (the multi-platform index of
+# `node:22-bookworm-slim`, amd64 and arm64; images/base/Dockerfile names the same).
+# BASE_REGISTRY is only where it is pulled from (`image.baseRegistry`): the digest
+# never changes, so a mirror that serves anything else fails the pull.
+ARG BASE_REGISTRY=docker.io/library
+
+# THE MACHINE'S EGRESS (`hq host images`, packages/orchestrator/src/host/images.ts), as in
+# images/base/Dockerfile: the proxy arrives as Docker's predefined build arguments and the
+# machine's CA as the build context `egress`, whose default (this stage) is an empty folder.
+# Every stage copies it first; Node's tools read it from NODE_EXTRA_CA_CERTS, which the build
+# names only when a CA is given, and apt, before ca-certificates is in, fetches over HTTPS with it.
+FROM scratch AS egress
+
 # ── stage 1: the web app, as a hosted static platform is given it ────────────
 # `vite build` output plus the app's worker and header rules, UNMODIFIED: the
 # directory deploy.yml publishes, minus the origin it stamps into the worker
 # (the server binds the gateway's origin instead).
-FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS app
+FROM ${BASE_REGISTRY}/node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS app
+ARG NODE_EXTRA_CA_CERTS
+COPY --from=egress . /usr/local/share/ca-certificates/hq-egress/
 # The app's dev dependencies include a browser driver for its own tests; the
 # build needs none of its browsers.
 ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
@@ -50,7 +65,9 @@ RUN cd apps/client \
 # dist/gateway.js: src/index.js and everything it imports, as the one module
 # workerd embeds (apps/gateway/scripts/build.mjs). Built with the dev dependencies
 # (esbuild); the final stage installs the runtime ones only and copies the bundle.
-FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS server
+FROM ${BASE_REGISTRY}/node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS server
+ARG NODE_EXTRA_CA_CERTS
+COPY --from=egress . /usr/local/share/ca-certificates/hq-egress/
 # The unit sits where it does in the repository, because it links the shared package
 # (`@clankerlabs/common`, ../../packages/common): only its sources are needed, as build
 # input (esbuild bundles them); the sign-in libraries they import come from this unit's own
@@ -73,7 +90,7 @@ COPY apps/gateway/scripts ./scripts
 RUN pnpm run build && test -f dist/gateway.js
 
 # ── stage 3: the server ──────────────────────────────────────────────────────
-FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+FROM ${BASE_REGISTRY}/node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
 
 # `org.opencontainers.image.source` is set by the release, to the repository it was built from.
 # `replicator.image` marks an image the engine ships: on a machine the engine does not own,
@@ -82,10 +99,17 @@ LABEL org.opencontainers.image.description="factory-gateway: the host's gateway 
       org.opencontainers.image.licenses="Apache-2.0" \
       replicator.image="1"
 
-# workerd verifies GitHub's TLS against the system CA store.
+ARG NODE_EXTRA_CA_CERTS
+COPY --from=egress . /usr/local/share/ca-certificates/hq-egress/
+RUN if [ -f /usr/local/share/ca-certificates/hq-egress/ca.crt ]; then \
+      sed -i 's/^URIs: http:/URIs: https:/' /etc/apt/sources.list.d/debian.sources \
+      && echo 'Acquire::https::CAInfo "/usr/local/share/ca-certificates/hq-egress/ca.crt";' > /etc/apt/apt.conf.d/00hq-egress-ca; \
+    fi
+
+# workerd verifies GitHub's TLS against the system CA store (the machine's CA joins it here).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/00hq-egress-ca
 
 WORKDIR /app
 COPY apps/gateway/package.json apps/gateway/pnpm-lock.yaml apps/gateway/pnpm-workspace.yaml ./
@@ -119,3 +143,8 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:8787/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
 ENTRYPOINT ["gateway-server"]
 CMD ["serve"]
+
+# The engine commit the image was built from. The release sets the label itself; `hq host images`
+# passes the commit as this argument. Last, so a new commit rebuilds nothing but this label.
+ARG REVISION
+LABEL org.opencontainers.image.revision=$REVISION

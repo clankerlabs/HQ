@@ -22,11 +22,22 @@
         "src/infra/pod-dns-entry.ts",
         "src/infra/host-entry.ts",
         "src/infra/repo-entry.ts",
+        "src/runtime/compose/entry.ts",
+        "src/runtime/kubernetes/entry.ts",
         "scripts/*.mjs",
+        "test/helpers/*.mjs",
         "src/mail/service/entry.ts"
       ],
       "project": ["src/**", "bin/**", "scripts/**", "test/**"],
-      "ignoreBinaries": ["nft", "gpg", "gpgconf", "script"]
+      "ignoreBinaries": [
+        "nft",
+        "gpg",
+        "gpgconf",
+        "openssl",
+        "script",
+        "podman",
+        "shellcheck"
+      ]
     },
     "packages/common": {
       "entry": ["test/**/*.test.ts"],

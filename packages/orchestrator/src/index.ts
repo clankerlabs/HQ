@@ -19,7 +19,6 @@ import {
 
 export type {
   HostDnsTarget,
-  HostFirewallRule,
   HostProvider,
   HostProviderContext,
   Later,

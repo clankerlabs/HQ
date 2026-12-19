@@ -9,7 +9,7 @@
 # directory, so a restart or a recreate keeps them).
 #
 # The ports are public, so a host opens them only by the owner's explicit line
-# (`compute.firewall.web: true`, or their own firewall for an existing VM) and
+# (`machine.firewall.web: true`, or their own firewall for an existing VM) and
 # the `pod-auth` middleware does NOT trust forwarded headers here
 # (host/traefik.gateway.yml, rendered by the engine).
 #

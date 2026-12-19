@@ -16,7 +16,7 @@ boards, and you do not want to think about more than one server.
 
 | File                     | What it is                                                                         |
 | ------------------------ | ---------------------------------------------------------------------------------- |
-| `.hq/factory.yml`             | The fleet file: the host, the repositories, who may hold a pod, the daily sync.    |
+| `.hq/factory.yml`        | The fleet file: the host, the repositories, who may hold a pod, the daily sync.    |
 | `.hq/hosts/acme-dev.yml` | The host spec: the server, the tunnel, the zone, the private network, the gateway. |
 
 ## Check it
@@ -37,10 +37,14 @@ Copy the folder, change `acme` to your organisation and the zone and the account
 ```sh
 pnpm hq setup plan --host examples/teams/small-team/.hq/hosts/acme-dev.yml
 pnpm hq setup github-app --host examples/teams/small-team/.hq/hosts/acme-dev.yml --org acme
+pnpm hq setup github-app --host examples/teams/small-team/.hq/hosts/acme-dev.yml --sealed < sealed.txt
 pnpm hq host up --host examples/teams/small-team/.hq/hosts/acme-dev.yml --fleet examples/teams/small-team/.hq/factory.yml
 pnpm hq container provision --host examples/teams/small-team/.hq/hosts/acme-dev.yml --user alice \
   --repo examples/teams/small-team/.hq/factory.yml
 ```
+
+`setup github-app` prints a link: open it on any device (a phone will do), approve the App on GitHub, and save
+the sealed code the page shows as `sealed.txt`. The `--sealed` run stores the App's credentials; `host up` needs them.
 
 `setup plan` lists each credential the host still needs by name. Every credential in the host spec is a
 `secret:NAME` in the host's own store (`pnpm hq secrets set NAME --host <host spec>`); no value is ever in a file.
@@ -50,8 +54,8 @@ pnpm hq container provision --host examples/teams/small-team/.hq/hosts/acme-dev.
 
 | Key                         | Where                    | What it does here                                                                                                      |
 | --------------------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| `pod.default`, `pod.limits` | `.hq/factory.yml`             | The member a fresh pod shows, and the ceiling on each member so one build cannot starve the others.                    |
-| `repos[].access`            | `.hq/factory.yml`             | Who may hold a pod with that repository. Push access to a fleet repository also admits a person to the gateway.        |
+| `pod.default`, `pod.limits` | `.hq/factory.yml`        | The member a fresh pod shows, and the ceiling on each member so one build cannot starve the others.                    |
+| `repos[].access`            | `.hq/factory.yml`        | Who may hold a pod with that repository. Push access to a fleet repository also admits a person to the gateway.        |
 | `gateway.githubOrg`         | `.hq/hosts/acme-dev.yml` | An extra gate: only active members of `acme` sign in.                                                                  |
 | `gateway.boardTeams`        | `.hq/hosts/acme-dev.yml` | Ties the board `backend` to the team `acme/backend`. The GitHub App needs the organisation permission "Members: read". |
 | `gateway.imageTag`          | `.hq/hosts/acme-dev.yml` | The exact release of the gateway image. Rolling back is converging with the previous tag.                              |

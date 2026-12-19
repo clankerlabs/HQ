@@ -9,7 +9,8 @@
 // it runs), and everything else goes to the engine, which refuses an unknown verb itself (exit 2).
 // The one hand list is ENGINE_VERBS: where there is no engine (a pod), it tells an engine verb ("the
 // engine is not here") from a word that is no verb at all ("unknown verb"). The engine's own table
-// is TypeScript, which this plain-JavaScript command cannot load without a loader.
+// is TypeScript, which this plain-JavaScript command cannot load without a loader. ENGINE_PATHS are
+// the engine's verbs under a coordinator word (`pod run`): they are routed before the coordinator.
 //
 // Each program runs as its own process with the same arguments, stdio and exit code, so `hq X` is
 // `coordinator X` or `orchestrator X`. Both are found next to this package: packages/<name> in a
@@ -46,6 +47,10 @@ const VERSION = JSON.parse(
 export const ENGINE_VERBS = [
   "fleet",
   "host",
+  "gateway",
+  "egress",
+  "features",
+  "sandbox",
   "tailnet",
   "container",
   "ci",
@@ -53,6 +58,7 @@ export const ENGINE_VERBS = [
   "plan",
   "resources",
   "secrets",
+  "state",
   "setup",
   "bootstrap",
   "infra",
@@ -60,7 +66,11 @@ export const ENGINE_VERBS = [
   "repo",
   "standard",
   "replicator",
+  "profiles",
+  "where",
 ];
+/** Engine verbs whose first word is the coordinator's (`pod`): matched on the first two words. */
+export const ENGINE_PATHS = ["pod run", "pod runs"];
 /** hq's own verbs: `status` and `doctor` report on each part, `version` names each. */
 export const HQ_VERBS = ["status", "doctor", "version", "help"];
 
@@ -111,7 +121,7 @@ function usage(table) {
   if (!table) rows.push(["Coordinator", "(not installed here)"]);
   rows.push([
     "Engine",
-    `${ENGINE_VERBS.join(" ")}   (the HQ, a laptop or CI; not in a pod)`,
+    `${ENGINE_VERBS.join(" ")} pod run|runs   (the HQ, a laptop or CI; not in a pod)`,
   ]);
   rows.push([
     "hq",
@@ -223,7 +233,7 @@ function coordinator(env, args) {
 async function engine(env, verb, args) {
   const bin = engineBin(env);
   if (bin) return run(bin, args);
-  if (!ENGINE_VERBS.includes(verb))
+  if (!ENGINE_VERBS.includes(verb) && !ENGINE_PATHS.includes(verb))
     return usageError(`unknown verb \`${verb}\``, env);
   process.stderr.write(
     `error: the engine is not here; run \`pnpm hq ${verb}\` from your HQ (your copy of the HQ repository)\n`,
@@ -507,6 +517,8 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
       `\`${verb}\` before a verb: options go after the verb`,
       env,
     );
+  const two = argv.slice(0, 2).join(" ");
+  if (ENGINE_PATHS.includes(two)) return engine(env, two, argv);
   if (table?.TOP_WORDS.includes(verb)) return coordinator(env, argv);
   return engine(env, verb, argv);
 }

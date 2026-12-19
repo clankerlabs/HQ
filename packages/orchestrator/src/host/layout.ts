@@ -1,5 +1,5 @@
 import type { HostSpec } from "../schema/host.js";
-import { computeProvider } from "../providers/compute/index.js";
+import { machineProvider } from "../providers/machine/index.js";
 
 /**
  * Names and paths the host engine derives from a host spec. ONE place, so
@@ -61,14 +61,24 @@ export const CADDY_IMAGE_PINNED = `${CADDY_IMAGE}@sha256:c3d7ee5d2b11f9dc54f947f
  */
 export const CADDY_FLAGS =
   "--cap-drop ALL --cap-add NET_BIND_SERVICE --security-opt no-new-privileges:true --read-only --tmpfs /tmp --tmpfs /config --pids-limit 512 --memory 512m --memory-swap 512m";
-/** The sysbox-ce release `host converge --sysbox` installs. */
-export const SYSBOX_VERSION = "0.7.1";
 /**
- * The sha256 of that release's `sysbox-ce_<version>.linux_amd64.deb`: the converge refuses
- * a download that does not match it. Changing `SYSBOX_VERSION` changes this with it.
+ * The Tailscale client of `ingress.provider: tailnet` (the gateway's own device, `providers/ingress/tailnet.ts`),
+ * pinned by tag and index digest (read from the registry for `v1.106.6`; amd64, arm64, arm, 386), at or above the
+ * release the hybrid post-quantum key exchange needs (`tailscale-pin.ts`). Pulled by the converge on first use.
  */
-export const SYSBOX_SHA256 =
-  "9d6d5484f980d0a17f86c492c1262015c2afb66280bdb97215b79fde6a0261c5";
+const TAILSCALE_IMAGE = "ghcr.io/tailscale/tailscale:v1.106.6";
+export const TAILSCALE_IMAGE_PINNED = `${TAILSCALE_IMAGE}@sha256:b6f00ab1c0a8423591e587847c58ac21f64c043fc644a161a7f85791dbd94f45`;
+/** The gateway's device container, and the Docker volume that keeps its node key across restarts. */
+export const TAILNET_CONTAINER = "tailnet-gateway";
+export const TAILNET_STATE_VOLUME = "tailnet-gateway-state";
+/**
+ * The device container's own flags: no capability (userspace networking needs none: it opens no tun
+ * device and publishes no port), nothing gained through a setuid program, a read-only root with one
+ * scratch directory, and process and memory ceilings. Part of the converge's recreate decision.
+ */
+export const TAILNET_FLAGS =
+  "--cap-drop ALL --security-opt no-new-privileges:true --read-only --tmpfs /tmp --pids-limit 256 --memory 256m --memory-swap 256m";
+
 /**
  * Pulumi LOGICAL names — the URN segment. Fixed, spec-independent, and
  * unrelated to any pre-factory stack: a host is built FRESH by this program
@@ -213,12 +223,12 @@ export const ENGINE_IMAGE_LABEL = "replicator.image";
 /**
  * The on-host directory Traefik's static config, the dynamic route directory
  * and the compose files live in: `/opt/factory` on a server, a folder of the
- * user's on their own machine (the compute provider says which). The container
+ * user's on their own machine (the machine provider says which). The container
  * engine writes each container's route file into `${hostDir}/dynamic/`
  * and Traefik's bind mounts point there.
  */
 export function hostDir(spec: HostSpec): string {
-  return computeProvider(spec).hostDir(spec);
+  return machineProvider(spec).hostDir(spec);
 }
 
 /**

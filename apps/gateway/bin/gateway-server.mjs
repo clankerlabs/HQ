@@ -11,6 +11,10 @@
 //                   [--app-dir DIR [--app-port 8788]]   also serve the web app built into DIR
 //                   [--insecure-open] [--verbose] [--quiet]
 //   gateway-server config                print the workerd config `serve` would use
+//   gateway-server inventory [--data DIR]                what DIR holds, as one line of JSON
+//   gateway-server backup [--data DIR] > archive.tar.gz  DIR as a gzip tar (the server stopped)
+//   gateway-server restore [--data DIR] [--replace] < archive.tar.gz
+//                                        the archive in place of DIR's contents (lib/backup.mjs)
 //   gateway-server version | help
 //
 // Options may also come from the environment (GATEWAY_PORT, GATEWAY_HOST, GATEWAY_DATA, GATEWAY_AUTH,
@@ -19,6 +23,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createLauncher, START_TIMEOUT_MS } from "../lib/launcher.mjs";
+import { backup, describe, inventory, restore, RestoreRefused } from "../lib/backup.mjs";
 import { startServer, waitForServer, renderConfig, authMode, settingsFromEnv, appFromEnv, checkAppDir, clusterFromEnv, CLUSTER_SECRETS, TUNABLES, GITHUB_SETTINGS, SECRET_SETTINGS, DEFAULT_APP_PORT } from "../lib/serve.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -40,6 +45,8 @@ const opts = {
   "github-users": "",
   "github-repos": "",
   "insecure-open": false,
+  // restore: put the archive in place of data that is already there
+  replace: false,
   verbose: false,
   quiet: false,
 };
@@ -159,6 +166,25 @@ function main() {
       );
       return;
     }
+    case "inventory":
+      return inventory(path.resolve(opts.data)).then(
+        (inv) => console.log(JSON.stringify(inv)),
+        (e) => die(e.message, 1),
+      );
+    case "backup":
+      if (process.stdout.isTTY) die("backup writes a gzip tar to standard output: send it to a file (> gateway-data.tar.gz)");
+      return backup(path.resolve(opts.data), process.stdout).catch((e) => die(e.message, 1));
+    case "restore": {
+      if (process.stdin.isTTY) die("restore reads a gzip tar from standard input (< gateway-data.tar.gz)");
+      const dir = path.resolve(opts.data);
+      return restore(dir, process.stdin, { replace: opts.replace }).then(
+        (inv) => {
+          log(`restored ${dir}: ${describe(inv)}`);
+          console.log(JSON.stringify(inv));
+        },
+        (e) => die(e.message, e instanceof RestoreRefused ? 3 : 1),
+      );
+    }
     case "version":
       console.log(`gateway-server ${VERSION}`);
       return;
@@ -180,6 +206,13 @@ RUN THE SERVER
                   [--github-org ORG[,ORG]] [--github-repos o/r,...] [--github-client-id ID]
                   [--github-users a,b] [--auth github|open]
                   [--app-dir DIR [--app-port 8788]]
+
+THE DATA (the server stopped)
+  gateway-server inventory [--data DIR]          what DIR holds, as one line of JSON
+  gateway-server backup [--data DIR]             DIR as a gzip tar, on standard output
+  gateway-server restore [--data DIR] [--replace]
+                  a gzip tar from standard input in place of DIR's contents; refused
+                  when DIR holds data, unless --replace (exit 3, nothing changed)
 
 OTHER
   gateway-server config | version | help

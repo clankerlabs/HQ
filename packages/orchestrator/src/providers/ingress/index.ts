@@ -4,6 +4,9 @@ import type { ProviderContext } from "../context.js";
 import type { DnsTarget } from "../dns/types.js";
 import type { HostFiles } from "../../host/files.js";
 import {
+  CADDY_IMAGE_PINNED,
+  CLOUDFLARED_IMAGE_PINNED,
+  TAILSCALE_IMAGE_PINNED,
   gatewayTunnelName,
   gatewayTunnelRole,
   hostUserns,
@@ -19,6 +22,8 @@ import {
   tunnelCnameTarget,
   type FetchLike,
 } from "./cloudflare-tunnel.js";
+import { TAILSCALE_REACHES } from "../access/index.js";
+import { tailnetConverge, tailnetConvergeSecret } from "./tailnet.js";
 import {
   caddyConverge,
   traefikBehindCaddy,
@@ -47,6 +52,13 @@ export interface IngressProvider {
   ): Record<string, string | undefined>;
   /** The infrastructure provider packages the program initialises for this ingress (keys of `providerPins`). */
   providerKeys(spec: HostSpec): string[];
+  /** The images this ingress runs on the host beside Traefik, by digest (what `egress hosts` reads the registries from). */
+  readonly images: readonly string[];
+  /**
+   * The hosts this ingress's client reaches at run time (a tunnel's edge, an ACME authority), host name
+   * → why: what `egress hosts` lists for it beside the registries of its images.
+   */
+  reaches(spec: HostSpec): Readonly<Record<string, string>>;
   /** Web names are published publicly through this ingress: DNS records are written for them and a public probe applies. */
   readonly publishesNames: boolean;
   /** The stack must output a tunnel id for this ingress (else DNS has nothing to point at). */
@@ -133,8 +145,38 @@ const PLAIN_ROUTERS: RouterSettings = {
 /** The certificate resolver name `packages/orchestrator/host/traefik.direct.yml` declares. */
 const ACME_RESOLVER = "le";
 
+/** cloudflared's connections to Cloudflare's edge (port 7844, TCP and UDP); `CLOUDFLARED_ARGS` names no region, so these two. */
+const TUNNEL_EDGE: Readonly<Record<string, string>> = {
+  "region1.v2.argotunnel.com":
+    "cloudflared's connections to the tunnel edge (port 7844, TCP and UDP)",
+  "region2.v2.argotunnel.com":
+    "cloudflared's connections to the tunnel edge (port 7844, TCP and UDP)",
+};
+
+/** Let's Encrypt's production directory: the authority Traefik and Caddy ask when `ingress.tls.caServer` names none. */
+const LETS_ENCRYPT = "acme-v02.api.letsencrypt.org";
+
+/** ZeroSSL's ACME directory: Caddy's second default authority, asked when the first fails. */
+const ZEROSSL = "acme.zerossl.com";
+
+/** The ACME authority a host asks for its certificates: the one `ingress.tls.caServer` names, else the defaults given. */
+function acmeAuthorities(
+  spec: HostSpec,
+  defaults: Readonly<Record<string, string>>,
+): Readonly<Record<string, string>> {
+  const ca = spec.ingress.tls?.caServer;
+  return ca
+    ? {
+        [new URL(ca).hostname]:
+          "the ACME authority `ingress.tls.caServer` names (certificates)",
+      }
+    : defaults;
+}
+
 const cloudflareTunnel: IngressProvider = {
   id: "cloudflare-tunnel",
+  images: [CLOUDFLARED_IMAGE_PINNED],
+  reaches: () => TUNNEL_EDGE,
   declare: (ctx) => declareTunnel(ctx),
   preflightSecrets: (spec) => [
     {
@@ -267,6 +309,8 @@ const NO_GATEWAY_TUNNEL: Pick<
 const none: IngressProvider = {
   ...NO_GATEWAY_TUNNEL,
   id: "none",
+  images: [],
+  reaches: () => ({}),
   declare: () => undefined,
   preflightSecrets: () => [],
   programEnv: () => ({}),
@@ -293,7 +337,7 @@ const none: IngressProvider = {
  * `ingress.provider: direct` — the host terminates TLS itself: Traefik on
  * :80/:443 with certificates from an ACME authority (HTTP challenge, one per
  * hostname, kept in a host directory). No cloud account, no tunnel. The public
- * ports are the owner's explicit line (`compute.firewall.web`, or their own
+ * ports are the owner's explicit line (`machine.firewall.web`, or their own
  * firewall), and because the host is on the open internet its forwardAuth does
  * not trust `X-Forwarded-*`. The names point at the host's address (an
  * unproxied A record).
@@ -301,6 +345,11 @@ const none: IngressProvider = {
 const direct: IngressProvider = {
   ...NO_GATEWAY_TUNNEL,
   id: "direct",
+  images: [],
+  reaches: (spec) =>
+    acmeAuthorities(spec, {
+      [LETS_ENCRYPT]: "Traefik's ACME authority (certificates)",
+    }),
   declare: () => undefined,
   preflightSecrets: () => [],
   programEnv: () => ({}),
@@ -352,6 +401,12 @@ chmod 600 "$DIR/acme/acme.json"
 const caddyDirect: IngressProvider = {
   ...NO_GATEWAY_TUNNEL,
   id: "caddy-direct",
+  images: [CADDY_IMAGE_PINNED],
+  reaches: (spec) =>
+    acmeAuthorities(spec, {
+      [LETS_ENCRYPT]: "Caddy's ACME authority (certificates)",
+      [ZEROSSL]: "Caddy's second ACME authority, asked when the first fails",
+    }),
   declare: () => undefined,
   preflightSecrets: () => [],
   programEnv: () => ({}),
@@ -374,10 +429,54 @@ const caddyDirect: IngressProvider = {
   convergeScript: (spec) => caddyConverge(spec),
 };
 
+/**
+ * `ingress.provider: tailnet` — the gateway and the app of a host that is this machine, on the owner's
+ * tailnet over HTTPS, as one device of their own (providers/ingress/tailnet.ts). It publishes no name and
+ * writes no record: the origins are the device's (`<host id>-gateway.<tailnet>`), Traefik stays on the
+ * machine's loopback for the pods, and the delivered secret is the device's join key, present only when
+ * the tailnet holds no such device yet.
+ */
+const tailnet: IngressProvider = {
+  ...NO_GATEWAY_TUNNEL,
+  id: "tailnet",
+  images: [TAILSCALE_IMAGE_PINNED],
+  reaches: () => TAILSCALE_REACHES,
+  declare: () => undefined,
+  preflightSecrets: (spec) => {
+    const why =
+      "mints the join key of the gateway's tailnet device (and lists the tailnet's devices)";
+    return [
+      { ref: spec.ingress.tailnet?.oauthFrom.clientId, why },
+      { ref: spec.ingress.tailnet?.oauthFrom.clientSecret, why },
+    ];
+  },
+  programEnv: () => ({}),
+  providerKeys: () => [],
+  publishesNames: false,
+  requiresTunnelId: false,
+  convergeSecret: (spec, _target, get, fetch) =>
+    tailnetConvergeSecret(spec, get, fetch),
+  dnsTarget: () => undefined,
+  routers: () => PLAIN_ROUTERS,
+  traefik: (_spec, files) => ({
+    yml: files.traefikYml,
+    compose: files.traefikCompose,
+  }),
+  // No key is a device that already exists; an empty one is never delivered.
+  checkConverge: (spec, delivered) => {
+    if (delivered === "")
+      throw new Error(
+        `host ${spec.id}: ingress is tailnet and the join key is empty`,
+      );
+  },
+  convergeScript: (spec, delivered) => tailnetConverge(spec, delivered),
+};
+
 const PROVIDERS: Record<HostSpec["ingress"]["provider"], IngressProvider> = {
   "cloudflare-tunnel": cloudflareTunnel,
   direct,
   "caddy-direct": caddyDirect,
+  tailnet,
   none,
 };
 

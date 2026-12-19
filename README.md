@@ -57,7 +57,7 @@ file you fill in and never from the chat, shows a preview before anything is cre
   and one device on your private network.
 - **A gateway and a web app you can change.** The gateway with its sign-in, and the web app in front of it. The
   source is here (`apps/gateway`, `apps/client`): change the app in your copy to make it yours.
-- **Your cloud, your rules.** Compute, ingress, DNS, access, secrets and state each take a provider: a
+- **Your cloud, your rules.** The machine, ingress, DNS, access, secrets and state each take a provider: a
   Hetzner or AWS server, or a machine you already own. Mix them, or swap one later, without touching the
   repositories.
 - **A control plane you can read.** A reusable GitHub Actions workflow that runs in your own repository with
@@ -105,6 +105,10 @@ You need:
   and the control plane runs as GitHub Actions workflows in your own repository.
 - **Accounts for what your host spec names**: a server provider, a DNS zone you own, an edge account if you use
   a tunnel, a private network. [docs/byoc.md](docs/byoc.md) lists what to own before you start.
+- **Or, on this machine** (`--profile docker`, experimental): Linux with Docker Engine, and no other
+  account. The machine is the host, builds the images itself and answers only on `localhost`; a public
+  repository needs no sign-in, and the sign-in, which has not run on such a host yet, needs only the GitHub App
+  ([docs/quickstart.md](docs/quickstart.md#on-this-machine)).
 
 Then, in your copy of this repository:
 
@@ -127,11 +131,13 @@ over to your HQ's own copy, so what your team changed is what runs and nothing h
 
 ## Get started
 
-1. **Start a host.** `pnpm hq init host` writes `.hq/hosts/<id>.yml` for your provider
+1. **Start a host.** `pnpm hq init host --profile <docker|ssh|hetzner|aws>` writes `.hq/hosts/<id>.yml` for what you
+   hand HQ: Docker on this machine, a server you have, or a server HQ creates in your account
    ([docs/hosts.md](docs/hosts.md)).
 2. **Build your images.** Your HQ builds the two images a host runs in your own account, with its `Images`
    workflow, into your own registry, private by default
-   ([docs/quickstart.md](docs/quickstart.md#build-your-images-first)). Run it once before the first host.
+   ([docs/quickstart.md](docs/quickstart.md#build-your-images-first)). Run it once before the first host. A host
+   on this machine builds them there instead, with `pnpm hq host images`.
 3. **Describe your repositories** in `.hq/factory.yml` ([docs/fleet.md](docs/fleet.md)), and each repository's
    environment in `.devcontainer/devcontainer.json` ([docs/devcontainer.md](docs/devcontainer.md)).
 4. **Bring the host up and open your first pod**: [docs/quickstart.md](docs/quickstart.md) walks it through

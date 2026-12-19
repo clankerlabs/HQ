@@ -1,10 +1,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { planPod } from "../src/plan.js";
-import {
-  podComposeDocument,
-  type PodComposeInput,
-} from "../src/container/compose.js";
+import { buildPodModel, type PodModelInput } from "../src/pod/build.js";
+import { composeDocument } from "../src/runtime/compose/render.js";
 import {
   EGRESS_MEMBER_CA_PATH,
   egressToken,
@@ -15,6 +13,7 @@ import {
   renderConnectMap,
   renderProxyConfig,
 } from "../src/container/egress.js";
+import { egressDeniedAddresses } from "../src/pod/egress.js";
 import { podPaths } from "../src/container/layout.js";
 import { acmeHost, memberFile, podRead } from "../test/helpers/pod-read.js";
 
@@ -24,7 +23,7 @@ import { acmeHost, memberFile, podRead } from "../test/helpers/pod-read.js";
  *   tsx scripts/render-egress-smoke.ts <outdir>
  *
  * It builds a pod whose one member turns `egress.proxy` on, renders the pod's
- * compose with the engine's own `podComposeDocument`, and keeps from it the
+ * compose with the engine's own model (`buildPodModel`) and compose renderer, and keeps from it the
  * proxy service, its network and the CA script, `proxy.yaml` and token the
  * same modules make. The only additions are two stand-ins on the pod's
  * network: an `echo` upstream (what the proxy forwards to) and a `client`
@@ -173,7 +172,12 @@ function main(): void {
       reservedNames: ["FACTORY_USER", "FACTORY_BROKER_SECRET"],
     };
   });
-  const input: PodComposeInput = { pod, paths, members };
+  const input: PodModelInput = {
+    pod,
+    paths,
+    members,
+    netEnvNames: ["FACTORY_USER"],
+  };
   const plan = podEgress(
     pod.project,
     members.map((m) => m.manifest),
@@ -185,13 +189,20 @@ function main(): void {
   );
   if (connect.length !== 1)
     throw new Error("the fixture pod has no connect-capable server");
-  // The plan as provisionPod renders it: the connect bearer always present.
-  const live = { ...plan, connect: connect.map((c) => c.bearer) };
-  const doc = podComposeDocument(input) as {
+  const echoIp = plan.proxyIp.replace(/\.\d+$/, `.${ECHO_OCTET}`);
+  // The plan as provisionPod renders it: the connect bearer always present. The proxy refuses
+  // every private address (`upstream_deny_cidrs`), and the stand-in upstream sits on the pod's
+  // own private network, so the one address it holds is carved out of the engine's own list the
+  // way a machine's proxy at a literal address is; every other private range stays refused.
+  const live = {
+    ...plan,
+    deny: egressDeniedAddresses({ host: echoIp }),
+    connect: connect.map((c) => c.bearer),
+  };
+  const doc = composeDocument(buildPodModel(input)) as {
     services: Record<string, Record<string, unknown>>;
     networks: Record<string, unknown>;
   };
-  const echoIp = plan.proxyIp.replace(/\.\d+$/, `.${ECHO_OCTET}`);
 
   const smoke = {
     name: "egress-smoke",

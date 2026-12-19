@@ -8,6 +8,20 @@ dns:
 proxy:
   http_listen: :80
   https_listen: :443
+  upstream_deny_cidrs:
+    - 169.254.169.254/32
+    - fd00:ec2::254/128
+    - fd20:ce::254/128
+    - 127.0.0.0/8
+    - ::1/128
+    - 0.0.0.0/8
+    - 169.254.0.0/16
+    - fe80::/10
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 100.64.0.0/10
+    - fc00::/7
 tls:
   ca_cert: /etc/iron-proxy/ca.crt
   ca_key: /etc/iron-proxy/ca.key

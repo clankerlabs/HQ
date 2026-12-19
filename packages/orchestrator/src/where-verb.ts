@@ -1,0 +1,71 @@
+import {
+  egressHosts,
+  readDockerfiles,
+  readProviderPlugins,
+} from "./egress/hosts.js";
+import { readImageSources } from "./egress/sources.js";
+import { initHost } from "./init-host.js";
+import { loadHostSpec } from "./host/engine.js";
+import { replicaRoot } from "./replica.js";
+import type { HostSpec } from "./schema/host.js";
+import { engineDeps } from "./verb-deps.js";
+import { flagString, UsageError, type VerbContext } from "./verb-io.js";
+import {
+  gatherWhere,
+  renderWhere,
+  THIS_MACHINE_HOST,
+  type WhereInput,
+} from "./where.js";
+import { defaultWhereProbes } from "./where-probes.js";
+
+/**
+ * `where [--host <id>] [--skip-hosts] [--json]`: what this place can do (where.ts), and which place
+ * to use. It reads and asks; it changes nothing. The hosts it asks are `egress hosts`' list for
+ * `--host`, else for the host `hq init host --profile docker` writes (the live run's), without a fleet's
+ * repositories. Exit 0 whatever is found: the report says what is absent; `--json` is for agents.
+ */
+export async function whereVerb(ctx: VerbContext): Promise<number> {
+  const { io, flags } = ctx;
+  if (ctx.args.length > 0)
+    throw new UsageError(
+      `where takes no words (got ${ctx.args.map((a) => `\`${a}\``).join(" ")})`,
+    );
+  let hosts: WhereInput["hosts"];
+  if (flags["skip-hosts"] === true) hosts = { skipped: "--skip-hosts" };
+  else {
+    const given = flagString(flags, "host");
+    let spec: HostSpec;
+    if (given) {
+      try {
+        spec = loadHostSpec(given, engineDeps(io).root);
+      } catch (e) {
+        io.err(`error: ${(e as Error).message}`);
+        return 1;
+      }
+    } else {
+      const r = initHost({ dir: ".", profile: "docker", dryRun: true });
+      if (!r.ok || !r.spec) {
+        for (const e of r.errors) io.err(`error: ${e}`);
+        return 1;
+      }
+      spec = r.spec;
+    }
+    const list = egressHosts({
+      spec,
+      sources: readImageSources(replicaRoot()),
+      dockerfiles: readDockerfiles(spec),
+      plugins: readProviderPlugins(spec),
+    });
+    hosts = given
+      ? { of: given, from: "host-file", list }
+      : { of: THIS_MACHINE_HOST, from: "profile-default", list };
+  }
+  const report = await gatherWhere({
+    probes: io.where ?? defaultWhereProbes(io.env),
+    hosts,
+  });
+  io.out(
+    flags.json === true ? JSON.stringify(report, null, 2) : renderWhere(report),
+  );
+  return 0;
+}

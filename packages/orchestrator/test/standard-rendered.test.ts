@@ -1161,6 +1161,8 @@ describe("the engine's pipeline templates", () => {
         string,
         {
           if: string;
+          "runs-on": string;
+          needs?: string[];
           permissions: Record<string, string>;
           steps: {
             uses?: string;
@@ -1181,24 +1183,61 @@ describe("the engine's pipeline templates", () => {
     expect(doc.permissions).toEqual({ contents: "read" });
     // a registry push queues and is never cancelled halfway
     expect(doc.concurrency["cancel-in-progress"]).toBe(false);
-    const job = Object.values(doc.jobs)[0]!;
-    expect(Object.keys(doc.jobs)).toHaveLength(1);
-    expect(job.permissions).toEqual({ contents: "read", packages: "write" });
-    expect(job.if).toBe(
-      "github.ref_name == github.event.repository.default_branch",
+    // one build per platform on its own native runner, then ONE job that joins, signs and floats
+    expect(Object.keys(doc.jobs)).toEqual(["amd64", "arm64", "publish"]);
+    const onDefault =
+      "github.ref_name == github.event.repository.default_branch";
+    for (const [arch, runner] of [
+      ["amd64", "ubuntu-24.04"],
+      ["arm64", "ubuntu-24.04-arm"],
+    ] as const) {
+      const job = doc.jobs[arch]!;
+      expect(job["runs-on"]).toBe(runner);
+      expect(job.permissions).toEqual({ contents: "read", packages: "write" });
+      expect(job.if).toBe(onDefault);
+      expect(job.steps.every((x) => x.run === undefined)).toBe(true);
+      const last = job.steps.at(-1)!;
+      expect(last.uses).toBe("./.factory/.github/actions/build-images");
+      // the namespace is empty by default: the action names ghcr.io and the owner
+      expect(last.with).toMatchObject({
+        engine: ".factory",
+        namespace: "",
+        platform: `linux/${arch}`,
+      });
+    }
+    const publish = doc.jobs.publish!;
+    expect(publish.needs).toEqual(["amd64", "arm64"]);
+    // a dry run (push false) builds both platforms and publishes nothing
+    expect(publish.if).toBe(
+      `${onDefault} && (inputs.push || 'true') == 'true'`,
     );
-    expect(job.steps.every((x) => x.run === undefined)).toBe(true);
-    const last = job.steps.at(-1)!;
-    expect(last.uses).toBe("./.factory/.github/actions/build-images");
-    // the namespace is empty by default: the action names ghcr.io and the owner
-    expect(last.with).toMatchObject({ engine: ".factory", namespace: "" });
+    // the signature's identity is the run's own OIDC token: the one job that signs asks for it, and no other
+    expect(publish.permissions).toEqual({
+      contents: "read",
+      packages: "write",
+      "id-token": "write",
+    });
+    expect(
+      Object.entries(doc.jobs)
+        .filter(([, job]) => job.permissions["id-token"] !== undefined)
+        .map(([name]) => name),
+    ).toEqual(["publish"]);
+    expect(publish.steps.every((x) => x.run === undefined)).toBe(true);
+    const join = publish.steps.at(-1)!;
+    expect(join.uses).toBe("./.factory/.github/actions/publish-images");
+    expect(join.with).toMatchObject({
+      "base-digests":
+        "${{ needs.amd64.outputs.base-digest }} ${{ needs.arm64.outputs.base-digest }}",
+      "gateway-digests":
+        "${{ needs.amd64.outputs.gateway-digest }} ${{ needs.arm64.outputs.gateway-digest }}",
+    });
     expect(text).toContain(
       `repository: ${REPLICA.engineRepository}\n          ref: ${COMMIT}`,
     );
-    // the only secret it reads is the one that reads a private engine: the action pushes with the workflow's own token
-    expect([...text.matchAll(/secrets\.(\w+)/g)].map((m) => m[1])).toEqual([
-      "FACTORY_GITHUB_TOKEN",
-    ]);
+    // the only secret it reads (in each job's engine checkout) is the one that reads a private engine: the actions push with the workflow's own token
+    expect(
+      new Set([...text.matchAll(/secrets\.(\w+)/g)].map((m) => m[1])),
+    ).toEqual(new Set(["FACTORY_GITHUB_TOKEN"]));
     expect(checkWorkflows(dir, repo.secretsAllowed)).toEqual([]);
   });
 
@@ -1221,14 +1260,20 @@ describe("the engine's pipeline templates", () => {
     const app = render({ ...FULL, images: true });
     expect(app).toContain("id: engine_app");
     expect(app).toContain("host-app: acme-host");
-    // an environment holds the job that mints a token from the state token
-    expect(
-      parseYaml(render({ ...FULL, environment: "release" })).jobs.images
-        .environment,
-    ).toBe("release");
-    expect(parseYaml(render({ ...FULL })).jobs.images.environment).toBe(
-      undefined,
-    );
+    // an environment holds every job that mints a token from the state token
+    const jobs = (declared: Record<string, string | boolean>) =>
+      Object.values(
+        parseYaml(render(declared)).jobs as Record<
+          string,
+          { environment?: string }
+        >,
+      ).map((job) => job.environment);
+    expect(jobs({ ...FULL, environment: "release" })).toEqual([
+      "release",
+      "release",
+      "release",
+    ]);
+    expect(jobs({ ...FULL })).toEqual([undefined, undefined, undefined]);
   });
 
   it("images.yml refuses what it cannot hold: a value that is not a string", () => {

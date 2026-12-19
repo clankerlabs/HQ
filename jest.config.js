@@ -60,8 +60,11 @@ module.exports = {
   // nanostores and @better-fetch, all ESM-only too) need transforming for this
   // CJS runner; everything else in node_modules stays untransformed, which is
   // what keeps the run fast.
+  // The Kubernetes client (the engine's `kube` transport) is ESM-only too, with openid-client
+  // and oauth4webapi under it. pnpm keeps a package at `.pnpm/<name>@<version>/node_modules/<name>/`,
+  // so the allowed list may follow that prefix as well as sit directly under `node_modules/`.
   transformIgnorePatterns: [
-    "/node_modules/(?!kysely/|better-auth/|@better-auth/|better-call/|@noble/|jose/|nanostores/|@better-fetch/|rou3/)",
+    "/node_modules/(?!(?:\\.pnpm/[^/]+/node_modules/)?(?:kysely/|better-auth/|@better-auth/|better-call/|@noble/|jose/|nanostores/|@better-fetch/|rou3/|@kubernetes/client-node/|openid-client/|oauth4webapi/|socks-proxy-agent/|agent-base/))",
   ],
   moduleFileExtensions: ["ts", "tsx", "js", "mjs", "jsx", "json", "node"],
   transform: {

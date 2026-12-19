@@ -101,7 +101,7 @@ describe("the spec", () => {
       HostSpecSchema.safeParse({
         ...base,
         ingress: { provider: "direct", tls: { email: "a@acme.example" } },
-        compute: { ...base.compute, firewall: { web: true } },
+        machine: { ...base.machine, firewall: { web: true } },
         dns: {
           provider: "manual",
           zones: ["acme.example"],

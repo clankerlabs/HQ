@@ -1,3 +1,4 @@
+import { cacheEnv } from "../schema/cache.js";
 import type { ResolvedManifest } from "../schema/resolved.js";
 import { RESERVED_ENV, S3_PORT } from "../schema/container-config.js";
 import type { BrokerEnv } from "./broker.js";
@@ -29,11 +30,11 @@ import { EGRESS_MANAGEMENT_KEY_ENV, egressTrustEnv } from "./egress.js";
  * One list is rendered once, so a key is never listed by hand in a second place and silently
  * dropped, and the schema has already refused a name in two sets.
  */
-/** `services.redis` loopback endpoints (the sidecars share the app's network namespace; compose.ts). */
+/** `services.redis` loopback endpoints (the sidecars share the app's network namespace; pod/build.ts). */
 export const REDIS_URL = "redis://localhost:6379";
 export const REDIS_REST_PORT = 8079;
 const REDIS_REST_URL = `http://localhost:${REDIS_REST_PORT}`;
-/** `services.s3` loopback endpoint (the store sidecar shares the app's network namespace; compose.ts). */
+/** `services.s3` loopback endpoint (the store sidecar shares the app's network namespace; pod/build.ts). */
 export { S3_PORT };
 export const S3_URL = `http://localhost:${S3_PORT}`;
 /** The fixed access key id: the secret is what is minted (loopback, one developer). */
@@ -58,6 +59,8 @@ export const S3_REGION = "auto";
  */
 export const S3_DATA_MOUNT = "/data";
 export const S3_ROOT_DIR = `${S3_DATA_MOUNT}/buckets`;
+/** The name the Redis REST proxy reads its token under (`redis.env`, or a single container's reference). */
+export const SRH_TOKEN_ENV = "SRH_TOKEN";
 /** The gateway's root-credential env names (versitygw `--access`/`--secret`). */
 export const S3_ROOT_ACCESS_KEY_ENV = "ROOT_ACCESS_KEY_ID";
 export const S3_ROOT_SECRET_KEY_ENV = "ROOT_SECRET_ACCESS_KEY";
@@ -72,6 +75,7 @@ type EnvSource =
   | "computed"
   | "resources"
   | "services"
+  | "cache"
   | "reserved";
 
 export interface EnvEntry {
@@ -83,6 +87,12 @@ export interface EnvEntry {
 /** Where the engine puts the two mounted inputs inside the container (the entrypoint reads the paths from its env). */
 export const CONTAINER_MANIFEST_PATH = "/opt/factory/manifest.json";
 export const CONTAINER_ENV_FILE_PATH = "/opt/factory/env";
+/**
+ * Where a pod's git token appears inside every dev container of a host with no gateway (host spec
+ * `git.tokenEnv`): a file, mounted read-only from the 0600 one the engine writes on the host, never an
+ * environment value. `images/entrypoint.sh` hands it to the developer's git credential helper.
+ */
+export const GIT_TOKEN_PATH = "/run/secrets/git-token";
 
 /**
  * The pod's in-container paths — what `images/entrypoint.sh`,
@@ -415,6 +425,8 @@ export function resolveEnv(input: ResolveEnvInput): EnvEntry[] {
   if (input.egressTokens)
     for (const [name, value] of Object.entries(egressTrustEnv()))
       out.push({ name, value, source: "services" });
+  // The package managers pointed at their cache volumes (schema/cache.ts).
+  for (const e of cacheEnv(manifest.cache)) out.push({ ...e, source: "cache" });
 
   // Defensive re-check of the schema's keyset rule: the entries above come
   // from three producers, and a bug in one of them would surface here as a
@@ -478,6 +490,15 @@ export function quoteComposeEnvValue(value: string): string {
   return `"${value.replace(/[\\"]/g, (c) => `\\${c}`).replace(/\$/g, "$$$$")}"`;
 }
 
+/**
+ * The names an env file this module rendered holds, in order: every `NAME=` line (a value never
+ * holds a newline, `quoteComposeEnvValue`, so a line is always one entry). What the pod model
+ * records beside the file's path (`PodEnvFile.names`).
+ */
+export function envFileNames(text: string): string[] {
+  return [...text.matchAll(/^([A-Za-z_][A-Za-z0-9_]*)=/gm)].map((m) => m[1]!);
+}
+
 export function renderComposeEnvFile(entries: readonly EnvEntry[]): string {
   const lines = [
     "# Reserved env for compose interpolation — written by the orchestrator container engine; 0600.",
@@ -504,6 +525,7 @@ export function renderNetEnvFile(
   egress?: { proxyIp: string; subnet: string } | undefined,
   live?: NetLiveConnections | undefined,
   jumpTargets: readonly string[] = [],
+  frontPorts: readonly number[] = [],
 ): string {
   return [
     "# The pod's net container — written by the orchestrator container engine; 0600.",
@@ -525,6 +547,13 @@ export function renderNetEnvFile(
     ...(jumpTargets.length
       ? [
           `FACTORY_POD_JUMP_TARGETS=${quoteComposeEnvValue(jumpTargets.join(","))}`,
+        ]
+      : []),
+    // The TCP ports of the host's Traefik that the lockdown lets through over the pod's own
+    // front network (`podGatewayFrontPorts`): the gateway, where it is Traefik by name.
+    ...(egress && frontPorts.length
+      ? [
+          `FACTORY_EGRESS_FRONT_PORTS=${quoteComposeEnvValue(frontPorts.join(","))}`,
         ]
       : []),
     // Live connections (`images/bin/factory-pod-connections`):
@@ -601,7 +630,7 @@ export function renderRedisEnvFile(token: string): string {
   if (token === "") throw new Error("a redis REST token cannot be empty");
   return [
     "# The REST proxy sidecar's token — written by the orchestrator container engine; 0600.",
-    `SRH_TOKEN=${quoteComposeEnvValue(token)}`,
+    `${SRH_TOKEN_ENV}=${quoteComposeEnvValue(token)}`,
     "",
   ].join("\n");
 }

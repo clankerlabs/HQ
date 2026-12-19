@@ -1,0 +1,18 @@
+{
+  "id": "claude-code",
+  "version": "1.0.0",
+  "name": "Claude Code",
+  "description": "Claude Code (`claude`) and the Agent Client Protocol adapter `claude-agent-acp` that `coordinator agent run` drives it through. Pinned to exact versions; the sign-in is the developer's own and no credential is baked.",
+  "options": {
+    "version": {
+      "type": "string",
+      "default": "2.1.351",
+      "description": "The exact version of @anthropic-ai/claude-code."
+    },
+    "acpVersion": {
+      "type": "string",
+      "default": "0.100.0",
+      "description": "The exact version of @agentclientprotocol/claude-agent-acp."
+    }
+  }
+}

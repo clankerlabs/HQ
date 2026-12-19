@@ -93,7 +93,7 @@ export function normaliseRepoUrl(input: string): RepoIdentity | null {
  * in every member (the workspace clones, the sibling mount points and the
  * root's tool-server file). The ONE place the path is written in the engine —
  * `podWorkspacePath` (plan.ts) derives every member's and every workspace
- * entry's checkout from it, `compose.ts` renders the mount from it, and the
+ * entry's checkout from it, `pod/build.ts` puts the mount in the pod model from it, and the
  * validate refusals and schema descriptions that SHOW the path to a user
  * interpolate it, so the path cannot drift between what we mount and what we
  * tell people we mounted. The VOLUME key is `POD_WORKSPACE_VOLUME` and is a
@@ -338,6 +338,13 @@ export const POD_SIDECAR_PIDS = 512;
  * (a host's size is the owner's to know). Memory is also the swap ceiling,
  * so a member never borrows swap beyond it.
  */
+/** `3g` / `2048m` (the shape `pod.limits.memory` takes) in MiB. */
+export function memoryToMib(size: string): number {
+  const m = /^([1-9][0-9]*)([mg])$/.exec(size);
+  if (!m) throw new Error(`not a memory size: ${JSON.stringify(size)}`);
+  return Number(m[1]) * (m[2] === "g" ? 1024 : 1);
+}
+
 const PodLimits = z
   .object({
     pids: z
@@ -391,7 +398,7 @@ export const PodSchema = z
         "`true` turns the check of the members' summed `hostRequirements` against the host from a warning into a refusal. Default `false`.",
       ),
     limits: PodLimits.optional().describe(
-      "A ceiling on each member container: processes (always, default 4096), memory and cpus (when named).",
+      "A ceiling on each member container: processes (always, default 4096), memory and cpus (when named; a host that is this machine requires both, because its pods share the owner's computer).",
     ),
     sudo: PodSudo.optional().describe(
       "What a member's developer user may do as root. `none` (the default): no sudo at all, no docker group, and no process may gain privileges through a setuid program (`no-new-privileges`). A coding agent runs as that user, so `none` is what keeps a prompt-injected agent from becoming root in its container. `narrow`: only the few commands the pod itself offers. `full`: passwordless sudo for everything; a fleet whose hooks or tools need root says so by name.",
@@ -997,6 +1004,15 @@ export const FleetSchema = z
           .optional()
           .describe(
             "With `offboard: teardown`: how many days a pod's owner must have been unauthorised, as seen by `fleet sync` runs, before the pod is removed. Default 14. A person who is allowed again before then clears it.",
+          ),
+        idleReportDays: z
+          .number()
+          .int()
+          .min(1)
+          .max(3650)
+          .optional()
+          .describe(
+            "`fleet sync` says in its summary which running pods have had no file written in their workspace for this many days. Report only: a developer's pod keeps no time limit and nothing is stopped or removed. Absent: not reported. (An ephemeral host, whose state is `ephemeral`, is the one thing with a hard end: `host up --ttl`.)",
           ),
         concurrency: z
           .number()

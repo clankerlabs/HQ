@@ -112,6 +112,19 @@ maybe("a repo volume is never wiped on an unreadable origin", () => {
     expect(tracked()).toBe(true);
   });
 
+  it("the boot after a checkpoint keeps the checkout once (.git/hq-keep-checkout), then refreshes again", () => {
+    checkout(WANT);
+    const keep = path.join(repo, ".git", "hq-keep-checkout");
+    fs.writeFileSync(keep, "");
+    const r = boot();
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("kept as its checkpoint left it");
+    expect(r.effects).toEqual(["SET_CREDENTIAL"]);
+    expect(fs.existsSync(keep)).toBe(false);
+    fs.writeFileSync(log, "");
+    expect(boot().effects).toEqual(["REFRESH", "SET_CREDENTIAL"]);
+  });
+
   it("the match ignores scheme, case, .git and a trailing slash", () => {
     checkout("git@github.com:Acme/Hello.git");
     const r = boot();

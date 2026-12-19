@@ -61,6 +61,14 @@ export function clankerlabsSpec(): HostSpec {
   return loadSpec(path.join(REPO_ROOT, ".hq", "hosts", `${DEV_HOST_ID}.yml`));
 }
 
+/**
+ * examples/.hq/hosts/acme.yml — a Hetzner host with a gateway block, orchestrator state and secrets: the shape of the
+ * committed host, in a file the public copy carries too. A test that runs in the copy reads this, never `.hq/`.
+ */
+export function exampleHostSpec(): HostSpec {
+  return loadSpec(path.join(REPO_ROOT, "examples", ".hq", "hosts", "acme.yml"));
+}
+
 /** test/fixtures/manifests/hosts/acme-hel1.yml — a fresh host. */
 export function freshSpec(overrides: Partial<HostSpecInput> = {}): HostSpec {
   const raw = yaml.parse(

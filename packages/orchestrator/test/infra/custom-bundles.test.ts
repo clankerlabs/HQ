@@ -39,21 +39,18 @@ describe("the binary's side: bundling a real module beside the entry", () => {
         secrets: {},
         providerKeys: Object.keys(extraProviders),
         extraProviders,
-        bundles: { compute: moduleFile, dns: moduleFile },
+        bundles: { dns: moduleFile },
       },
     });
 
   it("writes the bundles, links the pinned packages, names them in the input and initialises the spec's packages", async () => {
     await open({ examplecloud: "1.2.3" }, "one");
     const dir = path.join(tmp, "orchestrator", "acme-hosts", "one");
-    const bundle = fs.readFileSync(
-      path.join(dir, "custom-compute.mjs"),
-      "utf8",
-    );
+    const bundle = fs.readFileSync(path.join(dir, "custom-dns.mjs"), "utf8");
     // The provider package stays external; the engine's types are erased.
     expect(bundle).toMatch(/from "@pulumi\/aws"/);
     expect(bundle).not.toContain("@clankerlabs/orchestrator");
-    expect(fs.existsSync(path.join(dir, "custom-dns.mjs"))).toBe(true);
+    expect(fs.existsSync(path.join(dir, "custom-machine.mjs"))).toBe(false);
     expect(fs.readlinkSync(path.join(dir, "node_modules"))).toBe(
       path.join(".sst", "platform", "node_modules"),
     );
@@ -62,10 +59,7 @@ describe("the binary's side: bundling a real module beside the entry", () => {
     );
     expect(input).toEqual({
       spec: { id: "one" },
-      customModules: {
-        compute: path.join(dir, "custom-compute.mjs"),
-        dns: path.join(dir, "custom-dns.mjs"),
-      },
+      customModules: { dns: path.join(dir, "custom-dns.mjs") },
     });
     const entry = fs.readFileSync(path.join(dir, "sst.config.ts"), "utf8");
     expect(entry).toContain('providers: {"examplecloud":"1.2.3"}');
@@ -87,7 +81,7 @@ describe("the binary's side: bundling a real module beside the entry", () => {
           module: "/m.ts",
           exportName: "x",
           input: {},
-          bundles: { compute: "/nowhere/provider.ts" },
+          bundles: { dns: "/nowhere/provider.ts" },
         },
       }),
     ).rejects.toThrow(/does not exist/);

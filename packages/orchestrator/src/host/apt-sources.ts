@@ -1,3 +1,4 @@
+import { ENGINE_SOURCES } from "../egress/sources.js";
 import { TAILSCALE_MIN_VERSION } from "../tailscale-pin.js";
 
 /**
@@ -13,26 +14,27 @@ import { TAILSCALE_MIN_VERSION } from "../tailscale-pin.js";
  * piped into a root shell.
  *
  * Both first-boot paths use it: the Hetzner and AWS user data
- * (`host/cloud-init.ts`) and the existing-host bootstrap
- * (`providers/compute/existing-host.ts`). Ubuntu 24.04 (noble) is the one
+ * (`host/cloud-init.ts`) and the existing server bootstrap
+ * (`providers/machine/existing.ts`). Ubuntu 24.04 (noble) is the one
  * supported host image.
+ *
+ * Each repository's key URL, fingerprint and source line come from the pin file,
+ * `images/sources.json` (`server.apt`), the one place a download is named
+ * (`tests/image-sources.test.ts`), so `hq egress hosts` lists the hosts this
+ * script reaches.
  *
  * Tailscale comes from the STABLE repository, and the host holds a Tailscale that has the
  * hybrid post-quantum key exchange (1.106 or later, `tailscale-pin.ts`): the install stops
  * below it, and so does the converge check (`CHECK_TAILSCALE_VERSION`).
  */
 
+const SERVER_APT = ENGINE_SOURCES.server.apt;
+
 /** Docker Release (CE deb) <docker@docker.com>, the key behind download.docker.com. */
-export const DOCKER_APT_KEY_FINGERPRINT =
-  "9DC858229FC7DD38854AE2D88D81803C0EBFCD88";
+export const DOCKER_APT_KEY_FINGERPRINT = SERVER_APT.docker.fingerprint;
 
 /** Tailscale Inc. (Package repository signing key), the key behind pkgs.tailscale.com. */
-export const TAILSCALE_APT_KEY_FINGERPRINT =
-  "2596A99EAAB33821893C0A79458CA832957F5868";
-
-const DOCKER_APT_KEY_URL = "https://download.docker.com/linux/ubuntu/gpg";
-const TAILSCALE_APT_KEY_URL =
-  "https://pkgs.tailscale.com/stable/ubuntu/noble.noarmor.gpg";
+export const TAILSCALE_APT_KEY_FINGERPRINT = SERVER_APT.tailscale.fingerprint;
 
 const DOCKER_APT_KEYRING = "/etc/apt/keyrings/docker.gpg";
 const TAILSCALE_APT_KEYRING =
@@ -69,8 +71,8 @@ export const APT_PINNED_KEY_FUNCTION = `apt_pinned_key() {
 }`;
 
 /** Docker Engine from Docker's apt repository, its key checked. Starts and enables the service. */
-export const INSTALL_DOCKER = `apt_pinned_key ${DOCKER_APT_KEY_URL} ${DOCKER_APT_KEY_FINGERPRINT} ${DOCKER_APT_KEYRING}
-echo "deb [arch=$(dpkg --print-architecture) signed-by=${DOCKER_APT_KEYRING}] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \\
+export const INSTALL_DOCKER = `apt_pinned_key ${SERVER_APT.docker.key} ${DOCKER_APT_KEY_FINGERPRINT} ${DOCKER_APT_KEYRING}
+echo "deb [arch=$(dpkg --print-architecture) signed-by=${DOCKER_APT_KEYRING}] ${SERVER_APT.docker.source}" \\
   > /etc/apt/sources.list.d/docker.list
 apt-get update -qq
 apt-get install -y -qq ${DOCKER_APT_PACKAGES}
@@ -113,8 +115,8 @@ fi`;
  * The tailnet daemon from Tailscale's stable apt repository, its key checked, then the version
  * checked against the minimum. The join happens at converge.
  */
-export const INSTALL_TAILSCALE = `apt_pinned_key ${TAILSCALE_APT_KEY_URL} ${TAILSCALE_APT_KEY_FINGERPRINT} ${TAILSCALE_APT_KEYRING}
-echo "deb [signed-by=${TAILSCALE_APT_KEYRING}] https://pkgs.tailscale.com/stable/ubuntu noble main" \\
+export const INSTALL_TAILSCALE = `apt_pinned_key ${SERVER_APT.tailscale.key} ${TAILSCALE_APT_KEY_FINGERPRINT} ${TAILSCALE_APT_KEYRING}
+echo "deb [signed-by=${TAILSCALE_APT_KEYRING}] ${SERVER_APT.tailscale.source}" \\
   > /etc/apt/sources.list.d/tailscale.list
 apt-get update -qq
 apt-get install -y -qq tailscale

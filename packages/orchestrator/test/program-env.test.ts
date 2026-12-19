@@ -12,7 +12,7 @@ import { ignoredInputs } from "../src/providers/ignored-inputs.js";
 import { freshSpec, TEST_SECRETS } from "./helpers/specs.js";
 
 describe("the program's environment is what each seam declares", () => {
-  it("collects compute, ingress, dns and resources; an unresolved value is left out rather than set empty", () => {
+  it("collects machine, ingress, dns and resources; an unresolved value is left out rather than set empty", () => {
     const spec = freshSpec();
     const env = programEnv(spec, TEST_SECRETS);
     expect(env.HCLOUD_TOKEN).toBe(TEST_SECRETS.hetznerToken);
@@ -121,9 +121,7 @@ describe("the access seam", () => {
     const tailnet = freshSpec();
     expect(accessProvider(tailnet).id).toBe("tailscale");
     expect(usesPrivateNetwork(tailnet)).toBe(true);
-    expect(usesPrivateNetwork({ access: { provider: "ssh-direct" } })).toBe(
-      false,
-    );
+    expect(usesPrivateNetwork({ access: { provider: "none" } })).toBe(false);
   });
 });
 

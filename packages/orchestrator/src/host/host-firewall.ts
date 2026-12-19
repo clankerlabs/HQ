@@ -1,17 +1,17 @@
 import type { HostSpec } from "../schema/host.js";
-import { inboundRules } from "../providers/compute/firewall.js";
-import { computeProvider } from "../providers/compute/index.js";
+import { inboundRules } from "../providers/machine/firewall.js";
+import { machineProvider } from "../providers/machine/index.js";
 import { usesPrivateNetwork } from "../providers/access/index.js";
 import { step } from "../machine/machine.js";
 import { hostFirewall } from "./host-firewall.machine.js";
-import type { SshRunner, SshTarget } from "./ssh.js";
+import type { SshRunner, SshTarget } from "../transport/ssh.js";
 import { GATEWAY_CLUSTER_BRIDGE } from "./gateway.js";
 import { GATEWAY_CLUSTER_DEFAULT_PORT } from "../schema/gateway-config.js";
 
 /**
  * THE HOST'S OWN FIREWALL, the second layer behind the cloud's.
  *
- * The cloud firewall (providers/compute/firewall.ts) is the only inbound
+ * The cloud firewall (providers/machine/firewall.ts) is the only inbound
  * barrier until this: it is outside the box, so it says nothing about what a
  * container on the box can reach, and a mistake in it exposes every listener.
  * This is a table of the host's own, `inet orchestrator_host`, separate from the
@@ -65,15 +65,15 @@ const HOST_SSHD_DROPIN = "/etc/ssh/sshd_config.d/00-orchestrator.conf";
 
 /**
  * Does this host get its own firewall table and sshd drop-in? The spec says
- * (`compute.firewall.host`); without a word, yes where the engine owns the
+ * (`machine.firewall.host`); without a word, yes where the engine owns the
  * cloud firewall AND the host is reached over the tailnet (a host reached on
  * its public address needs more thought than a default: say
- * `compute.firewall.host: true` there, with `sshFrom` naming who may connect).
+ * `machine.firewall.host: true` there, with `sshFrom` naming who may connect).
  */
 export function hostFirewallEnabled(spec: HostSpec): boolean {
-  const asked = spec.compute.firewall.host;
+  const asked = spec.machine.firewall.host;
   if (asked !== undefined) return asked;
-  return computeProvider(spec).ownsFirewall && usesPrivateNetwork(spec);
+  return machineProvider(spec).ownsFirewall && usesPrivateNetwork(spec);
 }
 
 /** The sshd drop-in: keys only, no forwarding of any kind (the engine's own ssh uses none). */
@@ -199,7 +199,7 @@ export function renderHostFirewallSection(
 ): string {
   if ("remove" in action)
     return `
-# ── Host firewall: off (compute.firewall.host: false) ───────────────────────
+# ── Host firewall: off (machine.firewall.host: false) ───────────────────────
 systemctl disable --now ${HOST_FIREWALL_UNIT} >/dev/null 2>&1 || true
 nft delete table inet ${HOST_FIREWALL_TABLE} >/dev/null 2>&1 || true
 rm -f ${HOST_FIREWALL_FILE} /etc/systemd/system/${HOST_FIREWALL_UNIT}

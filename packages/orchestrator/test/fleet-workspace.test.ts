@@ -682,6 +682,8 @@ describe("a pod never reads the layout", () => {
       "fleet/hq.ts",
       "fleet/list.ts",
       "fleet/verbs.ts",
+      // `hq sandbox setup` is an HQ verb: it reads the fleet the HQ holds.
+      "runtime/in-place/verb.ts",
       "standard/hq.ts",
       "validate.ts",
     ]);

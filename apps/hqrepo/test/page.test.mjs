@@ -128,7 +128,7 @@ test("the skills the page names are the default skills the copy ships", async ()
   assert.deepEqual([...listed.matchAll(/"([^"]+)"/g)].map(m => m[1]), hq.skills.defaults);
 });
 
-test("the claims are the ones the docs make: agent subscriptions are the developer's own, ports are the spec's, setup has five steps", async () => {
+test("the claims are the ones the docs make: agent subscriptions are the developer's own, ports are the spec's, setup has five steps on either host", async () => {
   // Paragraphs wrap across lines in the source: read them as the one line a visitor sees.
   const copy = `${await visibleCopy()}\n${page.replace(/\s+/g, " ")}`;
   // A developer uses their own subscription for each agent; the page promises no model choice.
@@ -138,9 +138,28 @@ test("the claims are the ones the docs make: agent subscriptions are the develop
   assert.doesNotMatch(copy, /no open ports|only answers on your private network/i);
   assert.match(copy, /opens only the ports its spec names/);
   // The setup: the sign-in service is added, the missing credentials are listed, the host is created by the person.
-  assert.match(page, /init host --profile own-server[^"]* --gateway"/);
+  assert.match(page, /init host --profile ssh[^"]* --gateway"/);
   assert.match(page, /pnpm hq setup plan --host dev/);
   assert.match(copy, /Five commands to your first pod/);
+  // Two hosts, five commands each: a server you own first, this machine as the experimental alternative.
+  const hosts = [...page.matchAll(/id: "([a-z-]+)",\s*label: "([^"]+)",\s*note: "([^"]+)",\s*steps: \[([\s\S]*?)\n {4}\],/g)];
+  assert.deepEqual(hosts.map(h => h[1]), ["server", "docker"], "a server you own is the first tab");
+  for (const [, id, , , steps] of hosts) assert.equal([...steps.matchAll(/command: "/g)].length, 5, `${id} has five commands`);
+  const [, , , machineNote, machineSteps] = hosts[1];
+  assert.match(machineNote, /^Experimental\./, "this machine is labelled experimental");
+  assert.match(page, /h\.id === "docker" \? <em> experimental<\/em>/, "and so is its tab");
+  assert.match(machineNote, /one container of a public repository, with no sign-in/, "it claims only what has run");
+  // Without --gateway, `host images` builds the base image alone (machineImages; the engine's host-images test
+  // derives the count from the spec this tab's first command writes): the tab never says two images.
+  const machineComments = [...machineSteps.matchAll(/comment: "([^"]+)"/g)].map(m => m[1]);
+  assert.doesNotMatch(machineSteps, /--gateway/, "this machine's tab writes a host without the gateway");
+  for (const words of [machineNote, ...machineComments]) assert.doesNotMatch(words, /\btwo images\b|\bimages\b/, `one image, not more: ${words}`);
+  // Every command of this machine is the quickstart's, with a login and a repository filled in.
+  const quickstart = await readFile(new URL("../../../docs/quickstart.md", import.meta.url), "utf8");
+  const block = quickstart.split("### On this machine")[1]?.match(/```sh\n([\s\S]*?)```/)?.[1];
+  assert.ok(block, "the quickstart has the commands for this machine");
+  const commands = [...machineSteps.matchAll(/command: "([^"]+)"/g)].map(m => m[1].replace(/^pnpm /, "").replace("--user you", "--user <your login>").replace("../app/", "../<repo>/"));
+  assert.deepEqual(commands, block.trim().split("\n"), "the page's commands for this machine are the quickstart's");
   // The team side: boards, an agent's owner answers, a cluster keeps serving.
   assert.match(copy, /Your whole team on one board/);
   assert.match(copy, /only its owner can answer/);

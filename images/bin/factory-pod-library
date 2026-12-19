@@ -1,15 +1,40 @@
 #!/usr/bin/env bash
-# factory-pod-library --once | --watch -- keeps the shared LIBRARY SKILLS of the
-# developer's workspace at a connected service available to the pod's coding
-# agents. It runs INSIDE A MEMBER as the developer (factory-start
-# opens a `library` window with `--watch` in the pod's coordination member; the
-# entrypoint runs `--once` at the end of a boot), and it calls that service
-# through the pod's egress proxy exactly as the `clanker` MCP server does: the
-# member holds only the PLACEHOLDER token for the connect-backed secret and the
-# proxy swaps in the developer's real, connected key on the way out. No value
-# in the environment means nothing is asked and nothing is judged; what the
-# server (or the proxy, for a key with no connection) ANSWERS decides the rest,
-# below.
+# factory-pod-library --once | --watch | --targets -- keeps the shared LIBRARY
+# SKILLS of the developer's workspace at a connected service available to the
+# pod's coding agents that cannot load them over MCP. It runs INSIDE A MEMBER as
+# the developer (factory-start opens a `library` window with `--watch` in the
+# pod's coordination member when there is a folder to keep; the entrypoint runs
+# `--once` at the end of a boot), and it calls that service through the pod's
+# egress proxy exactly as the `clanker` MCP server does: the member holds only
+# the PLACEHOLDER token for the connect-backed secret and the proxy swaps in the
+# developer's real, connected key on the way out. No value in the environment
+# means nothing is asked and nothing is judged; what the server (or the proxy,
+# for a key with no connection) ANSWERS decides the rest, below.
+#
+# Who gets a copy. Each harness the pod runs, read from the manifest, reads a
+# folder of the shared root:
+#
+#   harness      in the pod when                            folder
+#   claude       always (the CLI is in every member)        .claude/skills
+#   claude-chat  coordination, agents.chat on, `claude` in   .claude/skills
+#                agents.chat.harnesses (claude-agent-acp)
+#   codex        agents.codex, or `codex` in the chat        .agents/skills
+#   antigravity  agents.antigravity, or `antigravity` in     .agents/skills
+#                the chat
+#
+# A folder gets the copy when a harness of the pod reads it; every other folder
+# holds none (what this script installed there is removed). Codex and the
+# Antigravity CLI read `.agents/skills` only from their working directory up to
+# the repository's root, and every repository of a pod is a checkout under the
+# shared root, so the member's user scope is pointed at the shared copy as well
+# (home_links, below): one link for Codex, one entry of the Antigravity CLI's
+# skills.json. A harness that loads a connected server's skills over MCP (the
+# `io.modelcontextprotocol/skills` extension) would need no copy:
+# MCP_SKILL_HARNESSES lists those, and it stays empty until the connected
+# service serves its library as `skill://` resources and a live run proves the
+# pinned harness lists them (tests/base-image-pins.test.ts says what it takes).
+# `--targets` prints the folders, one per line, for a pod with a connect-backed
+# server (nothing otherwise) and asks nothing of the network.
 #
 # Inputs
 #   $FACTORY_MANIFEST (default /etc/factory/manifest.json): the `agents.http[]`
@@ -20,22 +45,34 @@
 #   Scope in v1: the key's HOME workspace (no `x-workspace-id` header): a
 #   delegated key cannot list the workspaces it covers over REST.
 # Output
-#   $ROOT/.claude/skills/ce-home--<slug>/   one directory per shared skill, its
+#   $ROOT/<folder>/ce-home--<slug>/   one directory per shared skill in each
+#     folder that gets a copy (above), its
 #     files 0444 in 0555 directories, plus `.clanker-managed` (JSON: workspace,
 #     slug, the manifest's sha and a digest of its file list). Only `kind: skill`
 #     items are installed; agents are listed in the status file and nothing
 #     else (their tool lists are that service's tool ids, not this harness's).
-#   $ROOT/.claude/library.status   JSON: state, counts, last error. No secret.
+#   $HOME/.agents/skills/ce-pod-library   (Codex) a link to $ROOT/.agents/skills,
+#     and $HOME/.gemini/config/skills.json   (the Antigravity CLI) a file whose
+#     one entry is that folder, while it is kept; each is removed when it is not
+#     and it is still exactly what this script made. Somebody's own file or
+#     link of that name is left alone.
+#   $ROOT/.claude/library.status   JSON: state, the folders kept, the harnesses
+#     that load MCP skills, counts (per copy), last error. No secret.
 #     (/run/factory is root's; the developer cannot write there.)
+#     State `mcp`: every harness of the pod loads MCP skills, nothing is copied
+#     and the server is not asked (none can be today: the list is empty).
 #
 # Rules: a directory without the marker is never touched, removed or replaced;
 # every file is verified (size, sha256) against the manifest BEFORE anything is
 # installed and one mismatch refuses the whole item (the old one stays); an item
 # is written to a temp directory beside its final name and renamed into place;
 # slugs and paths are validated against the same patterns the server uses and
-# are the only strings ever joined into a path; no symlink is created or
-# followed (a symlink in the way refuses the item); one flock on
-# $ROOT/.claude/.library.lock so members never race.
+# are the only strings ever joined into a path; no symlink is followed (a
+# symlink in the way refuses the item, and a folder that is a symlink, or sits
+# under one, is never written: a kept one is left out of this pass with a
+# warning, any other is not cleared); the one link created is Codex's
+# user-scope link to the shared copy; one flock on $ROOT/.claude/.library.lock
+# so members never race.
 #
 # The bearer reaches curl as a config on stdin only: never argv, never a log.
 #
@@ -69,13 +106,20 @@
 # a way out: any answer of the server, or the 24 hours. A skill the manifest no
 # longer lists is removed on the next ok, as before.
 #
-# Exit (--once): 0 done / unconnected / busy | 1 an error (the old state kept
-# for at most 24 hours) | 2 usage.
+# Exit (--once): 0 done / unconnected / nothing to copy / busy | 1 an error
+# (the old state kept for at most 24 hours) | 2 usage.
 set -uo pipefail
 
 ROOT="${FACTORY_WORKSPACES_DIR:-/workspace}"
 CLAUDE_DIR="$ROOT/.claude"
-SKILLS="$CLAUDE_DIR/skills"
+# Every folder this script may keep a copy in, relative to $ROOT. SKILLS is the
+# one a step works on.
+FOLDERS=(.claude/skills .agents/skills)
+SKILLS=""
+TARGETS=()
+# The harnesses that load a connected server's skills over MCP: no copy for them.
+# Empty: the connected service serves no `skill://` resources yet.
+MCP_SKILL_HARNESSES=""
 LOCK="$CLAUDE_DIR/.library.lock"
 STATUS="${FACTORY_LIBRARY_STATUS:-$CLAUDE_DIR/library.status}"
 MANIFEST="${FACTORY_MANIFEST:-${FACTORY_STATE_DIR:-/etc/factory}/manifest.json}"
@@ -150,6 +194,102 @@ resolve_server() {
   return 0
 }
 
+# pod_harnesses -- the harnesses of this pod (the table in the header), one per
+# line, from the resolved manifest. A manifest that cannot be read names only
+# the CLI that every member has.
+pod_harnesses() {
+  echo claude
+  [ -r "$MANIFEST" ] || return 0
+  jq -r '
+    (if .coordination != null and .agents.chat.enabled != false then (.agents.chat.harnesses // []) else [] end) as $chat
+    | (if ($chat | index("claude")) != null then "claude-chat" else empty end),
+      (if .agents.codex == true or ($chat | index("codex")) != null then "codex" else empty end),
+      (if .agents.antigravity == true or ($chat | index("antigravity")) != null then "antigravity" else empty end)
+  ' "$MANIFEST" 2>/dev/null || true
+}
+
+# harness_folder HARNESS -- the folder of the shared root the harness reads.
+harness_folder() {
+  case "$1" in
+    claude | claude-chat) echo .claude/skills ;;
+    codex | antigravity) echo .agents/skills ;;
+    *) return 1 ;;
+  esac
+}
+
+# library_targets -- TARGETS: the folders that get a copy, in FOLDERS order.
+library_targets() {
+  local h f want=" "
+  TARGETS=()
+  while IFS= read -r h; do
+    [ -n "$h" ] || continue
+    case " $MCP_SKILL_HARNESSES " in *" $h "*) continue ;; esac
+    f="$(harness_folder "$h")" || continue
+    want="$want$f "
+  done < <(pod_harnesses)
+  for f in "${FOLDERS[@]}"; do
+    case "$want" in *" $f "*) TARGETS+=("$f") ;; esac
+  done
+}
+
+# folder_linked FOLDER -- is the folder, or the folder it sits in, a symlink?
+# Such a folder is somebody's link (an HQ's `.agents`, say): never written.
+folder_linked() {
+  [ -L "$ROOT/${1%/*}" ] || [ -L "$ROOT/$1" ]
+}
+
+# home_links -- point the member's user scope at the shared `.agents/skills`
+# copy while it is kept, for the harnesses that read it: Codex and the
+# Antigravity CLI read `.agents/skills` only from their working directory up to
+# the repository's root, never the shared root above every repository.
+#   Codex: $HOME/.agents/skills/ce-pod-library -> $ROOT/.agents/skills (it
+#     follows a linked folder and finds each skill one level down).
+#   The Antigravity CLI: $HOME/.gemini/config/skills.json naming that folder
+#     (its user-scope folder is read one level deep, so a link to a folder of
+#     skills would not be enough).
+# Each is made only where nothing of that name is there, and removed only when
+# it is still exactly what this made; anything else is left and said once.
+HOME_LINK=".agents/skills/ce-pod-library"
+AGY_SKILLS=".gemini/config/skills.json"
+home_links() {
+  local h kept=0 codex=0 agy=0 link want cfg body
+  [ -n "${HOME:-}" ] && [ -d "$HOME" ] || return 0
+  case " ${TARGETS[*]:-} " in *" .agents/skills "*) kept=1 ;; esac
+  if [ "$kept" = 1 ]; then
+    while IFS= read -r h; do
+      case "$h" in codex) codex=1 ;; antigravity) agy=1 ;; esac
+    done < <(pod_harnesses)
+  fi
+  want="$ROOT/.agents/skills"
+  link="$HOME/$HOME_LINK"
+  if [ "$codex" = 1 ]; then
+    if [ -L "$link" ]; then
+      [ "$(readlink -- "$link")" = "$want" ] || warn "$link points elsewhere; left alone"
+    elif [ -e "$link" ]; then
+      warn "$link is not a link of this script; left alone"
+    else
+      mkdir -p -- "${link%/*}" 2>/dev/null && ln -s -- "$want" "$link" 2>/dev/null \
+        && say "linked $link" || warn "cannot link $link"
+    fi
+  elif [ -L "$link" ] && [ "$(readlink -- "$link")" = "$want" ]; then
+    rm -f -- "$link" && say "unlinked $link"
+  fi
+  cfg="$HOME/$AGY_SKILLS"
+  body="$(jq -cn --arg p "$want" '{entries: [{path: $p}]}')"
+  if [ "$agy" = 1 ]; then
+    if [ -L "$cfg" ] || { [ -e "$cfg" ] && [ "$(cat -- "$cfg" 2>/dev/null)" != "$body" ]; }; then
+      jq -e --arg p "$want" '[.entries[]?.path] | index($p) != null' "$cfg" >/dev/null 2>&1 \
+        || warn "$cfg is somebody's own; add {\"path\": \"$want\"} to its entries for the Antigravity CLI"
+    elif [ ! -e "$cfg" ]; then
+      mkdir -p -- "${cfg%/*}" 2>/dev/null && printf '%s\n' "$body" > "$cfg" 2>/dev/null \
+        && say "wrote $cfg" || warn "cannot write $cfg"
+    fi
+  elif [ -f "$cfg" ] && [ ! -L "$cfg" ] && [ "$(cat -- "$cfg" 2>/dev/null)" = "$body" ]; then
+    rm -f -- "$cfg" && say "removed $cfg"
+  fi
+  return 0
+}
+
 # http_get URL OUT MAXBYTES -- the status code on stdout ("000" on a transport
 # failure). No redirect is followed. The bearer is a curl config on stdin.
 http_get() {
@@ -186,11 +326,13 @@ write_status() { # STATE [ERROR]
   cred="$(state_read "$CRED_STATE" 2>/dev/null || true)"
   jq -n --arg state "$1" --arg err "${2:-}" --arg at "$(now)" --arg origin "$ORIGIN" --arg ws "$TAG" \
     --arg checked "$checked" --arg cred "$cred" \
+    --arg folders "${TARGETS[*]:-}" --arg mcp "$MCP_SKILL_HARNESSES" \
     --argjson agents "$AGENTS_JSON" \
     --argjson installed "$N_INSTALLED" --argjson updated "$N_UPDATED" --argjson unchanged "$N_UNCHANGED" \
     --argjson removed "$N_REMOVED" --argjson refused "$N_REFUSED" --argjson skipped "$N_SKIPPED" \
     '{state: $state, at: $at, checked_at: (if $checked == "" then null else $checked end),
       credential: (if $cred == "" then null else $cred end), workspace: $ws, origin: $origin,
+      folders: ($folders | split(" ") | map(select(. != ""))), mcp: ($mcp | split(" ") | map(select(. != ""))),
       skills: {installed: $installed, updated: $updated, unchanged: $unchanged, removed: $removed, refused: $refused, skipped: $skipped},
       agents: $agents, error: (if $err == "" then null else $err end)}' > "$tmp" 2>/dev/null \
     && chmod 0644 "$tmp" && mv -f -- "$tmp" "$STATUS" || rm -f -- "$tmp"
@@ -210,12 +352,15 @@ library_transition() {
   esac
 }
 
-# has_managed -- is any skill directory of ours installed?
+# has_managed -- is any skill directory of ours installed, in any folder?
 has_managed() {
-  local d
-  for d in "$SKILLS/$PREFIX"*; do
-    [ -e "$d" ] || [ -L "$d" ] || continue
-    is_managed "$d" && return 0
+  local d f
+  for f in "${FOLDERS[@]}"; do
+    folder_linked "$f" && continue
+    for d in "$ROOT/$f/$PREFIX"*; do
+      [ -e "$d" ] || [ -L "$d" ] || continue
+      is_managed "$d" && return 0
+    done
   done
   return 1
 }
@@ -269,15 +414,19 @@ refusal_body() {
   [ -n "$c" ] && [ "$c" != "<" ]
 }
 
-# clear_managed -- remove every skill directory this script installed (and only
-# those). A refusal and an expiry both end here.
+# clear_managed [FOLDER...] -- remove every skill directory this script
+# installed (and only those) in the folders named, else in every folder. A
+# refusal and an expiry both end here, and so does a folder no harness needs.
 clear_managed() {
-  local d name
-  for d in "$SKILLS/$PREFIX"*; do
-    [ -e "$d" ] || [ -L "$d" ] || continue
-    is_managed "$d" || continue
-    name="${d##*/}"
-    rmtree "$d" && { N_REMOVED=$((N_REMOVED + 1)); say "removed $name"; }
+  local d f
+  [ "$#" -gt 0 ] || set -- "${FOLDERS[@]}"
+  for f in "$@"; do
+    [ -d "$ROOT/$f" ] && ! folder_linked "$f" || continue
+    for d in "$ROOT/$f/$PREFIX"*; do
+      [ -e "$d" ] || [ -L "$d" ] || continue
+      is_managed "$d" || continue
+      rmtree "$d" && { N_REMOVED=$((N_REMOVED + 1)); say "removed ${d##*/} in $f"; }
+    done
   done
   return 0
 }
@@ -329,11 +478,13 @@ is_managed() {
     && jq -e --arg w "$TAG" '.managed == true and .workspace == $w' "$1/$MARKER" >/dev/null 2>&1
 }
 
-# install_item ITEM_JSON -- one validated skill. Sets ITEM_RESULT to
-# installed|updated|unchanged|refused|skipped.
+# install_item ITEM_JSON [FROM] -- one validated skill into $SKILLS. FROM, a
+# managed copy of the same item in another folder, is where the files are read
+# instead of the server (each still checked against the manifest). Sets
+# ITEM_RESULT to installed|updated|unchanged|refused|skipped.
 ITEM_RESULT=""
 install_item() {
-  local item="$1" slug sha digest dest tmp old path size want got n=0 rel code
+  local item="$1" from="${2:-}" slug sha digest dest tmp old path size want got n=0 rel code
   slug="$(jq -r '.slug' <<<"$item")"
   sha="$(jq -r '.sha256' <<<"$item")"
   digest="$(jq -r '.files | sort_by(.path)[] | "\(.path) \(.size) \(.sha256)"' <<<"$item" | sha256sum | cut -d' ' -f1)"
@@ -361,7 +512,12 @@ install_item() {
     if [ -e "$rel" ] || [ -L "$rel" ]; then
       rmtree "$tmp"; warn "$slug: $path collides with another path; refused"; ITEM_RESULT=refused; return 0
     fi
-    code="$(http_get "$ORIGIN/api/v1/library/pod-items/skill/$slug/files/$path" "$rel" "$MAX_FILE")"
+    if [ -n "$from" ]; then
+      code=000
+      [ -f "$from/$path" ] && [ ! -L "$from/$path" ] && cp -- "$from/$path" "$rel" 2>/dev/null && code=200
+    else
+      code="$(http_get "$ORIGIN/api/v1/library/pod-items/skill/$slug/files/$path" "$rel" "$MAX_FILE")"
+    fi
     if [ "$code" != 200 ] || [ -L "$rel" ] || [ ! -f "$rel" ]; then
       rmtree "$tmp"; warn "$slug: $path answered HTTP $code; refused"; ITEM_RESULT=refused; return 0
     fi
@@ -396,15 +552,36 @@ install_item() {
   return 0
 }
 
-# sync_once -- the whole pass, under the lock. 0 ok | 10 unconnected | 1 error.
+# sync_once -- the whole pass, under the lock. 0 ok | 10 unconnected or
+# nothing to copy | 1 error.
 sync_once() {
-  local body="" code manifest_file items_file total count raw_slugs d name slug res total_declared
+  local body="" code manifest_file items_file total count raw_slugs d f name slug res total_declared from
+  local others=() kept=()
   [ -d "$ROOT" ] || return 0
-  if [ -L "$CLAUDE_DIR" ] || [ -L "$SKILLS" ] || [ -L "$LOCK" ]; then
-    warn "$CLAUDE_DIR, $SKILLS or the lock is a symlink; nothing is synced"
+  if [ -L "$CLAUDE_DIR" ] || [ -L "$LOCK" ]; then
+    warn "$CLAUDE_DIR or the lock $LOCK is a symlink; nothing is synced"
     return 1
   fi
-  mkdir -p -- "$SKILLS" 2>/dev/null || { warn "cannot create $SKILLS"; return 1; }
+  library_targets
+  # A kept folder that is a symlink, or sits under one, is somebody's link (an
+  # HQ's `.agents` linked into the root, say): it is left out of this pass and
+  # the other folders are kept as usual.
+  for f in "${TARGETS[@]}"; do
+    if folder_linked "$f"; then
+      warn "$ROOT/$f or its parent is a symlink; no copy is kept there"
+    else
+      kept+=("$f")
+    fi
+  done
+  if [ "${#TARGETS[@]}" -gt 0 ] && [ "${#kept[@]}" -eq 0 ]; then
+    warn "every folder to keep is a symlink; nothing is synced"
+    return 1
+  fi
+  TARGETS=("${kept[@]}")
+  mkdir -p -- "$CLAUDE_DIR" 2>/dev/null || { warn "cannot create $CLAUDE_DIR"; return 1; }
+  for f in "${TARGETS[@]}"; do
+    mkdir -p -- "$ROOT/$f" 2>/dev/null || { warn "cannot create $ROOT/$f"; return 1; }
+  done
   exec 9>"$LOCK" || { warn "cannot open $LOCK"; return 1; }
   if ! flock -n 9; then
     say "another sync holds the lock; skipped"
@@ -413,9 +590,24 @@ sync_once() {
   fi
   trap cleanup EXIT
   # Leftovers of a run that died between its renames.
-  for d in "$SKILLS"/.ce-new.* "$SKILLS"/.ce-old.*; do
-    [ -d "$d" ] && [ ! -L "$d" ] && rmtree "$d"
+  for f in "${FOLDERS[@]}"; do
+    folder_linked "$f" && continue
+    for d in "$ROOT/$f"/.ce-new.* "$ROOT/$f"/.ce-old.*; do
+      [ -d "$d" ] && [ ! -L "$d" ] && rmtree "$d"
+    done
   done
+  # A folder no harness of the pod needs holds no copy: one that loads MCP
+  # skills lists them from the server, and a copy beside them would be a second
+  # list that can go stale. This asks nothing of the server.
+  for f in "${FOLDERS[@]}"; do
+    case " ${TARGETS[*]:-} " in *" $f "*) ;; *) others+=("$f") ;; esac
+  done
+  [ "${#others[@]}" -eq 0 ] || clear_managed "${others[@]}"
+  home_links
+  if [ "${#TARGETS[@]}" -eq 0 ]; then
+    write_status mcp
+    return 10
+  fi
   if ! resolve_server; then
     N_SKIPPED=0
     write_status unconnected
@@ -469,29 +661,37 @@ sync_once() {
   [ "$N_REFUSED" -ge 0 ] || N_REFUSED=0
   [ "$N_REFUSED" -eq 0 ] || warn "$N_REFUSED manifest item(s) failed validation (slug, path, size or hash shape) and are refused"
 
-  # Install / update.
+  # Install / update, in each folder that gets a copy. The first is fetched
+  # from the server; the others are read from that verified copy.
   while IFS= read -r item; do
     [ -n "$item" ] || continue
     slug="$(jq -r '.slug' <<<"$item")"
-    install_item "$item"
-    case "$ITEM_RESULT" in
-      installed) N_INSTALLED=$((N_INSTALLED + 1)); say "installed $PREFIX$slug" ;;
-      updated) N_UPDATED=$((N_UPDATED + 1)); say "updated $PREFIX$slug" ;;
-      unchanged) N_UNCHANGED=$((N_UNCHANGED + 1)) ;;
-      skipped) N_SKIPPED=$((N_SKIPPED + 1)) ;;
-      *) N_REFUSED=$((N_REFUSED + 1)) ;;
-    esac
+    from=""
+    for f in "${TARGETS[@]}"; do
+      SKILLS="$ROOT/$f"
+      install_item "$item" "$from"
+      case "$ITEM_RESULT" in
+        installed) N_INSTALLED=$((N_INSTALLED + 1)); say "installed $PREFIX$slug in $f" ;;
+        updated) N_UPDATED=$((N_UPDATED + 1)); say "updated $PREFIX$slug in $f" ;;
+        unchanged) N_UNCHANGED=$((N_UNCHANGED + 1)) ;;
+        skipped) N_SKIPPED=$((N_SKIPPED + 1)) ;;
+        *) N_REFUSED=$((N_REFUSED + 1)) ;;
+      esac
+      case "$ITEM_RESULT" in installed | updated | unchanged) [ -n "$from" ] || from="$SKILLS/$PREFIX$slug" ;; esac
+    done
   done < "$items_file"
 
   # Remove managed directories whose item is no longer in the manifest.
-  for d in "$SKILLS/$PREFIX"*; do
-    [ -e "$d" ] || [ -L "$d" ] || continue
-    is_managed "$d" || continue
-    name="${d##*/}"
-    slug="${name#"$PREFIX"}"
-    if ! printf '%s\n' "$raw_slugs" | grep -qxF -- "$slug"; then
-      rmtree "$d" && { N_REMOVED=$((N_REMOVED + 1)); say "removed $name (no longer shared)"; }
-    fi
+  for f in "${TARGETS[@]}"; do
+    for d in "$ROOT/$f/$PREFIX"*; do
+      [ -e "$d" ] || [ -L "$d" ] || continue
+      is_managed "$d" || continue
+      name="${d##*/}"
+      slug="${name#"$PREFIX"}"
+      if ! printf '%s\n' "$raw_slugs" | grep -qxF -- "$slug"; then
+        rmtree "$d" && { N_REMOVED=$((N_REMOVED + 1)); say "removed $name in $f (no longer shared)"; }
+      fi
+    done
   done
   write_status ok
   return 0
@@ -521,9 +721,20 @@ watch() {
   done
 }
 
+# targets -- the folders that get a copy, for a pod with a connect-backed server.
+targets() {
+  local f
+  [ -r "$MANIFEST" ] || return 0
+  jq -e '[.agents.http[]? | select(.connect != null)] | length > 0' "$MANIFEST" >/dev/null 2>&1 || return 0
+  library_targets
+  for f in "${TARGETS[@]}"; do printf '%s\n' "$f"; done
+  return 0
+}
+
 [ -n "${FACTORY_ENTRYPOINT_SOURCED:-}" ] && return 0
 case "${1:-}" in
   --once) once; exit $? ;;
   --watch) watch ;;
-  *) echo "usage: factory-pod-library --once | --watch" >&2; exit 2 ;;
+  --targets) targets; exit $? ;;
+  *) echo "usage: factory-pod-library --once | --watch | --targets" >&2; exit 2 ;;
 esac

@@ -1,0 +1,15 @@
+{
+  "files": {
+    "overmind": {
+      "version": "2.5.1",
+      "amd64": {
+        "url": "https://github.com/DarthSim/overmind/releases/download/v2.5.1/overmind-v2.5.1-linux-amd64.gz",
+        "sha256": "a17159b8e97d13f3679a4e8fbc9d4747f82d5af9f6d32597b72821378b5d0b6f"
+      },
+      "arm64": {
+        "url": "https://github.com/DarthSim/overmind/releases/download/v2.5.1/overmind-v2.5.1-linux-arm64.gz",
+        "sha256": "42cb6d79c8adcf4c68dfb2ddf09e63a0803b023af5b17d42e05ccbfa4b86bee2"
+      }
+    }
+  }
+}

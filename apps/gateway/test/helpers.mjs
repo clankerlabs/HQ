@@ -79,6 +79,17 @@ export function appDir() {
   return dir;
 }
 
+// The variables that name a machine's proxy. A gateway that finds one sends its outbound calls through a relay on
+// a unix socket in its data folder (lib/serve.mjs), which is right for a machine behind a proxy and not what
+// these suites are about: a test server runs as it would on a machine with none, so a developer's or a sandbox's
+// own proxy does not change the config the tests read. egress-relay.test.mjs names the one it wants itself.
+const PROXY_VARS = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"];
+function withoutProxy(env = process.env) {
+  const out = { ...env };
+  for (const k of PROXY_VARS) delete out[k];
+  return out;
+}
+
 // Starts workerd through lib/serve.mjs (or through bin/gateway-server.mjs when viaCli is set).
 // With `app` (a directory) the web app is served too, on `appUrl`.
 export async function testServer({ github = {}, secrets = {}, tunables = {}, cluster = null, dataDir, viaCli = false, app = "", port: wanted } = {}) {
@@ -96,10 +107,10 @@ export async function testServer({ github = {}, secrets = {}, tunables = {}, clu
     const appEnv = app ? { GATEWAY_APP_DIR: app, GATEWAY_APP_PORT: String(appPort) } : {};
     child = spawn(process.execPath, [SERVER_CLI, "serve", "--port", String(port), "--data", dataDir], {
       stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, ...tunables, ...github, ...secrets, ...(cluster ?? {}), ...appEnv },
+      env: { ...withoutProxy(), ...tunables, ...github, ...secrets, ...(cluster ?? {}), ...appEnv },
     });
   } else {
-    ({ child, url } = startServer({ port, dataDir, github, secrets, tunables, cluster, app: app ? { dir: app, port: appPort } : null, stdio: ["ignore", "pipe", "pipe"] }));
+    ({ child, url } = startServer({ port, dataDir, github, secrets, tunables, cluster, app: app ? { dir: app, port: appPort } : null, stdio: ["ignore", "pipe", "pipe"], env: withoutProxy() }));
   }
   child.stdout.on("data", (d) => (log += d));
   child.stderr.on("data", (d) => (log += d));

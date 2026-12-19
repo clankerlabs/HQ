@@ -1,0 +1,13 @@
+{
+  "id": "tailscale",
+  "version": "1.0.0",
+  "name": "Tailscale",
+  "description": "The Tailscale client (`tailscale`, `tailscaled`) from Tailscale's stable apt repository, so the container joins the tailnet as its own device and ssh and mosh reach it peer to peer. The install stops when the installed version is below minVersion: from 1.106 on, two devices that both run it use a hybrid post-quantum key exchange (ML-KEM-768 with X25519). It also installs iptables and ip6tables, which a pod's front door (`factory-pod-front`) needs beside it.",
+  "options": {
+    "minVersion": {
+      "type": "string",
+      "default": "1.106",
+      "description": "The oldest Tailscale the image may carry (images/base/tailscale.pin.json holds the same number)."
+    }
+  }
+}

@@ -5,7 +5,7 @@ import {
   defaultSshRunner,
   remoteShell,
   sshDestination,
-} from "../src/host/ssh.js";
+} from "../src/transport/ssh.js";
 import { HostSpecSchema } from "../src/schema/host.js";
 
 /**
@@ -38,19 +38,21 @@ describe("the remote shell", () => {
     expect(() => sshDestination({ user: "root", host: "a b" })).toThrow(
       /not a host name/,
     );
-    const spec = (existingHost: unknown) =>
+    const spec = (ssh: { address: string; user: string }) =>
       HostSpecSchema.safeParse({
         id: "dev",
         zone: "example.com",
-        compute: { provider: "existing-host", existingHost },
+        machine: { provider: "existing" },
+        runtime: "compose",
+        transport: { provider: "ssh", ssh },
       });
     const messages = (r: ReturnType<typeof spec>) =>
       r.success ? [] : r.error.issues.map((i) => i.message);
     expect(
-      messages(spec({ address: "-oProxyCommand=id", sshUser: "root" })),
+      messages(spec({ address: "-oProxyCommand=id", user: "root" })),
     ).toContain("a host name or an IP address");
     expect(
-      messages(spec({ address: "203.0.113.7", sshUser: "-l root" })),
+      messages(spec({ address: "203.0.113.7", user: "-l root" })),
     ).toContain("a login name: letters, digits, `_`, `.` and `-`");
   });
 

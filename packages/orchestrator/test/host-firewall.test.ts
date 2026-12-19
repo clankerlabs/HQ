@@ -14,14 +14,16 @@ import {
   renderHostNft,
   settleHostFirewall,
 } from "../src/host/host-firewall.js";
-import { inboundRules } from "../src/providers/compute/firewall.js";
+import { inboundRules } from "../src/providers/machine/firewall.js";
 import { HostSpecSchema } from "../src/schema/host.js";
 import { freshSpec } from "./helpers/specs.js";
 
 const existing = freshSpec({
-  compute: {
-    provider: "existing-host",
-    existingHost: { address: "198.51.100.7", sshUser: "ubuntu" },
+  machine: { provider: "existing" },
+  runtime: "compose",
+  transport: {
+    provider: "ssh",
+    ssh: { address: "198.51.100.7", user: "ubuntu" },
   },
   ingress: { provider: "none" },
 } as never);
@@ -31,10 +33,10 @@ describe("hostFirewallEnabled", () => {
     expect(hostFirewallEnabled(freshSpec())).toBe(true);
     expect(hostFirewallEnabled(existing)).toBe(false);
     const on = structuredClone(existing);
-    on.compute.firewall.host = true;
+    on.machine.firewall.host = true;
     expect(hostFirewallEnabled(on)).toBe(true);
     const off = freshSpec();
-    off.compute.firewall.host = false;
+    off.machine.firewall.host = false;
     expect(hostFirewallEnabled(off)).toBe(false);
   });
 });
@@ -89,9 +91,9 @@ describe("renderHostNft", () => {
 
   it("opens to the world exactly what the cloud firewall opens: the SAME list, so they cannot disagree", () => {
     const spec = freshSpec();
-    spec.compute.firewall.ssh = true;
-    spec.compute.firewall.mosh = true;
-    spec.compute.firewall.web = true;
+    spec.machine.firewall.ssh = true;
+    spec.machine.firewall.mosh = true;
+    spec.machine.firewall.web = true;
     const t = renderHostNft(spec);
     const lines = inboundRules(spec, false).filter(
       (r) => r.protocol !== "icmp",
@@ -121,8 +123,8 @@ describe("renderHostNft", () => {
     () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), "host-nft-"));
       const open = freshSpec();
-      open.compute.firewall.ssh = true;
-      open.compute.firewall.web = true;
+      open.machine.firewall.ssh = true;
+      open.machine.firewall.web = true;
       for (const [name, spec] of [
         ["closed", freshSpec()],
         ["open", open],
@@ -344,10 +346,10 @@ describe("the host table, probed from a container", () => {
   });
 });
 
-describe("compute.firewall.sshFrom: who may open port 22", () => {
+describe("machine.firewall.sshFrom: who may open port 22", () => {
   it("on an existing host needs the host's own firewall, which is the only one holding it", () => {
     const base = structuredClone(existing);
-    base.compute.firewall = {
+    base.machine.firewall = {
       ssh: true,
       sshFrom: ["203.0.113.0/24"],
       mosh: false,
@@ -355,13 +357,13 @@ describe("compute.firewall.sshFrom: who may open port 22", () => {
     const refused = HostSpecSchema.safeParse(base);
     expect(refused.success).toBe(false);
     expect(JSON.stringify(refused.error?.issues)).toContain("sshFrom");
-    base.compute.firewall.host = true;
+    base.machine.firewall.host = true;
     expect(HostSpecSchema.safeParse(base).success).toBe(true);
   });
 
   const open = () => {
     const spec = structuredClone(existing);
-    spec.compute.firewall.ssh = true;
+    spec.machine.firewall.ssh = true;
     return spec;
   };
   const ssh = (spec: ReturnType<typeof open>) =>
@@ -370,7 +372,7 @@ describe("compute.firewall.sshFrom: who may open port 22", () => {
   it("is anyone without a range, and exactly the listed ranges with one, in the cloud's rules", () => {
     expect(ssh(open()).sourceIps).toEqual(["0.0.0.0/0", "::/0"]);
     const narrowed = open();
-    narrowed.compute.firewall.sshFrom = ["203.0.113.0/24", "2001:db8::/32"];
+    narrowed.machine.firewall.sshFrom = ["203.0.113.0/24", "2001:db8::/32"];
     expect(ssh(narrowed).sourceIps).toEqual([
       "203.0.113.0/24",
       "2001:db8::/32",
@@ -379,7 +381,7 @@ describe("compute.firewall.sshFrom: who may open port 22", () => {
 
   it("stays open to anyone for the one bootstrap converge that joins the tailnet", () => {
     const spec = freshSpec();
-    spec.compute.firewall.sshFrom = ["203.0.113.0/24"];
+    spec.machine.firewall.sshFrom = ["203.0.113.0/24"];
     expect(
       inboundRules(spec, true).find((r) => r.port === "22")!.sourceIps,
     ).toEqual(["0.0.0.0/0", "::/0"]);
@@ -387,22 +389,22 @@ describe("compute.firewall.sshFrom: who may open port 22", () => {
 
   it("is the same list in the host's own table, one match per address family", () => {
     const spec = open();
-    spec.compute.firewall.host = true;
-    spec.compute.firewall.sshFrom = ["203.0.113.0/24", "2001:db8::/32"];
+    spec.machine.firewall.host = true;
+    spec.machine.firewall.sshFrom = ["203.0.113.0/24", "2001:db8::/32"];
     const t = renderHostNft(spec);
     expect(t).toContain("ip saddr { 203.0.113.0/24 } tcp dport 22 accept");
     expect(t).toContain("ip6 saddr { 2001:db8::/32 } tcp dport 22 accept");
     // One family open never widens the other.
     const half = open();
-    half.compute.firewall.host = true;
-    half.compute.firewall.sshFrom = ["::/0"];
+    half.machine.firewall.host = true;
+    half.machine.firewall.sshFrom = ["::/0"];
     expect(renderHostNft(half)).toContain(
       "meta nfproto ipv6 tcp dport 22 accept",
     );
     expect(renderHostNft(half)).not.toContain("meta nfproto ipv4 tcp dport 22");
     // Without a range the line has no source match at all.
     const anyone = open();
-    anyone.compute.firewall.host = true;
+    anyone.machine.firewall.host = true;
     expect(renderHostNft(anyone)).toMatch(/^\s+tcp dport 22 accept # SSH/m);
   });
 });

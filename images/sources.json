@@ -1,0 +1,70 @@
+{
+  "tools": {
+    "http://deb.debian.org/debian": "apt-get, from the base image's own sources (node:22-bookworm-slim), in both Dockerfiles and in the Features that install packages (Playwright's --with-deps installs through it too)",
+    "http://deb.debian.org/debian-security": "apt-get: the security updates the same sources name",
+    "https://registry.npmjs.org/": "pnpm and corepack: the image's own tools (pnpm add --global), the pnpm version corepack installs, and the gateway's and the web app's installs"
+  },
+  "server": {
+    "apt": {
+      "docker": {
+        "key": "https://download.docker.com/linux/ubuntu/gpg",
+        "fingerprint": "9DC858229FC7DD38854AE2D88D81803C0EBFCD88",
+        "source": "https://download.docker.com/linux/ubuntu noble stable"
+      },
+      "tailscale": {
+        "key": "https://pkgs.tailscale.com/stable/ubuntu/noble.noarmor.gpg",
+        "fingerprint": "2596A99EAAB33821893C0A79458CA832957F5868",
+        "source": "https://pkgs.tailscale.com/stable/ubuntu noble main"
+      }
+    },
+    "files": {
+      "sysbox": {
+        "version": "0.7.1",
+        "amd64": {
+          "url": "https://github.com/nestybox/sysbox/releases/download/v0.7.1/sysbox-ce_0.7.1.linux_amd64.deb",
+          "sha256": "9d6d5484f980d0a17f86c492c1262015c2afb66280bdb97215b79fde6a0261c5"
+        }
+      }
+    }
+  },
+  "redirects": {
+    "github.com": {
+      "release-assets.githubusercontent.com": "a release asset (overmind) is served from here after a redirect"
+    },
+    "api.github.com": {
+      "release-assets.githubusercontent.com": "a release asset fetched through the API (a Pulumi plugin under github://) is served from here after a redirect"
+    }
+  },
+  "registries": {
+    "docker.io": {
+      "registry-1.docker.io": "the registry API",
+      "auth.docker.io": "the pull token",
+      "production.cloudfront.docker.com": "the layers: the host a blob request redirects to",
+      "production.cloudflare.docker.com": "the layers, on the second host Docker names for them",
+      "docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com": "the layers, on the third host Docker names for them"
+    },
+    "ghcr.io": {
+      "ghcr.io": "the registry API and the pull token",
+      "pkg-containers.githubusercontent.com": "the layers"
+    },
+    "mirror.gcr.io": {
+      "mirror.gcr.io": "the registry API and the layers (Google's mirror of Docker Hub's official images, the same digests; `image.baseRegistry: mirror.gcr.io/library`)"
+    },
+    "public.ecr.aws": {
+      "public.ecr.aws": "the registry API and the pull token",
+      "d2glxqk2uabbnd.cloudfront.net": "the layers: the host a blob request redirects to"
+    }
+  },
+  "runtime": {
+    "base": {
+      "github.com": "clones and fetches (factory-sync, factory-pod-select, the entrypoint) and a developer's public keys (factory-authorized-keys, access.ssh.keySource github-keys)",
+      "api.github.com": "the pod's own CI, with a token the gateway brokers (factory-gh)",
+      "sshid.io": "a developer's keys when access.ssh.keySource is sshid (factory-authorized-keys)"
+    },
+    "gateway": {
+      "github.com": "sign-in with GitHub (OAuth)",
+      "api.github.com": "the GitHub App: installation tokens, push access, the people it admits",
+      "token.actions.githubusercontent.com": "the keys that verify a workflow's OIDC token"
+    }
+  }
+}

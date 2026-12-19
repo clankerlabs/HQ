@@ -116,7 +116,11 @@ export const GATEWAY_IMAGE_REPOSITORY = `${REPLICA.imageNamespace}/${REPLICA.gat
  */
 interface HostImageInput {
   image?:
-    | { namespace?: string | undefined; netImage?: string | undefined }
+    | {
+        namespace?: string | undefined;
+        netImage?: string | undefined;
+        signedBy?: string | undefined;
+      }
     | undefined;
   gateway?: { image?: string | undefined } | undefined;
 }
@@ -139,6 +143,44 @@ export function hostNetImage(spec: HostImageInput): string {
 /** The gateway image repository (no tag) of a host: `gateway.image`, else its namespace's. */
 export function hostGatewayImage(spec: HostImageInput): string {
   return spec.gateway?.image ?? gatewayImageRepository(spec.image?.namespace);
+}
+
+/**
+ * The branch of the engine's own repository that signs the replica's images: the engine has ONE trunk
+ * (`main`; nobody works on a second long-lived branch), and its `images.yml` runs from it alone.
+ */
+const REPLICA_SIGNED_BRANCH = "main";
+
+/** `owner/name@branch` of the replica's own pipeline: what signs the images of the replica's namespace. */
+export const REPLICA_IMAGE_SIGNER = `${REPLICA.engineRepository}@${REPLICA_SIGNED_BRANCH}`;
+
+/**
+ * Does this host name a registry image of its own (a namespace, a net image or a gateway image that is
+ * not built on the machine)? Such a host says who signs it (`image.signedBy`): the schema refuses one
+ * that does not, so the replica's signer is never assumed for an image the owner chose.
+ */
+function hostNamesRegistryImage(spec: HostImageInput): boolean {
+  const named = [
+    spec.image?.namespace,
+    spec.image?.netImage,
+    spec.gateway?.image,
+  ];
+  return named.some((r) => r !== undefined && !r.startsWith("localhost/"));
+}
+
+/**
+ * Who signs the images this host pulls from a registry, as `owner/name@branch`: `image.signedBy`, or,
+ * for a host that names no registry image of its own (so it pulls the replica's), the replica's own
+ * pipeline. A host that names a registry image has a signer (the schema refuses it otherwise), so
+ * the replica's is never the answer for it.
+ */
+export function hostImageSigner(spec: HostImageInput): string {
+  if (spec.image?.signedBy !== undefined) return spec.image.signedBy;
+  if (hostNamesRegistryImage(spec))
+    throw new Error(
+      "this host names a registry image and no `image.signedBy`: it says who signs the images it runs",
+    );
+  return REPLICA_IMAGE_SIGNER;
 }
 
 /**

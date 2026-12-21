@@ -16,6 +16,7 @@
 // is there when it declares its deployment) is named once and is no error where it is absent.
 
 import { MANIFEST_FILE } from "./config.mjs";
+import { ALLOW_FORM } from "./positive.mjs";
 
 const SPECIAL = new Set(".+^${}()|[]\\?");
 
@@ -42,6 +43,60 @@ export function globToRegExp(glob) {
     }
   }
   return new RegExp("^" + re + "$");
+}
+
+/**
+ * One `gate.allow` entry. The older rules lift one file and one rule (`path`). A positive rule
+ * (`positive.mjs`) lifts a literal, named by its `value` or by the `sha256` of it, in every file or in the
+ * `path` / `paths` given; a digest rule may also lift a file. An entry that names no literal for a rule that
+ * needs one would lift every address, id or key in a file, which is the broad exception this refuses.
+ */
+function checkAllowEntry(a) {
+  const form = ALLOW_FORM[a?.rule];
+  const bad = (why) =>
+    new Error(`export manifest: gate.allow ${a?.rule ?? "?"}: ${why}`);
+  if (
+    !a ||
+    typeof a.rule !== "string" ||
+    typeof a.reason !== "string" ||
+    a.reason.trim().length < 10
+  )
+    throw new Error(
+      "export manifest: gate.allow entries are { path, rule, reason }, one file and one rule each, with the reason written out",
+    );
+  const paths = a.paths === undefined ? [] : a.paths;
+  if (
+    (a.path !== undefined && typeof a.path !== "string") ||
+    !Array.isArray(paths) ||
+    paths.some((p) => typeof p !== "string" || !p)
+  )
+    throw bad("path is a string and paths a list of strings");
+  if (a.path !== undefined && paths.length)
+    throw bad("give path or paths, not both");
+  if (!form) {
+    if (typeof a.path !== "string" || !a.path || paths.length)
+      throw new Error(
+        "export manifest: gate.allow entries are { path, rule, reason }, one file and one rule each, with the reason written out",
+      );
+    if (a.value !== undefined || a.sha256 !== undefined)
+      throw bad("this rule lifts a file, not a literal");
+    return;
+  }
+  const hasSha = typeof a.sha256 === "string";
+  if (a.sha256 !== undefined && (!hasSha || !/^[0-9a-f]{64}$/.test(a.sha256)))
+    throw bad("sha256 is 64 lower-case hex digits");
+  if (a.value !== undefined && (typeof a.value !== "string" || !a.value))
+    throw bad("value is the literal");
+  if (form === "value") {
+    if (typeof a.value !== "string" || hasSha)
+      throw bad("name the literal with value");
+  } else {
+    if (a.value !== undefined)
+      throw bad("name the literal with its sha256, never the literal itself");
+    if (form === "sha256" && !hasSha) throw bad("name the literal with sha256");
+    if (form === "path-or-sha256" && !hasSha && typeof a.path !== "string")
+      throw bad("name a file with path, or a literal with its sha256");
+  }
 }
 
 /** Validates the manifest's shape; returns it. Throws a message naming the problem. */
@@ -118,19 +173,58 @@ export function parseManifest(raw) {
       throw new Error("export manifest: gate must be an object");
     if (g.shapes !== "warn" && g.shapes !== "error")
       throw new Error('export manifest: gate.shapes is "warn" or "error"');
-    if (
-      !Array.isArray(g.allow) ||
-      g.allow.some(
-        (a) =>
-          !a ||
-          typeof a.path !== "string" ||
-          typeof a.rule !== "string" ||
-          typeof a.reason !== "string" ||
-          a.reason.trim().length < 10,
-      )
-    )
+    if (!Array.isArray(g.allow))
       throw new Error(
         "export manifest: gate.allow entries are { path, rule, reason }, one file and one rule each, with the reason written out",
+      );
+    for (const a of g.allow) checkAllowEntry(a);
+    const reviewed = (key, shape) => {
+      if (g[key] === undefined) return;
+      if (
+        !Array.isArray(g[key]) ||
+        g[key].some(
+          (e) =>
+            !e ||
+            typeof e[shape] !== "string" ||
+            !e[shape] ||
+            typeof e.reason !== "string" ||
+            e.reason.trim().length < 10,
+        )
+      )
+        throw new Error(
+          `export manifest: gate.${key} entries are { ${shape}, reason }, with the reason written out`,
+        );
+    };
+    reviewed("rewritten", "token");
+  }
+  if (raw.acknowledged !== undefined) {
+    const list = raw.acknowledged;
+    const patterns = (e) =>
+      typeof e?.path === "string" && e.paths === undefined
+        ? [e.path]
+        : Array.isArray(e?.paths) && e.path === undefined && e.paths.length
+          ? e.paths
+          : null;
+    if (
+      !Array.isArray(list) ||
+      list.some((e) => {
+        const ps = patterns(e);
+        return (
+          !ps ||
+          ps.some(
+            (g) =>
+              typeof g !== "string" ||
+              !g ||
+              g.startsWith("/") ||
+              g.includes(".."),
+          ) ||
+          typeof e.reason !== "string" ||
+          e.reason.trim().length < 10
+        );
+      })
+    )
+      throw new Error(
+        "export manifest: acknowledged entries are { path, reason } or { paths, reason }: paths of the copy, or narrow globs, and the reason written out",
       );
   }
   return raw;

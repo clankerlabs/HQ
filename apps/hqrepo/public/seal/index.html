@@ -3,16 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6D1NfMZ/NToTuwoYaqjpn7LbFK6uBL3l4nPvHJgwLp8=' 'sha256-8Cgvv/QACLwpa6wToIn79lug9tNyMS05JZENrrqi1qU='; style-src 'sha256-qhmZdqR+TF4HwqP976WOUtKNRjuwLHUz//6IKnhq01M='; connect-src 'none'; img-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6D1NfMZ/NToTuwoYaqjpn7LbFK6uBL3l4nPvHJgwLp8=' 'sha256-RSHx0koYD05H9msQtetXv3xHNu4gjUBE2yJrMV+YCJ0='; style-src 'sha256-Cqgfe276XQlsRjduNRcqUT8s2SWY6rYGIQvldtAwUAs='; connect-src 'none'; img-src 'none'; form-action 'none'; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <meta name="color-scheme" content="light">
 <title>Seal secrets</title>
-<meta name="description" content="Seal secrets to a one-time public key in this browser, then paste the sealed text to your agent.">
+<meta name="description" content="Seal secrets to a one-time public key in this browser, then paste the sealed text to your own agent or workflow only.">
 <meta property="og:title" content="Seal secrets">
 <meta name="twitter:title" content="Seal secrets">
-<meta property="og:description" content="Seal secrets to a one-time public key in this browser, then paste the sealed text to your agent.">
-<meta name="twitter:description" content="Seal secrets to a one-time public key in this browser, then paste the sealed text to your agent.">
+<meta property="og:description" content="Seal secrets to a one-time public key in this browser, then paste the sealed text to your own agent or workflow only.">
+<meta name="twitter:description" content="Seal secrets to a one-time public key in this browser, then paste the sealed text to your own agent or workflow only.">
 <script>
       (function () {
         try {
@@ -70,6 +70,9 @@ button[disabled]{opacity:.5}
 .ok{border-left:8px solid var(--accent)}
 .out{margin-top:1.75rem}
 code{padding:1px 6px;background:var(--chalk);color:var(--accent);font:.88em var(--mono)}
+.fp{margin:.75rem 0;padding:.9rem .75rem;border:2px solid var(--chalk);border-left:8px solid var(--accent);background:var(--panel);color:var(--chalk);font:800 clamp(1.4rem,7vw,1.9rem)/1.25 var(--mono);letter-spacing:.04em;overflow-wrap:anywhere}
+.tick{display:flex;gap:.7rem;align-items:flex-start;margin:.9rem 0 0;font:700 16px/1.4 var(--mono)}
+input[type=checkbox]{flex:none;width:1.7rem;height:1.7rem;margin:0;accent-color:var(--signal)}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -77,10 +80,17 @@ code{padding:1px 6px;background:var(--chalk);color:var(--accent);font:.88em var(
 <header class="top"><svg class="mark" width="51.94" height="37.94" viewBox="0 0 51.94 37.94" role="img" aria-label="HQ"><g><path class="s" d="M7 30.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M0 30.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M0 30.94h7v7h-7z"/></g><g><path class="s" d="M21 30.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M14 30.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M14 30.94h7v7h-7z"/></g><g class="tail"><path class="s" d="M49 30.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M42 30.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M42 30.94h7v7h-7z"/></g><g><path class="s" d="M7 23.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M0 23.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M0 23.94h7v7h-7z"/></g><g><path class="s" d="M21 23.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M14 23.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M14 23.94h7v7h-7z"/></g><g><path class="s" d="M35 23.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M28 23.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M28 23.94h7v7h-7z"/></g><g><path class="s" d="M42 23.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M35 23.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M35 23.94h7v7h-7z"/></g><g><path class="s" d="M7 16.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M0 16.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M0 16.94h7v7h-7z"/></g><g><path class="s" d="M14 16.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M7 16.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M7 16.94h7v7h-7z"/></g><g><path class="s" d="M21 16.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M14 16.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M14 16.94h7v7h-7z"/></g><g><path class="s" d="M35 16.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M28 16.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M28 16.94h7v7h-7z"/></g><g><path class="s" d="M49 16.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M42 16.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M42 16.94h7v7h-7z"/></g><g><path class="s" d="M7 9.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M0 9.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M0 9.94h7v7h-7z"/></g><g><path class="s" d="M21 9.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M14 9.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M14 9.94h7v7h-7z"/></g><g><path class="s" d="M35 9.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M28 9.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M28 9.94h7v7h-7z"/></g><g><path class="s" d="M49 9.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M42 9.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M42 9.94h7v7h-7z"/></g><g><path class="s" d="M7 2.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M0 2.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M0 2.94h7v7h-7z"/></g><g><path class="s" d="M21 2.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M14 2.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M14 2.94h7v7h-7z"/></g><g><path class="s" d="M35 2.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M28 2.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M28 2.94h7v7h-7z"/></g><g><path class="s" d="M42 2.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M35 2.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M35 2.94h7v7h-7z"/></g><g><path class="s" d="M49 2.94l2.94 -2.94v7l-2.94 2.94z"/><path class="t" d="M42 2.94l2.94 -2.94h7l-2.94 2.94z"/><path class="f" d="M42 2.94h7v7h-7z"/></g></svg><b>Seal</b></header>
 <main>
 <h1>Seal secrets</h1>
-<p id="intro">Type each secret, tap Seal, then tap Copy and paste the sealed text to your agent. The secrets never leave this browser. The sealed text is not a secret: it opens only with the private key kept by the host.</p>
+<p id="intro">Compare the key fingerprint below with the one your agent or the run printed. Then type each secret, tap Seal, tap Copy and paste the sealed text to your own agent or workflow only. The secrets never leave this browser unsealed. The sealed text opens only with the private key that goes with the key in the link: if that key is not yours, whoever holds it can read what you seal.</p>
 
 <p id="nosupport" class="msg bad" role="alert" hidden>This browser cannot seal. Update it.</p>
 <p id="broken" class="msg bad" role="alert" hidden>This link is incomplete. Ask for a new one.</p>
+
+<section id="check" hidden>
+<h2>Check the key</h2>
+<p>What you type is sealed to the key with this fingerprint. It must be the same as the one your agent or the run printed. If it is not, or the link did not come from your own run, close this page and type nothing.</p>
+<p id="fp" class="fp" aria-live="polite"></p>
+<label class="tick" for="match"><input id="match" type="checkbox" disabled autocomplete="off" autocapitalize="off" spellcheck="false">This matches what my agent or the run printed.</label>
+</section>
 
 <form id="form" autocomplete="off">
 <p id="for" hidden></p>
@@ -91,7 +101,7 @@ code{padding:1px 6px;background:var(--chalk);color:var(--accent);font:.88em var(
 
 <section id="result" class="out" hidden>
 <h2>Sealed</h2>
-<p>Your secrets are sealed and the fields are cleared. Tap Copy, go back to your agent and paste. The sealed text is safe to paste in a chat.</p>
+<p>Your secrets are sealed and the fields are cleared. Tap Copy, go back to your agent and paste. Paste it only to your own agent or workflow. Anyone who can read where you paste it can read what you sealed, if the key above is not yours. The run log of a public repository is readable by anyone, so do not paste it into a workflow there.</p>
 <label for="out">Sealed text</label>
 <textarea id="out" readonly rows="5"></textarea>
 <button id="copy" type="button" class="second">Copy</button>
@@ -100,7 +110,7 @@ code{padding:1px 6px;background:var(--chalk);color:var(--accent);font:.88em var(
 
 <section id="how">
 <h2>How it works</h2>
-<p>This page seals your secrets with a public key, using the encryption built into your browser. The secrets never leave this browser. The page makes no network request and keeps nothing, and the fields are cleared as soon as the text is sealed. The key works once: after the host stores what you sealed, the key is replaced.</p>
+<p>This page seals your secrets with a public key, using the encryption built into your browser. The secrets never leave this browser unsealed. The page makes no network request and keeps nothing, and the fields are cleared as soon as the text is sealed. The key works once: after the host stores what you sealed, the key is replaced. The page cannot tell whose key is in the link, which is why it shows the fingerprint: only you can compare it with the one your own run printed.</p>
 <p>Your agent, or the host workflow with the action <code>secrets-inbox-open</code>, gives you this link with the public key and the names already in it. Once you have sealed, your agent runs the host workflow with the action <code>secrets-inbox-accept</code> and the sealed text, which stores the secrets.</p>
 </section>
 </main>
@@ -176,6 +186,18 @@ async function supported() {
   }
 }
 
+// The short fingerprint of an inbox public key, for a person to compare on two screens: the first 10 bytes of
+// sha256 over the 32 raw key bytes, as five groups of four hex digits joined by "-". The engine computes the
+// same (inboxKeyFingerprint), and a test holds them equal.
+async function fingerprint(publicKey) {
+  const subtle = globalThis.crypto && globalThis.crypto.subtle;
+  if (!subtle) throw new Error("unsupported");
+  const digest = new Uint8Array(await subtle.digest("SHA-256", fromB64url(publicKey)));
+  let hex = "";
+  for (const x of digest.slice(0, 10)) hex += x.toString(16).padStart(2, "0");
+  return hex.match(/.{4}/g).join("-");
+}
+
 // The names a link asks for: at least one, each an identifier, none twice. Otherwise null.
 function linkNames(n) {
   const names = n.split(",").map((x) => x.trim()).filter(Boolean);
@@ -194,7 +216,7 @@ function batchText(values) {
   return Object.keys(out).length ? BATCH_MARK + JSON.stringify(out) : "";
 }
 
-globalThis.__seal = { seal, supported, linkNames, batchText, KEY_SHAPE, MAX_BYTES };
+globalThis.__seal = { seal, supported, fingerprint, linkNames, batchText, KEY_SHAPE, MAX_BYTES };
 
 if (typeof document !== "undefined") {
   const $ = (id) => document.getElementById(id);
@@ -205,6 +227,10 @@ if (typeof document !== "undefined") {
   const key = (params.get("k") || "").trim();
   const names = linkNames(params.get("n") || "");
   const fields = new Map();
+  // Seal waits for two things: a browser that can seal, and the person's word that the fingerprint matches.
+  let unsupported = false;
+  const refresh = () => { $("seal").disabled = unsupported || $("match").disabled || !$("match").checked; };
+  $("match").addEventListener("change", refresh);
   if (!KEY_SHAPE.test(key) || !names) {
     $("broken").hidden = false;
     $("form").hidden = true;
@@ -221,10 +247,23 @@ if (typeof document !== "undefined") {
       fields.set(n, area);
     }
     show($("for"), "Sealing for: " + names.join(", ") + ". Leave a field empty to skip it.");
+    $("check").hidden = false;
+    $("seal").disabled = true;
+    fingerprint(key).then(
+      (fp) => {
+        $("fp").textContent = fp;
+        $("match").disabled = false;
+      },
+      () => {
+        unsupported = true;
+        $("nosupport").hidden = false;
+      },
+    );
     supported().then((ok) => {
       if (!ok) {
+        unsupported = true;
         $("nosupport").hidden = false;
-        $("seal").disabled = true;
+        refresh();
       }
     });
   }
@@ -233,6 +272,7 @@ if (typeof document !== "undefined") {
     event.preventDefault();
     show(err, "");
     result.hidden = true;
+    if ($("match").disabled || !$("match").checked) return show(err, "Compare the fingerprint with the one your agent or the run printed, then tick the box.");
     const filled = {};
     for (const [n, area] of fields) filled[n] = area.value;
     const value = batchText(filled);
@@ -245,6 +285,7 @@ if (typeof document !== "undefined") {
       return show(err, "This browser cannot seal. Update it.");
     }
     for (const area of fields.values()) area.value = "";
+    $("match").disabled = true;
     $("out").value = sealed;
     show($("copied"), "");
     for (const id of ["form", "intro", "how"]) $(id).hidden = true;

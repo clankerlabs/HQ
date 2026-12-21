@@ -27,6 +27,7 @@
 // knows about and publishes new heads after a push.
 
 import { Auth, AuthError, authRoutes, authenticate, githubSettings, sha256 } from "./auth.js";
+import { logAccessRecheckPolicy } from "./access-policy.js";
 import { boardCall, boardOfWorkspace, boardRoutes, boardsAvailable, boardsHealth, frontendSessionRoutes, profileOf, workspaceAccess } from "./boards.js";
 import { brokerRoutes } from "./broker.js";
 import { guestFrontGate } from "./guest-gate.js";
@@ -192,6 +193,8 @@ function attachmentOf(ws) {
 
 const SHA_RE = /^[0-9a-f]{7,64}$/;
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+/** The most an agent's `info` may be (JSON characters), in one heartbeat and after it is merged into what is kept. */
+const HEARTBEAT_INFO_MAX_BYTES = 16 * 1024;
 // What an agent in a pod reports of it (packages/coordinator/src/agent.mjs readPod): the
 // public name, the dev container it shows and the ones it can show. Bounded
 // and reshaped here; anything else in it is dropped.
@@ -524,8 +527,10 @@ export class Workspace {
 
   // Was `sha` this repository's head since it was last added or reconfigured? (`sha` is hex, `name` a repo name.)
   wasHead(name, sha) {
-    const since = this.one("SELECT MAX(seq) AS seq FROM events WHERE type IN ('repo.added', 'repo.updated') AND data LIKE ?", `%"name":"${name}"%`)?.seq ?? 0;
-    return !!this.one("SELECT 1 AS n FROM events WHERE type = 'head' AND seq > ? AND data LIKE ? AND data LIKE ? LIMIT 1", since, `%"repo":"${name}"%`, `%"sha":"${sha}"%`);
+    // `_` and `%` are legal in a repository name and are wildcards in LIKE: both are matched as themselves.
+    const like = (text) => `%${text.replace(/[\\%_]/g, "\\$&")}%`;
+    const since = this.one("SELECT MAX(seq) AS seq FROM events WHERE type IN ('repo.added', 'repo.updated') AND data LIKE ? ESCAPE '\\'", like(`"name":"${name}"`))?.seq ?? 0;
+    return !!this.one("SELECT 1 AS n FROM events WHERE type = 'head' AND seq > ? AND data LIKE ? ESCAPE '\\' AND data LIKE ? ESCAPE '\\' LIMIT 1", since, like(`"repo":"${name}"`), like(`"sha":"${sha}"`));
   }
 
   // ---- agents ----------------------------------------------------------------
@@ -538,9 +543,12 @@ export class Workspace {
     const now = this.now();
     const existing = this.one("SELECT * FROM agents WHERE id = ?", id);
     const info = body && typeof body.info === "object" && body.info ? { ...body.info } : {};
+    // What an agent says of itself is kept and sent to every sidebar: a few kilobytes, never more (a pod's own is under 8).
+    if (JSON.stringify(info).length > HEARTBEAT_INFO_MAX_BYTES) return error(413, "too_large", `a heartbeat's info is at most ${HEARTBEAT_INFO_MAX_BYTES} bytes`);
     if ("pod" in info) info.pod = podInfo(info.pod);
     if (existing) {
       const merged = { ...safeJson(existing.info), ...info };
+      if (JSON.stringify(merged).length > HEARTBEAT_INFO_MAX_BYTES) return error(413, "too_large", `an agent's info is at most ${HEARTBEAT_INFO_MAX_BYTES} bytes`);
       delete merged._offline_announced; // it is back; announce the next outage again
       this.q("UPDATE agents SET last_seen = ?, info = ? WHERE id = ?", now, JSON.stringify(merged), id);
       if (now - existing.last_seen >= this.cfg.AGENT_OFFLINE_MS) this.emit("agent.online", { agent: id });
@@ -1218,8 +1226,12 @@ async function hookIngress(env, request, url) {
   return env.WORKSPACE.get(env.WORKSPACE.idFromName(idm[1])).fetch(new Request(inner, { method: "POST", headers, body: payload }));
 }
 
+/** The workspace routes that carry the text of every channel (activity, overview, the event feed and the socket). */
+const CHANNEL_FEEDS = new Set(["/activity", "/overview", "/events", "/ws"]);
+
 export default {
   async fetch(request, env) {
+    logAccessRecheckPolicy(env);
     const url = new URL(request.url);
     // Bounded before anything reads it: the JSON routes take bodies of a few kilobytes (a patch is
     // clipped at 128 KB), so one that is megabytes is refused 413 instead of parsed. Boards (uploads)
@@ -1285,6 +1297,11 @@ export default {
       if (access.unavailable) return error(503, "board_unavailable", "the board that decides who is in this workspace did not answer");
       if (!access.open && !(write ? access.post : access.read)) {
         return error(403, "not_member", `${principal.login} may not ${write ? "write to" : "read"} workspace ${m[1]}: its board does not let them`);
+      }
+      // The workspace's feeds carry what happened in every channel and are not kept per channel, so a caller whose read
+      // on the board is limited to some channels is refused them (the rest of the workspace they read as before).
+      if (!access.open && !access.wide && CHANNEL_FEEDS.has((m[2] ?? "").replace(/\/{2,}/g, "/").replace(/(.)\/+$/, "$1"))) {
+        return error(403, "channel_scoped", `${principal.login} may read some channels of the board of workspace ${m[1]}, not all of it: its activity, overview, events and socket carry every channel`);
       }
     }
     const principalHeader = principal ? JSON.stringify({ login: principal.login, github_id: principal.github_id, agent: principal.agent }) : null;

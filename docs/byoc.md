@@ -121,7 +121,7 @@ The project publishes no image. Your HQ builds `factory-base` and `factory-gatew
 the commit your repository pins, with its own `Images` workflow ([the pipeline](standard.md#the-pipeline)), and
 pushes them to a registry namespace of yours, private unless you change the package. So what a pod runs is the
 sources you pinned and read, built in your account, and the registry that holds them is yours: it sees every
-pull, and nobody else does. Two tags need care. The exact tag (`v1.45.0`) is never moved. The float your HQ
+pull, and nobody else does. Two tags need care. The exact tag (`v3.0.0`) is never moved. The float your HQ
 keeps for the base image (`:1`) follows the newest release of the `1` line your HQ has built, so a pod built
 tomorrow runs what your HQ built last, with no commit in a repository that names the float. To fix what runs,
 name an exact tag or a digest (`<your namespace>/factory-base@sha256:…`) in the `image` of your
@@ -164,7 +164,7 @@ payload:
 | #   | Crossing                                                                | Direction                     | Initiated by             | Payload                                                                                                  |
 | --- | ----------------------------------------------------------------------- | ----------------------------- | ------------------------ | -------------------------------------------------------------------------------------------------------- |
 | 1   | Workflow + engine checkout                                              | project → your runner         | your `workflow_dispatch` | Source at the SHA you pinned. Contains no credential                                                     |
-| 2   | Base image pull                                                         | your registry → your host     | your runner              | `<your namespace>/factory-base:1`, a tag your HQ moves, or a digest you name; built in your account      |
+| 2   | Base image pull                                                         | your registry → your host     | your runner              | `<your namespace>/factory-base:3`, a tag your HQ moves, or a digest you name; built in your account      |
 | 3   | Cloud API calls (machine, DNS and edge, private network, state backend) | your runner → your accounts   | your runner              | Resource declarations under your tokens                                                                  |
 | 4   | ssh setup                                                               | your runner → your host       | your runner              | The tunnel credential, the join key, pod definitions, the env files — the coordination server's included |
 | 5   | Job summary                                                             | your runner → your repository | your runner              | Hostnames, onboarding card. Never a secret value                                                         |

@@ -71,6 +71,9 @@ export const GITHUB_SETTINGS = [
   "GATEWAY_BOARD_TEAMS",
   // `board=login,login;board=login`: logins no gate admits that may use ONE board each (src/board-guests.js).
   "GATEWAY_BOARD_GUESTS",
+  // The logins who manage the default board, and whether an existing one is narrowed once (src/board/object.js).
+  "GATEWAY_DEFAULT_MANAGERS",
+  "GATEWAY_NARROW_DEFAULT_BOARD",
   "GATEWAY_GITHUB_USERS",
   "GATEWAY_GITHUB_REPOS",
   "GATEWAY_ADMIT",
@@ -112,6 +115,8 @@ export const SECRET_SETTINGS = [
   "GATEWAY_BROKER_SECRET_PREVIOUS",
   "GATEWAY_GITHUB_CLIENT_SECRET",
   "GATEWAY_CONNECT_KEY",
+  // The secret the app's worker signs the visitor's address under on web sign-in (src/auth.js): optional.
+  "GATEWAY_EDGE_SECRET",
   // This gateway's identity: the PKCS#8 private key its peers pin the public half of (lib/peers/token.mjs).
   "GATEWAY_IDENTITY_KEY",
 ];

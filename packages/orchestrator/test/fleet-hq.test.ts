@@ -435,6 +435,23 @@ maybe("fleet list", () => {
   it("one row per entry: the HQ is `..` (its repository), a sibling `../../<name>`, with what is on disk; no host and no network is read", async () => {
     checkout(path.join(tmp, "api"));
     fs.writeFileSync(path.join(tmp, "api", "AGENTS.md"), "rules\n");
+    // A dev-container file: its env file and secrets are in the row (the fleet entry names the repo).
+    fs.mkdirSync(path.join(tmp, "api", ".devcontainer"));
+    fs.writeFileSync(
+      path.join(tmp, "api", ".devcontainer", "devcontainer.json"),
+      JSON.stringify({
+        name: "api",
+        image: "acme/api",
+        forwardPorts: [4000],
+        portsAttributes: { "4000": { label: "api" } },
+        customizations: {
+          orchestrator: {
+            ports: { api: { auth: "none" } },
+            env: { secrets: ["API_TOKEN"] },
+          },
+        },
+      }),
+    );
     fs.writeFileSync(path.join(hq, "CLAUDE.md"), "@AGENTS.md\n");
     fs.mkdirSync(path.join(tmp, "off")); // a folder that is not a checkout
     const file = writeFleet(
@@ -473,6 +490,7 @@ maybe("fleet list", () => {
         present: true,
         rules: ["CLAUDE.md"],
         agent: "by-text",
+        env: null,
       },
       {
         name: "api",
@@ -485,6 +503,7 @@ maybe("fleet list", () => {
         present: true,
         rules: ["AGENTS.md"],
         agent: "by-file",
+        env: { file: ".env.local", secrets: ["API_TOKEN"] },
       },
       {
         name: "web",
@@ -497,6 +516,7 @@ maybe("fleet list", () => {
         present: false,
         rules: [],
         agent: "by-text",
+        env: null,
       },
       {
         name: "docs",
@@ -509,6 +529,7 @@ maybe("fleet list", () => {
         present: false,
         rules: [],
         agent: "by-text",
+        env: null,
       },
       {
         name: "off",
@@ -521,6 +542,7 @@ maybe("fleet list", () => {
         present: false,
         rules: [],
         agent: "by-text",
+        env: null,
       },
     ]);
 

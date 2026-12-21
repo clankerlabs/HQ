@@ -43,7 +43,7 @@ export const GROUP_ERRORS: Readonly<Record<string, string>> = {
   egress:
     "egress takes one verb: `orchestrator egress hosts --host <id>` (see `orchestrator help`)",
   sandbox:
-    "sandbox takes one verb: `orchestrator sandbox setup [--fleet <file>] [--platform claude-code|codex|github-actions] [--out <file>]` (see `orchestrator help`)",
+    "sandbox takes one of: `orchestrator sandbox setup [--fleet <file>] [--platform claude-code|codex|github-actions] [--out <file>]` or `orchestrator sandbox pointers --dir <folder>` (see `orchestrator help`)",
   features:
     "features takes one of: `orchestrator features list [--json]` or `orchestrator features build --devcontainer <file> --host <id> [--tag <ref>] [--from <image>]` (see `orchestrator help`)",
   standard:
@@ -119,6 +119,11 @@ const SANDBOX_SETUP = `  sandbox setup [--fleet ${FLEET_FILE}] [--workspace-root
                                                    package archive, each env file and the lifecycle hooks, as ONE idempotent
                                                    script (stdout, or --out); where it goes on each platform and what it
                                                    does not do are printed beside it, and no platform's settings are written`;
+const SANDBOX_POINTERS = `  sandbox pointers --dir <folder> [--fleet ${FLEET_FILE}] [--dry-run] [--json]
+                                                   the pointer files of the folder a session starts in when it holds
+                                                   several repositories (AGENTS.md, CLAUDE.md, .claude/settings.json,
+                                                   .claude/skills, .gemini/settings.json): each tool is pointed at the
+                                                   HQ's rules, skills and hooks; a person's own file is never written over`;
 const EGRESS_HOSTS = `  egress hosts --host <id> [--fleet ${FLEET_FILE}] [--devcontainer <file>] [--json]
                                                    every host name the host needs to reach, one per line for an
                                                    allowlist: the image sources (images/sources.json), the registries
@@ -256,8 +261,9 @@ const INBOX_OPEN = `  secrets inbox open --host <id> (--name <NAME>[,<NAME>…] 
                                                    store a one-time key and print the seal link: one tap on a phone opens the seal page with a
                                                    field for each name. The page seals in the browser and shows the sealed text to copy.
                                                    --missing names every console credential the host still needs`;
-const INBOX_ACCEPT = `  secrets inbox accept --host <id>                 the sealed text on stdin (it is not a secret): store its values (all or none) and burn the
-                                                   key (one use)`;
+const INBOX_ACCEPT = `  secrets inbox accept --host <id> [--overwrite]   the sealed text on stdin (it holds secrets: pipe it, never print it): store its values
+                                                   (all or none) and burn the key (one use); refuses a name that already holds a
+                                                   value unless --overwrite`;
 const S_SET = `  secrets set <NAME> --host <id> [--developer <login>]
                                                    value read from stdin; --developer stores it as the developer's
                                                    own (NAME__<LOGIN>: a perDeveloper egress secret reads only that)`;
@@ -695,6 +701,21 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
         require("./runtime/in-place/verb.js") as typeof import("./runtime/in-place/verb.js")
       ).sandboxSetupVerb,
   },
+  "sandbox pointers": {
+    summary:
+      "the pointer files of a folder that holds several repositories, so every tool finds the HQ",
+    usage: [SANDBOX_POINTERS],
+    options: {
+      ...FLEET_HQ_OPTIONS,
+      ...JSON_FLAG,
+      dir: str,
+      "dry-run": bool,
+    },
+    load: async () =>
+      (
+        require("./runtime/in-place/pointers.js") as typeof import("./runtime/in-place/pointers.js")
+      ).sandboxPointersVerb,
+  },
   "features list": {
     summary: "the Dev Container Features the engine ships",
     usage: [FEATURES_LIST],
@@ -1070,7 +1091,7 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
   "secrets inbox accept": {
     summary: "store the sealed values read from stdin",
     usage: [INBOX_ACCEPT],
-    options: { ...HOST },
+    options: { ...HOST, overwrite: bool },
     load: async () =>
       (require("./secrets-verbs.js") as typeof import("./secrets-verbs.js"))
         .secretsInboxAcceptVerb,

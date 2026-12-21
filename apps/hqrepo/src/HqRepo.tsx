@@ -40,9 +40,15 @@ function CloneLine({ command }: { command: string }) {
 // is data of the repository.
 
 const QUICKSTART_URL = `${REPO_URL}/blob/main/docs/quickstart.md`;
-/** The prompt that tells an agent to set HQ up: it fetches the runbook this same site serves. */
+declare const __SITE_ORIGIN__: string;
+/**
+ * The prompt that tells an agent to set HQ up: it fetches the runbook this same site serves. The address is the
+ * one the release build was told (STATIC_SITE_BASE_URL), never the address the page was opened on: a copy of this
+ * page served from anywhere else must not be able to name its own host in a prompt that this page's authors
+ * wrote. A local build has none and uses the address it was opened on.
+ */
 const setupPrompt = () =>
-  `Set up HQ for my projects. Fetch ${new URL("/setup.md", window.location.href).href} and follow it step by step. Ask me only for the decisions and approvals it marks. Never ask me to paste a secret into this chat.`;
+  `Set up HQ for my projects. Fetch ${new URL("/setup.md", __SITE_ORIGIN__ || window.location.href).href} and follow it step by step. Show me each command that creates, deletes or stores anything, and wait for my yes before you run it. Never ask me to paste a secret into this chat.`;
 const AGENT_SETUP_URL = `${REPO_URL}/blob/main/docs/agent-setup.md`;
 const ISSUES_URL = `${REPO_URL}/issues`;
 const NEW_ISSUE_URL = `${REPO_URL}/issues/new`;

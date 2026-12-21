@@ -18,6 +18,10 @@ api:
 log:
   level: INFO
 
+# Every request is logged with its method, status, duration and router. The path and the query
+# string are not in it on a host that runs the gateway: the engine rewrites this line there
+# (`gatewayAccessLog`, packages/orchestrator/src/host/gateway.ts), because a hook's secret is
+# part of its URL path and a sign-in ticket is in a query string.
 accessLog: {}
 
 providers:

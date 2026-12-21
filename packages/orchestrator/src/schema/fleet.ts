@@ -38,7 +38,7 @@ const ALLOW_DESCRIPTION =
 const FLEET_VERSION = 1 as const;
 
 /** The default path a repo's dev-container file is read from — the standard's own. */
-const DEFAULT_DEVCONTAINER_PATH = ".devcontainer/devcontainer.json";
+export const DEFAULT_DEVCONTAINER_PATH = ".devcontainer/devcontainer.json";
 
 /** A full git object id. A `ref` that matches this is pinned; anything else is a branch (or tag) resolved at read time. */
 const SHA_PATTERN = /^[0-9a-f]{40}$/;

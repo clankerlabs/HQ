@@ -135,11 +135,23 @@ interface RouterSettings {
   entryPoints: string[];
   tls?: { certResolver: string };
   trustForwardedHeaders: boolean;
+  /**
+   * The platform in front sets the visitor's address header (`cf-connecting-ip`) itself. False: nothing in front
+   * does, so a caller could write that header, and the gateway's router deletes it.
+   */
+  platformAddress: boolean;
 }
 
 const PLAIN_ROUTERS: RouterSettings = {
   entryPoints: ["web"],
   trustForwardedHeaders: true,
+  platformAddress: false,
+};
+
+/** Behind the Cloudflare tunnel the platform sets the visitor's address header and no one else can reach the host. */
+const TUNNEL_ROUTERS: RouterSettings = {
+  ...PLAIN_ROUTERS,
+  platformAddress: true,
 };
 
 /** The certificate resolver name `packages/orchestrator/host/traefik.direct.yml` declares. */
@@ -202,7 +214,7 @@ const cloudflareTunnel: IngressProvider = {
     tunnelId
       ? { type: "CNAME", content: tunnelCnameTarget(tunnelId), proxied: true }
       : undefined,
-  routers: () => PLAIN_ROUTERS,
+  routers: () => TUNNEL_ROUTERS,
   // The tunnel's connector runs on the host network and dials localhost:80, and
   // every pod reaches Traefik on the shared docker network, so the published
   // port is the loopback's alone: a bare "80:80" would answer on every address
@@ -363,6 +375,7 @@ const direct: IngressProvider = {
     entryPoints: ["websecure"],
     tls: { certResolver: ACME_RESOLVER },
     trustForwardedHeaders: false,
+    platformAddress: false,
   }),
   traefik: (spec, files) => {
     const tls = spec.ingress.tls!;

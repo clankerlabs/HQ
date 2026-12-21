@@ -442,7 +442,7 @@ describe("as resources of the host's stack", () => {
           revision: "0123abc",
           images: [
             {
-              ref: "localhost/hq/factory-base:1",
+              ref: "localhost/hq/factory-base:3",
               dockerfile: "images/base/Dockerfile",
             },
           ],
@@ -450,14 +450,14 @@ describe("as resources of the host's stack", () => {
         }),
       ),
     }));
-    const load = run.byName("kind-load-localhost-hq-factory-base-1");
+    const load = run.byName("kind-load-localhost-hq-factory-base-3");
     expect(load.type).toBe("command:local:Command");
     expect(load.inputs).toMatchObject({
       create: KIND_LOAD,
       environment: {
         KIND: "/h/bin/kind",
         CLUSTER: "hq-local",
-        REF: "localhost/hq/factory-base:1",
+        REF: "localhost/hq/factory-base:3",
       },
     });
     expect(load.inputs.triggers).toHaveLength(1);
@@ -469,7 +469,7 @@ describe("as resources of the host's stack", () => {
           revision: "0123abc",
           images: [
             {
-              ref: "localhost/hq/factory-base:1",
+              ref: "localhost/hq/factory-base:3",
               dockerfile: "images/base/Dockerfile",
             },
           ],
@@ -477,7 +477,7 @@ describe("as resources of the host's stack", () => {
       ),
     }));
     expect(plain.resources.map((r) => r.name)).toEqual([
-      "localhost-hq-factory-base-1",
+      "localhost-hq-factory-base-3",
     ]);
   });
 });

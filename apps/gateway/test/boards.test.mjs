@@ -224,13 +224,18 @@ test("the list of boards is the registry object's, and a board's data is in its 
   assert.equal(objectFiles(srv.dataDir, "clankbase-board").length, names.length);
 });
 
-test("the board that exists from the first start belongs to nobody, and everyone may do everything on it", async () => {
-  const s = await testServer({ github: { GATEWAY_DEFAULT_WORKSPACE: "Team-Space" } });
+test("the board that exists from the first start belongs to nobody: everyone uses it, and only the named managers change who may", async () => {
+  const s = await testServer({ github: { GATEWAY_DEFAULT_WORKSPACE: "Team-Space", GATEWAY_DEFAULT_MANAGERS: "Dave" } });
   try {
     const listed = (await call(s.url, "/b", { as: "dave" })).data.boards;
     assert.deepEqual(listed.map((b) => [b.name, b.creator, b.url]), [["team-space", null, `${s.url}/b/team-space`]]);
-    assert.ok((await call(s.url, "/b/team-space/me", { as: "dave" })).data.can["*"].includes("manage"));
-    assert.ok((await call(s.url, "/b/team-space/me", { as: "erin" })).data.can["*"].includes("manage"));
+    assert.ok((await call(s.url, "/b/team-space/me", { as: "dave" })).data.can["*"].includes("manage"), "the named manager manages it");
+    assert.deepEqual((await call(s.url, "/b/team-space/me", { as: "erin" })).data.can["*"], [...MEMBER_CAN], "everyone else has the member set");
+    // A member cannot change the grants; the manager can.
+    const lock = { principals: [{ kind: "everyone" }], can: { "*": [] } };
+    assert.equal((await call(s.url, "/b/team-space/grants", { method: "POST", as: "erin", body: lock })).status, 403);
+    assert.equal((await call(s.url, "/b/team-space/grants/g1/revoke", { method: "POST", as: "erin", body: {} })).status, 403);
+    assert.deepEqual((await call(s.url, "/b/team-space/me", { as: "erin" })).data.can["*"], [...MEMBER_CAN], "and nothing changed");
     // Asking for the name makes nothing and changes nothing.
     const again = await call(s.url, "/b", { method: "POST", as: "erin", body: { name: "team-space" } });
     assert.equal(again.status, 200);
@@ -244,6 +249,17 @@ test("the board that exists from the first start belongs to nobody, and everyone
       await none.stop();
       none.cleanup();
     }
+  } finally {
+    await s.stop();
+    s.cleanup();
+  }
+});
+
+test("a default board with no managers named is frozen: everyone uses it, nobody changes its grants", async () => {
+  const s = await testServer({ github: { GATEWAY_DEFAULT_WORKSPACE: "frozen" } });
+  try {
+    for (const who of ["dave", "erin"]) assert.deepEqual((await call(s.url, "/b/frozen/me", { as: who })).data.can["*"], [...MEMBER_CAN]);
+    assert.equal((await call(s.url, "/b/frozen/grants", { method: "POST", as: "dave", body: { principals: [{ kind: "everyone" }], can: { "*": [] } } })).status, 403);
   } finally {
     await s.stop();
     s.cleanup();

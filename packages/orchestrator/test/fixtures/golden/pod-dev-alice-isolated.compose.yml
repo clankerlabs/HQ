@@ -3,7 +3,7 @@
 name: dev-alice
 services:
   net:
-    image: ghcr.io/clankerlabs/factory-base:1
+    image: ghcr.io/clankerlabs/factory-base:3
     pull_policy: always
     restart: unless-stopped
     environment:

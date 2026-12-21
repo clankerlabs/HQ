@@ -19,7 +19,7 @@ const SHA_OFF = "f4".repeat(20);
 
 function member(name: string, port: number, extra: object = {}): string {
   return JSON.stringify({
-    image: "ghcr.io/clankerlabs/factory-base:1",
+    image: "ghcr.io/clankerlabs/factory-base:3",
     workspaceFolder: `/home/developer/${name}`,
     forwardPorts: [port],
     portsAttributes: { [String(port)]: { label: "web" } },

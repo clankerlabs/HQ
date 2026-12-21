@@ -142,6 +142,18 @@ peerGuests.boards = async (env, login, board = null) => {
   }
   return out;
 };
+peerGuests.decide = async (env, login, board, peerId = null) => {
+  const r = await ready(env);
+  if (!r) return { ok: false, reason: "this gateway has no peers" };
+  const gh = githubSettings(env);
+  const pairs = pairsOf(r.s, board).filter((p) => !peerId || p.peer === peerId);
+  if (!pairs.length) return { ok: false, reason: `no peer team gives ${login} the ${board} board` };
+  // A "no" from every pair is a no; a pair that could not be asked and no other pair that said yes is not an answer.
+  const answers = await inBatches(pairs, (p) => peerStillOk(env, gh, p.peer, p.team, login, () => askPeerTeam(env, p.peer, p.team, login)));
+  if (answers.some((a) => a.ok === true)) return { ok: true };
+  if (answers.some((a) => a.unanswered)) throw new Error(`no peer could say whether ${login} is still in the team of ${board}`);
+  return { ok: false, reason: answers.find((a) => a.detail)?.detail ?? `${login} is no longer in a peer team of ${board}` };
+};
 peerGuests.admits = async (env, login) => {
   const r = await ready(env);
   if (!r || !r.s.boards.size) return false;

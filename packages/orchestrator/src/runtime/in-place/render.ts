@@ -14,6 +14,11 @@ import type { EmbeddedFile, InPlaceModel, InPlaceRepo } from "./model.js";
  * the hash of its Feature's files and options) under the state folder, and the next run skips it, so
  * a second run touches nothing and the same text always renders to the same bytes.
  *
+ * No step decides for the next: each repository is set up on its own from what is there (cloned, its
+ * secrets set), one that is not ready is left for later, one that fails is named at the end, and the
+ * script exits 0 unless a setup failed, so a platform whose session needs the script to pass still
+ * starts it. What was left is read again, from the disk and the environment, by `hq status --brief`.
+ *
  * Pure: model in, text out.
  */
 
@@ -66,9 +71,10 @@ function hookCalls(
   which: "postClone" | "provision",
 ) {
   // A hook's text is a literal for bash to run later, so what looks like an expansion in it is meant.
+  // Each call is a line of a repository's setup function: a fatal hook that fails ends it.
   return repo.hooks[which].flatMap((h) => [
-    "# shellcheck disable=SC2016",
-    `run_hook ${q(repo.name)} "$DIR_${n}" "$ENV_${n}" ${h.fatal} ${q(h.name)} ${q(h.run)}`,
+    "  # shellcheck disable=SC2016",
+    `  run_hook ${q(repo.name)} "$DIR_${n}" "$ENV_${n}" ${h.fatal} ${q(h.name)} ${q(h.run)} || return 1`,
   ]);
 }
 
@@ -76,7 +82,6 @@ function hookCalls(
 export function renderSetupScript(model: InPlaceModel): string {
   const L: string[] = [];
   const add = (...lines: string[]): void => void L.push(...lines);
-  const secrets = [...new Set(model.repos.flatMap((r) => r.secrets))].sort();
 
   add(
     "#!/usr/bin/env bash",
@@ -84,12 +89,14 @@ export function renderSetupScript(model: InPlaceModel): string {
     "# from the fleet and from each repository's own dev-container file. Run it as root (the",
     "# platform's setup script does), or with sudo; a second run changes nothing.",
     "#",
-    "#   bash <this file> [<folder holding .hq/factory.yml>]     (or set HQ_ROOT)",
+    "#   bash <this file> [<folder holding .hq/factory.yml>]     (default: the folder this file is in)",
     "#",
-    "# What it does: clones the repositories next to the HQ folder, runs the Features' install.sh",
+    "# What it does: clones the repositories next to the HQ folder, installs the HQ's own command (pnpm hq),",
+    "# links the siblings' skills and writes the pointer files of the folder above, runs the Features' install.sh",
     "# with their options, starts PostgreSQL from the system's package archive, writes each repository's env",
-    "# file (mode 0600, from the secrets this environment holds) and runs its postClone and",
-    "# provision hooks. What it does not do:",
+    "# file (mode 0600, from the secrets this environment holds) and runs its postClone and provision hooks.",
+    "# A repository that is not cloned, or whose secrets this environment does not hold, is left for later",
+    "# and the rest goes on: `hq status --brief` says what is left and what makes it. What it does not do:",
     ...model.limits.map((l) => `#   - ${l.replace(/\n/g, " ")}`),
     "",
     "set -euo pipefail",
@@ -116,6 +123,7 @@ export function renderSetupScript(model: InPlaceModel): string {
     '  if [ "$DEV_USER" = root ]; then "$@"; else runuser -u "$DEV_USER" -- "$@"; fi',
     "}",
     'HQ_ROOT="${1:-${HQ_ROOT:-}}"',
+    'if [ -z "$HQ_ROOT" ] && [ -f "$(dirname "$0")/factory.yml" ]; then HQ_ROOT="$(dirname "$0")/.."; fi',
     'if [ -z "$HQ_ROOT" ] && [ -f "$PWD/.hq/factory.yml" ]; then HQ_ROOT="$PWD"; fi',
     '[ -n "$HQ_ROOT" ] || die "say where the HQ folder is: bash $0 <folder holding .hq/factory.yml>, or set HQ_ROOT"',
     '[ -d "$HQ_ROOT" ] || die "$HQ_ROOT is not a folder"',
@@ -124,17 +132,22 @@ export function renderSetupScript(model: InPlaceModel): string {
     "",
   );
 
-  if (secrets.length > 0)
-    add(
-      "# ---- the secrets: read from this environment by name, never written anywhere else ----",
-      "missing=()",
-      `secret_names=(${secrets.map(q).join(" ")})`,
-      'for name in "${secret_names[@]}"; do',
-      '  if [ -z "${!name:-}" ]; then missing+=("$name"); fi',
-      "done",
-      'if [ "${#missing[@]}" -gt 0 ]; then die "these are read from the environment and are not set: ${missing[*]}"; fi',
-      "",
-    );
+  add(
+    "# ---- what is left for later and what failed: said at the end, and `hq status --brief` says it again ----",
+    "LATER=()",
+    "FAILED=()",
+    'later() { LATER+=("$1"); log "$1: left for later, $2"; }',
+    "# Whether a repository can be set up now: cloned, and every secret its env file names set in this",
+    "# environment (read by name, never written anywhere else). Else it is left for later, and 1.",
+    "ready() { # name dir [secret-name ...]",
+    '  local name="$1" dir="$2"; shift 2',
+    '  if [ ! -d "$dir/.git" ]; then later "$name" "not cloned: add it to the session (or select every repository of the fleet), then run this script again"; return 1; fi',
+    "  local missing=() s",
+    '  for s in "$@"; do if [ -z "${!s:-}" ]; then missing+=("$s"); fi; done',
+    '  if [ "${#missing[@]}" -gt 0 ]; then later "$name" "these secrets are not set in this environment: ${missing[*]} (set them as the environment\'s own variables, never in a conversation, then run this script again)"; return 1; fi',
+    "}",
+    "",
+  );
 
   // The prerequisites.
   add(
@@ -162,25 +175,32 @@ export function renderSetupScript(model: InPlaceModel): string {
     "",
   );
 
+  // Node and pnpm: the HQ's own command needs them on every fleet; the Features that install with
+  // pnpm also need the pnpm the base image pins, activated through corepack.
+  add(
+    "# ---- Node and pnpm: the HQ's own command (pnpm hq), and the Features that install with pnpm ----",
+    'command -v node >/dev/null 2>&1 || die "this script needs Node 18 or later (the HQ\'s own command runs on it) and this sandbox has none: install Node (corepack comes with it), then run this again"',
+    'if [ "$(node -p \'Number(process.versions.node.split(".")[0])\')" -lt 18 ]; then die "Node 18 or later is needed, this sandbox has $(node --version)"; fi',
+    "if ! command -v pnpm >/dev/null 2>&1; then",
+    '  command -v corepack >/dev/null 2>&1 || die "pnpm is needed and this sandbox has none, and no corepack (it comes with Node) to get it: install pnpm, then run this again"',
+    "  corepack enable --install-directory /usr/local/bin pnpm",
+    "fi",
+  );
   if (model.node)
     add(
-      "# ---- Node and pnpm, for the Features that install with pnpm ----",
       `PNPM_VERSION=${q(model.pnpm)}`,
-      'command -v node >/dev/null 2>&1 || die "the Features this fleet asks for install with pnpm, which needs Node 18 or later, and this sandbox has none: install Node (corepack comes with it), then run this again"',
-      'if [ "$(node -p \'Number(process.versions.node.split(".")[0])\')" -lt 18 ]; then die "Node 18 or later is needed, this sandbox has $(node --version)"; fi',
       "# The Features install with the pnpm the base image pins (their flags are that version's), so a",
       "# pnpm of another version is not used: the pinned one is activated through corepack.",
       'have_pnpm="$(COREPACK_ENABLE_NETWORK=0 pnpm --version 2>/dev/null || true)"',
       'if [ "$have_pnpm" != "$PNPM_VERSION" ]; then',
       '  command -v corepack >/dev/null 2>&1 || die "pnpm $PNPM_VERSION is needed and this sandbox has ${have_pnpm:-none}, and no corepack (it comes with Node) to get it: install pnpm $PNPM_VERSION, then run this again"',
       '  log "pnpm $PNPM_VERSION, through corepack"',
-      "  if ! command -v pnpm >/dev/null 2>&1; then corepack enable --install-directory /usr/local/bin pnpm; fi",
       '  corepack prepare "pnpm@$PNPM_VERSION" --activate',
       '  have_pnpm="$(COREPACK_ENABLE_NETWORK=0 pnpm --version 2>/dev/null || true)"',
       '  [ "$have_pnpm" = "$PNPM_VERSION" ] || die "pnpm is ${have_pnpm:-not working} after corepack activated $PNPM_VERSION"',
       "fi",
-      "",
     );
+  add("");
 
   // Clone.
   add("# ---- the repositories ----");
@@ -188,10 +208,10 @@ export function renderSetupScript(model: InPlaceModel): string {
     "clone_repo() { # name path url ref",
     '  local dir; dir="$(repo_dir "$2")"',
     '  if [ -d "$dir/.git" ]; then log "$1: already cloned"; return 0; fi',
-    '  [ ! -e "$dir" ] || die "$dir is there and is not a git checkout: move it away, then run this again"',
+    '  if [ -e "$dir" ]; then warn "$1: $dir is there and is not a git checkout: move it away, then run this script again"; return 0; fi',
     '  log "$1: clone"',
     '  as_dev mkdir -p "$(dirname "$dir")"',
-    '  as_dev env GIT_TERMINAL_PROMPT=0 git clone -- "$3" "$dir"',
+    '  if ! as_dev env GIT_TERMINAL_PROMPT=0 git clone -- "$3" "$dir"; then warn "$1: the clone of $3 failed"; return 0; fi',
     '  if [ -n "$4" ]; then as_dev git -C "$dir" checkout "$4" --; fi',
     "}",
     "",
@@ -203,6 +223,20 @@ export function renderSetupScript(model: InPlaceModel): string {
     );
   });
   add("");
+
+  // The HQ's own command. Its pnpm is the one its package.json names (corepack reads it in the HQ's
+  // folder), so the command runs there; what fails here is said, and `hq status --brief` says it again.
+  add(
+    "# ---- the HQ's own command: its dependencies, the siblings' skills linked, the pointer files of the folder above ----",
+    'hq_cmd() { (cd "$HQ_ROOT" && as_dev env COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm "$@"); }',
+    "setup_hq() {",
+    '  hq_cmd install --frozen-lockfile || { warn "pnpm install failed in $HQ_ROOT: pnpm hq is not usable until it succeeds"; return 0; }',
+    '  hq_cmd hq skills sync || warn "the siblings\' skills were not linked (pnpm hq skills sync says why)"',
+    '  hq_cmd hq sandbox pointers --dir "$(dirname "$HQ_ROOT")" || warn "the pointer files of $(dirname "$HQ_ROOT") were not written"',
+    "}",
+    "setup_hq",
+    "",
+  );
 
   // Features.
   if (model.steps.length > 0) {
@@ -308,7 +342,7 @@ export function renderSetupScript(model: InPlaceModel): string {
     '  "$1" > "$tmp"',
     '  if ! cmp -s "$tmp" "$2"; then',
     '    log "env file $2"',
-    '    install -D -m 0600 -o "$DEV_USER" -g "$(id -gn "$DEV_USER")" "$tmp" "$2"',
+    '    install -D -m 0600 -o "$DEV_USER" -g "$(id -gn "$DEV_USER")" "$tmp" "$2" || return 1',
     "  fi",
     '  rm -f "$tmp"',
     "}",
@@ -316,31 +350,51 @@ export function renderSetupScript(model: InPlaceModel): string {
     '  log "$1: $5"',
     "  # shellcheck disable=SC2016",
     '  if as_dev bash -c \'cd "$1" && set -a && . "$2" && set +a && exec bash -c "$3"\' hook "$2" "$3" "$6"; then return 0; fi',
-    '  if [ "$4" = true ]; then die "$1: the hook \'$5\' failed"; fi',
+    "  if [ \"$4\" = true ]; then printf 'error: %s\\n' \"$1: the hook '$5' failed\" >&2; return 1; fi",
     "  warn \"$1: the hook '$5' failed (it is not fatal)\"",
     "}",
     "once() { # marker name, then the command: run it once, and only a success is kept",
     '  local marker="$STATE_DIR/$1"; shift',
     '  if [ -e "$marker" ]; then return 0; fi',
-    '  "$@"',
+    '  "$@" || return 1',
     '  : > "$marker"',
     "}",
     "",
   );
+  // Each repository on its own: one that is not ready is left for later, one whose setup fails is
+  // named at the end, and neither stops the next.
   model.repos.forEach((r, n) => {
-    if (r.envFile === undefined) return;
-    add(...envFunction(r, n));
-    add(`ENV_${n}="$DIR_${n}/${r.envFile}"`, `write_env env_${n} "$ENV_${n}"`);
-    const post = hookCalls(r, n, "postClone");
-    if (post.length > 0) {
-      add(`post_clone_${n}() {`, ...post.map((l) => `  ${l}`), "}");
-      add(
-        `once ${q(`postclone-${slug(r.name)}-${hashOf(r.hooks.postClone)}`)} post_clone_${n}`,
-      );
+    const ready = ["ready", q(r.name), `"$DIR_${n}"`, ...r.secrets.map(q)].join(
+      " ",
+    );
+    if (r.envFile === undefined) {
+      add(`${ready} || :`, "");
+      return;
     }
-    for (const line of hookCalls(r, n, "provision")) add(line);
+    add(...envFunction(r, n));
+    add(`ENV_${n}="$DIR_${n}/${r.envFile}"`);
+    const post = hookCalls(r, n, "postClone");
+    if (post.length > 0) add(`post_clone_${n}() {`, ...post, "}");
+    add(
+      `setup_${n}() {`,
+      `  write_env env_${n} "$ENV_${n}" || return 1`,
+      ...(post.length > 0
+        ? [
+            `  once ${q(`postclone-${slug(r.name)}-${hashOf(r.hooks.postClone)}`)} post_clone_${n} || return 1`,
+          ]
+        : []),
+      ...hookCalls(r, n, "provision"),
+      "}",
+      `if ${ready} && ! setup_${n}; then FAILED+=(${q(r.name)}); fi`,
+      "",
+    );
   });
-  add("", "log 'done'", "");
+  add(
+    'if [ "${#LATER[@]}" -gt 0 ]; then log "left for later: ${LATER[*]} (hq status --brief says what makes each)"; fi',
+    'if [ "${#FAILED[@]}" -gt 0 ]; then die "not set up: ${FAILED[*]} (read the log above, then run this script again)"; fi',
+    "log 'done'",
+    "",
+  );
   return L.join("\n");
 }
 
@@ -369,16 +423,17 @@ export function platformGuidance(
       return [
         "Claude Code on the web: put it in the environment's setup script.",
         `  Save this script in the HQ repository (for example as ${file}), then set the environment's setup script to`,
-        `    bash <folder holding the HQ repository>/${file} <folder holding the HQ repository>`,
-        "  The platform runs a setup script as root before the session starts, and with the repositories it clones in one",
-        "  folder, so name the HQ's folder (the argument above) rather than relying on the working directory.",
+        `    bash */${file} || true`,
+        "  The platform runs a setup script as root, in the folder it clones the selected repositories into, before the",
+        "  session starts; the script finds its HQ from its own path. A setup script that fails stops the session from",
+        "  starting, hence `|| true`: what the script left for later, `hq status --brief` says again in the session.",
         "  Secrets the fleet reads are the environment's own variables, set in the same place; this script reads them by name.",
       ];
     case "codex":
       return [
         "Codex cloud: put it in the environment's setup script.",
         `  Save this script in the HQ repository (for example as ${file}) and set the environment's setup script to`,
-        `    bash ./${file} "$PWD"`,
+        `    bash ./${file}`,
         "  (run from the HQ repository's checkout). Codex re-runs a separate maintenance script on a cached container: the same",
         "  command is right there, because a second run changes nothing.",
         "  The environment's secrets are available to the setup script; this script reads the ones the fleet names.",

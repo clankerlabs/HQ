@@ -162,7 +162,8 @@ const GOLDEN_DEFAULT = `{
       "rules": [
         "AGENTS.md"
       ],
-      "agent": null
+      "agent": null,
+      "env": null
     },
     {
       "name": "api",
@@ -178,7 +179,8 @@ const GOLDEN_DEFAULT = `{
         "AGENTS.md",
         "CLAUDE.md"
       ],
-      "agent": null
+      "agent": null,
+      "env": null
     },
     {
       "name": "web",
@@ -191,7 +193,8 @@ const GOLDEN_DEFAULT = `{
       "hq": false,
       "present": false,
       "rules": [],
-      "agent": null
+      "agent": null,
+      "env": null
     },
     {
       "name": "old",
@@ -204,7 +207,8 @@ const GOLDEN_DEFAULT = `{
       "hq": false,
       "present": false,
       "rules": [],
-      "agent": null
+      "agent": null,
+      "env": null
     }
   ],
   "discover": 0
@@ -682,7 +686,8 @@ describe("a pod never reads the layout", () => {
       "fleet/hq.ts",
       "fleet/list.ts",
       "fleet/verbs.ts",
-      // `hq sandbox setup` is an HQ verb: it reads the fleet the HQ holds.
+      // `hq sandbox setup` and `hq sandbox pointers` are HQ verbs: they read the fleet the HQ holds.
+      "runtime/in-place/pointers.ts",
       "runtime/in-place/verb.ts",
       "standard/hq.ts",
       "validate.ts",

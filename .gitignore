@@ -41,6 +41,9 @@ coverage/
 *.p8
 *.jks
 *.mobileprovision
+# the SSH key pair `docs/agent-setup.md` makes for a server (it is made outside the repository;
+# this is the second line of defence if one ever lands in a working tree)
+orchestrator-key*
 
 # Agent worktrees: git worktrees of this repository, each on its own branch.
 .claude/worktrees/
@@ -50,3 +53,7 @@ coverage/
 
 # Expo local state (caches, device lists): never part of the source
 .expo/
+
+# The siblings' skills, linked into the HQ's skills folder by `hq skills sync` as <repo>--<skill>:
+# generated from the checkouts next to this one, never committed.
+.agents/skills/*--*

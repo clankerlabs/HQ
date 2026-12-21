@@ -137,10 +137,10 @@ function recordingAutomation(opts: { held?: string; lost?: boolean } = {}) {
 
 describe("an image under localhost/", () => {
   it("is a registry of its own to Docker, and a port makes it an ordinary registry", () => {
-    expect(registryHost("localhost/hq/factory-base:1")).toBe("localhost");
-    expect(isMachineImage("localhost/hq/factory-base:1")).toBe(true);
-    expect(isMachineImage("localhost:5000/hq/factory-base:1")).toBe(false);
-    expect(isMachineImage("ghcr.io/acme/factory-base:1")).toBe(false);
+    expect(registryHost("localhost/hq/factory-base:3")).toBe("localhost");
+    expect(isMachineImage("localhost/hq/factory-base:3")).toBe(true);
+    expect(isMachineImage("localhost:5000/hq/factory-base:3")).toBe(false);
+    expect(isMachineImage("ghcr.io/acme/factory-base:3")).toBe(false);
     expect(registryHost("library/node:22")).toBe("docker.io");
   });
 

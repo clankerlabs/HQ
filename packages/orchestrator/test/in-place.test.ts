@@ -344,7 +344,7 @@ maybe("the setup script", () => {
       "install_feature 'tsx'",
       "setup_postgres\n",
       "write_env env_0",
-      "post_clone_0\n",
+      "post_clone_0 || return 1",
       "run_hook 'app' \"$DIR_0\" \"$ENV_0\" true 'migrate'",
     ].map(at);
     expect(order).toEqual([...order].sort((a, b) => a - b));
@@ -383,7 +383,7 @@ maybe("the setup script", () => {
   it("reads secrets by name from the environment and holds no value", () => {
     setup();
     const s = renderSetupScript(model());
-    expect(s).toContain("secret_names=('API_TOKEN')");
+    expect(s).toContain(`ready 'app' "$DIR_0" 'API_TOKEN'`);
     expect(s).toMatch(/\$\{missing\[\*\]\}/);
     expect(s).toContain(
       `printf '%s=%s\\n' 'API_TOKEN' "$(sq "\${API_TOKEN}")"`,
@@ -396,6 +396,41 @@ maybe("the setup script", () => {
     expect(s).toContain("install -D -m 0600");
     // A literal value is written quoted, whatever it holds.
     expect(s).toContain(`"$(sq 'it'\\''s "quoted"')"`);
+  });
+
+  it("sets up each repository on its own: one not ready is left for later, one that fails is named, and neither stops the next", () => {
+    setup();
+    const s = renderSetupScript(model());
+    // The HQ is the folder the script is in, unless told; a repository is checked right before its own setup.
+    expect(s).toContain('[ -f "$(dirname "$0")/factory.yml" ]');
+    expect(s).toContain(
+      "if ready 'app' \"$DIR_0\" 'API_TOKEN' && ! setup_0; then FAILED+=('app'); fi",
+    );
+    expect(s).toContain(
+      "if ready 'lib' \"$DIR_1\" && ! setup_1; then FAILED+=('lib'); fi",
+    );
+    // A clone that fails, a fatal hook that fails: said, never the end of the script.
+    expect(s).not.toMatch(/die "these are read from the environment/);
+    expect(s).toMatch(
+      /if ! as_dev env GIT_TERMINAL_PROMPT=0 git clone .*; then warn/,
+    );
+    expect(s).toMatch(/true 'migrate' 'echo migrating .*' \|\| return 1$/m);
+    expect(s).toMatch(
+      /if \[ "\$4" = true \]; then printf 'error: %s\\n' .*; return 1; fi/,
+    );
+    // The HQ's own command, the siblings' skills and the pointer files of the folder above, before any Feature.
+    const hq = s.indexOf("setup_hq\n");
+    expect(hq).toBeGreaterThan(s.indexOf("clone_repo 'lib'"));
+    expect(hq).toBeLessThan(s.indexOf("install_feature 'python'"));
+    expect(s).toContain("hq_cmd hq skills sync ||");
+    expect(s).toContain(
+      'hq_cmd hq sandbox pointers --dir "$(dirname "$HQ_ROOT")" ||',
+    );
+    // What was left is said last, and only a failed setup is an error.
+    const tail = s.slice(s.lastIndexOf("ready 'lib'"));
+    expect(tail).toMatch(/log "left for later: \$\{LATER\[\*\]\}/);
+    expect(tail).toMatch(/die "not set up: \$\{FAILED\[\*\]\}/);
+    expect(tail.trim().endsWith("log 'done'")).toBe(true);
   });
 
   it("holds the pinned pnpm of the base image and activates it through corepack, never by running npm", () => {
@@ -515,11 +550,19 @@ maybe("the setup script", () => {
     const file = path.join(tmp, "setup.sh");
     fs.writeFileSync(file, renderSetupScript(model()));
     if (process.getuid?.() === 0) return;
-    const r = spawnSync("bash", [file, hq], {
+    // A PATH with `id` and nothing else: a machine's own `sudo` (a CI runner has one) is no way to get root here.
+    const bin = path.join(tmp, "bin");
+    fs.mkdirSync(bin);
+    fs.symlinkSync(
+      fs.existsSync("/usr/bin/id") ? "/usr/bin/id" : "/bin/id",
+      path.join(bin, "id"),
+    );
+    const r = spawnSync("/bin/bash", [file, hq], {
       encoding: "utf8",
-      env: { PATH: "/usr/bin:/bin" },
+      env: { PATH: bin },
     });
     expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain("run this as root");
   });
 });
 
@@ -663,7 +706,203 @@ maybe("`sandbox setup`", () => {
   it("takes the group alone as a usage error that names the verb", async () => {
     const r = await cli("sandbox");
     expect(r.code).toBe(2);
-    expect(r.err).toMatch(/sandbox takes one verb/);
+    expect(r.err).toMatch(/sandbox takes one of/);
+  });
+});
+
+maybe("`sandbox pointers`", () => {
+  const fleet = () => path.join(hqDir, "factory.yml");
+  const read = (rel: string) => fs.readFileSync(path.join(tmp, rel), "utf8");
+
+  it("writes the files that point every tool at the HQ, from the HQ's own hooks and skills", async () => {
+    setup();
+    fs.mkdirSync(path.join(hq, ".claude", "hooks"), { recursive: true });
+    fs.writeFileSync(
+      path.join(hq, ".claude", "settings.json"),
+      JSON.stringify({
+        permissions: {
+          additionalDirectories: ["../"],
+          deny: ["Read(**/.env)"],
+        },
+        hooks: {
+          PreToolUse: [
+            {
+              matcher: "Bash",
+              hooks: [
+                {
+                  type: "command",
+                  command: 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/block.mjs"',
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+    fs.mkdirSync(path.join(hq, ".agents", "skills", "setup"), {
+      recursive: true,
+    });
+    fs.symlinkSync(
+      path.join("..", ".agents", "skills"),
+      path.join(hq, ".claude", "skills"),
+    );
+    const r = await cli(
+      "sandbox",
+      "pointers",
+      "--fleet",
+      fleet(),
+      "--dir",
+      tmp,
+    );
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(
+      `pointers in ${tmp}: the HQ is ./hq (5 written, 0 kept, 0 skipped)`,
+    );
+    expect(read("AGENTS.md")).toContain("The HQ is `./hq`");
+    expect(read("AGENTS.md")).toContain("cd hq && pnpm hq status --brief");
+    expect(read("CLAUDE.md")).toBe(
+      "@AGENTS.md\n@hq/AGENTS.md\n\n<!-- written by `hq sandbox pointers`; the HQ is ./hq -->\n",
+    );
+    expect(JSON.parse(read(".gemini/settings.json"))).toEqual({
+      context: { fileName: ["AGENTS.md"] },
+    });
+    expect(JSON.parse(read(".claude/settings.json"))).toEqual({
+      permissions: { deny: ["Read(**/.env)"] },
+      hooks: {
+        PreToolUse: [
+          {
+            matcher: "Bash",
+            hooks: [
+              {
+                type: "command",
+                command:
+                  'node "$CLAUDE_PROJECT_DIR/hq/.claude/hooks/block.mjs"',
+              },
+            ],
+          },
+        ],
+      },
+    });
+    expect(fs.readlinkSync(path.join(tmp, ".claude", "skills"))).toBe(
+      path.join("..", "hq", ".claude", "skills"),
+    );
+    expect(fs.realpathSync(path.join(tmp, ".claude", "skills"))).toBe(
+      path.join(hq, ".agents", "skills"),
+    );
+    const marker = JSON.parse(read(".hq-pointers.json"));
+    expect(marker.hq).toBe("hq");
+    expect(Object.keys(marker.files).sort()).toEqual(
+      [
+        ".claude/settings.json",
+        ".claude/skills",
+        ".gemini/settings.json",
+        "AGENTS.md",
+        "CLAUDE.md",
+      ].sort(),
+    );
+    // A second run keeps every file.
+    const again = await cli(
+      "sandbox",
+      "pointers",
+      "--fleet",
+      fleet(),
+      "--dir",
+      tmp,
+    );
+    expect(again.out).toContain("(0 written, 5 kept, 0 skipped)");
+    // The HQ's hooks change: the file this verb wrote is rewritten.
+    fs.writeFileSync(
+      path.join(hq, ".claude", "settings.json"),
+      JSON.stringify({ hooks: {} }),
+    );
+    const changed = await cli(
+      "sandbox",
+      "pointers",
+      "--fleet",
+      fleet(),
+      "--dir",
+      tmp,
+    );
+    expect(changed.out).toContain("(1 written, 4 kept, 0 skipped)");
+    expect(JSON.parse(read(".claude/settings.json"))).toEqual({ hooks: {} });
+  });
+
+  it("never writes over a person's own file, and --dry-run writes nothing", async () => {
+    setup();
+    fs.writeFileSync(path.join(tmp, "AGENTS.md"), "# Mine\n");
+    const dry = await cli(
+      "sandbox",
+      "pointers",
+      "--fleet",
+      fleet(),
+      "--dir",
+      tmp,
+      "--dry-run",
+    );
+    expect(dry.code).toBe(0);
+    expect(dry.out).toMatch(/would write .*CLAUDE\.md/);
+    expect(dry.out).toMatch(
+      /skipped: AGENTS\.md is there and is not what this verb wrote/,
+    );
+    expect(fs.existsSync(path.join(tmp, "CLAUDE.md"))).toBe(false);
+    const r = await cli(
+      "sandbox",
+      "pointers",
+      "--fleet",
+      fleet(),
+      "--dir",
+      tmp,
+    );
+    expect(r.code).toBe(0);
+    expect(read("AGENTS.md")).toBe("# Mine\n");
+    expect(fs.existsSync(path.join(tmp, "CLAUDE.md"))).toBe(true);
+    expect(
+      JSON.parse(read(".hq-pointers.json")).files["AGENTS.md"],
+    ).toBeUndefined();
+    // A person then edits a file this verb wrote: it becomes theirs.
+    fs.appendFileSync(path.join(tmp, "CLAUDE.md"), "my line\n");
+    const after = await cli(
+      "sandbox",
+      "pointers",
+      "--fleet",
+      fleet(),
+      "--dir",
+      tmp,
+    );
+    expect(after.out).toMatch(
+      /skipped: CLAUDE\.md is there and is not what this verb wrote/,
+    );
+    expect(read("CLAUDE.md")).toContain("my line");
+  });
+
+  it("writes nothing in the HQ's own folder, and refuses a folder that does not hold the HQ", async () => {
+    setup();
+    const own = await cli(
+      "sandbox",
+      "pointers",
+      "--fleet",
+      fleet(),
+      "--dir",
+      hq,
+    );
+    expect(own.code).toBe(0);
+    expect(own.err).toMatch(/nothing to write: .* is the HQ's own folder/);
+    expect(fs.existsSync(path.join(hq, ".hq-pointers.json"))).toBe(false);
+    const other = path.join(tmp, "elsewhere");
+    fs.mkdirSync(other);
+    const bad = await cli(
+      "sandbox",
+      "pointers",
+      "--fleet",
+      fleet(),
+      "--dir",
+      other,
+    );
+    expect(bad.code).toBe(2);
+    expect(bad.err).toMatch(/does not hold the HQ's checkout/);
+    const none = await cli("sandbox", "pointers", "--fleet", fleet());
+    expect(none.code).toBe(2);
+    expect(none.err).toMatch(/needs --dir/);
   });
 });
 

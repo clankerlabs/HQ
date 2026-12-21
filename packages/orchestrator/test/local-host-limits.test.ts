@@ -272,10 +272,10 @@ describe("the compose file of a pod on this machine carries the fleet's ceilings
  * Docker enforcing the ceilings. The numbers come from the generated compose service of a member and
  * are given to `docker run` as the same limits (`mem_limit` is `--memory`, `memswap_limit` is
  * `--memory-swap`, `cpus` is `--cpus`, `pids_limit` is `--pids-limit`), on the engine's own base image
- * (`localhost/hq/factory-base:1`, built by `hq host images`). The container reads its own cgroup. It
+ * (`localhost/hq/factory-base:3`, built by `hq host images`). The container reads its own cgroup. It
  * runs only where Docker answers and that image is built.
  */
-const BASE_IMAGE = "localhost/hq/factory-base:1";
+const BASE_IMAGE = "localhost/hq/factory-base:3";
 const docker = (args: string[]) =>
   spawnSync("docker", args, { encoding: "utf8", timeout: 120_000 });
 const haveImage =

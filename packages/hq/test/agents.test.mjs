@@ -1,0 +1,385 @@
+// What every agent tool must find in an HQ (src/agents.mjs): each check passes on a whole HQ, and
+// each is broken once and seen to fail (or warn), against real git repositories in a temporary folder.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import {
+  agentChecks,
+  checkoutState,
+  hookFiles,
+  stateLine,
+} from "../src/agents.mjs";
+
+const base = realpathSync(mkdtempSync(path.join(tmpdir(), "hq-agents-")));
+process.on("exit", () => rmSync(base, { recursive: true, force: true }));
+const ENV = {
+  ...process.env,
+  GIT_AUTHOR_NAME: "t",
+  GIT_AUTHOR_EMAIL: "t@example.invalid",
+  GIT_COMMITTER_NAME: "t",
+  GIT_COMMITTER_EMAIL: "t@example.invalid",
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_SYSTEM: "/dev/null",
+};
+const git = (cwd, ...args) =>
+  execFileSync("git", args, { cwd, encoding: "utf8", env: ENV }).trim();
+const commit = (cwd, file, text, message) => {
+  mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });
+  writeFileSync(path.join(cwd, file), text);
+  git(cwd, "add", "-A");
+  git(cwd, "commit", "-q", "-m", message);
+};
+const write = (dir, rel, text) => {
+  mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+  writeFileSync(path.join(dir, rel), text);
+};
+
+/** A clone of its own bare origin (trunk main), with the files given. */
+function checkout(root, name) {
+  const origin = path.join(root, `${name}.git`);
+  git(root, "init", "-q", "--bare", "-b", "main", origin);
+  const seed = path.join(root, `${name}-seed`);
+  git(root, "clone", "-q", origin, seed);
+  git(seed, "checkout", "-q", "-b", "main");
+  commit(seed, "README.md", name, "chore: seed");
+  git(seed, "push", "-q", "origin", "main");
+  const dir = path.join(root, name);
+  git(root, "clone", "-q", origin, dir);
+  return { dir, seed, origin };
+}
+
+const SETTINGS = {
+  hooks: {
+    PreToolUse: [
+      {
+        matcher: "Bash",
+        hooks: [
+          {
+            type: "command",
+            command:
+              'node "$CLAUDE_PROJECT_DIR/.claude/hooks/block-pull-request.mjs"',
+          },
+        ],
+      },
+    ],
+    SessionStart: [
+      {
+        hooks: [
+          {
+            type: "command",
+            command: "node $CLAUDE_PROJECT_DIR/.claude/hooks/session-start.mjs",
+          },
+        ],
+      },
+    ],
+  },
+};
+
+/** A whole HQ: rules for every tool, the skills link, the hooks, a sandbox script, and a sibling. */
+function wholeHq(label) {
+  const root = path.join(base, label);
+  mkdirSync(root);
+  const hq = checkout(root, "hq");
+  const api = checkout(root, "api");
+  write(hq.dir, "AGENTS.md", "# Rules\n");
+  write(hq.dir, "CLAUDE.md", "@AGENTS.md\n");
+  write(
+    hq.dir,
+    ".gemini/settings.json",
+    JSON.stringify({ context: { fileName: ["AGENTS.md"] } }),
+  );
+  write(hq.dir, ".claude/settings.json", JSON.stringify(SETTINGS));
+  write(hq.dir, ".claude/hooks/block-pull-request.mjs", "");
+  write(hq.dir, ".claude/hooks/session-start.mjs", "");
+  write(
+    hq.dir,
+    ".agents/skills/setup/SKILL.md",
+    "---\nname: setup\ndescription: x\n---\n",
+  );
+  symlinkSync(
+    path.join("..", ".agents", "skills"),
+    path.join(hq.dir, ".claude", "skills"),
+  );
+  write(hq.dir, ".hq/factory.yml", "version: 1\n");
+  write(hq.dir, ".hq/sandbox-setup.sh", "#!/bin/bash\necho rendered\n");
+  write(
+    api.dir,
+    ".claude/skills/deploy/SKILL.md",
+    "---\nname: deploy\ndescription: x\n---\n",
+  );
+  symlinkSync(
+    path.join("..", "..", "..", "api", ".claude", "skills", "deploy"),
+    path.join(hq.dir, ".agents", "skills", "api--deploy"),
+  );
+  const list = {
+    hq: { root: path.join(hq.dir, ".hq") },
+    layout: { root },
+    repos: [
+      { name: "api", dir: api.dir, hq: false, present: true },
+      { name: "hq", dir: hq.dir, hq: true, present: true },
+    ],
+  };
+  const render = () => ({ script: "#!/bin/bash\necho rendered\n" });
+  return { root, hq, api, list, render };
+}
+const levels = (r) =>
+  r.findings
+    .filter((f) => f.level !== "ok")
+    .map((f) => `${f.level} ${f.message}`);
+const fails = (r) =>
+  r.findings.filter((f) => f.level === "fail").map((f) => f.message);
+
+test("a whole HQ passes every check, and each checkout is at the trunk", () => {
+  const f = wholeHq("whole");
+  const r = agentChecks(f.list, { render: f.render, env: {} });
+  assert.deepEqual(levels(r), []);
+  assert.deepEqual(
+    r.findings.map((x) => x.message.split(":")[0]),
+    ["rules", "rules", "skills", "skills", "hooks", "sandbox"],
+  );
+  assert.deepEqual(
+    r.states.map((s) => stateLine(s.name, s.state)),
+    [
+      "hq: main, at origin/main, 6 changed files",
+      "api: main, at origin/main, 1 changed file",
+    ],
+  );
+});
+
+test("each rule broken once fails", () => {
+  const f = wholeHq("broken");
+  const check = () => fails(agentChecks(f.list, { render: f.render, env: {} }));
+  // CLAUDE.md that does not import AGENTS.md.
+  write(f.hq.dir, "CLAUDE.md", "# Other rules\n");
+  assert.match(check().join("\n"), /CLAUDE\.md does not import AGENTS\.md/);
+  write(f.hq.dir, "CLAUDE.md", ["Some words.", "@AGENTS.md", ""].join("\n"));
+  assert.deepEqual(check(), []);
+  // .gemini/settings.json that names another file.
+  write(
+    f.hq.dir,
+    ".gemini/settings.json",
+    JSON.stringify({ context: { fileName: "GEMINI.md" } }),
+  );
+  assert.match(
+    check().join("\n"),
+    /\.gemini\/settings\.json does not name AGENTS\.md/,
+  );
+  write(
+    f.hq.dir,
+    ".gemini/settings.json",
+    JSON.stringify({ context: { fileName: "AGENTS.md" } }),
+  );
+  assert.deepEqual(check(), []);
+  // .claude/skills that points elsewhere.
+  rmSync(path.join(f.hq.dir, ".claude", "skills"));
+  symlinkSync(
+    path.join("..", "docs"),
+    path.join(f.hq.dir, ".claude", "skills"),
+  );
+  assert.match(
+    check().join("\n"),
+    /\.claude\/skills does not resolve to \.agents\/skills/,
+  );
+  rmSync(path.join(f.hq.dir, ".claude", "skills"));
+  symlinkSync(
+    path.join("..", ".agents", "skills"),
+    path.join(f.hq.dir, ".claude", "skills"),
+  );
+  assert.deepEqual(check(), []);
+  // A sibling skill not linked, then a link whose skill is gone.
+  write(
+    f.api.dir,
+    ".claude/skills/release/SKILL.md",
+    "---\nname: release\ndescription: x\n---\n",
+  );
+  assert.match(
+    check().join("\n"),
+    /skill links are not current \(1 to make, 0 to remove\): hq skills sync/,
+  );
+  rmSync(path.join(f.api.dir, ".claude", "skills", "release"), {
+    recursive: true,
+  });
+  assert.deepEqual(check(), []);
+  mkdirSync(path.join(f.hq.dir, ".agents", "skills", "api--other"));
+  assert.match(check().join("\n"), /api--other is not a link/);
+  rmSync(path.join(f.hq.dir, ".agents", "skills", "api--other"), {
+    recursive: true,
+  });
+  // A hook file the settings name is missing.
+  rmSync(path.join(f.hq.dir, ".claude", "hooks", "session-start.mjs"));
+  assert.match(
+    check().join("\n"),
+    /names \.claude\/hooks\/session-start\.mjs, which is not there/,
+  );
+  write(f.hq.dir, ".claude/hooks/session-start.mjs", "");
+  assert.deepEqual(check(), []);
+  // The sandbox script differs from a fresh render; a render that cannot be made is a warning.
+  write(f.hq.dir, ".hq/sandbox-setup.sh", "#!/bin/bash\necho stale\n");
+  assert.match(
+    check().join("\n"),
+    /sandbox-setup\.sh is stale: hq sandbox setup --out/,
+  );
+  const notRendered = agentChecks(f.list, {
+    render: () => ({ error: "api is not checked out" }),
+    env: {},
+  });
+  assert.deepEqual(fails(notRendered), []);
+  assert.match(
+    levels(notRendered).join("\n"),
+    /warn sandbox: .*not checked against a fresh render: api is not checked out/,
+  );
+  assert.deepEqual(
+    fails(agentChecks(f.list, { env: {} })),
+    [],
+    "without a render the script is not judged",
+  );
+});
+
+test("the absence of a tool's file is a warning, and no rules file at all fails", () => {
+  const f = wholeHq("absent");
+  rmSync(path.join(f.hq.dir, ".gemini"), { recursive: true });
+  rmSync(path.join(f.hq.dir, ".claude", "settings.json"));
+  rmSync(path.join(f.hq.dir, ".claude", "skills"));
+  const r = agentChecks(f.list, { render: f.render, env: {} });
+  assert.deepEqual(fails(r), []);
+  assert.match(levels(r).join("\n"), /warn rules: no \.gemini\/settings\.json/);
+  assert.match(levels(r).join("\n"), /warn hooks: no \.claude\/settings\.json/);
+  assert.match(
+    levels(r).join("\n"),
+    /warn skills: no \.claude\/skills.*ln -s \.\.\/\.agents\/skills/,
+  );
+  rmSync(path.join(f.hq.dir, "CLAUDE.md"));
+  assert.match(
+    agentChecks(f.list, { env: {} }).findings[0].message,
+    /^rules: AGENTS\.md \(no CLAUDE\.md/,
+  );
+  rmSync(path.join(f.hq.dir, "AGENTS.md"));
+  assert.match(
+    fails(agentChecks(f.list, { env: {} })).join("\n"),
+    /no AGENTS\.md and no CLAUDE\.md/,
+  );
+});
+
+test("a checkout behind its trunk, and a worktree made by hand, are warnings with the state to match", () => {
+  const f = wholeHq("git");
+  commit(f.api.seed, "x.txt", "x", "feat: more");
+  git(f.api.seed, "push", "-q", "origin", "main");
+  git(f.api.dir, "fetch", "-q", "origin");
+  git(
+    f.api.dir,
+    "worktree",
+    "add",
+    "-q",
+    path.join(f.root, "by-hand"),
+    "-b",
+    "by-hand",
+  );
+  mkdirSync(path.join(f.root, ".worktrees", "fix"), { recursive: true });
+  git(
+    f.api.dir,
+    "worktree",
+    "add",
+    "-q",
+    path.join(f.root, ".worktrees", "fix", "api"),
+    "-b",
+    "agent/fix",
+  );
+  const r = agentChecks(f.list, { render: f.render, env: {} });
+  assert.deepEqual(fails(r), []);
+  const warns = levels(r);
+  assert.match(
+    warns.join("\n"),
+    /warn api: main is 1 behind origin\/main \(git fetch, then rebase\)/,
+  );
+  assert.match(
+    warns.join("\n"),
+    new RegExp(
+      `warn api: worktree ${path.join(f.root, "by-hand").replaceAll("/", "\\/")} was made by hand; hq worktree makes them under`,
+    ),
+  );
+  assert.ok(
+    !warns.some((w) => w.includes(".worktrees/fix")),
+    "the managed worktree is not a stray",
+  );
+  const api = r.states.find((s) => s.name === "api").state;
+  assert.equal(
+    stateLine("api", api),
+    "api: main, 0 ahead, 1 behind origin/main, 1 changed file, 1 stray worktree",
+  );
+  assert.equal(stateLine("x", null), "x: not a git checkout");
+  assert.equal(checkoutState(path.join(f.root, "nowhere"), f.root), null);
+  // No remote-tracking ref at all: the distance is unknown, not zero.
+  const lone = path.join(f.root, "lone");
+  git(f.root, "init", "-q", "-b", "main", lone);
+  commit(lone, "a", "a", "chore: a");
+  assert.equal(
+    stateLine("lone", checkoutState(lone, f.root)),
+    "lone: main, origin/main not fetched, clean",
+  );
+});
+
+test("the hook files a settings file names", () => {
+  assert.deepEqual(hookFiles(SETTINGS), [
+    ".claude/hooks/block-pull-request.mjs",
+    ".claude/hooks/session-start.mjs",
+  ]);
+  assert.deepEqual(hookFiles({}), []);
+  assert.deepEqual(
+    hookFiles({ hooks: { X: [{ hooks: [{ command: "echo hi" }] }] } }),
+    [],
+  );
+});
+
+test("reads back what the sandbox script left: nothing on a laptop, that it has not run in a sandbox, else each repository's secrets and env file", () => {
+  const f = wholeHq("setup");
+  f.list.repos[0].env = { file: ".env.local", secrets: ["API_TOKEN"] };
+  const said = (env) =>
+    agentChecks(f.list, { env })
+      .findings.filter(
+        (x) =>
+          /^(api|sandbox): /.test(x.message) &&
+          !/renders|fresh render/.test(x.message),
+      )
+      .map((x) => `${x.level} ${x.message}`);
+  const state = path.join(f.root, "sandbox-state");
+  // No marker and no run: a laptop or a pod, and nothing is said.
+  assert.deepEqual(said({ HQ_SANDBOX_STATE: state }), []);
+  // A sandbox says so, and the script has not run.
+  assert.deepEqual(
+    said({ HQ_SANDBOX_STATE: state, CLAUDE_CODE_REMOTE: "true" }),
+    [
+      "warn sandbox: .hq/sandbox-setup.sh has not run here (bash .hq/sandbox-setup.sh)",
+    ],
+  );
+  // It ran: each repository's secrets against the environment, then its env file on the disk.
+  mkdirSync(state);
+  assert.deepEqual(said({ HQ_SANDBOX_STATE: state }), [
+    "warn api: left for later, these secrets are not set in this environment: API_TOKEN (set them as the environment's own variables, never in a conversation, then bash .hq/sandbox-setup.sh)",
+  ]);
+  assert.deepEqual(said({ HQ_SANDBOX_STATE: state, API_TOKEN: "x" }), [
+    "warn api: env file .env.local not written (bash .hq/sandbox-setup.sh)",
+  ]);
+  write(f.api.dir, ".env.local", "");
+  assert.deepEqual(said({ HQ_SANDBOX_STATE: state, API_TOKEN: "x" }), [
+    "ok api: env file .env.local written",
+  ]);
+  // The HQ is not set up by the script, so it is not read back; a repository without an env file has nothing to.
+  f.list.repos[1].env = { file: ".env.local", secrets: ["HQ_TOKEN"] };
+  f.list.repos[0].env = null;
+  assert.deepEqual(said({ HQ_SANDBOX_STATE: state }), []);
+  assert.ok(
+    !agentChecks(f.list, { env: { HQ_SANDBOX_STATE: state } }).findings.some(
+      (x) => x.message.startsWith("hq:"),
+    ),
+  );
+});

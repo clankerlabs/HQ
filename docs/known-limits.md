@@ -128,12 +128,40 @@ gateway on one host.
   admits to any pod hostname under the zone. It does not check that the person owns the pod, because a pod's
   hostnames come from templates the gateway does not read. What a pod serves on a public port is open to your
   whole team; the pod's own service decides what a teammate may do there. Keep what a public port serves safe to
-  show to everyone you admit, or leave the port closed.
-- **The limit per address on the open sign-in endpoints trusts the proxy in front.** The gateway reads the
-  connecting address from the header the platform sets (`cf-connecting-ip`), or the last `x-forwarded-for` entry
-  its nearest proxy added; the entries before it, which a client writes, are ignored. If the gateway can be
-  reached around its proxy, a caller chooses its own address and only the ceiling on each endpoint as a whole
-  bounds it. Keep the gateway reachable only through the proxy.
+  show to everyone you admit, or leave the port closed. Two things are enforced: the gateway never opens a
+  session on the zone's own name or on a name that is not below it (nor on the gateway's, the app's or a
+  reserved service label such as `api`, `app`, `www`, `auth`, `mail`, `admin`, directly under the zone), and a
+  sign-in ticket opens a session only in the browser that began it (a short-lived `__Host-` cookie on the pod
+  host, bound to the ticket). A pod hostname template that puts a pod directly under the zone with one of those
+  labels is refused by the gate.
+- **The limit per address on the open sign-in endpoints trusts the proxy in front, and the web sign-in does not
+  trust it alone.** On the web sign-in (`/auth/web/start`, `/auth/web/callback`) the app's worker forwards the
+  visitor's address with a signature over the address and the current minute, made with the secret
+  `GATEWAY_EDGE_SECRET` that the worker and the gateway share. The gateway uses that address only when the
+  signature verifies (one minute either way), so one visitor sending many starts is limited alone and does not
+  lock out the others. Without the secret on both sides nothing changes: every web sign-in is counted under the
+  address of the app's proxy, which one visitor can fill for all, and each side logs one line saying so
+  (`edge_secret_unset`). The other open endpoints (device and token) read the connecting address from the header
+  the platform sets (`cf-connecting-ip`), or the last `x-forwarded-for` entry its nearest proxy added; the entries
+  before it, which a client writes, are ignored. On a host with no edge proxy in front (`direct`, `caddy-direct`,
+  `tailnet`) the host's router deletes `cf-connecting-ip` and `true-client-ip` from the request; behind a tunnel it cannot
+  tell the tunnel from a pod on the same network, so a pod could still choose its address on those endpoints.
+  If the gateway can be reached around its proxy, a caller chooses its own address and only the ceiling on each
+  endpoint as a whole bounds it. Keep the gateway reachable only through the proxy. Owner step: generate one
+  random secret of at least 16 characters, give it to the gateway as `GATEWAY_EDGE_SECRET` and to the app's
+  Pages project as the same secret. The host-run gateway does not yet read `GATEWAY_EDGE_SECRET` from the
+  stored values (the setting is not in the engine's gateway table), so it takes effect today only where the
+  gateway is run with that binding. Deploy the app's worker before the gateway: a gateway that asks for the
+  ticket's browser binding answers an old worker `bind_required`.
+- **The gateway's name is HTTPS-only for browsers that have seen it, not for the first request.** Every answer of
+  the gateway's router carries `Strict-Transport-Security: max-age=31536000; includeSubDomains`, so a browser
+  that has once reached it over HTTPS never sends a cookie or a ticket over plain HTTP again. The first request
+  of a browser that has not is not covered, and the headers the router sees are plain HTTP behind a tunnel, so the
+  edge must do the redirect. Owner step: turn on the edge's "Always Use HTTPS" setting for the zone. `includeSubDomains` also covers the pod hostnames under the gateway's name if there are any;
+  every name under it must serve HTTPS. The router's access log on a host that runs the gateway no longer carries
+  the request path or the request line (a hook's secret is part of its path, and a sign-in ticket is in a query
+  string); the method, the status, the duration, the router and the client address stay. A host with no gateway
+  keeps the log as it was.
 - **A broker capability has no end date unless you ask for one.** A pod's capability ends 90 days after the
   provision that minted it, and each provision renews it. A pod provisioned before that rule carries one with no
   end date, and the gateway accepts it until `gateway.brokerRequireExpiry` is on. Turn it on after the gateway
@@ -507,11 +535,11 @@ has no reason to reply, and put the widget check (`captchaSecret`) in front of a
 ## The base image's float moves with your HQ's builds
 
 The project publishes no image: your HQ builds `factory-base` and `factory-gateway` itself and keeps them in its
-own registry ([Quickstart](quickstart.md#build-your-images-first)). A pod runs `<your namespace>/factory-base:1`, a float your HQ's
+own registry ([Quickstart](quickstart.md#build-your-images-first)). A pod runs `<your namespace>/factory-base:3`, a float your HQ's
 `Images` workflow moves forward to the newest release of the line it has built, unless the repository's
 `devcontainer.json` names another image. So a new build of your HQ can change what the next pod build runs
 without a commit in the repository that names the float, and the registry sees which images your hosts pull and
-when. The way to hold it is to name an exact tag (`v1.45.0`, never moved) or a digest in `image`. Nothing resolves
+when. The way to hold it is to name an exact tag (`v3.0.0`, never moved) or a digest in `image`. Nothing resolves
 the float to a digest for you, writes it into your configuration or tells you when it moves.
 
 A host spec that sets no `image.namespace` pulls from this replica's own namespace, a default kept for one

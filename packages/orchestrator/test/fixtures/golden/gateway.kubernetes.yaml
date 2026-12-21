@@ -40,6 +40,7 @@ stringData:
   gateway_broker_secret: broker-key-LEAK-CANARY-abcdefghijklmnop
   gateway_broker_secret_previous: ""
   gateway_connect_key: ""
+  gateway_edge_secret: ""
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -140,7 +141,7 @@ spec:
         app.kubernetes.io/managed-by: hq
         app.kubernetes.io/part-of: local
       annotations:
-        net.clanker.factory/env-sha256: ef815036c4b518098b0395c49920dfbc1b136887c19a5c9ca78052f732a23b28
+        net.clanker.factory/env-sha256: 21532e5462064e732827b3d083ea4f2b4943d87de34e5bf00c84bba30e49f0f7
     spec:
       enableServiceLinks: false
       automountServiceAccountToken: false
@@ -173,6 +174,8 @@ spec:
               value: /run/secrets/gateway_broker_secret_previous
             - name: GATEWAY_CONNECT_KEY_FILE
               value: /run/secrets/gateway_connect_key
+            - name: GATEWAY_EDGE_SECRET_FILE
+              value: /run/secrets/gateway_edge_secret
           volumeMounts:
             - name: data
               mountPath: /data

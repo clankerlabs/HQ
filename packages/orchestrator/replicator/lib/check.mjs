@@ -41,6 +41,12 @@ import {
   printableRuns,
 } from "./hidden.mjs";
 import { findPointers } from "./pointers.mjs";
+import {
+  POSITIVE_SHAPES,
+  covers,
+  findPositive,
+  fingerprint,
+} from "./positive.mjs";
 import { SHAPES, findShapes } from "./shapes.mjs";
 import { TOKEN_SHAPES, findTokens } from "./tokens.mjs";
 
@@ -90,6 +96,7 @@ export const RULES = {
   ),
   ...Object.fromEntries(TOKEN_SHAPES.map((s) => [s.id, s.rule])),
   ...Object.fromEntries(SHAPES.map((s) => [s.id, s.rule])),
+  ...Object.fromEntries(POSITIVE_SHAPES.map((s) => [s.id, s.rule])),
   "pointer-excluded":
     "a pointer to a folder the copy has none of (docs/plan, docs/operator, .local)",
   "pointer-link": "a link to a file the copy does not carry",
@@ -233,7 +240,7 @@ export function checkCopy(
     gate.manifest ??
     (source ? readGateConfig(source, manifestFile).manifest : null);
   const manifestPath = gate.manifestFile ?? manifestFile ?? MANIFEST_FILE;
-  const push = (id, file, line, detail = "") =>
+  const push = (id, file, line, detail = "", fp = undefined) =>
     findings.push({
       id,
       rule: RULES[id],
@@ -241,6 +248,8 @@ export function checkCopy(
       path: file,
       line: line ?? null,
       detail,
+      // The SHA-256 of the literal a positive rule found: how an allow entry names it. Never the text.
+      ...(fp ? { fp } : {}),
     });
 
   const { files, links } = walk(root);
@@ -293,6 +302,13 @@ export function checkCopy(
     there(p) ||
     there(`examples/${p}`) ||
     ADOPTER_PATHS.some((a) => p === a || p.startsWith(`${a}/`));
+  // A literal that is one of the derived names is named by the rule of its class; the positive rules do not
+  // say it a second time.
+  const nameFps = new Set(
+    names.flatMap((n) =>
+      POSITIVE_SHAPES.map(({ id }) => `${id}\0${fingerprint(id, n.text)}`),
+    ),
+  );
   const binaries = new Map((gate.binaries ?? []).map((b) => [b.path, b]));
   const binarySeen = new Set();
   /** What the compiled names and the credential shapes find in a text, as [rule id, index]. */
@@ -354,6 +370,16 @@ export function checkCopy(
       push(`name-${f.cls}`, rel, lineOf(offsets, f.index));
     for (const f of findTokens(text))
       push(f.shape.id, rel, lineOf(offsets, f.index));
+    // The positive rules read the text as it is: what is not named by any list is refused unless reviewed.
+    // A line that holds a credential shape already says so, and a derived name is named by its own rule.
+    const tokenLines = new Set(
+      findTokens(text).map((f) => lineOf(offsets, f.index)),
+    );
+    for (const f of findPositive(text, { file: rel })) {
+      const line = lineOf(offsets, f.index);
+      if (tokenLines.has(line) || nameFps.has(`${f.id}\0${f.fp}`)) continue;
+      push(f.id, rel, line, f.detail, f.fp);
+    }
     for (const f of findShapes(text, { markdown: /\.mdx?$/i.test(rel) }))
       push(f.shape.id, rel, f.line);
     for (const f of findPointers(text, { file: rel, exists, topLevel }))
@@ -402,17 +428,30 @@ export function checkCopy(
 }
 
 /**
- * Takes out the findings an allow-list entry covers (one file, one rule, a reason), and adds a finding for
- * every entry that covers nothing or names no rule: an exception that outlived its cause is a defect.
+ * Takes out the findings an allow-list entry covers (a file and a rule, or a literal), and adds a finding
+ * for every entry that covers nothing or names no rule, and for every file of a `paths` list the entry does
+ * not cover: an exception that outlived its cause is a defect.
  */
 function applyAllow(findings, allow, fileSet, manifestPath) {
-  const used = new Set();
+  const used = allow.map(() => new Set());
   const kept = findings.filter((f) => {
-    const i = allow.findIndex((a) => a.path === f.path && a.rule === f.id);
-    if (i < 0) return true;
-    used.add(i);
-    return false;
+    let hit = false;
+    allow.forEach((a, i) => {
+      if (!covers(a, f)) return;
+      used[i].add(f.path);
+      hit = true;
+    });
+    return !hit;
   });
+  const stale = (a, detail) =>
+    kept.push({
+      id: "allow-stale",
+      rule: RULES["allow-stale"],
+      severity: "error",
+      path: manifestPath,
+      line: null,
+      detail,
+    });
   allow.forEach((a, i) => {
     if (!RULES[a.rule])
       kept.push({
@@ -423,15 +462,18 @@ function applyAllow(findings, allow, fileSet, manifestPath) {
         line: null,
         detail: `${a.path} ${a.rule}`,
       });
-    else if (!used.has(i))
-      kept.push({
-        id: "allow-stale",
-        rule: RULES["allow-stale"],
-        severity: "error",
-        path: manifestPath,
-        line: null,
-        detail: `${a.path} ${a.rule}${fileSet.has(a.path) ? "" : " (no such file)"}`,
-      });
+    else {
+      const what = a.path ?? (typeof a.value === "string" ? a.value : "");
+      const name = `${what || (a.sha256 ?? "").slice(0, 12)} ${a.rule}`;
+      if (!used[i].size)
+        stale(
+          a,
+          `${name}${a.path !== undefined && !fileSet.has(a.path) ? " (no such file)" : ""}`,
+        );
+      else if (Array.isArray(a.paths))
+        for (const p of a.paths)
+          if (!used[i].has(p)) stale(a, `${name} in ${p}`);
+    }
   });
   return kept;
 }

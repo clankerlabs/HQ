@@ -121,7 +121,7 @@ test("the runner starts in the agent's own worktrees: its repositories are the w
   assert.deepEqual(mine.ownWorktrees(mine.repositories()), ["api", "hq"]);
   const said = mine.context();
   assert.match(said, /Your working directory is .*\/hq, the pod's HQ/);
-  assert.match(said, /api, hq are your own git worktrees, on the branch agent\/alice-agy: change files there, commit there and push that branch/);
+  assert.match(said, /api, hq are your own git worktrees, on the branch agent\/alice-agy: change files there and commit there. To land, rebase on origin\/main and push HEAD:main \(that branch is yours alone and is never pushed\)/);
 
   // The board's tools the coding agent starts (sync, publish) work on its own worktrees: their workspace
   // root is the folder that holds them, so a sync never moves the pod's shared checkouts.

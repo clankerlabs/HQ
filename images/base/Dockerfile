@@ -18,7 +18,7 @@
 #                 build any subset of them onto slim, so one definition serves both.
 #
 # NOTHING about a particular repo is here: no node_modules, no server_dist, no Procfile, no
-# container.json. An adopter builds `FROM <imageNamespace>/factory-base:1` for its own layer and
+# container.json. An adopter builds `FROM <imageNamespace>/factory-base:3` for its own layer and
 # inherits the ENTRYPOINT; the manifest says the rest.
 #
 # The Debian release is PINNED: the Features' tailscale and docker apt sources

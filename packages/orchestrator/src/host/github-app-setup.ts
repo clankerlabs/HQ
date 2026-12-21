@@ -15,9 +15,12 @@
  *      to can seal the code to it.
  *   2. The person approves the App on GitHub and installs it on the one
  *      repository. The return page shows the one-time code SEALED to the
- *      inbox key; the person hands that sealed text to `accept`.
- *   3. `accept`: open the sealed code with the stored inbox key, exchange it
- *      through the GitHub API, store `<purpose>AppPrivateKey` and then
+ *      inbox key (after the person compares the key's fingerprint with the one
+ *      `link` printed); the person hands that sealed text to `accept`.
+ *   3. `accept`: open the sealed code with the stored inbox key (refused unless
+ *      the inbox was opened for THIS App, within the hour), exchange it through
+ *      the GitHub API, refuse the App unless its owner is the account the link
+ *      was made for and its permissions and events are the manifest's, store `<purpose>AppPrivateKey` and then
  *      `<purpose>AppId`, burn the inbox key, and verify. A record with no
  *      secret in it (`<purpose>AppIntent`) is written before the exchange and
  *      before the key, so a run that stops partway is finished or named by
@@ -42,11 +45,14 @@ import {
   assertManifestCode,
   buildManifest,
   CodeRefusedError,
+  conversionRefusal,
   defaultAppName,
   exchangeManifestCode,
   githubApiBase,
   GITHUB_WEB,
   newAppUrl,
+  refusedAppAdvice,
+  signInPermissions,
   storeApp,
   storeFailure,
   type AppConversion,
@@ -73,6 +79,15 @@ import {
   type PermissionAccess,
 } from "./github-app-purposes.js";
 import { assertHttpsPage, openInbox, readSealed } from "./inbox.js";
+
+/**
+ * What an inbox is opened FOR when it carries a release App's one-time code: this purpose on this
+ * repository. A code sealed for another App, or for secret values, is refused by `accept`.
+ */
+const appInboxPurpose = (purpose: AppPurpose, repository: string) =>
+  `app:${purpose}:${repository}`;
+/** The same for the host's own sign-in App. */
+const signInInboxPurpose = (spec: HostSpec) => `app:signin:${spec.id}`;
 
 export {
   APP_PURPOSE_NAMES,
@@ -493,6 +508,31 @@ async function reportAndClose(
   );
 }
 
+/** When GitHub does not know a code: the App to look for, because the code may have been used by someone who read it first. */
+function spentCodeNote(name: string | undefined): string {
+  return `If an App called ${name ?? "the one this link was making"} is listed in GitHub (Settings, Developer settings, GitHub Apps, or the organisation's own settings), delete it: its key was never stored here, and if the code was used by someone who read it before this host did, the key is theirs. Treat anything typed or approved through the link as exposed if you did not make that App yourself`;
+}
+
+/**
+ * After a conversion the engine will not keep (a foreign owner, other permissions or events): close the
+ * record of the exchange, so the next run does not report a lost one, and refuse. The key is kept, as a
+ * refusal of a text that did open always keeps it, and nothing of the App is stored.
+ */
+async function refuseConversion(
+  provider: SecretsProvider,
+  intentName: string,
+  app: AppConversion,
+  reason: string,
+  refuse: (message: string) => never,
+): Promise<never> {
+  // The exchange did not fail, but no App is kept: the record closes the way a refused exchange's does.
+  if (
+    appSetupEffects("exchanging", "exchange_refused").includes("close-record")
+  )
+    await provider.set!(intentName, JSON.stringify(CLOSED));
+  return refuse(`refusing the App: ${reason}. ${refusedAppAdvice(app)}`);
+}
+
 /**
  * The exchange, recorded first (`record-exchanging`), so a run killed while GitHub answers leaves a
  * record the next run reads. A code GitHub does not know created nothing: the record is closed again.
@@ -535,7 +575,7 @@ async function recordedExchange(
     throw new ActionNeededError(
       effects.includes("report-lost-exchange")
         ? `${e.message}. ${lostExchange(before)}`
-        : e.message,
+        : `${e.message}. ${spentCodeNote(name)}`,
     );
   }
 }
@@ -555,7 +595,14 @@ export interface AppSetupOptions {
 export type LinkOutcome =
   | { kind: "verified"; slug: string; note?: string }
   | { kind: "install"; message: string; installUrl: string }
-  | { kind: "link"; link: string; publicKey: string; note?: string }
+  | {
+      kind: "link";
+      link: string;
+      publicKey: string;
+      /** The key's fingerprint (`inboxKeyFingerprint`): the page shows it, and the person compares. */
+      fingerprint: string;
+      note?: string;
+    }
   | { kind: "failed"; message: string };
 
 /**
@@ -609,7 +656,13 @@ export async function setupAppLink(
       return { kind: "failed", message: v.message };
     note = `${v.message}. The link below makes a new App and its key replaces the stored one.`;
   }
-  const { publicKey } = await openInbox(spec, deps);
+  const { publicKey, fingerprint } = await openInbox(spec, deps, {
+    kind: "purpose",
+    purpose: appInboxPurpose(o.purpose, o.repository),
+    // The account the App must belong to: the organisation, else the repository's own owner (a private
+    // App installs only on the account that owns it).
+    account: o.org ?? parseRepository(o.repository).owner,
+  });
   const manifest = buildPurposeManifest({
     purpose: o.purpose,
     repository: o.repository,
@@ -627,6 +680,7 @@ export async function setupAppLink(
       webBase: o.webBase,
     }),
     publicKey,
+    fingerprint,
     ...(note ? { note } : {}),
   };
 }
@@ -635,7 +689,27 @@ export interface AcceptOutcome {
   /** The stored names (never a value). */
   stored: string[];
   slug: string | undefined;
+  /** Who owns the App (undefined when a run that stopped is finished from its record, which kept none). */
+  owner: string | undefined;
   verify: VerifyResult;
+}
+
+/**
+ * The account an App must belong to: the one the accept names (`--org`), the one the link was made
+ * for, else the repository's owner. A named account that is not the link's is refused, so an accept
+ * cannot be pointed at another owner than the link was made for.
+ */
+function expectedAccount(
+  named: string | undefined,
+  linked: string | undefined,
+  fallback: string | undefined,
+  refuse: (message: string) => never,
+): string | undefined {
+  if (named && linked && named.toLowerCase() !== linked.toLowerCase())
+    return refuse(
+      `this inbox was opened for an App owned by ${linked}, not by ${named}: nothing was stored. Run the link again with the account you mean`,
+    );
+  return named ?? linked ?? fallback;
 }
 
 /**
@@ -661,14 +735,25 @@ export async function setupAppAccept(
   const {
     provider,
     value: sealed,
+    binding,
     burn,
-  } = await readSealed(spec, "accept", sealedCode, deps);
+    refuse,
+  } = await readSealed(spec, "accept", sealedCode, deps, {
+    kind: "purpose",
+    purpose: appInboxPurpose(o.purpose, o.repository),
+  });
   const code = sealed.trim();
   try {
     assertManifestCode(code);
   } catch (e) {
     throw new ActionNeededError((e as Error).message);
   }
+  const account = expectedAccount(
+    o.org,
+    binding.kind === "purpose" ? binding.account : undefined,
+    parseRepository(o.repository).owner,
+    refuse,
+  );
   const n = githubAppNames(o.purpose);
   const intentName = appIntentName(o.purpose);
   const seen = await observeApp(provider, n, intentName);
@@ -697,6 +782,7 @@ export async function setupAppAccept(
     return {
       stored: [n.privateKey, n.appId],
       slug: intent.slug,
+      owner: undefined,
       verify: await verifyAs(String(intent.id), seen.key!),
     };
   }
@@ -711,6 +797,14 @@ export async function setupAppAccept(
     o.name ?? defaultPurposeAppName(o.repository, o.purpose),
   );
   sharedMasker.add([app.pem]);
+  // Before anything is stored: whose App is it, and is it the one the manifest asked for? The inbox's
+  // public key is public, so anyone can seal the code of an App of their own to it.
+  const reason = conversionRefusal(app, {
+    account,
+    permissions: purposePermissions(o.purpose),
+    events: [],
+  });
+  if (reason) await refuseConversion(provider, intentName, app, reason, refuse);
   const written: string[] = [];
   const write = async (name: string, value: string, mine = true) => {
     try {
@@ -746,6 +840,7 @@ export async function setupAppAccept(
   return {
     stored: written,
     slug: app.slug,
+    owner: app.owner?.login,
     verify: await verifyAs(String(app.id), app.pem),
   };
 }
@@ -754,7 +849,7 @@ export async function setupAppAccept(
 
 export type SignInLinkOutcome =
   | { kind: "stored"; names: string[] }
-  | { kind: "link"; link: string; publicKey: string };
+  | { kind: "link"; link: string; publicKey: string; fingerprint: string };
 
 /** Store what a stopped run of the sign-in App left unstored once its key was (`key_stored`): its client id, then its id. */
 async function finishSignInApp(
@@ -797,7 +892,12 @@ export async function signInAppLink(
   if (effects.includes("write-id") && seen.intent.phase === "exchanged")
     await finishSignInApp(provider, all, seen.intent);
   if (effects.includes("check-stored")) return { kind: "stored", names };
-  const { publicKey } = await openInbox(spec, deps);
+  const { publicKey, fingerprint } = await openInbox(spec, deps, {
+    kind: "purpose",
+    purpose: signInInboxPurpose(spec),
+    // Known only when `--org` names it: without it the App is made in the approving person's own account.
+    account: o.org,
+  });
   return {
     kind: "link",
     link: buildSetupLink({
@@ -808,6 +908,7 @@ export async function signInAppLink(
       webBase: o.webBase,
     }),
     publicKey,
+    fingerprint,
   };
 }
 
@@ -821,18 +922,33 @@ export async function signInAppAccept(
   sealedCode: string,
   deps: Deps,
   webBase: string = GITHUB_WEB,
+  /** The organisation the link named (`--org`); absent: the one the link was made for, if it named one. */
+  org?: string | undefined,
 ): Promise<StoredApp> {
   const {
     provider,
     value: sealed,
+    binding,
     burn,
-  } = await readSealed(spec, "accept", sealedCode, deps);
+    refuse,
+  } = await readSealed(spec, "accept", sealedCode, deps, {
+    kind: "purpose",
+    purpose: signInInboxPurpose(spec),
+  });
   const code = sealed.trim();
   try {
     assertManifestCode(code);
   } catch (e) {
     throw new ActionNeededError((e as Error).message);
   }
+  // Without an organisation the App is the approving person's own, whose login this engine cannot know:
+  // the owner is then printed for the person to check, not compared.
+  const account = expectedAccount(
+    org,
+    binding.kind === "purpose" ? binding.account : undefined,
+    undefined,
+    refuse,
+  );
   const all = appSecretNames(spec);
   const intentName = appIntentName("signin");
   const seen = await observeApp(provider, all, intentName);
@@ -862,6 +978,13 @@ export async function signInAppAccept(
       defaultAppName(spec),
     );
     sharedMasker.add([app.pem, app.client_secret]);
+    const reason = conversionRefusal(app, {
+      account,
+      permissions: signInPermissions(spec),
+      events: [],
+    });
+    if (reason)
+      await refuseConversion(provider, intentName, app, reason, refuse);
     stored = await storeApp(spec, provider, app, webBase);
   }
   await burn();

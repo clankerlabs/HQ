@@ -696,6 +696,13 @@ test("the pod gate: /auth/verify, the ticket, the callback and the host-bound co
   };
   const setCookie = (r) => r.headers.get("set-cookie") ?? "";
   const cookieOf = (r) => setCookie(r).split(";")[0];
+  // A sign-in as a browser begins it: the gate's redirect to the app sets the nonce cookie on the pod host and
+  // carries its digest as `bind`, which is what the app hands back when it asks for the ticket.
+  const begin = async (host) => {
+    const r = await fetch(`${s.url}/auth/verify`, { redirect: "manual", headers: { "x-forwarded-host": host, "x-forwarded-uri": "/", "x-forwarded-proto": "https" } });
+    assert.equal(r.status, 302);
+    return { nonce: cookieOf(r), bind: new URL(r.headers.get("location")).searchParams.get("bind"), response: r };
+  };
   try {
     const octo = (await post(s.url, "/auth/token", { github_token: "ghp_octo" })).data;
     assert.match(octo.token, /^cbt_/);
@@ -703,54 +710,99 @@ test("the pod gate: /auth/verify, the ticket, the callback and the host-bound co
     // No cookie: a 302 to the app's /auth/pod carrying the full URL, for a host under the zone only.
     let v = await verify("dev-octocat.clanker.test");
     assert.equal(v.status, 302);
-    assert.equal(v.location, "https://app.clanker.test/auth/pod?next=" + encodeURIComponent("https://dev-octocat.clanker.test/c/1?x=1"));
+    assert.match(v.location, /^https:\/\/app\.clanker\.test\/auth\/pod\?next=/);
+    assert.equal(new URL(v.location).searchParams.get("next"), "https://dev-octocat.clanker.test/c/1?x=1");
+    assert.match(new URL(v.location).searchParams.get("bind"), /^[0-9a-f]{64}$/);
     assert.equal(v.cache, "no-store");
     assert.equal(v.user, null);
     v = await verify("web-dev-octocat.clanker.test:443", { uri: "/", proto: "http" });
-    assert.equal(v.location, "https://app.clanker.test/auth/pod?next=" + encodeURIComponent("http://web-dev-octocat.clanker.test/"));
-    for (const outside of ["evil.example", "clanker.test.evil.example", "api.clanker.test", "app.clanker.test", "", "-bad.clanker.test"]) {
+    assert.equal(new URL(v.location).searchParams.get("next"), "http://web-dev-octocat.clanker.test/");
+    // The sign-in's own cookie: host-only (`__Host-`), HttpOnly, Secure, Lax, short-lived, and no Domain.
+    const began = await begin("dev-octocat.clanker.test");
+    assert.match(setCookie(began.response), /^__Host-cn_pod_nonce=[0-9a-f]{32}; Path=\/; Secure; HttpOnly; SameSite=Lax; Max-Age=600$/);
+    assert.ok(!setCookie(began.response).includes("Domain="));
+    // A browser that already holds one keeps it (the requests a page makes at once do not replace it).
+    const again = await fetch(`${s.url}/auth/verify`, { redirect: "manual", headers: { "x-forwarded-host": "dev-octocat.clanker.test", "x-forwarded-uri": "/", cookie: began.nonce } });
+    assert.equal(cookieOf(again), began.nonce);
+    assert.equal(new URL(again.headers.get("location")).searchParams.get("bind"), began.bind);
+    // The bind is a digest: it is not the cookie's value.
+    assert.ok(!began.bind.includes(began.nonce.split("=")[1]));
+    for (const outside of ["evil.example", "clanker.test.evil.example", "api.clanker.test", "app.clanker.test", "", "-bad.clanker.test", "clanker.test", "www.clanker.test", "x.api.clanker.test"]) {
       v = await verify(outside);
       assert.equal(v.status, 403, `${outside} is refused`);
     }
 
     // The ticket: a signed-in person, a host under the zone, 201 with a 60 s single-use ticket.
-    let r = await post(s.url, "/auth/pod-ticket", { host: "dev-octocat.clanker.test" }, octo.token);
+    const first = await begin("dev-octocat.clanker.test");
+    let r = await post(s.url, "/auth/pod-ticket", { host: "dev-octocat.clanker.test", bind: first.bind }, octo.token);
     assert.equal(r.status, 201, JSON.stringify(r.data));
     assert.match(r.data.ticket, /^cpt_[A-Za-z0-9_-]{43}$/);
     assert.equal(r.data.host, "dev-octocat.clanker.test");
     assert.ok(r.data.expires_at - Date.now() <= 60_000 && r.data.expires_at - Date.now() > 50_000);
     const ticket = r.data.ticket;
-    assert.equal((await post(s.url, "/auth/pod-ticket", { host: "dev-octocat.clanker.test" })).status, 401, "a bearer is required");
-    assert.equal((await post(s.url, "/auth/pod-ticket", { host: "evil.example" }, octo.token)).data.code, "bad_host");
-    assert.equal((await post(s.url, "/auth/pod-ticket", { host: "api.clanker.test" }, octo.token)).data.code, "bad_host", "never the gateway's own host");
-    assert.equal((await post(s.url, "/auth/pod-ticket", {}, octo.token)).data.code, "bad_host");
+    assert.equal((await post(s.url, "/auth/pod-ticket", { host: "dev-octocat.clanker.test", bind: first.bind })).status, 401, "a bearer is required");
+    assert.equal((await post(s.url, "/auth/pod-ticket", { host: "evil.example", bind: first.bind }, octo.token)).data.code, "bad_host");
+    assert.equal((await post(s.url, "/auth/pod-ticket", { host: "api.clanker.test", bind: first.bind }, octo.token)).data.code, "bad_host", "never the gateway's own host");
+    assert.equal((await post(s.url, "/auth/pod-ticket", { host: "clanker.test", bind: first.bind }, octo.token)).data.code, "bad_host", "never the zone itself");
+    assert.equal((await post(s.url, "/auth/pod-ticket", { host: "www.clanker.test", bind: first.bind }, octo.token)).data.code, "bad_host", "never a service name of the project");
+    assert.equal((await post(s.url, "/auth/pod-ticket", { bind: first.bind }, octo.token)).data.code, "bad_host");
+    assert.equal((await post(s.url, "/auth/pod-ticket", { host: "dev-octocat.clanker.test" }, octo.token)).data.code, "bind_required", "a ticket names the sign-in it is for");
+    assert.equal((await post(s.url, "/auth/pod-ticket", { host: "dev-octocat.clanker.test", bind: "nope" }, octo.token)).data.code, "bind_required");
     const agent = (await post(s.url, "/auth/agent-token", { agent: "pod" }, octo.token)).data;
-    assert.equal((await post(s.url, "/auth/pod-ticket", { host: "dev-octocat.clanker.test" }, agent.token)).data.code, "person_only");
+    assert.equal((await post(s.url, "/auth/pod-ticket", { host: "dev-octocat.clanker.test", bind: first.bind }, agent.token)).data.code, "person_only");
 
     // The callback on the pod host: the host must be the ticket's; the first use sets the cookie, the second is refused.
-    const callback = (host, t, next) =>
-      fetch(`${s.url}/.cn/auth/callback?ticket=${encodeURIComponent(t)}${next ? `&next=${encodeURIComponent(next)}` : ""}`, { redirect: "manual", headers: { "x-forwarded-host": host } });
-    const other = await post(s.url, "/auth/pod-ticket", { host: "dev-octocat.clanker.test" }, octo.token);
+    const callback = (host, t, next, nonce = first.nonce) =>
+      fetch(`${s.url}/.cn/auth/callback?ticket=${encodeURIComponent(t)}${next ? `&next=${encodeURIComponent(next)}` : ""}`, { redirect: "manual", headers: { "x-forwarded-host": host, ...(nonce ? { cookie: nonce } : {}) } });
+    const other = await post(s.url, "/auth/pod-ticket", { host: "dev-octocat.clanker.test", bind: first.bind }, octo.token);
     let cb = await callback("web-dev-octocat.clanker.test", other.data.ticket, "/x");
     assert.equal(cb.status, 403, "a ticket for another host is refused");
     cb = await callback("dev-octocat.clanker.test", other.data.ticket, "/x");
     assert.equal(cb.status, 403, "...and spent by the attempt");
+    // A ticket without the cookie it was bound to opens nothing -- an attacker's own ticket sent to a victim's
+    // browser (no cookie, or the cookie of a sign-in that began there) signs nobody in as the attacker.
+    const mint = async () => (await post(s.url, "/auth/pod-ticket", { host: "dev-octocat.clanker.test", bind: first.bind }, octo.token)).data.ticket;
+    const forged = await mint();
+    cb = await callback("dev-octocat.clanker.test", forged, "/x", "");
+    assert.equal(cb.status, 403, "no nonce cookie");
+    assert.equal(setCookie(cb), "", "and no cookie is set");
+    cb = await callback("dev-octocat.clanker.test", forged, "/x", "__Host-cn_pod_nonce=not-a-nonce");
+    assert.equal(cb.status, 403, "a cookie that is no nonce");
+    // Neither spent it: it still opens in the browser it was bound to.
+    cb = await callback("dev-octocat.clanker.test", forged, "/x");
+    assert.equal(cb.status, 302, "the browser that began the sign-in");
+    // Another browser's nonce cookie (a sign-in that began there): refused, and the ticket is spent by the attempt.
+    const victim = await begin("dev-octocat.clanker.test");
+    assert.notEqual(victim.nonce, first.nonce);
+    const sent = await mint();
+    cb = await callback("dev-octocat.clanker.test", sent, "/x", victim.nonce);
+    assert.equal(cb.status, 403, "another browser's nonce cookie");
+    assert.equal(setCookie(cb), "");
+    assert.equal((await callback("dev-octocat.clanker.test", sent, "/x")).status, 403, "...and spent by the attempt");
     cb = await callback("dev-octocat.clanker.test", ticket, "/c/1?x=1");
     assert.equal(cb.status, 302);
     assert.equal(cb.headers.get("location"), "/c/1?x=1");
-    assert.match(setCookie(cb), /^__Host-cn_pod=v1\.[A-Za-z0-9_-]+\.[0-9a-f]{64}; Path=\/; Secure; HttpOnly; SameSite=Lax; Max-Age=43200$/);
+    const cookies = cb.headers.getSetCookie();
+    assert.equal(cookies.length, 2);
+    assert.match(cookies[0], /^__Host-cn_pod=v1\.[A-Za-z0-9_-]+\.[0-9a-f]{64}; Path=\/; Secure; HttpOnly; SameSite=Lax; Max-Age=43200$/);
+    assert.match(cookies[1], /^__Host-cn_pod_nonce=; Path=\/; Secure; HttpOnly; SameSite=Lax; Max-Age=0$/, "the nonce is spent with the ticket");
     assert.ok(!setCookie(cb).includes("Domain="), "host-only: no Domain attribute");
     assert.ok(!setCookie(cb).includes(octo.token) && !cb.headers.get("location").includes(octo.token));
-    const cookie = cookieOf(cb);
+    const cookie = cookies[0].split(";")[0];
     cb = await callback("dev-octocat.clanker.test", ticket, "/again");
     assert.equal(cb.status, 403, "single-use");
     assert.equal((await callback("dev-octocat.clanker.test", "cpt_nope", "/")).status, 400);
     // The landing path is this host's own: never another origin, never the callback itself.
-    const t2 = (await post(s.url, "/auth/pod-ticket", { host: "dev-octocat.clanker.test" }, octo.token)).data.ticket;
+    const t2 = (await post(s.url, "/auth/pod-ticket", { host: "dev-octocat.clanker.test", bind: first.bind }, octo.token)).data.ticket;
     cb = await callback("dev-octocat.clanker.test", t2, "https://evil.example/");
     assert.equal(cb.headers.get("location"), "/");
-    const t3 = (await post(s.url, "/auth/pod-ticket", { host: "dev-octocat.clanker.test" }, octo.token)).data.ticket;
+    const t3 = (await post(s.url, "/auth/pod-ticket", { host: "dev-octocat.clanker.test", bind: first.bind }, octo.token)).data.ticket;
     assert.equal((await callback("dev-octocat.clanker.test", t3, "//evil.example/")).headers.get("location"), "/");
+    // The callback on the zone itself, or a name that is no pod's, is refused whatever it carries.
+    for (const name of ["clanker.test", "www.clanker.test", "api.clanker.test"]) {
+      const t = (await post(s.url, "/auth/pod-ticket", { host: "dev-octocat.clanker.test", bind: first.bind }, octo.token)).data.ticket;
+      assert.equal((await callback(name, t, "/")).status, 403, `${name} signs nobody in`);
+    }
     // The same route by its gateway-side name.
     assert.equal((await fetch(`${s.url}/auth/pod/callback?ticket=cpt_nope`, { redirect: "manual", headers: { "x-forwarded-host": "dev-octocat.clanker.test" } })).status, 400);
 
@@ -820,7 +872,8 @@ test("the pod gate is off on a server that knows no zone, and open on an open se
     try {
       const e = await fetch(`${explicit.url}/auth/verify`, { redirect: "manual", headers: { "x-forwarded-host": "dev-a.pods.example", "x-forwarded-uri": "/" } });
       assert.equal(e.status, 302);
-      assert.equal(e.headers.get("location"), "https://chat.example/auth/pod?next=" + encodeURIComponent("https://dev-a.pods.example/"));
+      assert.equal(new URL(e.headers.get("location")).origin + new URL(e.headers.get("location")).pathname, "https://chat.example/auth/pod");
+      assert.equal(new URL(e.headers.get("location")).searchParams.get("next"), "https://dev-a.pods.example/");
       assert.equal((await fetch(`${explicit.url}/auth/verify`, { redirect: "manual", headers: { "x-forwarded-host": "dev-a.clanker.test" } })).status, 403);
     } finally {
       await explicit.stop();

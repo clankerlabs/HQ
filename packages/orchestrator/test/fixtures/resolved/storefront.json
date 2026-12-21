@@ -11,7 +11,7 @@
     "ref": "repo:acme/platform@v1:hosts/acme-hel1.yml"
   },
   "image": {
-    "base": "ghcr.io/clankerlabs/factory-base:1",
+    "base": "ghcr.io/clankerlabs/factory-base:3",
     "ref": "ghcr.io/acme/storefront:factory"
   },
   "access": {

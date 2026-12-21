@@ -29,7 +29,7 @@ concurrency:
 jobs:
   drift:
     name: drift ${{ inputs.stages || '%%driftStages%%' }}
-    if: github.ref_name == github.event.repository.default_branch
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     timeout-minutes: 60
 %%?environment%%    environment: %%environment%%

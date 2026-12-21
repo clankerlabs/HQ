@@ -56,9 +56,11 @@ async function teamDecision(env, board, login) {
   };
 }
 
-/** The refusal a caller sees, or null when they may use the board. */
+/** The refusal a caller sees, or null when they may use the board. 401 for no caller at all on a board tied to a team. */
 export async function teamRefusal(env, board, login) {
-  if (!login) return null;
+  // A board tied to a team is for the people in it: nobody is not one of them. (Discovery routes that read no token
+  // are answered on an open board only.)
+  if (!login) return teamsOfBoard(env, board).length ? refuse(401, "unauthorized", `the board ${board} is for a team: sign in with \`coordinator login\`, or use a token from \`coordinator token\``) : null;
   const d = await teamDecision(env, board, login);
   if (d.ok) return null;
   if (d.unavailable)

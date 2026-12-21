@@ -3,7 +3,7 @@
   // credential clones it, on the image `host images` built on the runner, with one web port the
   // job asks over its loopback name.
   "name": "hello",
-  "image": "localhost/hq/factory-base:1",
+  "image": "localhost/hq/factory-base:3",
   "forwardPorts": [8000],
   "portsAttributes": {
     "8000": { "label": "web" }

@@ -5,6 +5,10 @@ What stays the same between releases, and how a removal is announced, is in
 [docs/stability.md](docs/stability.md). To take a release into a copy you run, see
 [UPGRADING.md](UPGRADING.md).
 
+## v3.1.0 (2026-12-21)
+
+Maintenance and fixes.
+
 ## v3.0.0 (2026-12-19)
 
 - fix(gateway): the relay names the TLS error and its code
@@ -103,7 +107,7 @@ What stays the same between releases, and how a removal is announced, is in
 
 ## v2.1.6 (2026-12-15)
 
-No notable changes.
+Maintenance and fixes.
 
 ## v2.1.5 (2026-12-15)
 
@@ -120,11 +124,11 @@ No notable changes.
 
 ## v2.1.3 (2026-12-14)
 
-No notable changes.
+Maintenance and fixes.
 
 ## v2.1.2 (2026-12-12)
 
-No notable changes.
+Maintenance and fixes.
 
 ## v2.1.1 (2026-12-12)
 

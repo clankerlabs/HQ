@@ -18,6 +18,22 @@
 # an edge-only gate would protect nothing that matters. WebSocket upgrades
 # pass through as is.
 #
+# It carries two header middlewares of its own:
+#   - `gateway-hsts` adds `Strict-Transport-Security` to every answer. TLS ends
+#     at the edge (Cloudflare) and Traefik sees plain HTTP, so the stock `stsSeconds`
+#     (which needs a TLS request, or `forceSTSHeader`) is not used: the header is
+#     written out. The redirect from http to https is the edge's own setting
+#     ("Always Use HTTPS"), not something this file can do.
+#   - `gateway-own-address`, written ONLY for a host whose ingress is not a
+#     Cloudflare tunnel (the engine adds it, packages/orchestrator/src/host/gateway.ts
+#     `renderGatewayRoute`): no Cloudflare sits in front of such a host, so a
+#     `Cf-Connecting-Ip` or `True-Client-Ip` a client writes is deleted here, and the
+#     gateway's limits count the address Traefik itself saw (its `X-Forwarded-For`).
+#     Behind a tunnel the edge sets `Cf-Connecting-Ip` and the gateway reads it.
+# The entry point trusts no `X-Forwarded-*` from anyone (host/traefik.yml names no
+# `forwardedHeaders`): Traefik replaces what a client wrote with what it saw, which is
+# what the pod gate's `X-Forwarded-Host` and `X-Forwarded-Uri` are read from.
+#
 # THE POD ROUTES are gated HERE, by the `pod-auth` middleware: every router
 # the container engine renders for a pod hostname (`dev-{user}.<zone>`,
 # `{port}-dev-{user}.<zone>`; packages/orchestrator/src/container/routes.ts) names
@@ -43,8 +59,14 @@ http:
       rule: "Host(`GATEWAY_HOST`)"
       entryPoints:
         - web
+      middlewares:
+        - gateway-hsts
       service: gateway-svc
   middlewares:
+    gateway-hsts:
+      headers:
+        customResponseHeaders:
+          Strict-Transport-Security: "max-age=31536000; includeSubDomains"
     pod-auth:
       forwardAuth:
         address: "http://gateway:8787/auth/verify"

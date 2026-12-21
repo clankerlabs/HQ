@@ -134,7 +134,9 @@ export async function secretsInboxAcceptVerb(
     ctx,
     "secrets inbox accept needs --host <id>",
   );
-  const stored = await inboxAccept(spec, await readStdin(ctx.io), deps);
+  const stored = await inboxAccept(spec, await readStdin(ctx.io), deps, {
+    overwrite: ctx.flags.overwrite === true,
+  });
   for (const x of stored) ctx.io.out(`stored ${x.name} (${x.bytes} bytes)`);
   return 0;
 }

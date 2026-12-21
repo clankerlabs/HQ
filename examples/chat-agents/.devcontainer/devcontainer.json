@@ -4,12 +4,12 @@
   // `worktrees` the first keeps the pod's checkout and the other two each work in their own git worktrees.
   // The keys are explained in docs/devcontainer.md, "Several agents in the chat".
   // Set `image` to the base image of your release, as `orchestrator init` writes it.
-  "image": "ghcr.io/example/factory-base:1",
+  "image": "ghcr.io/example/factory-base:3",
   "forwardPorts": [3000],
   "portsAttributes": { "3000": { "label": "web" } },
   "customizations": {
     "orchestrator": {
-      "engine": ">=3.0.0 <4.0.0",
+      "engine": ">=3.1.0 <4.0.0",
       "repo": { "name": "acme-api" },
       "ports": { "web": { "public": true, "health": "/" } },
       "coordination": { "actorLabel": "dev" },

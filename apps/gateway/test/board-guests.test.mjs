@@ -482,7 +482,7 @@ describe("a guest", () => {
       assert.equal(codeOf(refused), GUEST_SCOPE);
       assert.equal(refused.headers.get("set-cookie"), null);
       // A member gets a ticket from the same call, so the refusal is the guest's and not the route's.
-      assert.equal((await call(url, octo, "POST", "/auth/pod-ticket", { host: "dev-octo.clanker.test" })).status, 201);
+      assert.equal((await call(url, octo, "POST", "/auth/pod-ticket", { host: "dev-octo.clanker.test", bind: "0".repeat(64) })).status, 201);
       // The callback on a pod host takes a ticket nobody could mint for a guest: there is none to spend.
       const cb = await fetch(`${url}/.cn/auth/callback?ticket=cpt_${"A".repeat(43)}`, { redirect: "manual", headers: { "x-forwarded-host": host } });
       assert.equal(cb.status, 403);

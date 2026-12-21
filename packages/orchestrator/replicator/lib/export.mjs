@@ -11,7 +11,16 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import { classify, parseManifest } from "./classify.mjs";
+import { classify, globToRegExp, parseManifest } from "./classify.mjs";
+import { compileNames, deriveNames, findNames, publicNames } from "./deny.mjs";
+import {
+  POSITIVE_SHAPES,
+  covers,
+  findEmbedded,
+  findPositive,
+  fingerprint,
+} from "./positive.mjs";
+import { compare, parse } from "./release-tags.mjs";
 import { render } from "./render.mjs";
 import { identityPairs, ownerPairs, rewriteBuffer } from "./identity.mjs";
 import {
@@ -126,6 +135,223 @@ function checkDeclared(declared) {
   return { ...declared };
 }
 
+const lineStarts = (text) => {
+  const o = [0];
+  for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1))
+    o.push(i + 1);
+  return o;
+};
+const lineAt = (starts, index) => {
+  let lo = 0;
+  let hi = starts.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (starts[mid] <= index) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo + 1;
+};
+
+/**
+ * The paths a copy carries for a manifest and a tree: what it exports or replaces, plus the files it adds
+ * (and, for a target that declares its deployment, the declared ones).
+ */
+function carriedPaths(manifest, paths, manifestFile, declares) {
+  const { entries } = classify(manifest, paths, manifestFile);
+  const out = new Set();
+  for (const [p, e] of entries) if (e.action !== "exclude") out.add(p);
+  for (const dest of Object.keys(manifest.add ?? {})) out.add(dest);
+  if (declares)
+    for (const dest of Object.keys(manifest.declared?.add ?? {})) out.add(dest);
+  return out;
+}
+
+/**
+ * The release the previous copy was made from: the highest release tag that is an ancestor of the commit,
+ * is not the commit itself, and is a final release when the export is one. Null when there is none (the
+ * first export of a repository).
+ */
+function previousRelease(cwd, commit, tag) {
+  const merged = git(cwd, ["tag", "--merged", commit], { encoding: "utf8" })
+    .split("\n")
+    .filter((t) => parse(t));
+  const own = parse(tag ?? "");
+  let best = null;
+  for (const t of merged) {
+    const v = parse(t);
+    if (own && !own.pre && v.pre) continue;
+    const at = git(cwd, ["rev-list", "-n", "1", t], {
+      encoding: "utf8",
+    }).trim();
+    if (at === commit) continue;
+    if (!best || compare(v, best.v) > 0) best = { t, v };
+  }
+  return best?.t ?? null;
+}
+
+/**
+ * The paths this export carries that the previous release's did not: the files a broad glob picked up since,
+ * which nobody listed. Only for a manifest that declares `acknowledged` (a key that is there, even empty,
+ * turns the check on); every path must be named by one of its entries, and an entry that names no new path
+ * is reported so the list is pruned. Reads the previous release's own tree and manifest from git.
+ */
+function newPaths({
+  cwd,
+  commit,
+  tag,
+  manifest,
+  manifestFile,
+  current,
+  declares,
+}) {
+  if (!Array.isArray(manifest.acknowledged)) return null;
+  if (
+    git(cwd, ["rev-parse", "--is-shallow-repository"], {
+      encoding: "utf8",
+    }).trim() === "true"
+  )
+    throw new Error(
+      "the checkout is shallow, so the files new since the last release cannot be told: fetch the history and the tags (fetch-depth 0)",
+    );
+  const previous = previousRelease(cwd, commit, tag);
+  if (!previous) return { previous: null, fresh: [] };
+  let before;
+  try {
+    before = parseManifest(
+      JSON.parse(
+        git(cwd, ["show", `${previous}:${manifestFile}`], { encoding: "utf8" }),
+      ),
+    );
+  } catch {
+    // A release made before the manifest existed has nothing to compare with.
+    return { previous: null, fresh: [] };
+  }
+  const was = carriedPaths(
+    before,
+    listTree(cwd, previous).map((e) => e.path),
+    manifestFile,
+    declares,
+  );
+  return {
+    previous,
+    fresh: [...current].filter((p) => !was.has(p)).sort(),
+  };
+}
+
+/**
+ * What a reviewer must see before a copy is made, found in the SOURCE files as they are, before any rewrite
+ * (a rewrite turns a private name into a documented one, so the copy alone cannot show it):
+ *  - the positive rules (an email, a public address, a hex id, a random literal, a tailnet or database
+ *    host) on the exported text, less the literals `gate.allow` lists and the names the reviewed rewrites
+ *    exist for;
+ *  - a name of the deployment inside a longer token (`gate.rewritten` lists the reviewed ones);
+ *  - a path new since the last release that `acknowledged` does not name.
+ * Returns { errors: string[], warnings: string[], fresh: string[], previous }; a message names a rule and a
+ * place, never the text.
+ */
+function reviewSource({
+  cwd,
+  commit,
+  tag,
+  manifest,
+  manifestFile,
+  files,
+  links,
+  declares,
+}) {
+  const errors = [];
+  const warnings = [];
+  const gate = manifest.gate ?? {};
+  const allow = gate.allow ?? [];
+  const names = deriveNames(cwd, manifest);
+  const compiled = compileNames(names, { allowed: publicNames(cwd) });
+  // What the manifest's own rewrites and the derived names are about is judged by the gate on the copy.
+  const covered = new Set();
+  const spellings = [
+    ...names.map((n) => n.text),
+    ...(manifest.rewrite ?? []).map((r) => r.from),
+  ];
+  for (const t of spellings)
+    for (const { id } of POSITIVE_SHAPES)
+      covered.add(`${id}\0${fingerprint(id, t)}`);
+  const used = new Set();
+  const embedded = Array.isArray(gate.rewritten);
+  for (const [p, f] of [...files].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    if (p === SOURCE_MARKER || f.content.subarray(0, 8000).includes(0))
+      continue;
+    const text = f.content.toString("utf8");
+    const starts = lineStarts(text);
+    const lines = new Map();
+    const note = (id, index, detail = "") => {
+      const line = lineAt(starts, index);
+      const key = `${id}\0${p}\0${line}`;
+      if (!lines.has(key)) {
+        lines.set(key, true);
+        errors.push(
+          `${p}:${line}: ${POSITIVE_SHAPES.find((s) => s.id === id).rule} (before the rewrites)${detail ? `: ${detail}` : ""}`,
+        );
+      }
+    };
+    for (const h of findPositive(text, { file: p })) {
+      if (covered.has(`${h.id}\0${h.fp}`)) continue;
+      if (allow.some((a) => covers(a, { id: h.id, path: p, fp: h.fp })))
+        continue;
+      note(h.id, h.index, h.detail);
+    }
+    // Only a manifest that declares `gate.rewritten` (even empty) is held to it: the starter of a copy of a
+    // copy does not, because there every name of the owner before it is an invented one.
+    if (!embedded) continue;
+    const emb = findEmbedded(
+      text,
+      compiled,
+      findNames,
+      (gate.rewritten ?? []).map((r) => r.token),
+      (manifest.rewrite ?? []).map((r) => r.from),
+    );
+    emb.used.forEach((t) => used.add(t));
+    for (const h of emb.found) note(h.id, h.index);
+  }
+  for (const r of gate.rewritten ?? [])
+    if (!used.has(r.token.toLowerCase()))
+      errors.push(
+        `${manifestFile}: gate.rewritten ${r.token} matches nothing in the export (remove the entry)`,
+      );
+
+  const current = new Set([...files.keys(), ...links.keys()]);
+  current.delete(SOURCE_MARKER);
+  const found = newPaths({
+    cwd,
+    commit,
+    tag,
+    manifest,
+    manifestFile,
+    current,
+    declares,
+  });
+  let fresh = [];
+  let previous = null;
+  if (found) {
+    ({ previous, fresh } = found);
+    const res = (manifest.acknowledged ?? []).flatMap((e) =>
+      (e.paths ?? [e.path]).map((g) => ({ g, re: globToRegExp(g), hit: 0 })),
+    );
+    for (const p of fresh) {
+      const m = res.filter((x) => x.re.test(p));
+      m.forEach((x) => x.hit++);
+      if (!m.length)
+        errors.push(
+          `${p}: a file new since ${previous} that ${manifestFile} does not acknowledge (list it under acknowledged with the reason, or exclude it)`,
+        );
+    }
+    for (const x of res)
+      if (!x.hit)
+        warnings.push(
+          `${manifestFile}: acknowledged ${x.g} names nothing new since ${previous} (remove the entry)`,
+        );
+  }
+  return { errors, warnings, fresh, previous };
+}
+
 /** The git mode of a tracked symbolic link: its blob is the target's path. */
 const LINK_MODE = "120000";
 
@@ -138,6 +364,8 @@ const LINK_MODE = "120000";
  * their `{{#siteDomain}}`, `{{#appDomain}}` and `{{#stateAccountId}}` sections and the manifest's `declared.add`
  * files are written; with none the copy declares no deployment and deploys nothing.
  * `manifest` is the path, in the revision, of the manifest that classifies it (default: this repository's own): a copy that declares replicas of its own exports with the manifest of the replica.
+ * `review` is "enforce" (default: the export stops, writing nothing, when the source files hold what
+ * `reviewSource` refuses) or "report" (the findings come back in the result, for a tool that prints them).
  */
 export function exportRevision({
   cwd,
@@ -150,6 +378,7 @@ export function exportRevision({
   tag,
   declared = {},
   manifest: manifestFile = MANIFEST_FILE,
+  review: reviewMode = "enforce",
 }) {
   const declaredValues = checkDeclared(declared);
   assertManifestPath(manifestFile);
@@ -318,6 +547,28 @@ export function exportRevision({
     executable: false,
   });
 
+  // Held to the review before anything is rewritten or written: a rewrite would hide what it finds.
+  const review = reviewSource({
+    cwd,
+    commit,
+    tag: tag ?? rev,
+    manifest,
+    manifestFile,
+    files,
+    links,
+    declares: Object.keys(declaredValues).length > 0,
+  });
+  if (reviewMode === "enforce" && review.errors.length)
+    throw new Error(
+      [
+        `the source files hold what the export must not publish unreviewed (${review.errors.length}):`,
+        ...review.errors.slice(0, 200).map((e) => "  " + e),
+        ...(review.errors.length > 200
+          ? [`  and ${review.errors.length - 200} more`]
+          : []),
+      ].join("\n"),
+    );
+
   // Every text file names this repository's identity; the public copy names its own. The source's values
   // come from the revision's replica.json, the target's from the owner.
   const sourceReplica = JSON.parse(
@@ -369,5 +620,11 @@ export function exportRevision({
     source: commit,
     template: path.join(cwd, TEMPLATES_DIR),
     identityRewrites: rewrites,
+    review: {
+      errors: review.errors,
+      warnings: review.warnings,
+      newSince: review.previous,
+      newPaths: review.fresh,
+    },
   };
 }

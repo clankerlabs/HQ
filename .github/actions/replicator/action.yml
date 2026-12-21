@@ -23,6 +23,13 @@ description: >-
 # Why an App token and not the workflow's own: a push made with `GITHUB_TOKEN` does not start the
 # replica's workflows, and the chain needs it to.
 #
+# THE TAG IS ON THE TRUNK, AND THE STORE IS READ WITH THE TRUNK'S FILE. The first step refuses, with bash and git
+# and before anything else, a tag whose commit is not an ancestor of the default branch: a release is cut from
+# the trunk, whatever started this run (a person can dispatch any tag name). The stored App is read by LOADING
+# the repository's environment file with the state token in the environment, so that file is the default
+# branch's (the caller checks it out at another path and names it in `config`), never the tag's own: a tag is a
+# commit nobody reviewed. A `config` that is a file of the tag's tree is refused.
+#
 # THE LOOP GUARD. A replica is never published to an ancestor. The job refuses, before any credential is
 # read, a target that is the calling repository itself and one that the copy's own source marker
 # (`.replica/source.json`) names as its source. With the credential it then reads the target: a target
@@ -65,7 +72,7 @@ inputs:
     required: false
     default: production
   config:
-    description: "The path, in the caller's checkout, of the repository's environment file."
+    description: "The path, inside the workspace, of the repository's environment file AS THE DEFAULT BRANCH HOLDS IT (a checkout of the default branch at a path of its own). A file of the tag's own tree is refused: the file is loaded with the state token in the environment."
     required: false
     default: orchestrator.config.ts
   state-token:
@@ -89,7 +96,7 @@ outputs:
     description: "`published`, `dry-run` (nothing pushed) or `skipped` (the target already holds the tag)."
     value: ${{ steps.report.outputs.status }}
   commit:
-    description: "The release commit made on the target (published, or the one a dry run would make); empty when skipped."
+    description: "The release commit on the target: the one made (published), the one a dry run would make, or, when `skipped`, the one the target's main already holds for this release (a commit whose subject is `release <tag>`, whose message says `Source tag: <tag>`, and that is on the target's main); empty when a skip found no such commit."
     value: ${{ steps.report.outputs.commit }}
   tag:
     description: "The release tag."
@@ -115,6 +122,7 @@ runs:
         ENGINE: ${{ inputs.engine }}
         API_ORIGIN: ${{ inputs.api-origin }}
         STAGE: ${{ inputs.stage }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       run: |
         set -euo pipefail
         fail() { echo "::error::$1"; exit 1; }
@@ -161,6 +169,15 @@ runs:
           || fail "the tag $TAG is not in the checkout: check out with fetch-depth 0 so every tag is there"
         [ "$(git rev-parse HEAD)" = "$sha" ] \
           || fail "the checkout is not at $TAG: check out refs/tags/$TAG"
+        # THE TAG IS ON THE TRUNK. Git only: nothing of the checkout runs before this holds. A tag on any
+        # other commit (a branch's, a fork's, a crafted one) is never exported, never published.
+        printf '%s' "$DEFAULT_BRANCH" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$' \
+          || fail "the default branch of this repository is not known to this run: call this action from a workflow_dispatch or a push"
+        trunk="refs/remotes/origin/$DEFAULT_BRANCH"
+        git rev-parse --verify -q "$trunk^{commit}" >/dev/null \
+          || fail "the default branch ($DEFAULT_BRANCH) is not in the checkout: check out with fetch-depth 0 so every branch is there"
+        git merge-base --is-ancestor "$sha" "$trunk" \
+          || fail "the tag $TAG ($sha) is not an ancestor of $DEFAULT_BRANCH: a release is cut from the trunk, so a tag on any other commit is never published"
         # THE LOOP GUARD, the part that needs no credential. A replica never goes to its own source.
         self="${GITHUB_REPOSITORY:-}"
         if [ -n "$self" ] && [ "${REPOSITORY,,}" = "${self,,}" ]; then
@@ -202,6 +219,12 @@ runs:
         [ -n "${REPLICATOR_STATE_TOKEN:-}" ] \
           || fail "publishing a replica needs the state credential: pass the REPLICATOR_STATE_TOKEN secret"
         case "$CONFIG" in ""|/*|*..*) fail "config must be a file inside the workspace (got '$CONFIG')" ;; esac
+        # The file is LOADED here, with the state token in the environment: it is the default branch's, never
+        # the tag's. A path that the tag's own tree tracks is the tag's file.
+        if git ls-files --error-unmatch -- "$CONFIG" >/dev/null 2>&1; then
+          fail "config $CONFIG is a file of the tag's tree, and it is loaded with the state credential: check the default branch out at a path of its own and name the file there"
+        fi
+        [ -f "$CONFIG" ] || fail "config $CONFIG is not there: check the default branch out at that path first"
         dir="$(mktemp -d "${RUNNER_TEMP:?}/replica-app.XXXXXX")"
         chmod 700 "$dir"
         trap 'rm -rf "$dir"' EXIT
@@ -255,6 +278,7 @@ runs:
           esac
         }
         skip=false
+        commit=""
         refs="$(gitr ls-remote --tags "$REMOTE" "refs/tags/$TAG")" \
           || fail "$TARGET could not be read: is the App installed on it, with contents access?"
         if [ -n "$refs" ]; then
@@ -267,6 +291,19 @@ runs:
           if printf '%s\n' "$message" | grep -Eqx "Source[ -][Tt]ag: ${TAG//./\\.}"; then
             skip=true
             echo "::notice::$TARGET already holds $TAG as a release of this repository: nothing is published"
+            # THE COMMIT THAT MATCHES. A release this source published is a commit whose subject is
+            # `release <tag>` and that sits on the target's main (a push puts the commit on main, then the
+            # tag on it). Only such a commit is reported, so a caller that goes on to publish from the target
+            # (the registry) goes on from the release and from nothing a tag alone names.
+            tag_commit="$(git -C "$tmp" rev-parse "refs/tags/$TAG^{commit}")"
+            subject="$(git -C "$tmp" log -1 --format=%s "$tag_commit")"
+            if [ "$MODE" = push ] && [ "$subject" = "release $TAG" ] \
+              && gitr -C "$tmp" fetch -q --filter=blob:none "$REMOTE" "refs/heads/main:refs/remotes/target/main" 2>/dev/null \
+              && git -C "$tmp" merge-base --is-ancestor "$tag_commit" refs/remotes/target/main; then
+              commit="$tag_commit"
+            else
+              echo "::warning::$TARGET holds $TAG, but not as a release commit on its main (subject 'release $TAG'): nothing is reported as published from it"
+            fi
           else
             fail "$TARGET already holds the tag $TAG and it is not a release this repository published: the target may be the source of this copy, and a replica is never published to an ancestor in its chain"
           fi
@@ -276,7 +313,10 @@ runs:
             echo "::notice::$TARGET already holds upgrade/$TAG: nothing is published"
           fi
         fi
-        echo "skip=$skip" >> "$GITHUB_OUTPUT"
+        {
+          echo "skip=$skip"
+          echo "commit=$commit"
+        } >> "$GITHUB_OUTPUT"
 
     - name: Export the tag for the replica's owner
       if: steps.guard.outputs.skip != 'true'
@@ -405,6 +445,7 @@ runs:
         SKIPPED: ${{ steps.guard.outputs.skip }}
         STATUS: ${{ steps.publish.outputs.status }}
         COMMIT: ${{ steps.publish.outputs.commit }}
+        FOUND_COMMIT: ${{ steps.guard.outputs.commit }}
         TARGET: ${{ steps.resolve.outputs.repository }}
         TAG: ${{ steps.resolve.outputs.tag }}
         MODE: ${{ inputs.mode }}
@@ -412,17 +453,19 @@ runs:
       run: |
         set -uo pipefail
         status="$STATUS"
-        if [ "$SKIPPED" = true ]; then status=skipped; fi
+        commit="$COMMIT"
+        # A skip made no commit: it reports the one the target already holds for this release, if it matches.
+        if [ "$SKIPPED" = true ]; then status=skipped; commit="$FOUND_COMMIT"; fi
         {
           echo "status=$status"
-          echo "commit=$COMMIT"
+          echo "commit=$commit"
         } >> "$GITHUB_OUTPUT"
         {
           echo "## replica ${TARGET:-?}"
           echo
           echo "| tag | mode | dry run | status | commit |"
           echo "|---|---|---|---|---|"
-          echo "| \`${TAG:-?}\` | ${MODE} | ${DRY_RUN} | ${status:-not reached} | \`${COMMIT:-none}\` |"
+          echo "| \`${TAG:-?}\` | ${MODE} | ${DRY_RUN} | ${status:-not reached} | \`${commit:-none}\` |"
           echo
           case "$status" in
             published) echo "Published to \`$TARGET\`: its own pipeline runs on the tag that arrived." ;;

@@ -39,6 +39,14 @@ const FleetListRowSchema = z
     rules: z.array(z.string()),
     /** The worker `fleet run` starts there; `null` without an `agents:` block. */
     agent: z.string().nullable(),
+    /**
+     * The env file its dev-container file names (`customizations.orchestrator.env.file`) and the secrets that
+     * file reads from the environment by name; `null` when the checkout has no dev-container file that reads.
+     */
+    env: z
+      .object({ file: z.string(), secrets: z.array(z.string()) })
+      .strict()
+      .nullable(),
   })
   .strict();
 

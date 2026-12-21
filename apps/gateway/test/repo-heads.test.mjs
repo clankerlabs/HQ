@@ -200,3 +200,34 @@ test("a daemon whose checkout can follow the remote forward still publishes, for
   assert.equal(r.json.demo.head, c1, "alice fast-forwards");
   assert.equal((await api("GET", "/repos/demo")).data.head, c1, "and the head follows the remote, forward");
 });
+
+test("10 a repository's name is matched as itself: `_` and `%` in it are not wildcards for another repository's heads", async () => {
+  const { api } = fresh();
+  for (const name of ["a_b", "axb", "a-b"]) assert.equal((await api("PUT", `/repos/${name}`, { url: "https://example.com/u.git", branch: "main" })).status, 201);
+  // axb was at SHA(1) and has moved on; a_b has never been at SHA(1): its first push of it is no move back.
+  await api("POST", "/repos/axb/head", { sha: SHA(1) });
+  await api("POST", "/repos/axb/head", { sha: SHA(2) });
+  await api("POST", "/repos/a-b/head", { sha: SHA(1) });
+  await api("POST", "/repos/a-b/head", { sha: SHA(2) });
+  const first = await api("POST", "/repos/a_b/head", { sha: SHA(2) });
+  assert.equal(first.status, 200);
+  const other = await api("POST", "/repos/a_b/head", { sha: SHA(1) });
+  assert.equal(other.status, 200, "a head of axb or a-b is not a head of a_b");
+  assert.equal((await api("POST", "/repos/a_b/head", { sha: SHA(2) })).status, 409, "its own is");
+});
+
+test("10 an agent's `info` is kept to a few kilobytes: one heartbeat over it is refused, and so is a merge that grows past it", async () => {
+  const { api } = fresh();
+  const big = (n) => ({ harness: "x".repeat(n) });
+  assert.equal((await api("POST", "/agents/alice/heartbeat", { info: big(2000) })).status, 200);
+  const over = await api("POST", "/agents/alice/heartbeat", { info: big(20_000) });
+  assert.equal(over.status, 413);
+  assert.equal(over.data.code, "too_large");
+  // Many small keys, each in its own heartbeat, add up to the same bound.
+  let refused = null;
+  for (let i = 0; i < 12 && !refused; i++) {
+    const r = await api("POST", "/agents/bob/heartbeat", { info: { [`k${i}`]: "y".repeat(4000) } });
+    if (r.status === 413) refused = r;
+  }
+  assert.ok(refused, "the merged info is bounded too");
+});

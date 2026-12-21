@@ -144,7 +144,7 @@ state:
     app: acme-hosts # the team's own stack of state
 gateway:
   host: api.acme.example.dev # the team's own gateway name
-  imageTag: "v1.24.0"
+  imageTag: "v3.0.0"
   appFrom: {}
   githubOrg: acme
   cluster:
@@ -280,7 +280,7 @@ serves several organisations and ties each board to a team:
 ```yaml
 gateway:
   host: api.acme.example.dev
-  imageTag: "v1.24.0"
+  imageTag: "v3.0.0"
   githubOrg: [acme, acme-labs] # a person in any one of these may sign in
   boardTeams:
     platform: acme/platform # the board "platform" is for the team platform of acme
@@ -300,7 +300,7 @@ gateway, and `gateway.boardGuests` names the logins of the other team who may us
 ```yaml
 gateway:
   host: api.acme.example.dev
-  imageTag: "v1.24.0"
+  imageTag: "v3.0.0"
   githubOrg: acme
   boardGuests:
     shared: [ada-from-beta, grace-from-beta]
@@ -393,7 +393,7 @@ on every host, which names the host that creates the tunnel the gateway's public
 id: acme-nbg1
 gateway:
   host: api.acme.example.dev
-  imageTag: "v1.24.0"
+  imageTag: "v3.0.0"
   cluster:
     bucket: s3://hq-teams/
     endpoint: https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com

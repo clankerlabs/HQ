@@ -80,7 +80,7 @@ hq container shell --host local --user <your login> --repo ../<repo>/.devcontain
 ```
 
 Without `--gateway` the host file has no sign-in, so nobody signs in and the container clones only a public
-repository. The dev-container file names the image `host images` builds, `localhost/hq/factory-base:1`, and under
+repository. The dev-container file names the image `host images` builds, `localhost/hq/factory-base:3`, and under
 `customizations.orchestrator.repo` the repository's `url` (and its `defaultBranch` when that is not `main`). The
 container clones that branch and runs what its `Procfile.dev` lists, and the default port's health path must answer
 HTTP 200, or the provision fails. When the branch has no `Procfile.dev`, the dev-container file writes one into the
@@ -290,7 +290,7 @@ them in your own registry. A host that comes up before they exist has nothing to
 2. Run the **Images** workflow once, from the default branch. It checks the engine out at that commit, builds both
    images for linux/amd64 and linux/arm64 (each on a runner of its own architecture, `ubuntu-24.04` and
    `ubuntu-24.04-arm`) and pushes them to `ghcr.io/<owner of the HQ>` with the workflow's own token, so there is no
-   secret to add. Each image is one multi-arch image under the exact tag of the release (`v1.45.0`), signed keyless
+   secret to add. Each image is one multi-arch image under the exact tag of the release (`v3.0.0`), signed keyless
    with cosign by the workflow's own identity, and `factory-base` also gets the float `1`.
 3. Name the same namespace in the host spec (`image.namespace`, above), and the repository and branch whose workflow signs
    the images (`image.signedBy`): the host runs an image only with that signature.
@@ -299,7 +299,7 @@ them in your own registry. A host that comes up before they exist has nothing to
    (`image.pull.tokenFrom`, a token with `read:packages`; `hq init host --private-images` adds the block). Making a
    package public is your decision, in the package's own settings.
 4. For a repository that builds its own container `FROM` the base image, name the same namespace there
-   (`FROM ghcr.io/acme/factory-base:1`); `hq init devcontainer --image-namespace ghcr.io/acme` writes the
+   (`FROM ghcr.io/acme/factory-base:3`); `hq init devcontainer --image-namespace ghcr.io/acme` writes the
    `image` of a dev-container file that uses the base image as it is.
 
 Later releases are one commit: `hq fleet bump` moves the pin, the same workflow runs on that push and pushes the

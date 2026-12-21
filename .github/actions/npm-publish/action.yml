@@ -17,8 +17,10 @@ description: >-
 # npmjs.com with this workflow as one; its FIRST publish then reads a token from the host's store
 # (`token-app`, `token-stage`, the stored name `npmToken`), where the state token opens it. With no
 # `token-app` the stored token is never read, and the state token is not an input at all. Every
-# input reaches the shell as an environment variable, never spliced into a script, and the state
-# token is gone from the environment before the publish runs.
+# input reaches the shell as an environment variable, never spliced into a script. The state token
+# is the environment of ONE step, the one that reads the stored token into a file: the step that
+# publishes is another process that was never given it (an `unset` would not do: the variable stays
+# readable in the parent shell's /proc/<pid>/environ for as long as that shell lives).
 
 inputs:
   dir:
@@ -104,13 +106,10 @@ runs:
           [ "${#STATE_ACCOUNT}" -eq 32 ] || { echo "::error::state-account is a 32-character account id"; exit 1; }
         fi
 
-    - name: Publish the command
+    - name: Read the first publish's token (only when a host is named)
+      id: first
       shell: bash
       env:
-        DIR: ${{ inputs.dir }}
-        TAG: ${{ inputs.tag }}
-        REPOSITORY: ${{ inputs.repository }}
-        DRY_RUN: ${{ inputs.dry-run }}
         TOKEN_APP: ${{ inputs.token-app }}
         TOKEN_STAGE: ${{ inputs.token-stage }}
         REPLICATOR_STATE_TOKEN: ${{ inputs.state-token }}
@@ -123,14 +122,24 @@ runs:
         if [ -n "$TOKEN_APP" ] && [ -n "${REPLICATOR_STATE_TOKEN:-}" ]; then
           node .github/scripts/read-orchestrator-secret.mjs "$TOKEN_APP" "$TOKEN_STAGE" npmToken --out "$dir" --optional
         fi
-        # The store is read; nothing after this line holds the state token.
-        unset REPLICATOR_STATE_TOKEN
+        echo "dir=$dir" >> "$GITHUB_OUTPUT"
+
+    - name: Publish the command
+      shell: bash
+      env:
+        DIR: ${{ inputs.dir }}
+        TAG: ${{ inputs.tag }}
+        REPOSITORY: ${{ inputs.repository }}
+        DRY_RUN: ${{ inputs.dry-run }}
+        TOKEN_DIR: ${{ steps.first.outputs.dir }}
+      run: |
+        set -euo pipefail
         corepack enable
-        args=(--dir "$DIR" --token-file "$dir/npmToken")
+        args=(--dir "$DIR" --token-file "$TOKEN_DIR/npmToken")
         if [ -n "$TAG" ]; then args+=(--tag "$TAG"); fi
         if [ -n "$REPOSITORY" ]; then args+=(--repository "$REPOSITORY"); fi
         if [ "$DRY_RUN" = true ]; then args+=(--dry-run); fi
         status=0
         node "${FACTORY_ROOT:-.factory}/scripts/publish-cli.mjs" "${args[@]}" || status=$?
-        rm -rf "$dir"
+        rm -rf "$TOKEN_DIR"
         exit "$status"

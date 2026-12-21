@@ -21,7 +21,7 @@ const SHA_FRESH = "d4".repeat(20);
 
 function devcontainer(name: string, port: number): string {
   return JSON.stringify({
-    image: "ghcr.io/clankerlabs/factory-base:1",
+    image: "ghcr.io/clankerlabs/factory-base:3",
     workspaceFolder: `/home/developer/${name}`,
     forwardPorts: [port],
     portsAttributes: { [String(port)]: { label: name } },

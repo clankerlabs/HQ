@@ -259,13 +259,13 @@ describe("image.signedBy", () => {
     ).toMatch(/^image\.signedBy: a GitHub repository and the branch/m);
     // A net image or a gateway image from a registry names its signer too: the replica's is never assumed.
     expect(
-      issues({ netImage: "registry.example/acme/factory-base:1" }).join("\n"),
+      issues({ netImage: "registry.example/acme/factory-base:3" }).join("\n"),
     ).toMatch(
-      /^image\.signedBy: `image\.netImage` names a registry image \(registry\.example\/acme\/factory-base:1\)/m,
+      /^image\.signedBy: `image\.netImage` names a registry image \(registry\.example\/acme\/factory-base:3\)/m,
     );
     expect(
       issues({
-        netImage: "registry.example/acme/factory-base:1",
+        netImage: "registry.example/acme/factory-base:3",
         signedBy: "acme/hq@main",
       }),
     ).toEqual([]);

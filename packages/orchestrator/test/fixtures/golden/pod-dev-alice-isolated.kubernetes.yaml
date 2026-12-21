@@ -541,7 +541,7 @@ spec:
             value: "0"
       initContainers:
         - name: net
-          image: ghcr.io/clankerlabs/factory-base:1
+          image: ghcr.io/clankerlabs/factory-base:3
           imagePullPolicy: Always
           env:
             - name: FACTORY_POD_ROLE

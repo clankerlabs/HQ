@@ -2,13 +2,13 @@
   // What a developer container of this repository is. Standard fields describe
   // the container; what the standard cannot say goes under customizations.orchestrator.
   // Every key: https://github.com/clankerlabs/HQ/blob/main/docs/devcontainer/
-  "image": "ghcr.io/clankerlabs/factory-base:1",
+  "image": "ghcr.io/clankerlabs/factory-base:3",
   "forwardPorts": [3000],
   "portsAttributes": { "3000": { "label": "web" } },
   "customizations": {
     "orchestrator": {
       "$schema": "https://raw.githubusercontent.com/clankerlabs/HQ/main/schema/devcontainer-customizations.v1.json",
-      "engine": ">=3.0.0 <4.0.0",
+      "engine": ">=3.1.0 <4.0.0",
       "repo": { "name": "acme-site" },
       "ports": { "web": { "public": true, "health": "/" } }
     }

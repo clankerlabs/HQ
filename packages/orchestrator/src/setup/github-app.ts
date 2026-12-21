@@ -117,22 +117,32 @@ export function buildManifest(
     callback_urls: [appCallbackUrl(spec)],
     description: `Signs people in to ${spec.gateway.host} and hands its developer containers short-lived, one-repository tokens.`,
     public: false,
-    default_permissions: {
-      // A pod pushes code. It is never given the Workflows permission: a token that could write
-      // `.github/workflows` would run a pod's code with the repository's CI and deploy secrets.
-      contents: "write",
-      // A pod's other scopes.
-      actions: "write",
-      issues: "write",
-      // Who an account is, what a login may do on a repository.
-      metadata: "read",
-      // Only a host that admits by organisation membership, or ties a board to a team, reads it.
-      ...(spec.gateway.githubOrg || spec.gateway.boardTeams
-        ? { members: "read" as const }
-        : {}),
-    },
+    default_permissions: signInPermissions(spec),
     default_events: [],
     request_oauth_on_install: false,
+  };
+}
+
+/**
+ * The permissions of this host's sign-in App, and the ONLY ones its conversion may carry
+ * (`conversionRefusal`): the manifest and the check read the same function.
+ */
+export function signInPermissions(
+  spec: HostSpec,
+): Record<string, "read" | "write"> {
+  return {
+    // A pod pushes code. It is never given the Workflows permission: a token that could write
+    // `.github/workflows` would run a pod's code with the repository's CI and deploy secrets.
+    contents: "write",
+    // A pod's other scopes.
+    actions: "write",
+    issues: "write",
+    // Who an account is, what a login may do on a repository.
+    metadata: "read",
+    // Only a host that admits by organisation membership, or ties a board to a team, reads it.
+    ...(spec.gateway?.githubOrg || spec.gateway?.boardTeams
+      ? { members: "read" as const }
+      : {}),
   };
 }
 
@@ -157,6 +167,72 @@ export interface AppConversion {
   client_secret: string;
   pem: string;
   owner?: { login?: string };
+  /** The permissions GitHub gave the App: they must be the manifest's (`conversionRefusal`). */
+  permissions?: Record<string, string>;
+  /** The events the App subscribes to: none (`conversionRefusal`). */
+  events?: string[];
+}
+
+/** What a conversion must show for the App to be the one this engine's manifest asked for. */
+export interface ConversionWant {
+  /** The account that must own the App; undefined when the engine cannot know it (a sign-in App made in a person's own account). */
+  account: string | undefined;
+  permissions: Readonly<Record<string, string>>;
+  events: readonly string[];
+}
+
+/**
+ * Why the App GitHub made is NOT the one this engine's manifest asked for, or undefined when it is.
+ * Run on the conversion BEFORE anything is stored: the inbox's public key is public, so anyone can seal
+ * the one-time code of their own App to it, and an App made from a hostile manifest holds whatever
+ * permissions and events its maker chose. The owner is compared with the account the link was made for;
+ * permissions and events must equal the manifest's, neither narrower nor wider (an absent `events` is
+ * none, an absent `permissions` is none, which never equals a manifest that asks for any).
+ */
+export function conversionRefusal(
+  app: AppConversion,
+  want: ConversionWant,
+): string | undefined {
+  const login = app.owner?.login;
+  if (want.account) {
+    if (!login)
+      return `GitHub's answer does not say who owns the App ${app.slug}, so it cannot be checked against ${want.account}`;
+    if (login.toLowerCase() !== want.account.toLowerCase())
+      return `the App ${app.slug} belongs to ${login}, not to ${want.account} (the account the link was made for)`;
+  }
+  const held = app.permissions ?? {};
+  const same =
+    Object.keys(held).length === Object.keys(want.permissions).length &&
+    Object.entries(want.permissions).every(([k, v]) => held[k] === v);
+  if (!same)
+    return `the App ${app.slug} holds ${describeMap(held)}, not the ${describeMap(want.permissions)} this engine's manifest asked for`;
+  const events = [...(app.events ?? [])].sort();
+  const wantEvents = [...want.events].sort();
+  if (
+    events.length !== wantEvents.length ||
+    !events.every((e, i) => e === wantEvents[i])
+  )
+    return `the App ${app.slug} subscribes to events (${events.join(", ")}) that this engine's manifest did not ask for`;
+  return undefined;
+}
+
+const describeMap = (m: Readonly<Record<string, string>>): string =>
+  Object.keys(m).length
+    ? Object.entries(m)
+        .map(([k, v]) => `${k}: ${v}`)
+        .join(", ")
+    : "no permission";
+
+/**
+ * What to do about an App GitHub made and the engine will not keep: it is the person's to delete (the key
+ * was never stored), and what was typed on a link that did not come from this run is exposed.
+ */
+export function refusedAppAdvice(app: {
+  slug: string;
+  html_url: string;
+  owner?: { login?: string };
+}): string {
+  return `Nothing was stored. If you did not approve an App called ${app.slug} yourself, the link did not come from this run: treat anything you typed or approved through it as exposed and rotate it. If you did, delete the App at ${app.html_url} and run the setup again for a new link`;
 }
 
 /** GitHub said it does not know the code: the call created nothing (the code was spent, expired or never one). */
@@ -192,7 +268,7 @@ export async function exchangeManifestCode(
   );
   if (res.status === 404 || res.status === 422)
     throw new CodeRefusedError(
-      "GitHub does not know that code: it is single-use and expires after an hour — run the setup again",
+      "GitHub does not know that code: it is single-use and expires after an hour, so it may be spent, or somebody else may have used it before this host did — run the setup again",
     );
   if (!res.ok)
     throw new Error(`GitHub answered ${res.status} to the code exchange`);

@@ -1,4 +1,4 @@
-# orchestrator standard hq-repo@1, template images.yml.tpl 0feb4c825eba
+# orchestrator standard hq-repo@1, template images.yml.tpl cb137e525f7d
 # Rendered: change `standard.values`, layer a template in your set, or list this path under `standard.own` with a reason.
 name: Images
 
@@ -48,7 +48,7 @@ concurrency:
 jobs:
   amd64:
     name: build the images (linux/amd64)
-    if: github.ref_name == github.event.repository.default_branch
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
@@ -94,7 +94,7 @@ jobs:
 
   arm64:
     name: build the images (linux/arm64)
-    if: github.ref_name == github.event.repository.default_branch
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     permissions:
@@ -141,7 +141,7 @@ jobs:
   publish:
     name: publish the multi-arch images, signed
     needs: [amd64, arm64]
-    if: github.ref_name == github.event.repository.default_branch && (inputs.push || 'true') == 'true'
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (inputs.push || 'true') == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:

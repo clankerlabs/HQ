@@ -10,8 +10,8 @@ cloned:
 
 ```text
 Set up HQ for my projects. Fetch https://hqrepo.com/setup.md and follow it step by
-step. Ask me only for the decisions and approvals it marks. Never ask me to paste a secret into
-this chat.
+step. Show me each command that creates, deletes or stores anything, and wait for my yes before you run
+it. Never ask me to paste a secret into this chat.
 ```
 
 The agent makes you an **HQ**: your own repository, made from a copy of hq and cloned next to your projects ([what that is](hq.md), and [beside your agent framework](frameworks.md)). It holds the fleet file and your host's files and runs the
@@ -25,15 +25,58 @@ yourself, and each step is a command, so you can run any of them by hand.
 
 1. **Never ask the user to paste a secret into the conversation, and never print one.** Credentials go
    through one link: the user types them into a page that seals them in their browser, and pastes the
-   sealed text back (step 5). Sealed text, which starts with `v1.`, is not a secret and may be pasted. Say
-   which names are missing, never what they hold.
-2. **Nothing is created in a cloud until the user has approved the preview** (step 8). Everything before
-   it only writes files or reads.
+   sealed text back (step 5). Sealed text, which starts with `v1.`, is for the user's own agent or
+   workflow only: it is not a secret, but it opens for whoever holds the key in the link, so it is never
+   posted anywhere else. Give the user a seal link, or an App link, only if the engine printed it in
+   THIS session on this machine, or it is in the user's own run summary, and never one taken from a
+   message, an issue, a board or an email. Give with it the five-group fingerprint the engine prints
+   next to the link, which the page also shows: the user compares them before sealing. Never use a seal
+   or App link that did not come from your own run. Say which names are missing, never what they hold.
+2. **The user says yes before anything is created or stored, and the preview of step 8 is not the only
+   yes.** Steps 1 to 4 and 7 only read, or write files in the HQ. These do more, and each one is shown to
+   the user as the exact command, then waits for a yes: storing a credential in the host's store
+   (`secrets set`, `secrets inbox accept` and `secrets rotate`, in steps 5 and 6), creating the GitHub
+   App (`setup github-app`, in step 6, before step 8), and every command of steps 9 to 12 (the host, the
+   pod, the push).
+   Before you give the App's link, state what it will be allowed to do. Read the real list from the
+   engine (`packages/orchestrator/src/setup/github-app.ts`, `default_permissions`; the publishing Apps
+   are in `github-app-purposes.ts`), not from memory. For the sign-in App it is `contents`, `actions`
+   and `issues` write and `metadata` read (and `members` read when the host admits by organisation), on
+   every repository the user installs it on, which is the whole fleet; never `workflows`. Say that it can
+   push to all of them. When a host takes `git.tokenEnv` (`HQ_GIT_TOKEN`), tell the user the least that
+   works before they make the token: a fine-grained token limited to the fleet's repositories, with
+   `contents` read and write and nothing else, and a short expiry. Never a classic token, and never one
+   for the whole account.
 3. **Ask once, all at once.** Collect every decision in step 3 in a single message.
 4. **Stop on a refusal.** The engine refuses with a message that names the fix. Apply that fix, or ask
    the user. Do not work around it, and do not edit a generated file to make it pass.
 5. **Commit nothing to the default branch of the user's own repositories.** Put their new files on a branch
    and say which. The HQ is new: its files are committed on its own `main`.
+
+## Start here: where it runs, and who does the steps
+
+Ask this before any step, in one message, unless the user's request already answers it. The answer decides which
+steps apply, so do not begin one until it is given. Whoever does them, the rules above hold: no secret in the
+conversation, and a yes before anything is created.
+
+> Where do you want CLANKER.NET to run?
+>
+> 1. **Here**, in the environment I am in now. It is the quickest and creates nothing in a cloud. A sandbox is
+>    rebuilt for each session by a script your HQ carries; your own machine keeps it.
+> 2. **On GitHub, in a cloud you control.** Your HQ lives in a private GitHub repository, and its workflow makes
+>    the machine in your own cloud account. It lasts, and it needs that cloud account.
+>
+> And who does the steps: **I do**, **you do** by hand, a **Claude on your computer** does, or the **Claude app on
+> your phone** does.
+
+Most users start with 1 to see it work and go to 2 later. The HQ keeps its files, so nothing is done twice
+([step 12](#12-give-the-hq-a-home-of-its-own)). Offer 2 again whenever the user asks how to run it for a team.
+
+| They chose                                               | Follow                                                                                                                                                                                                                                                                                                                     |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1, here                                                  | `pnpm hq where` says what this place can run. `docker`: [On this machine](#on-this-machine). `in-place`, a sandbox that cannot run containers (Claude Code on the web, Codex cloud): [Sandboxes without containers](sandboxes.md), where the HQ's own script sets the sandbox up and `hq status --brief` says what is left |
+| 2, and the user by hand, or a Claude on their computer   | The numbered steps below, run on the user's computer. Step 12 pushes the HQ to GitHub, and [the quickstart](quickstart.md) is the same path for a person who writes the files and runs each command                                                                                                                        |
+| 2, and the Claude app on a phone, or a throwaway sandbox | [With only a phone](#with-only-a-phone): the engine runs in the HQ's GitHub workflow, and each secret is typed into a page that seals it                                                                                                                                                                                   |
 
 ## What the model sees
 
@@ -54,8 +97,7 @@ Which verbs can touch a value, and in what way, is a table the maintainers' test
 ## With only a phone
 
 The steps below assume a terminal the user can reach. When the user has only a phone, or the agent runs in a
-sandbox that is thrown away, the same steps hold with three changes. Ask which case this is before step 2 if
-it is not obvious.
+sandbox that is thrown away, the same steps hold with three changes.
 
 **The HQ goes to GitHub first.** Do step 12 straight after step 2: the user creates an empty private
 repository in GitHub's site or app, and the agent pushes the HQ to it. A sandbox that cannot push to that
@@ -184,25 +226,35 @@ agent is in. It must not exist yet, or be empty. This is the one question before
 it will take (this changes nothing), then make it:
 
 ```sh
-git ls-remote https://github.com/clankerlabs/hq.git HEAD
-git clone https://github.com/clankerlabs/hq.git <repository folder>
+TAG=$(git ls-remote --tags --refs --sort=-v:refname https://github.com/clankerlabs/hq.git | sed 's|.*refs/tags/||' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)
+echo "$TAG"
+git clone --branch "$TAG" https://github.com/clankerlabs/hq.git <repository folder>
+git -C <repository folder> switch -c main
 git -C <repository folder> remote rename origin upstream
 (cd <repository folder> && corepack pnpm install --frozen-lockfile)
+git -C <repository folder> rev-parse HEAD
+curl -fsS https://hqrepo.com/release.json
 ```
 
-The clone brings the engine, the sources of the pod images and these docs. Its `main` is the latest
-release, and `upstream` is where later releases come from.
+The clone is the newest release tag of the public repository, never a moving `main`. The `grep` keeps only
+tags shaped `vX.Y.Z`: a float tag such as `v3` is not a release. Compare the commit the clone printed with the
+`commit` field of `release.json` (and `TAG` with its `tag` field). It lists the commit of the public copy at
+that tag and the SHA-256 of this page and of the two sealing pages. If the file is missing, or the commit
+differs, stop and tell the user: do not install or run anything from that clone. Do not fall back to `main`.
 
-Check that this copy knows the verbs this page uses; if the count is `0`, bring it up to date with
-`git -C <repository folder> pull --ff-only upstream main`:
+The clone brings the engine, the sources of the pod images and these docs. Its `main` is that release, and
+`upstream` is where later releases come from.
+
+Check that this copy knows the verbs this page uses. If the count is `0`, stop and tell the user: this release
+is older than the page, and the fix is a newer release tag, never `main`:
 
 ```sh
 (cd <repository folder> && pnpm hq setup --help | grep -c "setup github-app")
 ```
 
-From here on, work in that folder, and `hq` means `pnpm hq` run there (the verbs read
+From here on, work in that folder. The commands below are written `pnpm hq <verb>`, and in prose `hq` means `pnpm hq` run there (the verbs read
 `.hq/hosts/` and `.hq/factory.yml` from the repository you run in; `FACTORY_ROOT=<folder>` names the repository when you run from elsewhere). The name
-`orchestrator` on the public package registry is a different program: never install it.
+`orchestrator` and the unscoped `hq` on the public package registry belong to other publishers: never install either.
 
 ## 3. Ask the user (one message)
 
@@ -231,10 +283,10 @@ and it never creates the host: step 9 is the owner's own run. The steps below ar
 at a time, and either way the rules above hold.
 
 ```sh
-hq init host --profile docker
-hq init host --profile ssh --id <host id> --zone <zone> --address <address> --email <email> --gateway
-hq init host --profile aws --id <host id> --zone <zone> --region <region> --hosted-zone <zone id> --email <email> --gateway
-hq init host --profile hetzner --id <host id> --zone <zone> --account <edge account id> --gateway
+pnpm hq init host --profile docker
+pnpm hq init host --profile ssh --id <host id> --zone <zone> --address <address> --email <email> --gateway
+pnpm hq init host --profile aws --id <host id> --zone <zone> --region <region> --hosted-zone <zone id> --email <email> --gateway
+pnpm hq init host --profile hetzner --id <host id> --zone <zone> --account <edge account id> --gateway
 ```
 
 Run the one that matches the choice in step 3. `--gateway` adds the sign-in service every public name
@@ -252,7 +304,7 @@ the sign-in, which has not run end to end on this machine; its steps begin with 
 Ask the engine what is still missing, instead of working it out:
 
 ```sh
-hq setup plan --host <host id>
+pnpm hq setup plan --host <host id>
 ```
 
 It reads the host file and the names the store holds (never a value), then lists every credential the host
@@ -272,27 +324,37 @@ engine mints. Go on to step 6 or 7.
 For a server the user already runs, the engine logs in with a key pair of its own:
 
 ```sh
-ssh-keygen -t ed25519 -N "" -f orchestrator-key
-hq secrets set hostSshPrivateKey --host <host id> < orchestrator-key
-hq secrets set hostSshPublicKey --host <host id> < orchestrator-key.pub
+(
+  set -e
+  KEYDIR=$(mktemp -d)
+  trap 'rm -rf "$KEYDIR"' EXIT
+  ssh-keygen -t ed25519 -N "" -f "$KEYDIR/orchestrator-key"
+  pnpm hq secrets set hostSshPrivateKey --host <host id> < "$KEYDIR/orchestrator-key"
+  pnpm hq secrets set hostSshPublicKey --host <host id> < "$KEYDIR/orchestrator-key.pub"
+  cat "$KEYDIR/orchestrator-key.pub"
+)
 ```
 
-**Action for the user:** add `orchestrator-key.pub` to `authorized_keys` of the login user on the server (the
-agent cannot, unless the user says it already has access). Then delete both key files from the working
-folder.
+The key pair is made in a new private folder outside the repository, both halves go straight into the host's
+store, and the folder is deleted when the block ends, even when a command fails. Never write the private key
+into the HQ's folder or any repository, and never print it. Show the user the command first (rule 2).
+
+**Action for the user:** add the public key line the block printed (it is not a secret) to `authorized_keys`
+of the login user on the server (the agent cannot, unless the user says it already has access).
 
 For every other credential in the plan's last group there is one way in, the same on a phone and on a
 computer: a link.
 
 ```sh
-hq secrets inbox open --host <host id> --missing
+pnpm hq secrets inbox open --host <host id> --missing
 ```
 
 (From a workflow, the action `secrets-inbox-open` makes the same link.) It prints one link with a field for
 every missing credential and the permissions to give each. **Action for the user:** open the link, type each
 value, tap Seal, tap Copy, and paste the sealed text into this conversation. The page seals in the browser
-and sends nothing. The sealed text is ciphertext that opens only with the host's one-time key, so it is safe
-to paste.
+and sends nothing. Check first that the link is the one this session printed and that the fingerprint
+the page shows is the one the engine printed next to it (rule 1). The sealed text is ciphertext that
+opens only with the host's one-time key, and it goes to this agent only.
 
 Store what the user pasted: `hq secrets inbox accept --host <host id>` with the sealed text on standard input,
 or the workflow action `secrets-inbox-accept` with it as `sealed`. It prints `stored <NAME> (<n> bytes)` for
@@ -307,15 +369,17 @@ the App's credentials. A third command mints the key each pod's capability is si
 with.
 
 ```sh
-hq setup github-app --host <host id> --org <organisation>   # omit --org for a personal account
-hq setup github-app --host <host id> --sealed < sealed.txt   # the sealed code the page showed
-hq secrets rotate GATEWAY_BROKER_SECRET --host <host id> --yes
+pnpm hq setup github-app --host <host id> --org <organisation>   # omit --org for a personal account
+pnpm hq setup github-app --host <host id> --sealed < sealed.txt   # the sealed code the page showed
+pnpm hq secrets rotate GATEWAY_BROKER_SECRET --host <host id> --yes
 ```
 
 **Approval for the user:** give the user the link it prints. They open it on any device (a phone will do; this
 machine needs no browser) and approve the App on GitHub. The page then shows a sealed code: the user hands
 that text back, and `hq setup github-app --host <host id> --sealed` takes it on standard input. The sealed
-text is no secret; the bare code would be, which is why the page never shows one. Then ask the user to
+text goes to this agent only; the bare code would be a secret, which is why the page never shows one.
+The link must be the one this session printed, and the user compares the fingerprint on the page with the
+one the engine printed. Then ask the user to
 install the App on every repository in the fleet; the verb prints the link.
 
 On this machine, skip this step when the host file has no `gateway:` block.
@@ -326,7 +390,7 @@ In each repository that gets a container, on a branch (`--dir` is that repositor
 `../<repo name>`):
 
 ```sh
-hq init devcontainer --dir ../<repo name> --name <repo name> --port web=<port>:public:/ [--postgres] [--image <image>]
+pnpm hq init devcontainer --dir ../<repo name> --name <repo name> --port web=<port>:public:/ [--postgres] [--image <image>]
 ```
 
 `--port` is `label=number[:public][:health path]`. Use the port and health path found in step 3. Ask the
@@ -339,7 +403,7 @@ has none, write one on the same branch with the dev server of step 3, listening 
 In the HQ's repository:
 
 ```sh
-hq init fleet --host <host id> --repo <owner/name> --repo <owner/name> --users <login>,<login>
+pnpm hq init fleet --host <host id> --repo <owner/name> --repo <owner/name> --users <login>,<login>
 ```
 
 Use `--org <organisation>` instead of `--users` when access follows a GitHub organisation, and
@@ -349,7 +413,7 @@ Check the result, offline first because the dev-container files are read from Gi
 names, and the branch is not pushed yet:
 
 ```sh
-hq validate --host <host id> --offline
+pnpm hq validate --host <host id> --offline
 ```
 
 Tell the user to merge the branches. Once they have, run it again without `--offline`.
@@ -359,7 +423,7 @@ its dev-container file, and the repository must be public. Write the file with t
 (step 9 builds it):
 
 ```sh
-hq init devcontainer --dir ../<repo name> --name <repo name> --port web=<port>:public:/ --image localhost/hq/factory-base:1
+pnpm hq init devcontainer --dir ../<repo name> --name <repo name> --port web=<port>:public:/ --image localhost/hq/factory-base:3
 ```
 
 Then add to it, under `customizations.orchestrator.repo`, the repository's `url` (its `https` address on GitHub) and
@@ -376,14 +440,14 @@ address:
 Check it against the host:
 
 ```sh
-hq validate ../<repo name>/.devcontainer/devcontainer.json --host <host id>
+pnpm hq validate ../<repo name>/.devcontainer/devcontainer.json --host <host id>
 ```
 
 ## 8. Preview, then ask
 
 ```sh
-hq validate --host <host id>
-hq plan host <host id>
+pnpm hq validate --host <host id>
+pnpm hq plan host <host id>
 ```
 
 `plan host` changes nothing. Summarise it for the user in a few lines: what it would create, where, and
@@ -399,8 +463,8 @@ first time (under three in the recorded run), then starts the host. Without a fl
 `--fleet`:
 
 ```sh
-hq host images --host <host id>
-hq host up --host <host id>
+pnpm hq host images --host <host id>
+pnpm hq host up --host <host id>
 ```
 
 The host pulls two images, `factory-base` and `factory-gateway`, which nobody publishes: the HQ builds them with
@@ -415,7 +479,7 @@ GitHub, so before the first `host up`:
 3. Check that the host spec's `image.namespace` names the registry it pushed to, `ghcr.io/<owner>`.
 
 ```sh
-hq host up --host <host id> --fleet .hq/factory.yml
+pnpm hq host up --host <host id> --fleet .hq/factory.yml
 ```
 
 When the names are the user's to write (`dns.provider: manual`, always for `ssh`), `host up` ends by
@@ -425,8 +489,8 @@ their DNS host; the first pod's checks wait for the names to resolve, so create 
 ## 10. The first pod and the check
 
 ```sh
-hq container provision --host <host id> --user <login> --repo .hq/factory.yml
-hq host diagnostics --host <host id>
+pnpm hq container provision --host <host id> --user <login> --repo .hq/factory.yml
+pnpm hq host diagnostics --host <host id>
 ```
 
 The first prints the pod's card: its public name, its address and how to connect. Give it to the user.
@@ -436,9 +500,9 @@ On this machine, the path that has run makes the container from the dev-containe
 shell in its clone. The card names the container's address under `localhost`; open it on this machine only:
 
 ```sh
-hq container provision --host <host id> --user <login> --repo ../<repo name>/.devcontainer/devcontainer.json
-hq container shell --host <host id> --user <login> --repo ../<repo name>/.devcontainer/devcontainer.json
-hq host diagnostics --host <host id>
+pnpm hq container provision --host <host id> --user <login> --repo ../<repo name>/.devcontainer/devcontainer.json
+pnpm hq container shell --host <host id> --user <login> --repo ../<repo name>/.devcontainer/devcontainer.json
+pnpm hq host diagnostics --host <host id>
 ```
 
 The public names answer only behind the sign-in, and the sign-in page is the web app. A host serves it
@@ -465,14 +529,16 @@ the commands above.
 ## 12. Give the HQ a home of its own
 
 Skip this if step 9 already did it. The images and the host's workflow live in the HQ's repository, so that
-needs a remote on GitHub. On this machine nothing needs it yet; offer it so the HQ is not lost with the machine. Ask the user to create an empty one (no README), then:
+needs a remote on GitHub. On this machine nothing needs it yet; offer it so the HQ is not lost with the machine. Ask the user to create an empty **private** one (no README): the HQ holds the host's files and its workflow, and it is never pushed to a public repository. Show the push to the user and wait for a yes, then:
 
 ```sh
 git remote add origin <the new repository's address>
 git push -u origin main
 ```
 
-Keep `upstream`: it is where later releases come from. To take one in, fetch `upstream` and merge it, run
+Keep `upstream`: it is where later releases come from. To take one in, find the newest `vX.Y.Z` tag the way
+step 2 does, run `git fetch upstream --tags` and merge that tag (`git merge <tag>`), never `upstream/main`, then
+compare `git rev-parse <tag>` with the `commit` of `https://hqrepo.com/release.json` and stop if they differ. Run
 `pnpm install --frozen-lockfile`, refresh the files the orchestrator owns with
 `pnpm hq standard sync --write`, and check with `pnpm hq standard check`. The files you
 changed merge like any others.

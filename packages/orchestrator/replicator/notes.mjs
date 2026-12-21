@@ -1,6 +1,9 @@
 #!/usr/bin/env node
-// Writes the release notes of one tag: the conventional commit subjects since the previous release tag,
-// as `- subject` lines, for `hq replicator publish --notes`.
+// Writes the release notes of one tag: the conventional commit subjects since the previous release tag
+// that opted in (`public:` after the colon of the subject, or a `Public: yes` trailer), as `- subject`
+// lines, for `hq replicator publish --notes`. A commit that did not opt in is counted and never shown; a
+// release with no subject that opted in is written as "Maintenance and fixes." by the commit message and
+// the changelog, and the notes file is empty.
 //
 //   hq replicator notes --tag <tag> [--rev <commit>] [--owner <account>] [--allow-value <literal>]... \
 //        [--manifest <file>] --out <file>
@@ -13,7 +16,7 @@
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import {
-  commitSubjects,
+  commitEntries,
   denyFor,
   noteList,
   previousTag,
@@ -38,7 +41,7 @@ const cwd = execFileSync("git", ["rev-parse", "--show-toplevel"], {
   encoding: "utf8",
 }).trim();
 const previous = previousTag(a.tag, releaseTags(cwd));
-const subjects = commitSubjects(cwd, previous, a.rev ?? a.tag);
+const subjects = commitEntries(cwd, previous, a.rev ?? a.tag);
 const { kept, dropped } = selectSubjects(
   subjects,
   await denyFor(a.owner, undefined, a.allowValues, a.manifest),

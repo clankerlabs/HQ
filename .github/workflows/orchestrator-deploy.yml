@@ -1001,6 +1001,7 @@ jobs:
             rc=0
             node "$FACTORY_BIN" "${args[@]}" | tee "$out" || rc=$?
             link_line="$(grep -E '^app setup link: https://[^ ]+$' "$out" | head -n 1 || true)"
+            fp_line="$(grep -E '^inbox key fingerprint: ([0-9a-f]{4}-){4}[0-9a-f]{4}$' "$out" | head -n 1 || true)"
             {
               echo "## GitHub App \`$APP_PURPOSE\` on \`${APP_REPOSITORY:-host $HOST}\`"
               echo
@@ -1008,6 +1009,8 @@ jobs:
                 echo "Open this link on a phone or a computer. It is one tap to approve the App, one more to install it:"
                 echo
                 echo "${link_line#app setup link: }"
+                echo
+                echo "Key fingerprint: \`${fp_line#inbox key fingerprint: }\`. The page shows it again; seal only if the two are the same."
                 echo
                 echo "The page then shows a sealed code. Run \`setup-github-app\` again with the same inputs and that text as \`sealed\`."
                 echo "The key it is sealed to works once; a new run of this action replaces it."
@@ -1024,8 +1027,9 @@ jobs:
             node "$FACTORY_BIN" "${args[@]}" | tee "$out"
             key_line="$(grep -E '^inbox public key: [A-Za-z0-9_-]+$' "$out" | head -n 1 || true)"
             link_line="$(grep -E '^seal link: https://[^ ]+$' "$out" | head -n 1 || true)"
+            fp_line="$(grep -E '^inbox key fingerprint: ([0-9a-f]{4}-){4}[0-9a-f]{4}$' "$out" | head -n 1 || true)"
             # An annotation is readable through the check-runs API, so an agent that started this run can post the link.
-            if [ -n "$link_line" ]; then echo "::notice title=seal link::${link_line#seal link: }"; fi
+            if [ -n "$link_line" ]; then echo "::notice title=seal link::${link_line#seal link: } (key fingerprint ${fp_line#inbox key fingerprint: })"; fi
             {
               echo "## Secret inbox on \`$HOST\`"
               echo
@@ -1036,6 +1040,8 @@ jobs:
                 echo "Open this link on a phone or a computer. The page seals in your browser and sends nothing:"
                 echo
                 echo "${link_line#seal link: }"
+                echo
+                echo "Key fingerprint: \`${fp_line#inbox key fingerprint: }\`. The page shows it again; seal only if the two are the same."
                 echo
                 # What each field is and the permissions to give it: names and words, never a value.
                 grep -E '^seal for: ' "$out" | sed 's/^seal for: /- /' || true

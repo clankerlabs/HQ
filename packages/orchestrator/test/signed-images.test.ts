@@ -82,7 +82,7 @@ function host(flags: string[] = [], env: Record<string, string> = {}) {
   return { dir, run };
 }
 
-const REF = "ghcr.io/acme/factory-base:1";
+const REF = "ghcr.io/acme/factory-base:3";
 const call = signedImageCall(REF, "acme/hq@main");
 
 describe("the signer's identity", () => {
@@ -226,7 +226,7 @@ describe("hq_signed_image, executed", () => {
 
   it("checks the repository at the digest, whatever registry port or path the name has", () => {
     const h = host();
-    const ref = "registry.acme.example:5000/team/hq/factory-base:1";
+    const ref = "registry.acme.example:5000/team/hq/factory-base:3";
     const r = h.run(
       `${SIGNED_IMAGE_FUNCTION}${signedImageCall(ref, "acme/hq@main")}`,
     );
@@ -341,7 +341,7 @@ describe("resolveSignedImages", () => {
     const { ssh, scripts } = recording(() => "");
     await resolveSignedImages(
       { image: { namespace: "localhost/hq" } },
-      ["localhost/hq/factory-base:1"],
+      ["localhost/hq/factory-base:3"],
       { ssh, target },
     );
     expect(scripts).toEqual([]);
@@ -350,7 +350,7 @@ describe("resolveSignedImages", () => {
   it("a host that names a registry image and no signer is refused, never given the replica's", async () => {
     const { ssh, scripts } = recording(() => "");
     for (const spec of [
-      { image: { netImage: "registry.example/acme/factory-base:1" } },
+      { image: { netImage: "registry.example/acme/factory-base:3" } },
       { image: { namespace: "ghcr.io/acme" } },
       { gateway: { image: "registry.example/acme/factory-gateway" } },
     ])

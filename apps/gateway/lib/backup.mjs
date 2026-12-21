@@ -155,6 +155,14 @@ export async function restore(dataDir, input, { replace = false } = {}) {
     const names = listed.join("").split("\n").filter(Boolean);
     const outside = names.filter((n) => n.startsWith("/") || n.split("/").includes(".."));
     if (outside.length) throw new Error(`the archive names paths outside the data directory: ${outside.slice(0, 3).join(", ")}`);
+    // What each entry IS, read from the listing before anything is unpacked: only plain files and
+    // folders. A tar that unpacks a link as a plain file (a sandbox's wrapped tar does) would otherwise
+    // let such an archive through; the walk of the unpacked tree below is the second look.
+    const typed = [];
+    await tar(["-tvzf", archive], { stdout: collect(typed) });
+    const kinds = typed.join("").split("\n").filter(Boolean).map((l) => l[0]);
+    const oddListed = names.filter((_, i) => kinds[i] !== "-" && kinds[i] !== "d").map((n) => path.normalize(n));
+    if (oddListed.length) throw new Error(`the archive holds entries that are not plain files or folders: ${oddListed.slice(0, 3).join(", ")}`);
     const unpacked = path.join(staging, "data");
     mkdirSync(unpacked);
     await tar(["-xzf", archive, "-C", unpacked, "--no-same-owner", "--no-same-permissions"]);

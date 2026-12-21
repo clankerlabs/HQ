@@ -1127,6 +1127,20 @@
                     ]
                   }
                 },
+                "defaultManagers": {
+                  "description": "The logins who manage the gateway's default board. A default board made from now on lets every signed-in person read, post, react and label, and only these logins add, change or revoke its grants (an agent's token never does). With none listed nobody manages it: its grants stay as they were made, so list yourself.",
+                  "minItems": 1,
+                  "maxItems": 50,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9-]{1,39}$"
+                  }
+                },
+                "narrowDefaultBoard": {
+                  "description": "Narrow a default board that already exists, once (default false). If its starting grant was never edited it becomes the member set (read, post, react, label) and `defaultManagers` get manage; if anyone edited it, nothing changes and the gateway logs why. Turn it off again after the gateway has started once.",
+                  "type": "boolean"
+                },
                 "identity": {
                   "description": "This gateway's name and signing key among other gateways (peers): it signs short-lived tokens that name it and the gateway they are for. The private key is a stored value of the host (`secret:gatewayIdentityKey`, minted with `orchestrator secrets rotate GATEWAY_IDENTITY_KEY --yes`), the same on every node of a cluster. Needed when `peers` is set. Experimental: built and tested under mocks only, not yet run on real infrastructure.",
                   "type": "object",
@@ -1423,6 +1437,12 @@
                 "connectKeyFrom": {
                   "default": "secret:gatewayConnectKey",
                   "description": "The connect key: the gateway encrypts each developer's connected credentials (the `agents.http[].connect` servers) at rest under a key derived from it, so a copied volume holds nothing readable. Minted by `orchestrator secrets rotate GATEWAY_CONNECT_KEY --yes`. Unset = Connect is off.",
+                  "type": "string",
+                  "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
+                },
+                "edgeSecretFrom": {
+                  "default": "secret:gatewayEdgeSecret",
+                  "description": "The edge secret: the app's worker forwards the visitor's address with a signature under it, and the gateway counts the web sign-in limit per visitor only when the signature verifies. Give the SAME value to the app's Pages project as `GATEWAY_EDGE_SECRET`. Minted by `orchestrator secrets rotate GATEWAY_EDGE_SECRET --yes`. Unset = every web sign-in is counted under the address of the app's proxy.",
                   "type": "string",
                   "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
                 }
@@ -2743,6 +2763,20 @@
                       ]
                     }
                   },
+                  "defaultManagers": {
+                    "description": "The logins who manage the gateway's default board. A default board made from now on lets every signed-in person read, post, react and label, and only these logins add, change or revoke its grants (an agent's token never does). With none listed nobody manages it: its grants stay as they were made, so list yourself.",
+                    "minItems": 1,
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9-]{1,39}$"
+                    }
+                  },
+                  "narrowDefaultBoard": {
+                    "description": "Narrow a default board that already exists, once (default false). If its starting grant was never edited it becomes the member set (read, post, react, label) and `defaultManagers` get manage; if anyone edited it, nothing changes and the gateway logs why. Turn it off again after the gateway has started once.",
+                    "type": "boolean"
+                  },
                   "identity": {
                     "description": "This gateway's name and signing key among other gateways (peers): it signs short-lived tokens that name it and the gateway they are for. The private key is a stored value of the host (`secret:gatewayIdentityKey`, minted with `orchestrator secrets rotate GATEWAY_IDENTITY_KEY --yes`), the same on every node of a cluster. Needed when `peers` is set. Experimental: built and tested under mocks only, not yet run on real infrastructure.",
                     "type": "object",
@@ -3039,6 +3073,12 @@
                   "connectKeyFrom": {
                     "default": "secret:gatewayConnectKey",
                     "description": "The connect key: the gateway encrypts each developer's connected credentials (the `agents.http[].connect` servers) at rest under a key derived from it, so a copied volume holds nothing readable. Minted by `orchestrator secrets rotate GATEWAY_CONNECT_KEY --yes`. Unset = Connect is off.",
+                    "type": "string",
+                    "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
+                  },
+                  "edgeSecretFrom": {
+                    "default": "secret:gatewayEdgeSecret",
+                    "description": "The edge secret: the app's worker forwards the visitor's address with a signature under it, and the gateway counts the web sign-in limit per visitor only when the signature verifies. Give the SAME value to the app's Pages project as `GATEWAY_EDGE_SECRET`. Minted by `orchestrator secrets rotate GATEWAY_EDGE_SECRET --yes`. Unset = every web sign-in is counted under the address of the app's proxy.",
                     "type": "string",
                     "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
                   }

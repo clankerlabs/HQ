@@ -73,14 +73,16 @@ describe("the inbox key through readSealed", () => {
     const h = host();
     const { publicKey } = await inboxOpen(h.spec, h.deps, ["npmToken"]);
     const text = await sealedBatch(publicKey, { npmToken: "tok" });
-    const read = await readSealed(h.spec, "accept", text, h.deps);
+    const read = await readSealed(h.spec, "accept", text, h.deps, {
+      kind: "names",
+    });
     const seedBefore = h.secrets["secretInboxSeed"];
     await read.burn();
     expect(h.secrets["secretInboxSeed"]).not.toBe(seedBefore);
     await expect(read.burn()).rejects.toThrow(/inbox_key: burn is not legal/);
-    await expect(readSealed(h.spec, "accept", text, h.deps)).rejects.toThrow(
-      /not sealed to this host's open inbox/,
-    );
+    await expect(
+      readSealed(h.spec, "accept", text, h.deps, { kind: "names" }),
+    ).rejects.toThrow(/not sealed to this host's open inbox/);
   });
 
   it("a text read and not burned leaves the key, so the same text opens again", async () => {
@@ -88,10 +90,10 @@ describe("the inbox key through readSealed", () => {
     const { publicKey } = await inboxOpen(h.spec, h.deps, ["npmToken"]);
     const text = await sealedBatch(publicKey, { npmToken: "tok" });
     const seed = h.secrets["secretInboxSeed"];
-    await readSealed(h.spec, "accept", text, h.deps);
+    await readSealed(h.spec, "accept", text, h.deps, { kind: "names" });
     expect(h.secrets["secretInboxSeed"]).toBe(seed);
     await expect(
-      readSealed(h.spec, "accept", text, h.deps),
+      readSealed(h.spec, "accept", text, h.deps, { kind: "names" }),
     ).resolves.toBeDefined();
   });
 });

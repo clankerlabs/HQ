@@ -181,3 +181,79 @@ test("a schedule whose creator's access cannot be read for a while is sent once 
   await board.backend.alarm();
   assert.equal((await alice.thread(root.id)).replies.at(-1)?.text, "after the outage");
 });
+
+// ---- a scheduled send asks the admission of its creator again (src/board/admission.js) ----------------
+
+/** A board whose `admit` the test sets: what the gateway's gates say of the creator when the send is due. */
+async function admitting(answer) {
+  const time = { now: START };
+  const asked = [];
+  const board = await serveBoard({
+    name: "timers",
+    options: {
+      now: () => time.now,
+      admit: async (principal, token) => {
+        asked.push({ principal: principal.id, token });
+        return answer.next();
+      },
+    },
+  });
+  live.push(board);
+  return { time, board, alice: board.as("alice"), asked };
+}
+const ticks = async (time, board, count = 3) => {
+  for (let tick = 0; tick < count; tick++) {
+    time.now += 61_000;
+    await board.backend.alarm();
+  }
+};
+
+test("a scheduled send whose creator is no longer admitted is not made, and the schedule ends as revoked", async () => {
+  const { time, board, alice, asked } = await admitting({ next: () => ({ ok: false, reason: "alice left the team" }) });
+  const root = await alice.post("dev/jobs", { text: "a thread" });
+  const made = await alice.schedule({ re: root.id }, { text: "after the removal", in: "1m" });
+  await ticks(time, board);
+  assert.ok(asked.length >= 1, "the admission was asked");
+  assert.match(asked[0].principal, /alice/);
+  assert.equal((await alice.thread(root.id)).replies.length, 0, "nothing was posted");
+  const [row] = await alice.schedules({ re: root.id, all: true });
+  assert.equal(row.id, made.id);
+  assert.equal(row.state, "canceled", "it is over");
+  assert.equal(row.canceled?.reason, "revoked", "and says why: its creator was not admitted any more");
+  const sent = asked.length;
+  await ticks(time, board);
+  assert.equal(asked.length, sent, "an ended schedule is not asked again");
+});
+
+test("a scheduled send whose creator is still admitted is made", async () => {
+  const { time, board, alice, asked } = await admitting({ next: () => ({ ok: true }) });
+  const root = await alice.post("dev/jobs", { text: "a thread" });
+  await alice.schedule({ re: root.id }, { text: "still in", in: "1m" });
+  await ticks(time, board, 1);
+  assert.equal(asked.length, 1);
+  assert.equal((await alice.thread(root.id)).replies.at(-1)?.text, "still in");
+});
+
+test("a scheduled send whose admission cannot be decided is never made, and is tried again", async () => {
+  let mode = "unknown";
+  const { time, board, alice } = await admitting({
+    next: () => {
+      if (mode === "unknown") throw new Error("GitHub could not be asked");
+      return { ok: true };
+    },
+  });
+  const root = await alice.post("dev/jobs", { text: "a thread" });
+  await alice.schedule({ re: root.id }, { text: "after the outage", in: "1m" });
+  // Many more ticks than a send is given tries: not knowing is not the schedule's fault.
+  for (let tick = 0; tick < 12; tick++) {
+    time.now = START + 61_000 + tick * 3_600_000;
+    await board.backend.alarm();
+  }
+  assert.equal((await alice.thread(root.id)).replies.length, 0, "nothing is posted while the answer is not known");
+  const [waiting] = await alice.schedules({ re: root.id, all: true });
+  assert.equal(waiting.state, "pending", "the schedule waits");
+  mode = "yes";
+  time.now += 3_600_000;
+  await board.backend.alarm();
+  assert.equal((await alice.thread(root.id)).replies.at(-1)?.text, "after the outage", "sent once the answer is known");
+});

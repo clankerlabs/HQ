@@ -62,4 +62,16 @@ const result = exportRevision({
   declared: declaredFrom(args.value),
   ...(args.manifest ? { manifest: args.manifest } : {}),
 });
-console.log(JSON.stringify(result, null, 2));
+// What the review found is printed beside the result: a warning never stops the export, an error already did.
+for (const w of result.review.warnings) console.error(`::warning::${w}`);
+const { review, ...printed } = result;
+console.log(
+  JSON.stringify(
+    {
+      ...printed,
+      review: { newSince: review.newSince, newPaths: review.newPaths.length },
+    },
+    null,
+    2,
+  ),
+);

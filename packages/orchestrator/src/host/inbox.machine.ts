@@ -11,8 +11,10 @@ import { defineMachine } from "../machine/machine.js";
  * - `open`: the store holds a key. A link made for its public half is out, and text sealed to it can
  *   be opened. A refusal here (text sealed to another key, damaged, or already used) keeps the key.
  * - `unsealed`: this run opened a sealed text with the key and holds the value. A refusal here (the
- *   value is empty, too large, not named values, or a name the host does not read) stores nothing and
- *   keeps the key, so the same text can be tried again once what was wrong is fixed.
+ *   value is empty, too large, not named values, a name the host does not read or the link did not
+ *   ask for, a name that already holds a value, an inbox opened for something else or more than an hour
+ *   ago) stores nothing and keeps the key, so the same text can be tried again once what was wrong is
+ *   fixed.
  * - `burned`: the key was replaced by a fresh random one, after the value was used. The text it
  *   opened can never be opened again, in this run or any later one; only a new link opens the inbox.
  *

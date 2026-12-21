@@ -60,9 +60,9 @@ flowchart LR
 ```
 
 - **The base image** is your HQ's own. A repository whose container is built `FROM` the engine's base image names
-  the registry namespace its HQ builds into (`FROM ghcr.io/acme/factory-base:1`), and
+  the registry namespace its HQ builds into (`FROM ghcr.io/acme/factory-base:3`), and
   `hq init devcontainer --image-namespace ghcr.io/acme` writes the `image` of a file that uses that image as it is
-  (`ghcr.io/acme/factory-base:1`). The project publishes no image: your HQ builds `factory-base` with its `Images`
+  (`ghcr.io/acme/factory-base:3`). The project publishes no image: your HQ builds `factory-base` with its `Images`
   workflow ([Build your images first](quickstart.md#build-your-images-first)), and without `--image-namespace` the
   command writes this replica's namespace, a default kept for one more release, and says so.
 - **Schema** for the block: `https://raw.githubusercontent.com/clankerlabs/HQ/main/schema/devcontainer-customizations.v1.json`.

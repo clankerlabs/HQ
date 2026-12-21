@@ -122,7 +122,7 @@ describe("the engine range a repository declares", () => {
   it("makes the dev-container reader refuse an engine outside the declared range, naming the file and key", () => {
     const text = (engine: string) =>
       JSON.stringify({
-        image: "ghcr.io/clankerlabs/factory-base:1",
+        image: "ghcr.io/clankerlabs/factory-base:3",
         forwardPorts: [3000],
         portsAttributes: { "3000": { label: "web" } },
         customizations: { orchestrator: { engine, repo: { name: "app" } } },

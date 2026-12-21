@@ -20,7 +20,7 @@ const plain = (v: unknown): unknown =>
       : v;
 
 const IMAGES = [
-  { ref: "localhost/hq/factory-base:1", dockerfile: "images/base/Dockerfile" },
+  { ref: "localhost/hq/factory-base:3", dockerfile: "images/base/Dockerfile" },
 ];
 const input = {
   context: "/src/engine",
@@ -33,11 +33,11 @@ describe("the images stage", () => {
     const { run } = await runProgram(async () => ({
       images: declareMachineImages(input),
     }));
-    const image = run.byName("localhost-hq-factory-base-1");
+    const image = run.byName("localhost-hq-factory-base-3");
     expect(image.type).toBe("docker:index/image:Image");
     expect(image.retainOnDelete).toBe(true);
     expect(image.inputs).toMatchObject({
-      imageName: "localhost/hq/factory-base:1",
+      imageName: "localhost/hq/factory-base:3",
       skipPush: true,
       build: {
         context: "/src/engine",
@@ -59,7 +59,7 @@ describe("the images stage", () => {
     }));
     expect(
       (
-        run.byName("localhost-hq-factory-base-1").inputs as never as {
+        run.byName("localhost-hq-factory-base-3").inputs as never as {
           build: { args: Record<string, string> };
         }
       ).build.args,
@@ -77,7 +77,7 @@ describe("the images stage", () => {
       ),
     }));
     const { build } = plain(
-      run.byName("localhost-hq-factory-base-1").inputs,
+      run.byName("localhost-hq-factory-base-3").inputs,
     ) as { build: { args: Record<string, string>; network?: string } };
     expect(build.network).toBe("host");
     expect(build.args).toMatchObject({

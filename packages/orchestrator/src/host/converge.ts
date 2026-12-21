@@ -12,6 +12,7 @@ import { isMachineImage } from "../schema/safe.js";
 import { SIGNED_IMAGE_FUNCTION, signedImageCall } from "./signed-images.js";
 import {
   GATEWAY_CLUSTER_BIND_VAR,
+  gatewayAccessLog,
   gatewaySecretFiles,
   renderAppRoute,
   renderGatewayCompose,
@@ -407,7 +408,9 @@ export { shellQuote };
 export function renderConverge(input: ConvergeInput): string {
   const { spec } = input;
   const dir = hostDir(spec);
-  const traefik = bindWeb(spec, ingressProvider(spec).traefik(spec, input));
+  const web = bindWeb(spec, ingressProvider(spec).traefik(spec, input));
+  // A host that runs the gateway keeps request paths (hook secrets) and query strings (tickets) out of its log.
+  const traefik = { ...web, yml: gatewayAccessLog(spec, web.yml) };
   assertNoDelimiter("traefik.yml", traefik.yml);
   assertNoDelimiter("docker-compose.traefik.yml", traefik.compose);
   assertNoDelimiter("docker-compose.gateway.yml", input.gatewayCompose);

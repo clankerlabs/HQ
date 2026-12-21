@@ -204,6 +204,12 @@ A skill names the commands it uses and links the page that explains them. Explai
 skill only, and let the others name that skill, so the skills do not drift into saying the same
 thing four ways.
 
+The siblings' skills are in the same folder, as links named `<repo>--<skill>` (`api--feature-billing`), so an
+agent that starts in the HQ sees every repository's skills beside the HQ's own, whatever tool it is. `hq skills
+sync` makes them from each checkout next to the HQ (its `.agents/skills`, else its `.claude/skills`) and removes
+the ones whose skill is gone; the SessionStart hook and the sandbox setup run it, and `hq doctor` says when they
+are not current. The links are generated and ignored by git: a repository's skill is written in that repository.
+
 ## The rules file
 
 `.hq/AGENTS.md` opens with a few lines every agent needs and that `standard check` insists on: where

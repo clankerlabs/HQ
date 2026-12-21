@@ -1,6 +1,6 @@
   %%replicaName%%:
     name: %%replicaName%%
-    if: github.event_name == 'push' || github.ref_name == github.event.repository.default_branch
+    if: github.event_name == 'push' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     timeout-minutes: 90
 %%?environment%%    environment: %%environment%%
@@ -14,6 +14,17 @@
         with:
           ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
           fetch-depth: 0
+          persist-credentials: false
+
+      # The repository's environment file as the DEFAULT BRANCH holds it. The action loads it with the state
+      # token in the environment to read the stored App, so it is never the tag's own file (a tag is a commit
+      # nobody reviewed); the action refuses a `config` that the tag tracks.
+      - name: Check out the default branch's environment file
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.event.repository.default_branch }}
+          path: .default-branch
           persist-credentials: false
 %%?hostApp%%
 %%?hostApp%%      - name: Mint the engine's read token (token only)
@@ -43,6 +54,7 @@
           install: engine
 
       - name: Publish the replica
+        id: replica
         uses: ./.factory/.github/actions/replicator
         with:
           name: %%replicaName%%
@@ -54,6 +66,30 @@
           tag: ${{ inputs.tag || github.ref_name }}
           dry-run: ${{ inputs.dry_run || 'false' }}
           stage: %%stage%%
+          config: .default-branch/orchestrator.config.ts
           state-token: ${{ secrets.%%stateSecret%% }}
           state-account: %%stateAccount%%
           engine: .factory
+
+      # What the run did, for the workflow that dispatched it (it reads this artifact by the run's key): the
+      # status, and the commit of the replica that holds the release.
+      - name: Record what was published
+        env:
+          NAME: %%replicaName%%
+          REPOSITORY: ${{ steps.replica.outputs.repository }}
+          TAG: ${{ steps.replica.outputs.tag }}
+          STATUS: ${{ steps.replica.outputs.status }}
+          COMMIT: ${{ steps.replica.outputs.commit }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/replica-result"
+          jq -n --arg name "$NAME" --arg repository "$REPOSITORY" --arg tag "$TAG" --arg status "$STATUS" --arg commit "$COMMIT" \
+            '{name: $name, repository: $repository, tag: $tag, status: $status, commit: $commit}' > "$RUNNER_TEMP/replica-result/result.json"
+
+      - name: Keep the result
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: replica-result-%%replicaName%%
+          path: ${{ runner.temp }}/replica-result/result.json
+          if-no-files-found: error
+          retention-days: 7

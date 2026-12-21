@@ -3,7 +3,8 @@
 // the page: the repository and its owner's display name come from ../../replica.json (the one file a copy
 // edits), and the page's own address from STATIC_SITE_BASE_URL, which the release pipeline sets from the
 // site this repository declares (docs/replicator.md). Without an address the page carries no canonical link.
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
@@ -72,7 +73,38 @@ function siteAddress(): Plugin {
   };
 }
 
+/**
+ * The three files whose bytes decide what a person is asked to trust (the runbook an agent fetches, the page
+ * that seals secrets, the page that registers an App): `/release.json` names the release they belong to and their
+ * sha256, so a deployment can be compared with the build, and the live domain with the deployment
+ * (scripts/smoke.mjs). Written only when the release workflow says which release this build is
+ * (HQREPO_RELEASE_TAG, and HQREPO_RELEASE_COMMIT: the commit of the PUBLIC copy at that tag); a local build writes none.
+ */
+const RELEASE_FILES = ["setup.md", "seal/index.html", "app/index.html"] as const;
+function releaseStamp(): Plugin {
+  const tag = process.env.HQREPO_RELEASE_TAG ?? "";
+  const commit = process.env.HQREPO_RELEASE_COMMIT ?? "";
+  let outDir = "";
+  return {
+    name: "release-stamp",
+    apply: "build",
+    configResolved(config) {
+      outDir = path.resolve(config.root, config.build.outDir);
+    },
+    // After the bundle AND the public folder are on disk: the page files are copied, not bundled.
+    closeBundle() {
+      if (!tag && !commit) return;
+      if (!/^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(tag)) throw new Error(`HQREPO_RELEASE_TAG is not a release tag: ${tag || "(unset)"}`);
+      if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error(`HQREPO_RELEASE_COMMIT is not a full commit: ${commit || "(unset)"}`);
+      const sha256 = Object.fromEntries(
+        RELEASE_FILES.map(file => [file, createHash("sha256").update(readFileSync(path.join(outDir, file))).digest("hex")]),
+      );
+      writeFileSync(path.join(outDir, "release.json"), `${JSON.stringify({ tag, commit, sha256 })}\n`);
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), siteAddress(), agentSetup()],
-  define: { __REPOSITORY__: JSON.stringify(repository), __OWNER_NAME__: JSON.stringify(ownerName) },
+  plugins: [react(), siteAddress(), agentSetup(), releaseStamp()],
+  define: { __REPOSITORY__: JSON.stringify(repository), __OWNER_NAME__: JSON.stringify(ownerName), __SITE_ORIGIN__: JSON.stringify(siteUrl) },
 });

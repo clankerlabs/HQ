@@ -54,6 +54,7 @@ runs:
       shell: bash
       env:
         ACTION_PATH: ${{ github.action_path }}
+        INSTALL: ${{ inputs.install }}
       run: |
         set -euo pipefail
         root="$(cd "$ACTION_PATH/../../.." && pwd -P)"
@@ -65,10 +66,16 @@ runs:
         # setup-node's dependency cache wants a path RELATIVE to the workspace;
         # a checkout outside it (the runner's _actions copy) gets no cache
         # rather than a path setup-node cannot resolve, which is an error.
+        # With `install: none` nothing fills the store, and a cache of a folder that is never
+        # made fails the job in the post step ("Path Validation Error"), so there is none.
         cache=""; lockfile=""
         case "$root/" in
           "$GITHUB_WORKSPACE"/*)
-            cache=pnpm
+            if [ "$INSTALL" != none ]; then cache=pnpm; fi
+            ;;
+        esac
+        case "$cache" in
+          pnpm)
             lockfile="$(realpath --relative-to="$GITHUB_WORKSPACE" "$root/pnpm-lock.yaml")"
             ;;
         esac

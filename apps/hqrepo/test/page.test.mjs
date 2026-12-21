@@ -8,6 +8,7 @@ import { readFile } from "node:fs/promises";
 import { read, visibleCopy } from "./copy.mjs";
 
 const [page, config, html] = await Promise.all(["src/HqRepo.tsx", "vite.config.ts", "index.html"].map(read));
+const setupMd = await readFile(new URL("../../../docs/agent-setup.md", import.meta.url), "utf8");
 
 /** Every file of the page that a visitor or a browser reads: the sources, the document and the public files. */
 async function pageFiles() {
@@ -169,7 +170,11 @@ test("the claims are the ones the docs make: agent subscriptions are the develop
 test("telling your agent to set it up is a feature of HQ, named on this page", async () => {
   assert.match(page, /Set it up with your agent/);
   assert.match(page, /href=\{AGENT_SETUP_URL\}/);
-  assert.match(page, /Set up HQ for my projects\. Fetch \$\{new URL\("\/setup\.md", window\.location\.href\)\.href\} and follow it step by step/, "the page shows the prompt, naming its own runbook");
+  assert.match(page, /Set up HQ for my projects\. Fetch \$\{new URL\("\/setup\.md", __SITE_ORIGIN__ \|\| window\.location\.href\)\.href\} and follow it step by step/, "the page shows the prompt, naming its own runbook");
+  assert.match(config, /__SITE_ORIGIN__: JSON\.stringify\(siteUrl\)/, "the prompt's address is the build's, not the address the page was opened on");
+  assert.match(page, /Show me each command that creates, deletes or stores anything, and wait for my yes before you run it\. Never ask me to paste a secret into this chat\./, "the user keeps the approval gates, and no secret is pasted into the chat");
+  assert.doesNotMatch(page, /Ask me only for the decisions/, "the fetched file does not define the approval gates");
+  assert.match(setupMd, /wait for my yes before you run\s+it\. Never ask me to paste a secret/, "the runbook carries the same prompt");
   assert.match(config, /fileName: "setup\.md"/, "the build serves the runbook as /setup.md");
   assert.match(config, /docs", "agent-setup\.md"/, "from the repository's own docs/agent-setup.md");
 });
@@ -199,4 +204,21 @@ test("the head is built for search: HQ in capitals, one description, a preview c
   assert.match(config, /Disallow: \/app\//);
   assert.match(config, /fileName: "sitemap\.xml"/);
   assert.match(config, /if \(!siteUrl\) return/, "a build without an address writes no address");
+});
+
+test("an unknown address is a real 404, not the landing page", async () => {
+  // Cloudflare Pages serves a project with no top-level 404.html as a single-page app: every unknown path, a
+  // missing /assets/ file included, would answer the landing page with 200 and the year-long asset cache.
+  const notFound = await readFile(new URL("../public/404.html", import.meta.url), "utf8");
+  assert.match(notFound, /name="robots" content="noindex"/);
+  assert.doesNotMatch(notFound, /<script/i, "the 404 page runs nothing");
+  assert.match(notFound, /href="\/"/);
+});
+
+test("the landing's headers deny the powerful features it never uses", async () => {
+  const headers = await readFile(new URL("../public/_headers", import.meta.url), "utf8");
+  const generic = headers.slice(0, headers.indexOf("\n/setup.md"));
+  const policy = generic.match(/Permissions-Policy: ([^\n]*)/)?.[1] ?? "";
+  for (const feature of ["camera", "microphone", "geolocation", "payment", "usb"]) assert.ok(policy.includes(`${feature}=()`), feature);
+  assert.match(generic, /Cross-Origin-Opener-Policy: same-origin/);
 });

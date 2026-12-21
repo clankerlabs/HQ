@@ -172,6 +172,7 @@ describe("the caddy-direct ingress: provider", () => {
     expect(p.routers(caddy)).toEqual({
       entryPoints: ["web"],
       trustForwardedHeaders: true,
+      platformAddress: false,
     });
   });
 
@@ -305,14 +306,36 @@ describe("the caddy-direct ingress: what it changes in what is generated", () =>
     });
   });
 
-  it("the gateway's route stays on the plain entry point and trusts the forwarded headers, as behind a tunnel", () => {
+  it("the gateway's route stays on the plain entry point and trusts the forwarded headers, as behind a tunnel, and drops client-written address headers", () => {
     const gw = withIngress(gatewaySpec(), {
       ingress: CADDY,
       machine: web(gatewaySpec()),
     });
-    expect(renderGatewayRoute(gw, files.gatewayRoute)).toBe(
-      renderGatewayRoute(gatewaySpec(), files.gatewayRoute),
+    const tunnel = renderGatewayRoute(gatewaySpec(), files.gatewayRoute);
+    const route = renderGatewayRoute(gw, files.gatewayRoute);
+    expect(Object.keys(yaml.parse(tunnel).http.middlewares)).not.toContain(
+      "gateway-own-address",
     );
+    // Nothing in front of this host writes Cf-Connecting-Ip, so a client must not.
+    const own = yaml.parse(route).http;
+    expect(
+      own.middlewares["gateway-own-address"].headers.customRequestHeaders,
+    ).toEqual({ "Cf-Connecting-Ip": "", "True-Client-Ip": "" });
+    expect(own.routers.gateway.middlewares).toEqual([
+      "gateway-hsts",
+      "gateway-own-address",
+    ]);
+    // Everything else is what the tunnel host renders.
+    const strip = (r: string) => {
+      const d = yaml.parse(r);
+      delete d.http.middlewares["gateway-own-address"];
+      d.http.routers.gateway.middlewares =
+        d.http.routers.gateway.middlewares.filter(
+          (m: string) => m !== "gateway-own-address",
+        );
+      return d;
+    };
+    expect(strip(route)).toEqual(strip(tunnel));
   });
 
   it("a host that does not choose it renders exactly what it did", () => {

@@ -10,7 +10,7 @@ import { parseBoardArgs, openName, findBoardCli, boardVersion } from "@clankerla
 let srv;
 let home;
 before(async () => {
-  srv = await testServer({ github: { GATEWAY_DEFAULT_WORKSPACE: "Team-Space" } });
+  srv = await testServer({ github: { GATEWAY_DEFAULT_WORKSPACE: "Team-Space", GATEWAY_DEFAULT_MANAGERS: "zed" } });
   home = tmp("cb-board-cli-");
 });
 after(async () => {
@@ -53,7 +53,7 @@ test("our options are read after `board`, before the upstream verb; the verb's o
   assert.match(boardVersion(), /^\d+\.\d+\.\d+$/);
 });
 
-test("the default board exists from the first start, named for the workspace, and every person manages it", async () => {
+test("the default board exists from the first start, named for the workspace, and the named manager manages it", async () => {
   const list = await gateway(["board", "list"], { GATEWAY_AGENT: "alice" });
   assert.equal(list.code, 0, list.err);
   assert.deepEqual(
@@ -69,6 +69,8 @@ test("the default board exists from the first start, named for the workspace, an
   assert.equal(url.out.trim(), `${srv.url}/b/team-space`);
   const me = await (await fetch(`${srv.url}/b/team-space/me`, { headers: { authorization: "Bearer zed" } })).json();
   assert.ok(me.can["*"].includes("manage"));
+  const other = await (await fetch(`${srv.url}/b/team-space/me`, { headers: { authorization: "Bearer yan" } })).json();
+  assert.ok(!other.can["*"].includes("manage"), "everyone else uses it and does not manage it");
 });
 
 test("create, then the upstream verbs as this caller", async () => {

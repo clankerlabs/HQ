@@ -7,7 +7,9 @@ works on, the host specs in `.hq/hosts/` and the rules every agent reads first.
 
 - The repositories are the ones in `.hq/factory.yml`. List them with `pnpm hq fleet list`. By default each one is a
   folder next to this one: `../<name>`.
-- The one command is `pnpm hq <verb>`: the engine's verbs, the board's, and `hq status` for what is here.
+- The one command is `pnpm hq <verb>`: the engine's verbs, the board's, and `hq status` for what is here. Start there:
+  it ends with what is missing (no fleet file, a repository not checked out, no dev-container file, not on the
+  standard, no rules) and the command that makes it.
 - No `.hq/factory.yml` here? Use the `setup` skill (`.agents/skills/setup/SKILL.md`).
 - Before changing a sibling, read its own rules (`../<name>/AGENTS.md`) and follow them there.
 - Skills are in `.agents/skills`, one folder each; `.agents/skills/write-skill/SKILL.md` says how to

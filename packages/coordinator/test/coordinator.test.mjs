@@ -49,7 +49,7 @@ test("--help and version name coordinator, and the server's commands are gone", 
 import { VERBS, TOP_WORDS, findVerb, parseVerb, usageOf, UsageError } from "../src/verbs.mjs";
 
 test("every verb reads its own options, strict, and the usage comes from the same row", () => {
-  assert.deepEqual(TOP_WORDS.sort(), ["agent", "board", "help", "hook", "login", "logout", "mcp", "pod", "token", "version", "whoami"]);
+  assert.deepEqual(TOP_WORDS.sort(), ["agent", "board", "help", "hook", "login", "logout", "mcp", "pod", "token", "version", "whoami", "worktree"]);
   for (const [path, entry] of Object.entries(VERBS)) {
     assert.ok(entry.group && entry.summary, path);
     assert.match(usageOf(path), new RegExp(`^usage: hq ${path}( |$)`, "m"), path);

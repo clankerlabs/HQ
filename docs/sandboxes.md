@@ -6,6 +6,8 @@ there is nothing for the engine to provision a pod into. `hq sandbox setup` rend
 built from (the fleet, each repository's dev-container file) into **one script**, which the platform runs as the
 sandbox's setup script.
 
+Choosing between this and a cloud you control: [where it runs, and who does the steps](agent-setup.md#start-here-where-it-runs-and-who-does-the-steps).
+
 `hq where` says whether a place is one of these: it starts a container to learn whether containers run, and
 recommends `hq sandbox setup` where none does and the system has apt ([`where`](cli.md#where)).
 
@@ -22,29 +24,39 @@ it; the script clones it too, on a sandbox that has none).
 
 It is one idempotent bash script, in this order:
 
-1. Reads the secrets the fleet names (`env.secrets`) from the sandbox's own environment, by name, and stops naming
-   any that is not set. A value is never printed and is held nowhere but the env file below.
-2. Installs what it needs from the system's package archive (`git`, `curl`, `jq`, and `tmux`, the local database when asked for), and only
+1. Installs what it needs from the system's package archive (`git`, `curl`, `jq`, and `tmux`, the local database when asked for), and only
    what is missing, so a second run makes no package call.
-3. Clones each repository of the fleet next to the HQ folder, at its ref. A checkout that is there is left as it is.
+2. Clones each repository of the fleet next to the HQ folder, at its ref. A checkout that is there is left as it is;
+   a clone that is refused (the sandbox has no access to that repository) is said, and the script goes on.
+3. Installs the HQ's own command (`pnpm install` in the HQ, with the pnpm its `package.json` names), links the
+   siblings' skills (`hq skills sync`) and writes the pointer files of the folder above (`hq sandbox pointers`).
 4. Runs each Feature's own `install.sh` (the same folders and the same runner `hq features build` and the base image
    use), with the options the repository gives. The Feature folders are embedded in the script, which needs nothing
    beside itself. The Features that install with pnpm need Node 18 or later; the pnpm they run with is the one the base image pins, which the script
    activates through corepack when the sandbox has another (or none).
 5. Starts the local database from the system's package archive (whatever major it carries; the Feature's own script names Debian's 15 and is not run), makes the role and the databases
    `services.postgres` declares, and checks the major when a repository asks for one.
-6. Writes each repository's env file (mode 0600): the plain entries, the secrets from step 1, the optional ones when
-   the sandbox holds them, and the database exports. It is rewritten only when its content changed.
-7. Runs each repository's `postClone` hooks once and its `provision` hooks on every run, in the repository, with the
-   env file sourced. A fatal hook that fails stops the script; one declared `fatal: false` warns.
+6. Sets up each repository on its own, when it is ready: cloned, and every secret its env file names (`env.secrets`)
+   set in the sandbox's own environment. One that is not ready is **left for later**, with the reason (the names of
+   the secrets not set; a value is never printed), and the next repository is taken. For one that is ready it writes
+   the env file (mode 0600: the plain entries, the secrets, the optional ones the sandbox holds, the database exports;
+   rewritten only when its content changed), runs its `postClone` hooks once and its `provision` hooks on every run,
+   in the repository, with the env file sourced. A fatal hook that fails ends that repository's setup; one declared
+   `fatal: false` warns.
+7. Says what was left for later. The script exits 0 then, since leaving a repository for later is the environment's
+   state and not an error; it exits 1 only when a repository's setup failed, naming it.
 
-A step that is done leaves a marker file named for it (and, for a Feature, for the hash of its files and options)
-under `/var/lib/hq-sandbox` (`HQ_SANDBOX_STATE` moves it), and a second run skips it: it changes nothing. The same fleet
+No step decides for the next, and nothing is read from a log of an earlier run: each repository is judged from what
+is there when its turn comes, and `hq status --brief` judges the same again in the session (the secrets against the
+environment, the env file on the disk; and, in a sandbox where the script has not run at all, that), so the agent that
+starts there knows what is left and what makes it. A step
+that is done leaves a marker file named for it (and, for a Feature, for the hash of its files and options) under
+`/var/lib/hq-sandbox` (`HQ_SANDBOX_STATE` moves it), and a second run skips it: it changes nothing. The same fleet
 renders to the same script, byte for byte.
 
 Run it as root (a platform's setup script is), or with `sudo`; with `sudo` the clones, the env files and the hooks belong to
-the user who ran it. The HQ folder is the script's first argument, or `HQ_ROOT`, or the working directory when it holds
-`.hq/factory.yml`.
+the user who ran it. The HQ folder is the folder the script is in (`.hq/sandbox-setup.sh` of the HQ), unless the
+script's first argument or `HQ_ROOT` names another.
 
 ## Where the script goes
 
@@ -52,11 +64,67 @@ The command prints where it goes on each platform and never writes a platform's 
 `codex` or `github-actions` prints one; the platforms keep their own settings and rename them, so check the wording
 against the platform):
 
-| Platform               | Where                                                                                                                                                       |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Claude Code on the web | The environment's setup script: `bash <HQ folder>/.hq/sandbox-setup.sh <HQ folder>`. It runs as root before the session                                     |
-| Codex cloud            | The environment's setup script: `bash ./.hq/sandbox-setup.sh "$PWD"`. The maintenance script re-runs on a cached container: the same command is right there |
-| A GitHub workflow      | A step after the checkout: `sudo -E bash ./.hq/sandbox-setup.sh "$GITHUB_WORKSPACE"`, the secrets in the step's `env:`                                      |
+| Platform               | Where                                                                                                                                                                                                                                 |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code on the web | The environment's setup script: `bash */.hq/sandbox-setup.sh \|\| true`. It runs as root, in the folder the selected repositories are cloned into, before the session; a setup script that fails stops the session, hence `\|\| true` |
+| Codex cloud            | The environment's setup script: `bash ./.hq/sandbox-setup.sh`. The maintenance script re-runs on a cached container: the same command is right there                                                                                  |
+| A GitHub workflow      | A step after the checkout: `sudo -E bash ./.hq/sandbox-setup.sh "$GITHUB_WORKSPACE"`, the secrets in the step's `env:`                                                                                                                |
+
+## One HQ for every tool
+
+Claude Code, Codex and Antigravity read the same files of the HQ: the rules in `AGENTS.md` (Claude through
+`CLAUDE.md`, which imports it; Antigravity through `.gemini/settings.json`), the skills in `.agents/skills` (Claude
+through the link `.claude/skills`), and in that folder the siblings' skills as `<repo>--<skill>` links
+(`hq skills sync`). So a session has to start in the HQ, with the other repositories of the fleet as folders next to
+it (`../<name>`), the layout of a pod; where it cannot, the folder it starts in is given pointer files to the HQ.
+
+1. **Select the HQ for the session.** Two ways, by what the platform's git access allows (it is limited to the
+   repositories selected for the session, and a setup script cannot widen it):
+   - **The HQ alone.** The session starts in the HQ, and every tool reads its rules, skills and hooks from the folder
+     it is in. The setup script cannot clone the siblings (their clone is refused: `could not read Username`), so the
+     agent's first turn adds each sibling to the session (in Claude Code on the web, the `add_repo` tool), then runs
+     `pnpm hq fleet clone` and `pnpm hq skills sync`. `hq status --brief` names what is not checked out.
+   - **The HQ and every sibling.** The platform clones them all into one folder and starts the session there, above
+     the HQ. The setup script finds the HQ (the folder with `.hq/factory.yml`) and writes the pointer files of that
+     folder (`hq sandbox pointers --dir`: `AGENTS.md`, `CLAUDE.md`, the Claude `settings.json` with the HQ's hooks,
+     `.claude/skills`, `.gemini/settings.json`), so the tools find the HQ from where they start and the hooks hold
+     there too. Nothing of a person's own is written over.
+
+   In Codex cloud, make the HQ the environment's repository; its setup script runs in the HQ's checkout.
+
+2. **Commit the script** the HQ's fleet renders to: `hq sandbox setup --out .hq/sandbox-setup.sh`, run again when the
+   fleet or a repository's dev-container file changes (`hq doctor` says when it is stale).
+3. **Give the environment this one line** as its setup script (in Claude Code on the web the agent proposes the change
+   with the environment tool its session has, and the owner approves it; in Codex cloud the person pastes it into the
+   environment's settings, as no API reaches it). The platform runs it in the folder it clones the
+   selected repositories into; the script finds its HQ from its own path, and everything else (the clones, the HQ's
+   command, the skills, the pointer files, each repository's setup) is the script's own work, so the environment
+   holds no logic of its own:
+
+   ```sh
+   # Claude Code on the web: a setup script that fails stops the session from starting, hence `|| true`.
+   bash */.hq/sandbox-setup.sh || true
+   ```
+
+   Codex cloud runs the setup script in the HQ's checkout: `bash ./.hq/sandbox-setup.sh`.
+
+   The fleet's secrets are the environment's own variables (set where the environment is configured, never in a
+   conversation). A repository whose secrets are not set is left for later, not an error: the session starts, and
+   `pnpm hq status --brief` names the repository and the variables; the agent tells the person, who sets them (or
+   does without that repository) and runs `bash .hq/sandbox-setup.sh` again, which then sets up what it left.
+
+4. **Check it** in the first turn: `pnpm hq status --brief` shows every checkout at its trunk and what is left for
+   later, `pnpm hq fleet list` shows every repository checked out, and `pnpm hq doctor` reports no skew and every
+   agent check `ok`.
+
+What a first session on such a container found (2026-12-20, the HQ alone selected): the hooks were live, the three
+`hq` commands answered, the siblings could not be cloned until the agent added them to the session, and the sandbox
+script of that day stopped at its first step because the fleet's secrets were not set as the environment's variables.
+The first limit is the platform's (select every repository, or add them); the second is why the script now leaves such
+a repository for later and goes on.
+
+Antigravity has no cloud sandbox of its own: it runs on a laptop or in a pod. `hq where` says which place this is. A
+pod where containers run, `hq sandbox setup` where they do not; the rules and skills are the same files in both.
 
 ## What it does not do
 

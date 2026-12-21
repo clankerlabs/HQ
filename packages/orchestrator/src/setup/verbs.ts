@@ -27,6 +27,7 @@ import {
   signInAppAccept,
   signInAppLink,
 } from "../host/github-app-setup.js";
+import { inboxFingerprintLine } from "../host/inbox.js";
 import {
   assertStateOutlivesRun,
   infraForHost,
@@ -167,8 +168,12 @@ export async function setupGithubAppVerb(ctx: VerbContext): Promise<number> {
       await readStdin(io),
       deps,
       webBase,
+      owner.org,
     );
     io.out(`stored ${stored.stored.join(", ")}`);
+    io.out(
+      `app owner: ${stored.owner ?? "not reported by GitHub"}${owner.org ? "" : " (no --org was given, so the owner was not compared with an account: it must be the account you approved the App in; if it is not, delete the App and rotate)"}`,
+    );
     io.out(`app install link: ${stored.installUrl}`);
     io.out(renderStored(spec, stored));
     return 0;
@@ -187,9 +192,10 @@ export async function setupGithubAppVerb(ctx: VerbContext): Promise<number> {
     return 0;
   }
   io.out(`inbox public key: ${out.publicKey}`);
+  io.out(inboxFingerprintLine(out.publicKey));
   io.out(`app setup link: ${out.link}`);
   io.out(
-    "Next: open the link on any device (a phone will do), approve the App on GitHub, copy the sealed code the page shows, then run this verb again with `--sealed` and that text on stdin. The link works once.",
+    "Next: open the link on any device (a phone will do), check that the page shows the fingerprint above and tick that it matches, approve the App on GitHub, copy the sealed code the page shows, then run this verb again with `--sealed` and that text on stdin. The link works once. Use only a link this run printed.",
   );
   return 0;
 }
@@ -410,14 +416,16 @@ async function setupApp(
     }
     if (out.note) io.out(`note: ${out.note}`);
     io.out(permissionsLine);
+    io.out(inboxFingerprintLine(out.publicKey));
     io.out(`app setup link: ${out.link}`);
     io.out(
-      `Next: open the link, approve the App, install it on ${repository}, then hand the sealed code the page shows to \`setup app accept\` (the key it was sealed to works once).`,
+      `Next: open the link, check that the page shows the fingerprint above and tick that it matches, approve the App, install it on ${repository}, then hand the sealed code the page shows to \`setup app accept\` (the key it was sealed to works once). Use only a link this run printed.`,
     );
     return 0;
   }
   const done = await setupAppAccept(spec, opts, await readStdin(io), deps);
   io.out(`stored ${done.stored.join(", ")}`);
+  io.out(`app owner: ${done.owner ?? "not reported by GitHub"}`);
   if (done.verify.ok) {
     io.out(
       `app verified: ${purpose} App ${done.verify.slug} reads ${repository}`,

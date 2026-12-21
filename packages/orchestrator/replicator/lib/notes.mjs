@@ -3,7 +3,9 @@
 // A release of the copy is one commit. Its message, and the section the release prepends to the copy's
 // CHANGELOG.md, say the same thing and nothing more: the conventional commit subjects since the previous
 // release tag, and the source tag. They are built from commit SUBJECTS only, so no trailer, no author
-// address and no body ever reaches them, and every subject is checked once more before it is kept:
+// address and no body ever reaches them, and a subject is published only when its author opted it in
+// (`public:` after the colon of the subject, or a `Public: yes` trailer: `optedIn`). Every subject that did
+// is checked once more before it is kept:
 // a link, an address, a session link, a commit id, or a subject that names the source's identity is
 // dropped, never rewritten. Plain Node 22, no dependency.
 import { execFileSync } from "node:child_process";
@@ -104,6 +106,40 @@ const REFUSED = [
   ...VOCABULARY,
 ];
 
+/**
+ * What a release says when no subject opted in. A reader of the notes learns nothing but that the release
+ * has changes, never which of the source's private commits were left out.
+ */
+export const NO_OPT_IN_NOTE = "Maintenance and fixes.";
+
+/** What separates the values of a trailer: the record separator the format asks for, or a line end. */
+const RECORD_OR_LINE = new RegExp(`${String.fromCharCode(0x1e)}|\\n`);
+
+/** The marker after the colon of a conventional subject: `fix(gateway): public: refuse a stale token`. */
+const SUBJECT_MARKER = /^(\s*)public:\s+/i;
+
+/**
+ * Whether a commit opted in to the notes, and its subject without the marker. A commit opts in by writing
+ * `public:` right after the colon of its subject, or by a `Public: yes` (or `true`) trailer. The release
+ * notes carry nothing else: a subject that opted in is still held to `scrubSubject`.
+ * `item` is a subject, or `{ subject, public }` where `public` says the trailer was there.
+ * @returns {{ optIn: boolean, subject: string }}
+ */
+export function optedIn(item) {
+  const subject = typeof item === "string" ? item : item.subject;
+  const trailer = typeof item === "string" ? false : item.public === true;
+  const text = subject.replace(/\s+/g, " ").trim();
+  const m = CONVENTIONAL.exec(text);
+  if (m && SUBJECT_MARKER.test(m[4])) {
+    const rest = m[4].replace(SUBJECT_MARKER, "");
+    return {
+      optIn: true,
+      subject: `${m[1]}${m[2] ? `(${m[2]})` : ""}${m[3] ?? ""}: ${rest}`,
+    };
+  }
+  return { optIn: trailer, subject };
+}
+
 /** The previous release of `tag`: the highest release below it; a final release looks back to a final one. */
 export function previousTag(tag, tags) {
   const v = parse(tag);
@@ -138,6 +174,37 @@ export function scrubSubject(subject, deny = []) {
   return { text, reason: null };
 }
 
+/**
+ * The commits in `from..to` (or all of `to` when there is no `from`), newest first, as `{ subject, public }`:
+ * the subject, and whether the commit carries a `Public: yes` trailer. Nothing else of a commit is read.
+ */
+export function commitEntries(cwd, from, to) {
+  const range = from ? `${from}..${to}` : to;
+  const out = execFileSync(
+    "git",
+    [
+      "log",
+      "--no-merges",
+      "-z",
+      "--format=%s%x1f%(trailers:key=Public,valueonly,separator=%x1e)",
+      range,
+    ],
+    { cwd, encoding: "utf8", maxBuffer: 1 << 28 },
+  );
+  return out
+    .split("\0")
+    .filter(Boolean)
+    .map((entry) => {
+      const [subject, values = ""] = entry.split("\x1f");
+      return {
+        subject,
+        public: values
+          .split(RECORD_OR_LINE)
+          .some((v) => /^\s*(?:yes|true)\s*$/i.test(v)),
+      };
+    });
+}
+
 /** Subjects of the commits in `from..to` (or all of `to` when there is no `from`), newest first. */
 export function commitSubjects(cwd, from, to) {
   const range = from ? `${from}..${to}` : to;
@@ -149,13 +216,23 @@ export function commitSubjects(cwd, from, to) {
   return out.split("\0").filter(Boolean);
 }
 
-/** The kept subjects, once each, and how many were left out for each reason. */
-export function selectSubjects(subjects, deny = []) {
+/**
+ * The kept subjects, once each, and how many were left out for each reason. A commit is kept only when it
+ * opted in (`optedIn`) and its subject passes `scrubSubject`; every other is counted and never shown.
+ * `items` are subjects, or `{ subject, public }` as `commitEntries` reads them.
+ */
+export function selectSubjects(items, deny = []) {
   const kept = [];
   const seen = new Set();
   const dropped = {};
-  for (const s of subjects) {
-    const r = scrubSubject(s, deny);
+  for (const item of items) {
+    const { optIn, subject } = optedIn(item);
+    if (!optIn) {
+      const reason = "not opted in (public: or a Public: trailer)";
+      dropped[reason] = (dropped[reason] ?? 0) + 1;
+      continue;
+    }
+    const r = scrubSubject(subject, deny);
     if (r.text === null) {
       dropped[r.reason] = (dropped[r.reason] ?? 0) + 1;
       continue;
@@ -256,13 +333,13 @@ function sourceRoot() {
 
 /** The whole message of the release commit: a subject, the list, the source tag, nothing else. */
 export function commitMessage({ tag, notes }) {
-  const list = notes.trim() ? `${notes.trim()}\n\n` : "";
+  const list = `${notes.trim() || NO_OPT_IN_NOTE}\n\n`;
   return `release ${tag}\n\n${list}Source tag: ${tag}\n`;
 }
 
 /** One section of CHANGELOG.md. `date` is the release commit's own date (YYYY-MM-DD). */
 export function changelogSection({ tag, date, notes }) {
-  const list = notes.trim() ? notes.trim() : "No notable changes.";
+  const list = notes.trim() ? notes.trim() : NO_OPT_IN_NOTE;
   return `## ${tag} (${date})\n\n${list}\n`;
 }
 
@@ -276,8 +353,7 @@ export function scrubChangelog(text, deny = []) {
   let section = null;
   const flush = () => {
     if (!section) return;
-    if (!section.some((l) => l.startsWith("- ")))
-      section.push("No notable changes.");
+    if (!section.some((l) => l.startsWith("- "))) section.push(NO_OPT_IN_NOTE);
     out.push(section.join("\n"));
   };
   const blocks = text.split(/^(?=## )/m);
@@ -286,7 +362,12 @@ export function scrubChangelog(text, deny = []) {
     const [heading, ...rest] = block.trimEnd().split("\n");
     section = [heading, ""];
     for (const line of rest) {
-      if (!line.trim() || line === "No notable changes.") continue;
+      if (
+        !line.trim() ||
+        line === NO_OPT_IN_NOTE ||
+        line === "No notable changes."
+      )
+        continue;
       const m = /^- (.+)$/.exec(line);
       if (m && scrubSubject(m[1], deny).text === m[1]) section.push(line);
     }

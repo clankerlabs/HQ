@@ -585,7 +585,12 @@ function authorizeUrlFor(server, endpoints, { publicOrigin, state, challenge }) 
   return u.toString();
 }
 
-// A form POST answered as JSON (the token and revocation endpoints).
+/** A 3xx: the answer of an endpoint that sends the request somewhere else, which no call here follows. */
+const isRedirect = (status) => status >= 300 && status < 400;
+
+// A form POST answered as JSON (the token and revocation endpoints). No redirect is followed: the
+// request carries a code, a verifier or a token, and a 3xx would send them on to an address nobody
+// listed. A 3xx is a failure (`ok` false, `redirected` true, no body read).
 async function formPost(url, form, headers = {}) {
   let res;
   try {
@@ -593,10 +598,15 @@ async function formPost(url, form, headers = {}) {
       method: "POST",
       headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded", "user-agent": "gateway", ...headers },
       body: new URLSearchParams(form).toString(),
+      redirect: "manual",
       signal: AbortSignal.timeout(ISSUER_TIMEOUT_MS),
     });
   } catch (e) {
     throw new ConnectFailure("token", `could not reach ${new URL(url).host}: ${e.message}`);
+  }
+  if (isRedirect(res.status)) {
+    res.body?.cancel?.();
+    return { status: res.status, ok: false, redirected: true, body: {} };
   }
   let body = null;
   try {
@@ -604,7 +614,7 @@ async function formPost(url, form, headers = {}) {
   } catch {
     body = null;
   }
-  return { status: res.status, ok: res.ok, body: body && typeof body === "object" ? body : {} };
+  return { status: res.status, ok: res.ok, redirected: false, body: body && typeof body === "object" ? body : {} };
 }
 
 // The code exchange: {access_token, refresh_token?, expires_at?} or a failure.
@@ -721,9 +731,15 @@ async function mintKey(server, accessToken, issuer) {
         "user-agent": "gateway",
       },
       body: "{}",
+      // The request carries the OAuth bearer: a redirect is never followed, and is a failure.
+      redirect: "manual",
     });
   } catch (e) {
     throw new ConnectFailure("mint", `could not reach ${new URL(server.mintUrl).host}: ${e.message}`);
+  }
+  if (isRedirect(res.status)) {
+    res.body?.cancel?.();
+    throw new ConnectFailure("mint", `the mint endpoint answered a redirect (${res.status}), which is not followed`);
   }
   let body = null;
   try {
@@ -748,11 +764,13 @@ async function revokeOutcome(server, record, publicOrigin) {
     if (!server.revokeUrl) return "unsupported";
     let res;
     try {
-      res = await fetch(server.revokeUrl, { method: "DELETE", headers: { authorization: `Bearer ${record.key}`, accept: "application/json", "user-agent": "gateway" }, signal: AbortSignal.timeout(ISSUER_TIMEOUT_MS) });
+      res = await fetch(server.revokeUrl, { method: "DELETE", headers: { authorization: `Bearer ${record.key}`, accept: "application/json", "user-agent": "gateway" }, redirect: "manual", signal: AbortSignal.timeout(ISSUER_TIMEOUT_MS) });
     } catch {
       return "retry";
     }
     res.body?.cancel?.();
+    // A redirect is not the issuer taking the key: the row stays, backed off.
+    if (isRedirect(res.status)) return "retry";
     return res.ok || res.status === 401 || res.status === 404 || res.status === 410 ? "done" : "retry";
   }
   let at = null;
@@ -768,7 +786,7 @@ async function revokeOutcome(server, record, publicOrigin) {
     if (!token) continue;
     try {
       const r = await formPost(at, { token, token_type_hint: hint, client_id: clientIdUrl(publicOrigin, server.name) });
-      if (r.status >= 500) outcome = "retry";
+      if (r.status >= 500 || r.redirected) outcome = "retry";
     } catch {
       outcome = "retry";
     }

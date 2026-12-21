@@ -1,9 +1,184 @@
 {
   "version": 1,
-  "comment": "The starter manifest of a replica of your own: what a release of THIS repository carries into a copy that you publish to another repository. You edit it; nothing generates it. `export` lists what the copy carries (everything), `exclude` carves out what is yours alone, and every tracked file must be answered exactly once: a file you add that no entry covers stops the export, and a file that `exclude` would carry by mistake is caught by the leak gate, which refuses a copy that names this repository's own accounts, domains, hosts and people. Add your own files to `exclude` as you create them (`factory.yml`, `hosts/`, `.devcontainer/`, anything that names your accounts). `.replica/**` is the marker the export writes itself; `orchestrator.config.ts`, `deploy.yml`, `infra.yml` and `replicas.yml` are rendered for YOUR deployment, so the copy's owner writes their own (`orchestrator standard sync --write`); the other workflows are the engine's and go with the copy. `optional` names the entries a tree may have no file for (a copy that does not deploy has no `deploy.yml`): any other entry that matches no tracked file is stale and stops the export. `CHANGELOG.md` is replaced by its header: the publisher adds one section per release. Remove an entry when its file goes. `add` carries this file and the changelog header to the next copy, so a copy of your copy can declare replicas too. `gate.allow` lists the findings of the leak gate that were reviewed and kept, one file and one rule each with its reason, and `gate.binaries` the reviewed files that are not text, with the hash each was reviewed with; both name files of this engine, so an entry whose file you remove goes too. Declare the replica in your `orchestrator.config.ts` with one block: replicas: [{ name: \"example\", repository: \"owner/name\", manifest: \"replicas/example.json\", mode: \"push\" }], then `orchestrator standard sync --write` (docs/environments.md, \"Declaring replicas\").",
+  "comment": "The starter manifest of a replica of your own: what a release of THIS repository carries into a copy that you publish to another repository. You edit it; nothing generates it. `export` lists what the copy carries (everything), `exclude` carves out what is yours alone, and every tracked file must be answered exactly once: a file you add that no entry covers stops the export, and a file that `exclude` would carry by mistake is caught by the leak gate, which refuses a copy that names this repository's own accounts, domains, hosts and people. Add your own files to `exclude` as you create them (`factory.yml`, `hosts/`, `.devcontainer/`, anything that names your accounts). `.replica/**` is the marker the export writes itself; `orchestrator.config.ts`, `deploy.yml`, `infra.yml` and `replicas.yml` are rendered for YOUR deployment, so the copy's owner writes their own (`orchestrator standard sync --write`); the other workflows are the engine's and go with the copy. `optional` names the entries a tree may have no file for (a copy that does not deploy has no `deploy.yml`): any other entry that matches no tracked file is stale and stops the export. `CHANGELOG.md` is replaced by its header: the publisher adds one section per release. Remove an entry when its file goes. `add` carries this file and the changelog header to the next copy, so a copy of your copy can declare replicas too. `gate.allow` lists the findings of the leak gate that were reviewed and kept, one file and one rule each with its reason, and `gate.binaries` the reviewed files that are not text, with the hash each was reviewed with; both name files of this engine, so an entry whose file you remove goes too. Besides the names and credentials it knows, the gate refuses what looks public and nobody listed: an email outside the example domains, a public IPv4 address, a 32-character hex id, a long random literal, a tailnet or database host name; list the reviewed literal in `gate.allow` (`value` for an address or host name, `sha256` for a literal that may be a secret, never the literal itself), and the export reads the source files before its rewrites, so a literal a rewrite would hide is refused too. `gate.rewritten` lists the reviewed names of yours inside a longer host name. Add an `acknowledged` list (a path or glob with a reason each) and the export also refuses any file that is new since the last release and not named there. Declare the replica in your `orchestrator.config.ts` with one block: replicas: [{ name: \"example\", repository: \"owner/name\", manifest: \"replicas/example.json\", mode: \"push\" }], then `orchestrator standard sync --write` (docs/environments.md, \"Declaring replicas\").",
   "gate": {
     "shapes": "error",
     "allow": [
+      {
+        "rule": "hex-digest",
+        "path": ".github/workflows/orchestrator-deploy.yml",
+        "reason": "The fingerprint of Tailscale's published apt signing key, which the deploy checks the key against."
+      },
+      {
+        "rule": "hex-digest",
+        "path": "apps/client/e2e/connect.e2e.ts",
+        "reason": "A made-up connect key of the end-to-end harness (a counting pattern of hex digits); it opens nothing."
+      },
+      {
+        "rule": "hex-digest",
+        "path": "apps/client/e2e/mobile.e2e.ts",
+        "reason": "A made-up connect key of the end-to-end harness (a counting pattern of hex digits); it opens nothing."
+      },
+      {
+        "rule": "hex-digest",
+        "path": "apps/client/e2e/run-state.e2e.ts",
+        "reason": "A made-up connect key of the end-to-end harness (a counting pattern of hex digits); it opens nothing."
+      },
+      {
+        "rule": "hex-digest",
+        "path": "apps/client/e2e/run-workflow.e2e.ts",
+        "reason": "A made-up connect key of the end-to-end harness (a counting pattern of hex digits); it opens nothing."
+      },
+      {
+        "rule": "hex-digest",
+        "path": "apps/client/e2e/screens.ts",
+        "reason": "A made-up connect key of the end-to-end harness (a counting pattern of hex digits); it opens nothing."
+      },
+      {
+        "rule": "hex-digest",
+        "path": "apps/gateway/test/broker.test.mjs",
+        "reason": "SHA-256 digests of made-up secrets, the expected outputs of the broker's hashing in its test table."
+      },
+      {
+        "rule": "hex-digest",
+        "path": "images/entrypoint.sh",
+        "reason": "SHA-256 digests of the rules files earlier images shipped, by which the entrypoint recognises an old copy."
+      },
+      {
+        "rule": "hex-digest",
+        "path": "packages/orchestrator/src/mail/vectors.json",
+        "reason": "A test vector of the mail signature format: the SHA-256 of a message body."
+      },
+      {
+        "rule": "hex-digest",
+        "path": "packages/orchestrator/test/mail-service-delivery.test.ts",
+        "reason": "The expected signature of a delivery in a test, computed from made-up inputs."
+      },
+      {
+        "rule": "hex-digest",
+        "path": "packages/orchestrator/test/runtime-kubernetes.net.test.ts",
+        "reason": "The pinned SHA-256 digests of a tool's release archives and the commit a public schema catalogue is pinned to."
+      },
+      {
+        "rule": "hex-digest",
+        "path": "tests/broker-contract.test.ts",
+        "reason": "SHA-256 digests of made-up secrets, the expected outputs of the broker's hashing in its contract test."
+      },
+      {
+        "rule": "hex-digest",
+        "path": "tests/no-retired-tools.test.ts",
+        "reason": "The SHA-256 digests of retired files, which the test refuses to find in the tree."
+      },
+      {
+        "rule": "hex-digest",
+        "path": "tests/standards/mcp-skills/README.md",
+        "reason": "The SHA-256 of the pinned specification text this folder mirrors."
+      },
+      {
+        "rule": "hex-id",
+        "sha256": "42a8af5aab5958b8fa98a667ae9e2a8ed7a25f20d0ca99ad2357688c4d471e98",
+        "paths": [
+          "packages/orchestrator/src/infra/automation.ts",
+          "packages/orchestrator/src/infra/drift.ts",
+          "packages/orchestrator/test/compute-components.test.ts",
+          "packages/orchestrator/test/infra/drift.test.ts",
+          "packages/orchestrator/test/worker.test.ts"
+        ],
+        "reason": "A marker string the code and its tests plant to prove a secret value never reaches a log or an output; not a key."
+      },
+      {
+        "rule": "hex-id",
+        "sha256": "4ba68aa8767bde72e8c798ee82d1275291cea73e72ad74d35ecf48e41386eb82",
+        "paths": [
+          "packages/orchestrator/test/replicator/check.test.ts",
+          "packages/orchestrator/test/replicator/fixture-source.ts"
+        ],
+        "reason": "An invented account id of the gate's own fixtures (the tests derive names from it); it names no account."
+      },
+      {
+        "rule": "hex-id",
+        "sha256": "595428b29b6c8ce1b3a76bb7080875a5b3250523cd35b281b7f0ab37507881e6",
+        "paths": [
+          "packages/orchestrator/mail/service.mjs",
+          "packages/orchestrator/src/mail/crypto.ts"
+        ],
+        "reason": "The fixed DER header of an Ed25519 private key in PKCS#8, a public constant of the format."
+      },
+      {
+        "rule": "hex-id",
+        "sha256": "5e56393271db3db7608d079d31ccf8640e0ed44cba3d1c1967bbca1871735a8d",
+        "paths": [
+          "packages/orchestrator/test/compute-components.test.ts",
+          "packages/orchestrator/test/worker.test.ts"
+        ],
+        "reason": "A marker string the tests plant to prove a secret value never reaches a log or an output; not a key."
+      },
+      {
+        "rule": "hex-id",
+        "sha256": "a63f3065312516fbf984f8e572a24ca1d5486b2191fb8af49ad3a1eb083384eb",
+        "paths": [
+          "packages/orchestrator/mail/service.mjs",
+          "packages/orchestrator/src/mail/crypto.ts",
+          "packages/orchestrator/src/state/age.ts"
+        ],
+        "reason": "The fixed DER header of an X25519 private key in PKCS#8, a public constant of the format."
+      },
+      {
+        "rule": "hex-id",
+        "sha256": "069075c083d1e30dec1cac977b916976ab2a665bc5bc7819f7238aedcdf0d211",
+        "path": "images/sources.json",
+        "reason": "The third host name Docker's registry redirects layer downloads to, a public name of that service quoted by the image sources."
+      },
+      {
+        "rule": "host-neon",
+        "value": "console.neon.tech",
+        "reason": "Neon's public web console, which the database component's text links to."
+      },
+      {
+        "rule": "host-neon",
+        "value": "ep-1-pooler.neon.tech",
+        "reason": "A made-up pooled database endpoint in a connection-string test."
+      },
+      {
+        "rule": "host-neon",
+        "value": "ep-1.neon.tech",
+        "reason": "A made-up database endpoint in a connection-string test."
+      },
+      {
+        "rule": "host-tailnet",
+        "value": "a.ts.net",
+        "reason": "A made-up tailnet name, the placeholder the docs, examples and tests write for one's own; it names no one's tailnet."
+      },
+      {
+        "rule": "host-tailnet",
+        "value": "b.ts.net",
+        "reason": "A made-up tailnet name, the placeholder the docs, examples and tests write for one's own; it names no one's tailnet."
+      },
+      {
+        "rule": "host-tailnet",
+        "value": "example.ts.net",
+        "reason": "A made-up tailnet name, the placeholder the docs, examples and tests write for one's own; it names no one's tailnet."
+      },
+      {
+        "rule": "host-tailnet",
+        "value": "tail.ts.net",
+        "reason": "A made-up tailnet name, the placeholder the docs, examples and tests write for one's own; it names no one's tailnet."
+      },
+      {
+        "rule": "host-tailnet",
+        "value": "tail0000.ts.net",
+        "reason": "A made-up tailnet name, the placeholder the docs, examples and tests write for one's own; it names no one's tailnet."
+      },
+      {
+        "rule": "host-tailnet",
+        "value": "tail1234.ts.net",
+        "reason": "A made-up tailnet name, the placeholder the docs, examples and tests write for one's own; it names no one's tailnet."
+      },
+      {
+        "rule": "host-tailnet",
+        "value": "tailnet.ts.net",
+        "reason": "A made-up tailnet name, the placeholder the docs, examples and tests write for one's own; it names no one's tailnet."
+      },
       {
         "path": ".gitignore",
         "rule": "pointer-excluded",
@@ -38,6 +213,270 @@
         "path": "packages/orchestrator/test/fixtures/entrypoint/retired/CLAUDE.md.template-7",
         "rule": "pointer-path",
         "reason": "A retired rules-file template kept byte for byte: the engine recognises an old copy by its exact text, so the text cannot be reworded."
+      },
+      {
+        "rule": "public-email",
+        "value": "TOKEN@github.com",
+        "reason": "A placeholder in a URL template where a token goes (https://TOKEN@github.com); no person."
+      },
+      {
+        "rule": "public-email",
+        "value": "a@b.co",
+        "reason": "The shortest valid address, made up for the tests of the setup prompts; no person."
+      },
+      {
+        "rule": "public-email",
+        "value": "a@gmail.com",
+        "reason": "A made-up address at a public mail provider, in a test of the mail contract; no person."
+      },
+      {
+        "rule": "public-email",
+        "value": "ada@gmail.com",
+        "reason": "A made-up address at a public mail provider, in a test of the mail service; no person."
+      },
+      {
+        "rule": "public-email",
+        "value": "ada@vercel.com",
+        "reason": "A made-up address on another organisation's domain, in the board's own example of a mention; no person."
+      },
+      {
+        "rule": "public-email",
+        "value": "docker@docker.com",
+        "reason": "Docker's published packaging identity, named in a comment as the owner of the apt key the host installs; a public fact of that key."
+      },
+      {
+        "rule": "public-email",
+        "value": "evil.example@github.com",
+        "reason": "A made-up hostile URL in a test of how a link is read (the part before the at sign is a host the test distrusts); no person."
+      },
+      {
+        "rule": "public-email",
+        "value": "git@github.com",
+        "reason": "The user name of every GitHub SSH address (git@github.com:owner/name): a public convention, no person."
+      },
+      {
+        "rule": "public-email",
+        "value": "mail@me.com",
+        "reason": "A made-up address in a client test of the chat view; no person."
+      },
+      {
+        "rule": "public-email",
+        "value": "ops@initech.io",
+        "reason": "The invented organisation of the gate's own fixture source (initech.io is a made-up name used by the tests); no person."
+      },
+      {
+        "rule": "public-email",
+        "value": "p@beta.example.dev",
+        "reason": "A made-up peer address in a gateway test; no person."
+      },
+      {
+        "rule": "public-email",
+        "value": "pw@ep-1.neon.tech",
+        "reason": "A made-up user at a made-up database endpoint, in a connection-string test; no person."
+      },
+      {
+        "rule": "public-email",
+        "value": "sk-ecdsa-sha2-nistp256@openssh.com",
+        "reason": "OpenSSH's name for a security-key algorithm, written like an address; no person."
+      },
+      {
+        "rule": "public-email",
+        "value": "sk-ssh-ed25519@openssh.com",
+        "reason": "OpenSSH's name for a security-key algorithm, written like an address; no person."
+      },
+      {
+        "rule": "public-email",
+        "value": "x@gmail.com",
+        "reason": "A made-up address at a public mail provider, in a test of the mail service; no person."
+      },
+      {
+        "rule": "public-ip",
+        "value": "1.1.1.1",
+        "reason": "Cloudflare's public DNS resolver, the address the isolation checks probe with; a public service, not a machine of this deployment."
+      },
+      {
+        "rule": "public-ip",
+        "value": "1.109.0.0",
+        "reason": "A four-part version number of a tool in a docs sentence, not an address."
+      },
+      {
+        "rule": "public-ip",
+        "value": "1.2.3.4",
+        "reason": "The conventional made-up public address of the tests."
+      },
+      {
+        "rule": "public-ip",
+        "value": "1.23.82.72",
+        "reason": "A number pair of an SVG path in the sign-in screen's drawing, not an address."
+      },
+      {
+        "rule": "public-ip",
+        "value": "11.1.2.3",
+        "reason": "A made-up address just outside the private ranges, in a test of the cluster transport."
+      },
+      {
+        "rule": "public-ip",
+        "value": "128.0.0.1",
+        "reason": "A made-up address just outside the loopback range, in a coordinator test of what counts as local."
+      },
+      {
+        "rule": "public-ip",
+        "value": "140.82.112.3",
+        "reason": "An address inside GitHub's published ranges, in egress tests that check a public address is let through; not a machine of this deployment."
+      },
+      {
+        "rule": "public-ip",
+        "value": "172.32.0.1",
+        "reason": "A made-up address just outside the private 172.16.0.0/12 range, in a relay test of that range's edge."
+      },
+      {
+        "rule": "public-ip",
+        "value": "173.245.48.0",
+        "reason": "The first of Cloudflare's published ranges (173.245.48.0/20), in tests of the firewall rules."
+      },
+      {
+        "rule": "public-ip",
+        "value": "2.2.82.64",
+        "reason": "A number pair of an SVG path in the sign-in screen's drawing, not an address."
+      },
+      {
+        "rule": "public-ip",
+        "value": "9.9.9.9",
+        "reason": "A made-up server address in a test of the infrastructure program's outputs."
+      },
+      {
+        "rule": "random-literal",
+        "sha256": "0482931d112275716035f079474c9b9e5a9a335854ebad217d439fcaf36d4ba9",
+        "paths": [
+          "packages/orchestrator/test/infra/state-verbs.test.ts",
+          "packages/orchestrator/test/state/age.test.ts"
+        ],
+        "reason": "The recipient (a public key) of a published test vector of the age format, used by the state tests."
+      },
+      {
+        "rule": "random-literal",
+        "sha256": "9c990c93001cf15c9061b7efd3a005d9d8eada9f48ff8579a2c5cb23c031e354",
+        "path": "apps/gateway/test/fixtures/login-transcripts/claude-login.txt",
+        "reason": "The challenge and state values of a recorded sign-in transcript used as a fixture for the login parser; a transcript of a throwaway attempt."
+      },
+      {
+        "rule": "random-literal",
+        "sha256": "72e27683138c3af3fd666a88f85566f531332891175d783cf48c05d800eb2abd",
+        "path": "apps/gateway/test/fixtures/login-transcripts/claude-login.txt",
+        "reason": "The challenge and state values of a recorded sign-in transcript used as a fixture for the login parser; a transcript of a throwaway attempt."
+      },
+      {
+        "rule": "random-literal",
+        "sha256": "c90c7e6a7e881bb48d7896e7dff7ba77f476e829cf070b1fe18080d10d718ee9",
+        "paths": [
+          "packages/orchestrator/test/runtime-compose-program.test.ts",
+          "packages/orchestrator/test/runtime-compose-stage.test.ts"
+        ],
+        "reason": "A name built from words and the placeholder hex 0123456789abcdef, in a test of the cache volumes; not a key."
+      },
+      {
+        "rule": "random-literal",
+        "sha256": "ee58775454fc95b074f31ecc954687a94d8576c30659e9471f1a35747c5adeae",
+        "paths": [
+          "apps/client/e2e/chat.e2e.ts",
+          "apps/client/e2e/composer.e2e.ts"
+        ],
+        "reason": "A one-pixel PNG image written in base64 for the end-to-end tests of the composer."
+      },
+      {
+        "rule": "random-literal",
+        "sha256": "74ffb8fa9b35ed0ee2022ff2ba43f6a2d43775bc32e7bbf258f60e508f9d0093",
+        "path": "packages/coordinator/test/status-osc.test.mjs",
+        "reason": "The base64 text of a status message inside a terminal escape sequence, in a coordinator test."
+      },
+      {
+        "rule": "random-literal",
+        "sha256": "fa1c6611f3244d2627daaa9c33556ba44fb5461ce3faa0103d37379035d94f82",
+        "path": "packages/coordinator/test/status-osc.test.mjs",
+        "reason": "The base64 text of a status message inside a terminal escape sequence, in a coordinator test."
+      },
+      {
+        "rule": "random-literal",
+        "sha256": "db0f1c039b8bf73467e729d6ec608ddacd1a20f3b8bce6b65317b052a2fe9ac4",
+        "path": "packages/orchestrator/src/mail/vectors.json",
+        "reason": "A test vector of the mail signature format: a public key published beside the signature it verifies."
+      },
+      {
+        "rule": "random-literal",
+        "sha256": "10daa652e1ce053c53992fb5eb504ef64de028cea8215a218d4142d96d09b72b",
+        "path": "packages/orchestrator/src/mail/vectors.json",
+        "reason": "A test vector of the mail signature format: a signature published beside the public key that verifies it."
+      },
+      {
+        "rule": "random-literal",
+        "sha256": "e39e6f7540e3bdec1c22b13801b29028c730e387a1703befefba428e2aff3717",
+        "path": "packages/orchestrator/test/container/summary.test.ts",
+        "reason": "The body of a public SSH key in a test of the connection summary; a public key."
+      },
+      {
+        "rule": "random-literal",
+        "sha256": "2f92630f854a27bc9dea72727ffcb22cfe4f60fcc980d054f0de4572e3bc6da7",
+        "path": "packages/orchestrator/test/container/summary.test.ts",
+        "reason": "The fingerprint of a public SSH key in a test of the connection summary; a public value."
+      },
+      {
+        "rule": "random-literal",
+        "sha256": "302012b38293c46c8330539b8d1760e06e3134eea1c13810997dc6a7b5a0676a",
+        "path": "packages/orchestrator/test/helpers/host-pulumi-mock.ts",
+        "reason": "A base64 string of the infrastructure mock that decodes to a plain sentence naming itself mock random bytes."
+      },
+      {
+        "rule": "random-literal",
+        "sha256": "5e6b623545fd9b39a51e9263de35e842002380e51d292c292050a1bb95c58d48",
+        "path": "packages/orchestrator/test/infra/state-transfer.test.ts",
+        "reason": "A request path of the storage API built from a made-up account id, in a state-transfer test; no secret."
+      },
+      {
+        "rule": "random-literal",
+        "sha256": "44d556fa59b0d5f2b32981eb9a216a1341ec094196fbb93b0e9331ca2d75ca63",
+        "path": "packages/orchestrator/test/runtime-kubernetes.net.test.ts",
+        "reason": "A path of a public schema catalogue pinned to a commit, in a test of the cluster tools."
+      },
+      {
+        "rule": "random-literal",
+        "sha256": "77a3f0e5373070bf12c8698337301f0743eafcfbb76f534edabc623964d617e7",
+        "path": "packages/orchestrator/test/state/age.test.ts",
+        "reason": "The identity of a published test vector of the age format, kept in the encryption tests."
+      },
+      {
+        "rule": "random-literal",
+        "sha256": "382746e7d104693a14fa230b52039dc33b8f3bda934fe75508918cc6488355b0",
+        "path": "packages/orchestrator/test/state/age.test.ts",
+        "reason": "A base64 header of the age file format, in a test of the state encryption."
+      },
+      {
+        "rule": "random-literal",
+        "sha256": "46cb1a0f84c39a83db5baaedf0d1f0ce1d5df0c8dfa3929cb38692c37d8bcf13",
+        "path": "scripts/bump-antigravity-pin.mjs",
+        "reason": "The public address of a vendor's release-manifest service (a project number in its host name), read by the pin updater."
+      },
+      {
+        "rule": "random-literal",
+        "sha256": "6fccf53a804fae519010b0fa6a7606f69c86508d086030d2d5555f276211e429",
+        "path": "tests/seal-page.test.ts",
+        "reason": "The body of a public key written as PEM, in the tests of the sealing page; a public key."
+      },
+      {
+        "rule": "random-literal",
+        "sha256": "a59acb6738f5e647ec67311824fe60b06daf53a8e870ac1d570d2e8debe53933",
+        "path": "tests/seal-page.test.ts",
+        "reason": "The body of a public key written as PEM, in the tests of the sealing page; a public key."
+      },
+      {
+        "rule": "random-literal",
+        "sha256": "925fe6183ba26e81657941a313adec0a043f4fd48f89b32475932b3b6da001b8",
+        "path": "tests/standards/mcp/2026-07-28/schema.json",
+        "reason": "A type name of the MCP schema in a reference, in the pinned copy of that specification's schema."
+      },
+      {
+        "rule": "random-literal",
+        "sha256": "ea866a757e4c38babfa8127cbe9a409d3e1f93a00ff1488ff735fcf917afffd0",
+        "reason": "The public inbox key of the fixed test vector (the 32 bytes 0x00 to 0x1f, base64url), used to pin the key fingerprint 630d-cd29-66c4-3366-9112 in the engine, the sealing page and the App page and their tests. A public key made of counting bytes; it protects nothing."
       }
     ],
     "binaries": [

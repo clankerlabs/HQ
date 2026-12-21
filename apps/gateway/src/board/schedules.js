@@ -16,7 +16,7 @@ const RETRY_MS = 30_000;
 /** How long a send waits when what it needs to know (its creator's access) could not be read: not the send's own failure. */
 const OUTAGE_RETRY_MS = 60_000;
 
-/** An error of reading the creator's access, not of the send: tried again later without counting against the schedule. */
+/** An error of reading the creator's access or admission, not of the send: tried again later without counting against the schedule. */
 class AccessUnreadable extends Error {}
 const SYSTEM = deploymentIdentity("board:schedule", "schedule");
 
@@ -124,6 +124,17 @@ export function createSchedules(ctx) {
     if (schedule.re !== null) {
       const root = ctx.message(schedule.re);
       if (!root || root.deleted) return end(id, "thread_deleted");
+    }
+    // The host's own admission first (organisation, repository and user gates, a team, a guest's invitation, a peer's team,
+    // the token the schedule was made with): a person who is no longer let in posts nothing, whatever the board's grants say.
+    // A definite no ends the schedule; a host that cannot say makes it wait, and it never posts without the answer.
+    if (ctx.admit) {
+      const admitted = await Promise.resolve()
+        .then(() => ctx.admit(schedule.as.principal, schedule.token ?? null))
+        .catch((error) => {
+          throw Object.assign(new AccessUnreadable(error instanceof Error ? error.message : String(error)), { cause: error });
+        });
+      if (admitted?.ok !== true) return end(id, "revoked");
     }
     const access = await ctx.accessNow(schedule.as.principal).catch((error) => {
       throw Object.assign(new AccessUnreadable(error instanceof Error ? error.message : String(error)), { cause: error });

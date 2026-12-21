@@ -40,7 +40,7 @@
       "type": "object",
       "properties": {
         "base": {
-          "description": "The factory base image `image` was built FROM (default `ghcr.io/clankerlabs/factory-base:1`). Informational: `image` is what runs.",
+          "description": "The factory base image `image` was built FROM (default `ghcr.io/clankerlabs/factory-base:3`). Informational: `image` is what runs.",
           "type": "string",
           "maxLength": 512,
           "pattern": "^(?:[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?::[0-9]{1,5})?\\/)?[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:\\/[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(?:@sha256:[0-9a-f]{64})?$"

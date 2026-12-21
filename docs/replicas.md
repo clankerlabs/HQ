@@ -77,6 +77,12 @@ Copy it to a new file beside it, such as `partner.json` in the same folder, and 
   their content.
 - `gate.allow` and `gate.binaries` hold the findings of the leak gate that you reviewed and kept, one file and
   one rule each, and the images the copy needs together with the hash each was reviewed with.
+- `gate.allow` also lists the public-looking literals you reviewed (an email address, a public IP address, a
+  hex id, a long random value, a tailnet or database host name): the gate refuses any it has not been told about,
+  by `value` for an address or host and by `sha256` for a value that may be a secret. `gate.rewritten` lists the
+  reviewed host names that hold a name of yours, and `acknowledged` the files that are new since the last release
+  (a path or a narrow glob, each with a reason); both are optional and a manifest that holds them is held to
+  them. Each finding names its rule and the fix..
 
 Nothing generates the file. It is data you own, and a change to it is a change to what leaves your repository,
 so review it like one.

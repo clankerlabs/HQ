@@ -15,10 +15,11 @@
 //   sent               a send landed: the next one is armed while there is one (`ctx.more`), else done
 //   send_failed        the send failed for its own reasons: tried again later, and canceled with the
 //                      reason `failed` at the last allowed try (`ctx.failures`, counted with this one)
-//   access_unreadable  what the send needs (its creator's access) could not be read: waits, and the
-//                      wait is never counted against the schedule
+//   access_unreadable  what the send needs (its creator's access, or whether the host still admits them) could
+//                      not be read: waits, and the wait is never counted against the schedule
 //   cancel             its creator, or whoever manages the channel
-//   end                the board ended it: its thread is gone, its creator lost access, or the board
+//   end                the board ended it: its thread is gone, its creator lost access (the board's grants, or
+//                      the gateway's own admission: a gate, a team, an invitation, the token) or the board
 //                      dropped the message
 //
 // The table test is test/schedule.machine.test.mjs.

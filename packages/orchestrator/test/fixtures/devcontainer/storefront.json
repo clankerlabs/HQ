@@ -54,7 +54,7 @@
         "url": "https://github.com/acme/storefront",
         "defaultBranch": "develop"
       },
-      "image": { "base": "ghcr.io/clankerlabs/factory-base:1" },
+      "image": { "base": "ghcr.io/clankerlabs/factory-base:3" },
       "hostnames": {
         "default": "dev-{user}.{zone}",
         "port": "{port}-dev-{user}.{zone}"

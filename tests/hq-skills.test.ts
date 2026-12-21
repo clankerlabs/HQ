@@ -534,7 +534,9 @@ describe("the commands the skills show are the CLI's own", () => {
       return unknown.length ? `the engine has no ${unknown.join(" ")}` : null;
     }
     if (first === "status")
-      return flags.every((f) => f === "--json") ? null : "status takes --json";
+      return flags.every((f) => f === "--json" || f === "--brief")
+        ? null
+        : "status takes --json or --brief";
     if (HQ.own.includes(first)) return null;
     // A verb of the coordinator's table, with the options its row takes. `board` past its own
     // verbs hands the rest to the board's CLI, which has its own words.

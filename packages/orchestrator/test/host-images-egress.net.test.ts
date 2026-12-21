@@ -72,7 +72,7 @@ function egressPrologue(): string {
 describe("`hq host images` behind the machine's proxy (Docker, the engine's environment)", () => {
   const engineRoot = fs.mkdtempSync(path.join(os.tmpdir(), "hq-images-net-"));
   afterAll(() => {
-    docker(["image", "rm", "-f", `${NAMESPACE}/factory-base:1`]);
+    docker(["image", "rm", "-f", `${NAMESPACE}/factory-base:3`]);
     fs.rmSync(engineRoot, { recursive: true, force: true });
   });
 
@@ -122,13 +122,13 @@ describe("`hq host images` behind the machine's proxy (Docker, the engine's envi
         renderMachineImageBuild(images, engineRoot, buildEgress(egress)),
         { log: (l) => lines.push(l) },
       );
-      expect(images.map((i) => i.ref)).toEqual([`${NAMESPACE}/factory-base:1`]);
+      expect(images.map((i) => i.ref)).toEqual([`${NAMESPACE}/factory-base:3`]);
       const log = lines.join("\n");
       expect(log).toContain("the build trusts the machine's CA");
       expect(log).toContain(
         "the build reaches the internet through the machine's proxy",
       );
-      expect(log).toContain(`built ${NAMESPACE}/factory-base:1`);
+      expect(log).toContain(`built ${NAMESPACE}/factory-base:3`);
       // The request went through the proxy (its CONNECT answered 200) and TLS held with the
       // store the CA joined (curl printed a status, so it did not fail the check).
       expect(log).toMatch(/egress-proof connect=200 status=[1-5]\d\d/);
@@ -138,7 +138,7 @@ describe("`hq host images` behind the machine's proxy (Docker, the engine's envi
         "image",
         "history",
         "--no-trunc",
-        `${NAMESPACE}/factory-base:1`,
+        `${NAMESPACE}/factory-base:3`,
       ]);
       expect(history.status).toBe(0);
       expect(history.stdout).not.toContain(egress.proxy!.url);
@@ -147,7 +147,7 @@ describe("`hq host images` behind the machine's proxy (Docker, the engine's envi
         "inspect",
         "--format",
         "{{json .Config.Env}}",
-        `${NAMESPACE}/factory-base:1`,
+        `${NAMESPACE}/factory-base:3`,
       ]);
       expect(config.stdout).not.toMatch(/PROXY/i);
     },

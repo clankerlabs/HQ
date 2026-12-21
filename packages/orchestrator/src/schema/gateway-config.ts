@@ -243,6 +243,24 @@ export const GATEWAY_CONFIG: readonly GatewayConfigEntry[] = [
     why: "people who may use ONE board without passing the admission gate (`board=login`, comma separated, or `board=login,login;board=login`): a guest reaches that board and nothing else of the gateway",
   },
   {
+    env: "GATEWAY_DEFAULT_MANAGERS",
+    source: "value",
+    field: "defaultManagers",
+    sensitive: false,
+    consumer: "service",
+    required: false,
+    why: "the logins who manage the default board (comma separated): a new default board lets every signed-in person read, post, react and label, and only these change its grants; with none, nobody does",
+  },
+  {
+    env: "GATEWAY_NARROW_DEFAULT_BOARD",
+    source: "value",
+    field: "narrowDefaultBoard",
+    sensitive: false,
+    consumer: "service",
+    required: false,
+    why: "narrow an existing default board once: if its starting grant was never edited, everyone keeps read, post, react and label and loses manage, which goes to the logins of GATEWAY_DEFAULT_MANAGERS; off unless true",
+  },
+  {
     env: "GATEWAY_TOKEN_TTL_DAYS",
     source: "value",
     field: "tokenTtlDays",
@@ -476,6 +494,21 @@ export const GATEWAY_CONFIG: readonly GatewayConfigEntry[] = [
     mint: "hex32",
     rotateImpact:
       "makes every stored connection unreadable: each developer connects again from the app, and the host store stands until they do",
+  },
+  {
+    env: "GATEWAY_EDGE_SECRET",
+    source: "ref",
+    field: "edgeSecretFrom",
+    sensitive: true,
+    consumer: "service",
+    required: false,
+    defaultRef: "secret:gatewayEdgeSecret",
+    why: "the secret the app's worker signs the visitor's address with on web sign-in (the gateway trusts that address only when the signature verifies), so one visitor cannot fill the sign-in limit for everyone — optional: unset, every web sign-in is counted under the address of the app's proxy",
+    describe:
+      "The edge secret: the app's worker forwards the visitor's address with a signature under it, and the gateway counts the web sign-in limit per visitor only when the signature verifies. Give the SAME value to the app's Pages project as `GATEWAY_EDGE_SECRET`. Minted by `orchestrator secrets rotate GATEWAY_EDGE_SECRET --yes`. Unset = every web sign-in is counted under the address of the app's proxy.",
+    mint: "hex32",
+    rotateImpact:
+      "web sign-ins fall back to one shared limit until the app's Pages project holds the same new value",
   },
   {
     env: "GATEWAY_CLUSTER_KEY",

@@ -16,7 +16,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { exporter } from "./engine";
+import { classifier, exporter } from "./engine";
 
 const { exportRevision } = exporter;
 const libDir = path.join(__dirname, "..", "..", "replicator", "lib");
@@ -757,4 +757,274 @@ test("the declared keys are the ones a replica entry may declare", () => {
       .matchAll(/"(\w+)"/g),
   ].map((m) => m[1]);
   assert.deepEqual(keys.sort(), Object.keys(exporter.DECLARED_VALUES).sort());
+});
+
+// ---- the review of the source files, before any rewrite ------------------------------------------------
+
+type Review = {
+  errors: string[];
+  warnings: string[];
+  newSince: string | null;
+  newPaths: string[];
+};
+const exportWith = (
+  repo: string,
+  rev: string,
+  extra: Record<string, unknown> = {},
+) =>
+  exportRevision({
+    cwd: repo,
+    rev,
+    owner: "acme",
+    apiOrigin: "https://api.acme.example",
+    out: tmpOut(),
+    ...extra,
+  } as Parameters<typeof exportRevision>[0]) as ReturnType<
+    typeof exportRevision
+  > & { review: Review };
+
+/** Another release on top of a fixture: files written, the manifest replaced when given, a commit and a tag. */
+function release(
+  repo: string,
+  tag: string,
+  files: Record<string, string>,
+  manifest?: Record<string, unknown>,
+) {
+  const all = {
+    ...files,
+    ...(manifest
+      ? { "replicas/hq.json": JSON.stringify(manifest, null, 2) }
+      : {}),
+  };
+  for (const [p, c] of Object.entries(all)) {
+    mkdirSync(path.dirname(path.join(repo, p)), { recursive: true });
+    writeFileSync(path.join(repo, p), c);
+    sh(repo, ["add", p]);
+  }
+  sh(repo, ["commit", "-q", "-m", `release ${tag}`]);
+  sh(repo, ["tag", tag]);
+}
+
+const REASON = "a reviewed reason, written out";
+
+test("a public-looking literal in a source file stops the export before the rewrites can hide it, and names the rule, never the text", () => {
+  // the address is rewritten by the manifest (corp.io -> example.com), so the copy alone would look clean
+  const email = ["ops", "corp.io"].join("@");
+  const manifest = {
+    ...MANIFEST,
+    rewrite: [{ from: "corp.io", to: "example.com", reason: REASON }],
+  };
+  const repo = fixture(
+    { ...FILES, "src/a.ts": `contact ${email}\n` },
+    manifest,
+  );
+  try {
+    const out = tmpOut();
+    let message = "";
+    try {
+      exportWith(repo, "v1.0.0", { out });
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    assert.match(
+      message,
+      /src\/a\.ts:1: an email address outside the example domains/,
+    );
+    assert.match(message, /before the rewrites/);
+    assert.ok(!message.includes(email), "the text is never printed");
+    assert.ok(!existsSync(path.join(out, "src/a.ts")), "nothing was written");
+    // the report mode returns the same findings and writes the copy
+    const r = exportWith(repo, "v1.0.0", { review: "report" });
+    assert.equal(r.review.errors.length, 1);
+    // the entry that lifts it: the reviewed address, by value
+    const reviewed = {
+      ...manifest,
+      gate: {
+        shapes: "error",
+        allow: [{ rule: "public-email", value: email, reason: REASON }],
+      },
+    };
+    const ok = fixture(
+      { ...FILES, "src/a.ts": `contact ${email}\n` },
+      reviewed,
+    );
+    try {
+      assert.deepEqual(exportWith(ok, "v1.0.0").review.errors, []);
+    } finally {
+      rmSync(ok, { recursive: true, force: true });
+    }
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("a name of the deployment inside a longer host stops the export unless gate.rewritten lists the whole token; an entry that matches nothing is refused", () => {
+  const files = {
+    ...FILES,
+    "replica.json": JSON.stringify({
+      engineRepository: "initech/hq",
+      imageNamespace: "ghcr.io/initech",
+    }),
+    "src/a.ts": "const h = 'initech.example.org';\n",
+  };
+  const withRewritten = (...tokens: string[]) => ({
+    ...MANIFEST,
+    gate: {
+      shapes: "error",
+      allow: [],
+      rewritten: tokens.map((token) => ({ token, reason: REASON })),
+    },
+  });
+  const run = (manifest: Record<string, unknown>) => {
+    const repo = fixture(files, manifest);
+    try {
+      return exportWith(repo, "v1.0.0", { review: "report" }).review.errors;
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  };
+  assert.match(
+    run(withRewritten()).join("\n"),
+    /src\/a\.ts:1: a name of this deployment inside a longer word/,
+  );
+  // a manifest that does not declare gate.rewritten (a copy of a copy's starter) is not held to the rule
+  assert.deepEqual(run(MANIFEST), []);
+  assert.deepEqual(run(withRewritten("initech.example.org")), []);
+  assert.match(
+    run(withRewritten("initech.example.org", "gone.example.org")).join("\n"),
+    /gate\.rewritten gone\.example\.org matches nothing/,
+  );
+  // the manifest's own validation: a token with no reason is not an entry
+  assert.throws(
+    () =>
+      exportWith(
+        fixture(files, {
+          ...MANIFEST,
+          gate: { shapes: "error", allow: [], rewritten: [{ token: "a.b" }] },
+        }),
+        "v1.0.0",
+      ),
+    /rewritten/,
+  );
+});
+
+test("a file new since the last release must be named in acknowledged: the unnamed one stops the export, a stale entry is a warning", () => {
+  const repo = fixture(FILES, { ...MANIFEST, acknowledged: [] });
+  const named = fixture(FILES, { ...MANIFEST, acknowledged: [] });
+  try {
+    // the first release has nothing to compare with
+    assert.equal(exportWith(repo, "v1.0.0").review.newSince, null);
+    const file = { "src/new.ts": "export const y = 2;\n" };
+    release(repo, "v1.1.0", file, {
+      ...MANIFEST,
+      acknowledged: [{ path: "src/other/**", reason: REASON }],
+    });
+    assert.throws(
+      () => exportWith(repo, "v1.1.0"),
+      /src\/new\.ts: a file new since v1\.0\.0 that replicas\/hq\.json does not acknowledge/,
+    );
+    // the repair is to name it, with a reason; an entry that names nothing new is a warning
+    release(named, "v1.1.0", file, {
+      ...MANIFEST,
+      acknowledged: [
+        { path: "src/new.ts", reason: REASON },
+        { paths: ["src/never/**"], reason: REASON },
+      ],
+    });
+    const r = exportWith(named, "v1.1.0").review;
+    assert.equal(r.newSince, "v1.0.0");
+    assert.deepEqual(r.newPaths, ["src/new.ts"]);
+    assert.deepEqual(r.errors, []);
+    assert.equal(r.warnings.length, 1);
+    assert.match(
+      r.warnings[0]!,
+      /acknowledged src\/never\/\*\* names nothing new since v1\.0\.0/,
+    );
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(named, { recursive: true, force: true });
+  }
+});
+
+test("acknowledged names a new file by a path or a glob; a manifest without the key is not held to it", () => {
+  const base = fixture(FILES, MANIFEST);
+  const keyed = fixture(FILES, { ...MANIFEST, acknowledged: [] });
+  try {
+    // no key: a new file is carried without a word
+    release(base, "v1.1.0", { "src/new.ts": "export const y = 2;\n" });
+    const free = exportWith(base, "v1.1.0").review;
+    assert.equal(free.newSince, null);
+    // the key, with the glob that names the file
+    release(
+      keyed,
+      "v1.1.0",
+      {
+        "src/new/a.ts": "export const a = 1;\n",
+        "src/new/b.ts": "export const b = 1;\n",
+      },
+      { ...MANIFEST, acknowledged: [{ path: "src/new/**", reason: REASON }] },
+    );
+    const r = exportWith(keyed, "v1.1.0").review;
+    assert.equal(r.newSince, "v1.0.0");
+    assert.deepEqual(r.newPaths, ["src/new/a.ts", "src/new/b.ts"]);
+    assert.deepEqual(r.errors, []);
+    assert.deepEqual(r.warnings, []);
+    // a pre-release is compared with the previous release of any kind; a final skips the pre-releases
+    release(
+      keyed,
+      "v1.2.0-rc.1",
+      { "src/rc.ts": "export const r = 1;\n" },
+      {
+        ...MANIFEST,
+        acknowledged: [{ paths: ["src/new/**", "src/rc.ts"], reason: REASON }],
+      },
+    );
+    assert.equal(exportWith(keyed, "v1.2.0-rc.1").review.newSince, "v1.1.0");
+    release(
+      keyed,
+      "v1.2.0",
+      {},
+      {
+        ...MANIFEST,
+        acknowledged: [{ paths: ["src/rc.ts", "src/new/**"], reason: REASON }],
+      },
+    );
+    // the final's previous release is v1.1.0, not the candidate
+    const fin = exportWith(keyed, "v1.2.0").review;
+    assert.equal(fin.newSince, "v1.1.0");
+    assert.deepEqual(fin.newPaths, ["src/rc.ts"]);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+    rmSync(keyed, { recursive: true, force: true });
+  }
+});
+
+test("an acknowledged entry is validated: a path or paths, no leading slash or .., and a reason", () => {
+  const { parseManifest } = classifier;
+  const base = { version: 1, export: [], exclude: [], replace: {} };
+  const bad: unknown[] = [
+    [{ reason: REASON }],
+    [{ path: "a", paths: ["b"], reason: REASON }],
+    [{ path: "/a", reason: REASON }],
+    [{ path: "../a", reason: REASON }],
+    [{ path: "a" }],
+    [{ path: "a", reason: "no" }],
+    "src/**",
+  ];
+  for (const acknowledged of bad)
+    assert.throws(
+      () => parseManifest({ ...base, acknowledged }),
+      /acknowledged/,
+      JSON.stringify(acknowledged),
+    );
+  assert.doesNotThrow(() =>
+    parseManifest({
+      ...base,
+      acknowledged: [
+        { path: "a/**", reason: REASON },
+        { paths: ["b", "c/**"], reason: REASON },
+      ],
+    }),
+  );
+  assert.doesNotThrow(() => parseManifest({ ...base, acknowledged: [] }));
 });

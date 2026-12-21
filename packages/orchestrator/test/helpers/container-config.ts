@@ -18,7 +18,7 @@ export function containerConfigInput(
         user: "developer",
       },
       host: { ref: "./hosts/acme-direct.yml" },
-      image: { base: "ghcr.io/clankerlabs/factory-base:1" },
+      image: { base: "ghcr.io/clankerlabs/factory-base:3" },
       access: { github: { users: ["alice", "bob"] } },
       hostnames: {
         default: "{user}-{repo}.{zone}",
@@ -48,7 +48,7 @@ export function containerConfigInput(
     },
     host: { ref: "./hosts/acme-hel1.yml" },
     image: {
-      base: "ghcr.io/clankerlabs/factory-base:1",
+      base: "ghcr.io/clankerlabs/factory-base:3",
       ref: "ghcr.io/acme/acme-app:factory",
     },
     access: {

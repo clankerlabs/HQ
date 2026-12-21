@@ -525,7 +525,60 @@ export function renderGatewayRoute(spec: HostSpec, template: string): string {
       );
     out = out.replace(key, "        trustForwardHeader: false\n");
   }
+  if (!r.platformAddress) out = withOwnAddress(out);
   return out;
+}
+
+/** The router's middleware list in the route template, and the definition the first middleware is followed by. */
+const GATEWAY_ROUTER_MIDDLEWARES =
+  "      middlewares:\n        - gateway-hsts\n";
+const GATEWAY_HSTS_DEFINITION = "    gateway-hsts:\n";
+
+/**
+ * A host whose ingress is not a Cloudflare tunnel has no Cloudflare in front of it, so the
+ * `Cf-Connecting-Ip` (and `True-Client-Ip`) header on a request is a client's own writing. The
+ * gateway reads the connecting address from the first of them (apps/gateway/src/auth.js
+ * `clientAddress`), which would let a caller pick the bucket of the limits on the open sign-in
+ * endpoints. The router gets a middleware that deletes both (an empty value deletes a header), so
+ * the gateway falls back to the address Traefik's own `X-Forwarded-For` states. Behind a tunnel the
+ * edge sets the header and it is kept.
+ */
+function withOwnAddress(route: string): string {
+  const file = "packages/orchestrator/host/traefik.gateway.yml";
+  if (!route.includes(GATEWAY_ROUTER_MIDDLEWARES))
+    throw new Error(`${file} has no gateway router middleware list`);
+  if (!route.includes(GATEWAY_HSTS_DEFINITION))
+    throw new Error(`${file} has no gateway-hsts middleware to follow`);
+  return route
+    .replace(
+      GATEWAY_ROUTER_MIDDLEWARES,
+      `${GATEWAY_ROUTER_MIDDLEWARES}        - gateway-own-address\n`,
+    )
+    .replace(
+      GATEWAY_HSTS_DEFINITION,
+      '    gateway-own-address:\n      headers:\n        customRequestHeaders:\n          Cf-Connecting-Ip: ""\n          True-Client-Ip: ""\n' +
+        GATEWAY_HSTS_DEFINITION,
+    );
+}
+
+/**
+ * Traefik's access log on a host that runs the gateway (it has a `gateway:` block, local or
+ * remote): the request path and request line are left out of every line. A hook's secret is part
+ * of its URL path (`/hooks/<name>/<secret>`) and a sign-in or pod ticket is in a query string, and
+ * `RequestPath` and `RequestLine` carry both. Method, status, duration, router, service and the
+ * client address stay. A host with no gateway keeps the log as it was.
+ */
+export function gatewayAccessLog(spec: HostSpec, yml: string): string {
+  if (!spec.gateway) return yml;
+  const line = "accessLog: {}\n";
+  if (!yml.includes(line))
+    throw new Error(
+      `host ${spec.id}: traefik.yml has no \`accessLog: {}\` line to drop the request path from`,
+    );
+  return yml.replace(
+    line,
+    "accessLog:\n  fields:\n    defaultMode: keep\n    names:\n      RequestPath: drop\n      RequestLine: drop\n",
+  );
 }
 
 /**

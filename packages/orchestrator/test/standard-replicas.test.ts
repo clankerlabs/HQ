@@ -165,7 +165,9 @@ describe("a repository that declares replicas", () => {
     expect(Object.keys(doc!.on).sort()).toEqual(["push", "workflow_dispatch"]);
     expect(doc!.on.push).toEqual({ tags: ["v*"] });
     const inputs = doc!.on.workflow_dispatch.inputs;
-    expect(Object.keys(inputs)).toEqual(["tag", "dry_run"]);
+    // `run_key` is no credential: the title of the run, which the workflow that dispatched it looks for
+    expect(Object.keys(inputs)).toEqual(["tag", "dry_run", "run_key"]);
+    expect(inputs.run_key).toMatchObject({ required: false, default: "" });
     expect(inputs.tag).toMatchObject({ required: true, type: "string" });
     expect(inputs.dry_run).toMatchObject({
       type: "choice",
@@ -180,6 +182,7 @@ describe("a repository that declares replicas", () => {
     expect(Object.keys(off.doc!.on.workflow_dispatch.inputs)).toEqual([
       "tag",
       "dry_run",
+      "run_key",
     ]);
     expect(off.doc!.jobs.hq).toEqual(render([HQ]).doc!.jobs.hq);
     expect(Object.keys(render([HQ], { replicasOnTag: true }).doc!.on)).toEqual([
@@ -201,19 +204,26 @@ describe("a repository that declares replicas", () => {
   it("a manual run is from the default branch only; a tag push is always the tag's own", () => {
     const { doc } = render([HQ]);
     expect(doc!.jobs.hq!.if).toBe(
-      "github.event_name == 'push' || github.ref_name == github.event.repository.default_branch",
+      "github.event_name == 'push' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)",
     );
   });
 
   it("checks out the tag with its history, then the pinned engine, then runs the one action", () => {
     const job = render([HQ]).doc!.jobs.hq!;
-    const [tag, engine, setup, publish] = job.steps;
+    const [tag, config, engine, setup, publish] = job.steps;
     expect(tag!.uses).toMatch(/^actions\/checkout@[0-9a-f]{40}$/);
     expect(tag!.with).toMatchObject({
       "fetch-depth": 0,
       "persist-credentials": false,
     });
     expect(tag!.with!.ref).toContain("refs/tags/");
+    // the file the action loads with the state token is the DEFAULT BRANCH's, at a path of its own
+    expect(config!.with).toMatchObject({
+      repository: "${{ github.repository }}",
+      ref: "${{ github.event.repository.default_branch }}",
+      path: ".default-branch",
+      "persist-credentials": false,
+    });
     expect(engine!.with).toMatchObject({
       ref: COMMIT,
       path: ".factory",
@@ -221,14 +231,23 @@ describe("a repository that declares replicas", () => {
     });
     expect(setup!.uses).toBe("./.factory/.github/actions/setup-orchestrator");
     expect(publish!.uses).toBe("./.factory/.github/actions/replicator");
-    expect(job.steps).toHaveLength(4);
-    // no shell of its own: everything the job does is the engine's action
-    expect(job.steps.every((s) => s.run === undefined)).toBe(true);
+    expect(publish!.with).toMatchObject({
+      config: ".default-branch/orchestrator.config.ts",
+    });
+    // then the result is recorded and kept for the workflow that dispatched this one
+    expect(job.steps).toHaveLength(7);
+    const [record, keep] = job.steps.slice(5);
+    expect(record!.name).toBe("Record what was published");
+    expect(keep!.uses).toMatch(/^actions\/upload-artifact@[0-9a-f]{40}$/);
+    expect(keep!.with).toMatchObject({ name: "replica-result-hq" });
+    // the only shell is that one record, which reads the action's outputs through the environment
+    expect(job.steps.filter((s) => s.run !== undefined)).toEqual([record]);
+    expect(record!.run).not.toContain("${{");
   });
 
   it("gives the action the replica's own entry and nothing it was not given", () => {
     const { doc } = render([HQ, PARTNER], { stage: "staging" });
-    expect(doc!.jobs.hq!.steps.at(-1)!.with).toEqual({
+    expect(doc!.jobs.hq!.steps.find((s) => s.id === "replica")!.with).toEqual({
       name: "hq",
       repository: "acme/hq",
       manifest: "replicas/hq/manifest.json",
@@ -239,12 +258,15 @@ describe("a repository that declares replicas", () => {
       tag: "${{ inputs.tag || github.ref_name }}",
       "dry-run": "${{ inputs.dry_run || 'false' }}",
       stage: "staging",
+      config: ".default-branch/orchestrator.config.ts",
       "state-token": "${{ secrets.REPLICATOR_STATE_TOKEN }}",
       "state-account": null,
       engine: ".factory",
     });
     // a replica with no display name and no values passes neither
-    const partner = doc!.jobs.partner!.steps.at(-1)!.with!;
+    const partner = doc!.jobs.partner!.steps.find(
+      (s) => s.id === "replica",
+    )!.with!;
     expect(partner).not.toHaveProperty("owner-name");
     expect(partner.values).toBe("{}");
     expect(partner.mode).toBe("branch");
@@ -299,7 +321,7 @@ describe("a repository that declares replicas", () => {
       hostAccount: "6".repeat(32),
     });
     const names = app.doc!.jobs.hq!.steps.map((s) => s.name);
-    expect(names[1]).toMatch(/Mint the engine's read token/);
+    expect(names).toContain("Mint the engine's read token (token only)");
     expect(app.text).toContain("steps.engine_app.outputs.token");
     expect(render([HQ]).text).not.toContain("engine_app");
   });
@@ -311,7 +333,9 @@ describe("a repository that declares replicas", () => {
       manifest: "replicas/my replica/manifest: x.json",
       ownerName: 'Acme "Labs": #1 & Co',
     };
-    const w = render([odd]).doc!.jobs.hq!.steps.at(-1)!.with!;
+    const w = render([odd]).doc!.jobs.hq!.steps.find(
+      (s) => s.id === "replica",
+    )!.with!;
     expect(w.manifest).toBe("replicas/my replica/manifest: x.json");
     expect(w["owner-name"]).toBe('Acme "Labs": #1 & Co');
     expect(w.repository).toBe("acme/hq.git");

@@ -929,7 +929,12 @@ describe("the engine's pipeline templates", () => {
             string,
             {
               if: string;
-              steps: { uses?: string; run?: string; with?: object }[];
+              steps: {
+                name?: string;
+                uses?: string;
+                run?: string;
+                with?: object;
+              }[];
             }
           >;
         };
@@ -941,7 +946,7 @@ describe("the engine's pipeline templates", () => {
         const job = Object.values(doc.jobs)[0]!;
         // from the default branch only, and a file that runs no script of its own
         expect(job.if).toBe(
-          "github.ref_name == github.event.repository.default_branch",
+          "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)",
         );
         expect(job.steps.every((s) => s.run === undefined)).toBe(true);
         expect(job.steps.at(-1)!.uses).toBe(
@@ -1021,6 +1026,7 @@ describe("the engine's pipeline templates", () => {
               environment: string;
               permissions: Record<string, string>;
               steps: {
+                name?: string;
                 uses?: string;
                 run?: string;
                 with?: Record<string, string>;
@@ -1046,7 +1052,10 @@ describe("the engine's pipeline templates", () => {
         ...published,
         publishCommands: "cli:check",
       });
-      expect(Object.keys(doc.on.workflow_dispatch.inputs)).toEqual(["dry_run"]);
+      expect(Object.keys(doc.on.workflow_dispatch.inputs)).toEqual([
+        "dry_run",
+        "run_key",
+      ]);
       expect(doc.concurrency.group).toBe("npm-${{ github.repository }}");
       const job = doc.jobs.publish!;
       expect(job.steps.map((x) => x.uses ?? "")).toEqual([
@@ -1074,19 +1083,29 @@ describe("the engine's pipeline templates", () => {
         publishCopy: "HQ",
         publishCommands: "cli:check",
       });
+      // the commit is the replicator's: the copy's tag must be exactly it
       expect(Object.keys(doc.on.workflow_dispatch.inputs)).toEqual([
         "tag",
+        "commit",
         "dry_run",
+        "run_key",
       ]);
       expect(doc.concurrency.group).toBe(
         "npm-${{ github.repository }}-${{ inputs.tag }}",
       );
       const job = doc.jobs.publish!;
-      expect(job.steps[1]!.with).toMatchObject({
+      // the first step checks the shapes before anything is checked out; the copy is a TAG's full name
+      expect(job.steps[0]!.run).toContain('[[ "$TAG" =~ $shape ]]');
+      expect(job.steps[0]!.run).toContain("[0-9a-f]{40}");
+      const copy = job.steps.find((x) => x.with?.path === "copy")!;
+      expect(copy.with).toMatchObject({
         repository: "${{ github.repository_owner }}/HQ",
-        ref: "${{ inputs.tag }}",
+        ref: "refs/tags/${{ inputs.tag }}",
         path: "copy",
       });
+      expect(
+        job.steps.find((x) => /replicator published/.test(x.name ?? ""))!.run,
+      ).toContain('[ "$head" = "$COMMIT" ]');
       // the copy is not built here: no install step, whatever commands are named
       expect(job.steps.map((x) => x.uses)).not.toContain(
         "./.factory/.github/actions/ci",
@@ -1104,7 +1123,7 @@ describe("the engine's pipeline templates", () => {
       const job = bare.doc.jobs.publish!;
       expect(Object.keys(bare.doc.jobs)).toEqual(["publish"]);
       expect(job.if).toBe(
-        "github.ref_name == github.event.repository.default_branch",
+        "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)",
       );
       expect(job.environment).toBe("npm");
       expect(job.permissions).toEqual({
@@ -1186,7 +1205,7 @@ describe("the engine's pipeline templates", () => {
     // one build per platform on its own native runner, then ONE job that joins, signs and floats
     expect(Object.keys(doc.jobs)).toEqual(["amd64", "arm64", "publish"]);
     const onDefault =
-      "github.ref_name == github.event.repository.default_branch";
+      "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)";
     for (const [arch, runner] of [
       ["amd64", "ubuntu-24.04"],
       ["arm64", "ubuntu-24.04-arm"],

@@ -221,6 +221,19 @@ export const notes = load<{
   changelogSection: (o: { tag: string; date: string; notes: string }) => string;
   commitMessage: (o: { tag: string; notes: string }) => string;
   commitSubjects: (cwd: string, from: string | null, to: string) => string[];
+  /** The commits of a range with their subjects and whether they opted in to the public notes (`Public: yes`). */
+  commitEntries: (
+    cwd: string,
+    from: string | null,
+    to: string,
+  ) => { subject: string; public: boolean }[];
+  /** Whether a subject (or entry) opted in to the public notes: `public:` in its subject or a trailer. */
+  optedIn: (item: string | { subject: string; public?: boolean }) => {
+    optIn: boolean;
+    subject: string;
+  };
+  /** What the notes say when no commit opted in. */
+  NO_OPT_IN_NOTE: string;
   denyFor: (
     owner?: string,
     source?: string,
@@ -242,7 +255,7 @@ export const notes = load<{
     deny?: Deny,
   ) => { text: string | null; reason: string | null };
   selectSubjects: (
-    subjects: string[],
+    subjects: (string | { subject: string; public?: boolean })[],
     deny?: Deny,
   ) => { kept: string[]; dropped: Record<string, number> };
 }>("lib/notes.mjs");

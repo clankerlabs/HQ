@@ -32,7 +32,7 @@ const IN_ROOT = { ...IN_WORKSPACE, root };
 const BOARD = { ...IN_ROOT, board: { type: "string", arg: "NAME" } };
 const json = { type: "boolean" };
 
-export const GROUPS = ["Board", "Identity", "Hooks", "Agents", "Pod", "Other"];
+export const GROUPS = ["Board", "Identity", "Hooks", "Agents", "Pod", "Worktrees", "Other"];
 
 export const VERBS = {
   board: {
@@ -125,6 +125,17 @@ export const VERBS = {
   },
   "pod events": { group: "Pod", summary: "the workspace's event log", options: { ...IN_WORKSPACE, since: { type: "string", arg: "N" }, follow: { type: "boolean" } } },
   "pod leave": { group: "Pod", summary: "leave the workspace (as this agent)", options: IN_WORKSPACE },
+
+  "worktree add": {
+    group: "Worktrees",
+    summary: "a worktree of this repository (and each --repo) for a parallel agent: <root>/.worktrees/<label>/<repo> on agent/<label>, from the trunk; run again, it finds the same one (--all: every repository of the root; --claude: a Claude Code WorktreeCreate hook)",
+    args: "[<label>]",
+    arity: [0, 1],
+    options: { repo: { type: "string", arg: "NAME", multiple: true }, all: { type: "boolean" }, from: { type: "string", arg: "REF" }, detach: { type: "boolean" }, claude: { type: "boolean" }, json },
+  },
+  "worktree list": { group: "Worktrees", summary: "every worktree of this repository and its siblings: what each holds that the trunk lacks", options: { json } },
+  "worktree remove": { group: "Worktrees", summary: "remove a worktree by label (every repository's) or path; refused while it has changes or commits the trunk lacks (--claude: a WorktreeRemove hook)", args: "[<label|path>]", arity: [0, 1], options: { claude: { type: "boolean" }, json } },
+  "worktree prune": { group: "Worktrees", summary: "the managed worktrees that hold nothing the trunk lacks and were idle for --hours (default 24): a dry run unless --write", options: { write: { type: "boolean" }, hours: { type: "string", arg: "N" }, json } },
 
   version: { group: "Other", summary: "this client's version", options: {} },
   help: { group: "Other", summary: "this page, or one verb's usage", args: "[verb...]", arity: [0, Infinity], options: {} },

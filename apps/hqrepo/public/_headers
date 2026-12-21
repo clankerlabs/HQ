@@ -7,6 +7,8 @@
   X-Frame-Options: DENY
   Referrer-Policy: strict-origin-when-cross-origin
   Strict-Transport-Security: max-age=31536000
+  Permissions-Policy: accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=(), interest-cohort=()
+  Cross-Origin-Opener-Policy: same-origin
   Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src https://api.github.com; frame-src 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'none'
 
 # The runbook an agent fetches: Markdown, read as text.
@@ -32,7 +34,7 @@
   Cache-Control: no-store
   Referrer-Policy: no-referrer
   X-Content-Type-Options: nosniff
-  Content-Security-Policy: default-src 'none'; script-src 'sha256-6D1NfMZ/NToTuwoYaqjpn7LbFK6uBL3l4nPvHJgwLp8=' 'sha256-IULTuRFDmT96tyiHpeuG1BLACyxDZ4R8Eul49szhKnQ='; style-src 'sha256-qhmZdqR+TF4HwqP976WOUtKNRjuwLHUz//6IKnhq01M='; connect-src 'none'; img-src 'none'; form-action https://github.com; base-uri 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'sha256-6D1NfMZ/NToTuwoYaqjpn7LbFK6uBL3l4nPvHJgwLp8=' 'sha256-10qd8MeO/J5XNEfbek+wOsC2htqEL2ixPDOs17ZayFM='; style-src 'sha256-Cqgfe276XQlsRjduNRcqUT8s2SWY6rYGIQvldtAwUAs='; connect-src 'none'; img-src 'none'; form-action https://github.com; base-uri 'none'; frame-ancestors 'none'
 
 # The seal page (/seal/) handles a secret before it is sealed: no network, one hashed script, one hashed
 # style, nothing cached, no referrer. Pages appends every matching rule, so the page's own values
@@ -44,4 +46,4 @@
   Cache-Control: no-store
   Referrer-Policy: no-referrer
   X-Content-Type-Options: nosniff
-  Content-Security-Policy: default-src 'none'; script-src 'sha256-6D1NfMZ/NToTuwoYaqjpn7LbFK6uBL3l4nPvHJgwLp8=' 'sha256-8Cgvv/QACLwpa6wToIn79lug9tNyMS05JZENrrqi1qU='; style-src 'sha256-qhmZdqR+TF4HwqP976WOUtKNRjuwLHUz//6IKnhq01M='; connect-src 'none'; img-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'sha256-6D1NfMZ/NToTuwoYaqjpn7LbFK6uBL3l4nPvHJgwLp8=' 'sha256-RSHx0koYD05H9msQtetXv3xHNu4gjUBE2yJrMV+YCJ0='; style-src 'sha256-Cqgfe276XQlsRjduNRcqUT8s2SWY6rYGIQvldtAwUAs='; connect-src 'none'; img-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'

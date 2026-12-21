@@ -44,10 +44,14 @@ test("2.1 an organisation gate is asked again: leaving the organisation ends the
     const octo = await signIn(s.url, "ghp_octo");
     const hubot = await signIn(s.url, "ghp_hubot");
     const host = "dev-octocat.clanker.test";
-    const ticket = (await post(s.url, "/auth/pod-ticket", { host }, octo)).data.ticket;
-    const cb = await fetch(`${s.url}/.cn/auth/callback?ticket=${encodeURIComponent(ticket)}`, { redirect: "manual", headers: { "x-forwarded-host": host } });
+    // The sign-in as a browser begins it: the gate sets the nonce cookie and names its digest, the ticket is bound to it.
+    const begun = await fetch(`${s.url}/auth/verify`, { redirect: "manual", headers: { "x-forwarded-host": host, "x-forwarded-uri": "/", "x-forwarded-proto": "https" } });
+    const nonce = begun.headers.get("set-cookie").split(";")[0];
+    const bind = new URL(begun.headers.get("location")).searchParams.get("bind");
+    const ticket = (await post(s.url, "/auth/pod-ticket", { host, bind }, octo)).data.ticket;
+    const cb = await fetch(`${s.url}/.cn/auth/callback?ticket=${encodeURIComponent(ticket)}`, { redirect: "manual", headers: { "x-forwarded-host": host, cookie: nonce } });
     assert.equal(cb.status, 302);
-    const cookie = cb.headers.get("set-cookie").split(";")[0];
+    const cookie = cb.headers.getSetCookie()[0].split(";")[0];
     const verify = async () => (await fetch(`${s.url}/auth/verify`, { redirect: "manual", headers: { "x-forwarded-host": host, "x-forwarded-uri": "/", "x-forwarded-proto": "https", cookie } })).status;
     assert.equal(await verify(), 200);
 

@@ -46,7 +46,7 @@ concurrency:
 jobs:
   amd64:
     name: build the images (linux/amd64)
-    if: github.ref_name == github.event.repository.default_branch
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04
     timeout-minutes: 90
 %%?environment%%    environment: %%environment%%
@@ -105,7 +105,7 @@ jobs:
 
   arm64:
     name: build the images (linux/arm64)
-    if: github.ref_name == github.event.repository.default_branch
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
 %%?environment%%    environment: %%environment%%
@@ -165,7 +165,7 @@ jobs:
   publish:
     name: publish the multi-arch images, signed
     needs: [amd64, arm64]
-    if: github.ref_name == github.event.repository.default_branch && (inputs.push || 'true') == 'true'
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (inputs.push || 'true') == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
 %%?environment%%    environment: %%environment%%

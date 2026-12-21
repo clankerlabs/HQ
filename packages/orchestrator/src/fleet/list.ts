@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
   isWorkspaceEntry,
+  DEFAULT_DEVCONTAINER_PATH,
   memberName,
   normaliseRepoUrl,
   type Fleet,
@@ -18,6 +19,7 @@ import {
 } from "./hq.js";
 import { agentDirectories, resolveLayout, type LayoutInput } from "./layout.js";
 import { parseFleetText } from "./read.js";
+import { readDevcontainer } from "../devcontainer/read.js";
 import type { FleetList, FleetListRow } from "../schema/fleet-list.js";
 
 /**
@@ -105,9 +107,34 @@ export function loadHqFleet(
         ? RULES_FILES.filter((f) => fs.existsSync(path.join(dir, f)))
         : [],
       agent: fleet.agents ? (repo.agent ?? fleet.agents.default) : null,
+      env: present
+        ? envOf(dir, { name: memberName(repo.url), url: id.url })
+        : null,
     };
   });
   return { status: "ok", value: { fleet, hq, rows } };
+}
+
+/**
+ * The env file and the secrets a checkout's dev-container file names; null without one that reads.
+ * The reader wants the entry's identity and a host, which the fleet file supplies at sync time: here
+ * the identity is the entry's and the host a placeholder, since only `env` is read.
+ */
+function envOf(
+  dir: string,
+  repo: { name: string; url: string },
+): FleetListRow["env"] {
+  const file = path.join(dir, DEFAULT_DEVCONTAINER_PATH);
+  if (!fs.existsSync(file)) return null;
+  const read = readDevcontainer(fs.readFileSync(file, "utf8"), {
+    label: file,
+    repo,
+    hostRef: "./hosts/fleet-list.yml",
+    skipEngineRange: true,
+  });
+  return read.ok
+    ? { file: read.manifest.env.file, secrets: [...read.manifest.env.secrets] }
+    : null;
 }
 
 export function fleetList(loaded: HqFleet): FleetList {

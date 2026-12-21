@@ -354,7 +354,7 @@ describe("named allowlists", () => {
 describe("the images built on the machine", () => {
   const images = [
     {
-      ref: "localhost/hq/factory-base:1",
+      ref: "localhost/hq/factory-base:3",
       dockerfile: "images/base/Dockerfile",
     },
   ];
@@ -683,7 +683,7 @@ describe("the CA path is a path, wherever it came from", () => {
         [
           "-c",
           renderMachineImageBuild(
-            [{ ref: "localhost/hq/factory-base:1", dockerfile: "Dockerfile" }],
+            [{ ref: "localhost/hq/factory-base:3", dockerfile: "Dockerfile" }],
             dir,
             { caFile: bad, machineNetwork: false },
           ),

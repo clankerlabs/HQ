@@ -14,9 +14,9 @@
 // A person is `gateway:user:<login>`. An agent (`<login>.<label>`) is its owner with the
 // PROFILE `<label>`, the protocol's own notion of "an agent of this person", and the Worker
 // forces it: an agent's token cannot write as its owner, or as another agent.
-import { AuthError, authenticate, githubSettings } from "./auth.js";
+import { AuthError, authCall, authenticate, githubSettings } from "./auth.js";
 import { frontendCaller, frontendRoutes, frontendToken, personSessions } from "./frontends.js";
-import { BOARD_HEADER, CALLER_HEADER, ORIGIN_HEADER, ORIGIN_PINNED_HEADER } from "./board/object.js";
+import { BOARD_HEADER, CALLER_HEADER, ORIGIN_HEADER, ORIGIN_PINNED_HEADER, TOKEN_HEADER } from "./board/object.js";
 import { BOARD_BODY_MAX_BYTES, boundedBody } from "./util.js";
 import { BOARD_NAME_PATTERN } from "../lib/gate.mjs";
 import { boardNameInBody, teamFilteredList, teamRefusal, teamsOfBoard } from "./board-teams.js";
@@ -30,7 +30,7 @@ const CAN_HEADER = "x-board-can";
 /** What a client may never send through: its credentials (they stop here) and the Worker's own headers. */
 // `x-board-profile` and `x-board-can` are not dropped: the protocol lets a person write as a profile of theirs and narrow
 // what they may do, and the board takes the Worker's own statement over them when it states one.
-const DROPPED = ["authorization", "cookie", "host", CALLER_HEADER, BOARD_HEADER, ORIGIN_HEADER, ORIGIN_PINNED_HEADER, "x-gateway-principal"];
+const DROPPED = ["authorization", "cookie", "host", CALLER_HEADER, BOARD_HEADER, ORIGIN_HEADER, ORIGIN_PINNED_HEADER, TOKEN_HEADER, "x-gateway-principal"];
 const LOGIN_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
 
 // The protocol's own error shape, for the refusals this file makes itself.
@@ -74,7 +74,7 @@ export async function callerOf(env, request, url) {
   }
   if (githubSettings(env).mode === "github") {
     const p = await authenticate(env, request, url);
-    return p ? { ...splitAgent(p.agent), github_id: p.github_id, ...(p.guest ? { guest: true } : {}), ...(p.via ? { via: p.via } : {}) } : null;
+    return p ? { ...splitAgent(p.agent), github_id: p.github_id, ...(p.token_id ? { tokenId: p.token_id } : {}), ...(p.guest ? { guest: true } : {}), ...(p.via ? { via: p.via } : {}) } : null;
   }
   const h = request.headers.get("authorization") ?? "";
   const named = h.toLowerCase().startsWith("bearer ") ? h.slice(7).trim() : "";
@@ -147,6 +147,7 @@ function stateCaller(headers, caller) {
   const via = caller.peer ? { peer: caller.peer, can: caller.can } : caller.via;
   headers.set(CALLER_HEADER, base64url(JSON.stringify(via ? { login: caller.login, peer: via.peer } : { login: caller.login })));
   if (caller.label) headers.set(PROFILE_HEADER, profileOf(caller.label));
+  if (caller.tokenRef) headers.set(TOKEN_HEADER, base64url(JSON.stringify(caller.tokenRef)));
   if (via) headers.set(CAN_HEADER, via.can);
   // A frontend never does more than its registration allows: the protocol's own narrowing,
   // stated here and never taken from what the frontend sent.
@@ -251,8 +252,13 @@ export function boardOfWorkspace(ws) {
  * What a signed-in caller may do in a workspace, decided by the workspace's own board (the board of
  * the same name): a MEMBER is a caller the board lets read (to read the workspace) or post (to write
  * to it) somewhere. `{ open: true }` where nothing decides: no board of that name, or a server that
- * runs none. `{ read, post }` otherwise, `{ unavailable: true }` when the registry cannot say
+ * runs none. `{ read, post, wide }` otherwise, `{ unavailable: true }` when the registry cannot say
  * (the caller is then refused: a decision that cannot be made is not a yes).
+ *
+ * `wide` is read on the whole board (the pattern `*`), as against read on some channels only. The workspace's
+ * feeds (activity, overview, events, the socket) carry the text of every channel and are not kept per channel,
+ * so they are for a caller who may read them all; a person limited to some channels reads the rest of the
+ * workspace as before and is refused those feeds.
  */
 export async function workspaceAccess(env, principal, ws) {
   const board = boardOfWorkspace(ws);
@@ -267,7 +273,11 @@ export async function workspaceAccess(env, principal, ws) {
   if (r.status === 404 && body?.error?.code === "no_board") return { open: true };
   if (!r.ok) return r.status >= 500 ? { unavailable: true } : { read: false, post: false };
   const grants = Object.values(body?.can ?? {}).filter(Array.isArray);
-  return { read: grants.some((c) => c.includes("read")), post: grants.some((c) => c.includes("post")) };
+  return {
+    read: grants.some((c) => c.includes("read")),
+    post: grants.some((c) => c.includes("post")),
+    wide: Array.isArray(body?.can?.["*"]) && body.can["*"].includes("read"),
+  };
 }
 
 /** One spelling of a path: runs of slashes collapsed and none at the end (the root stays `/`). */
@@ -292,6 +302,40 @@ export async function frontendSessionRoutes(env, request, url) {
   if (frontendToken(request) || caller.frontend) return refuse(403, "frontend_token", "a frontend's token manages nothing");
   if (caller.label || !LOGIN_RE.test(caller.login)) return refuse(403, "person_only", "a person lists and ends their own sign-ins, not an agent's token");
   return personSessions(env, request, { board: null, tail: m[1] ?? "", caller });
+}
+
+/** `POST /x/frontends/session`: a frontend's own server trading its ticket for a session. It carries no token and reads nothing of the board. */
+const isFrontendSessionOpen = (request, rest) => request.method === "POST" && /^\/x\/frontends\/session\/?$/.test(rest);
+
+/**
+ * What an agent's token may not do on a board: change its grants (`/grants...`), register or remove a sync with another
+ * board (`/syncs...`, or a watcher that carries `sync`). They widen who reaches the board and where its messages go, which
+ * is the person's decision; the agent's own work (post, claim, react, watch) is untouched. Null when it may.
+ */
+async function agentRefusal(request, rest) {
+  if (request.method === "GET" || request.method === "HEAD" || request.method === "OPTIONS") return null;
+  const tail = rest.replace(/\/+$/, "");
+  const person = (what) => refuse(403, "person_only", `${what} is changed by a person, not by an agent's token`);
+  if (/^\/grants(\/|$)/.test(tail)) return person("who may do what on a board");
+  if (/^\/syncs(\/|$)/.test(tail)) return person("what a board syncs with");
+  if (tail === "/watchers" && request.method === "POST") {
+    const bounded = await boundedBody(request.clone(), BOARD_BODY_MAX_BYTES);
+    if (bounded.over) return refuse(413, "too_large", `a request to a board is at most ${BOARD_BODY_MAX_BYTES} bytes`);
+    const body = await bounded.request.json().catch(() => null);
+    if (Array.isArray(body?.sync) && body.sync.length) return person("what a board syncs with");
+  }
+  return null;
+}
+
+/** `{ id, exp }` of the token a request was made with (the sign-in store's own word), or undefined when it cannot be read. */
+async function tokenRefOf(env, caller) {
+  try {
+    const live = await authCall(env, { op: "list", login: caller.login });
+    const t = Array.isArray(live) ? live.find((x) => x.id === caller.tokenId) : null;
+    return t && Number.isFinite(t.expires_at) ? { id: t.id, exp: t.expires_at } : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Answers `/b` and `/b/...`, or null for any other path. */
@@ -355,9 +399,20 @@ export async function boardRoutes(env, request, url) {
     // The decision just read, not the one the token's check made: a peer's person on this board or the setting's own.
     if (g.via) caller.via = g.via;
     else delete caller.via;
-  } else {
+  } else if (caller || !isFrontendSessionOpen(request, rest)) {
+    // A board tied to a team answers 401 to nobody (`teamRefusal`); the one call a frontend's own server makes with a
+    // ticket and no token is the exception (it reads nothing of the board: it trades the ticket for a session).
     const closed = await teamRefusal(env, board, caller?.login);
     if (closed) return closed;
+  }
+  // What changes who may do what, or reaches other gateways, is a person's to do: an agent's token never does.
+  if (caller?.label) {
+    const refused = await agentRefusal(request, rest);
+    if (refused) return refused;
+  }
+  // A schedule keeps the token it was made with, so a due send can ask whether it still stands.
+  if (caller?.tokenId && !caller.frontend && !caller.via && request.method === "POST" && /^\/schedules\/?$/.test(rest)) {
+    caller = { ...caller, tokenRef: await tokenRefOf(env, caller) };
   }
   // The frontends of a board are this server's own routes, not the board's.
   const own = await frontendRoutes(env, request, url, {

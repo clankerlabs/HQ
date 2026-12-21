@@ -5,8 +5,10 @@
  * `state`. Its source is apps/hqrepo/public/app/index.html (tests/app-page-site.test.ts pins the
  * source's second site, which a copy of this repository does not carry). This pins what makes it safe: the code is sealed with the same function as the
  * seal page and opens with the engine's `open`, the page reaches nothing but GitHub's form, a form
- * target that is not GitHub's is refused, its content security policy names exactly the inline script
- * and style it carries, and its words are plain.
+ * target that is not GitHub's is refused, the manifest it posts is built from an allow-list of fields and
+ * of permission sets (the engine's own), the owning account is shown, the code is sealed only after the
+ * person ticks that the key's fingerprint matches the one their run printed, its content security policy
+ * names exactly the inline script and style it carries, and its words are plain.
  */
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
@@ -16,12 +18,17 @@ import {
   buildPurposeManifest,
   buildSetupLink,
 } from "../packages/orchestrator/src/host/github-app-setup";
+import { GITHUB_APP_PURPOSES } from "../packages/orchestrator/src/host/github-app-purposes";
+import { inboxKeyFingerprint } from "../packages/orchestrator/src/host/inbox";
 import {
   open,
   sealingKeyFromSeed,
   seedFrom,
 } from "../packages/orchestrator/src/mail/crypto";
-import { buildManifest } from "../packages/orchestrator/src/setup/github-app";
+import {
+  buildManifest,
+  signInPermissions,
+} from "../packages/orchestrator/src/setup/github-app";
 import { HostSpecSchema } from "../packages/orchestrator/src/schema/host";
 
 const ROOT = path.resolve(__dirname, "..");
@@ -70,8 +77,13 @@ interface Checked {
 }
 interface Page {
   seal: (publicKey: string, plaintext: string) => Promise<string>;
-  checkAction: (text: string) => { href: string; state: string } | null;
+  fingerprint: (publicKey: string) => Promise<string>;
+  checkAction: (
+    text: string,
+  ) => { href: string; state: string; org: string } | null;
   checkManifest: (text: string, self: string) => Checked;
+  REPOSITORY_SETS: Record<string, string>[];
+  SITE_SETS: Record<string, string>[];
 }
 const loaded = (): Page => {
   // The page's script, run as it is. DOM wiring is behind `typeof document`, so Node skips it.
@@ -80,6 +92,116 @@ const loaded = (): Page => {
 };
 
 const KEY = "A".repeat(43);
+/** The key of the raw bytes 0x00..0x1f and its fingerprint: the pair the engine and the seal page are held to. */
+const VECTOR_KEY = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+const VECTOR_FINGERPRINT = "630d-cd29-66c4-3366-9112";
+
+interface El {
+  id: string;
+  hidden: boolean;
+  disabled: boolean;
+  checked: boolean;
+  textContent: string;
+  value: string;
+  action: string;
+  className: string;
+  listeners: Record<string, ((event: unknown) => unknown)[]>;
+  addEventListener(type: string, fn: (event: unknown) => unknown): void;
+  focus(): void;
+  select(): void;
+  setSelectionRange(): void;
+}
+
+/** Just enough of a document for the page's wiring to run in Node: elements by id; nothing renders. */
+function fakeDom(ids: string[]) {
+  const make = (id: string): El => ({
+    id,
+    hidden: false,
+    disabled: false,
+    checked: false,
+    textContent: "",
+    value: "",
+    action: "",
+    className: "",
+    listeners: {},
+    addEventListener(type, fn) {
+      (this.listeners[type] ??= []).push(fn);
+    },
+    focus() {},
+    select() {},
+    setSelectionRange() {},
+  });
+  const els = new Map<string, El>(ids.map((id) => [id, make(id)]));
+  return {
+    el: (id: string) => els.get(id)!,
+    document: {
+      getElementById: (id: string) => els.get(id) ?? null,
+      execCommand: () => false,
+    },
+    fire: async (id: string, type: string, event: unknown = {}) => {
+      for (const fn of els.get(id)!.listeners[type] ?? []) await fn(event);
+    },
+  };
+}
+
+const PAGE_IDS = [
+  "err",
+  "nosupport",
+  "idle",
+  "start",
+  "go",
+  "manifest",
+  "appname",
+  "owner",
+  "scope",
+  "repo",
+  "only",
+  "perm",
+  "startfp",
+  "install",
+  "continue",
+  "verify",
+  "fp",
+  "match",
+  "sealit",
+  "result",
+  "sealed",
+  "copy",
+  "copied",
+];
+
+/** Run the page's script with a document and a location, as a browser would, then `then`; the globals are put back. */
+async function runWired(
+  dom: ReturnType<typeof fakeDom>,
+  where: { hash?: string; search?: string },
+  then: (replaced: string[]) => Promise<void> | void,
+): Promise<void> {
+  const g = globalThis as unknown as Record<string, unknown>;
+  const saved = ["document", "location", "history"].map(
+    (k) => [k, g[k], k in g] as const,
+  );
+  const replaced: string[] = [];
+  g.document = dom.document;
+  g.location = {
+    hash: where.hash ?? "",
+    search: where.search ?? "",
+    pathname: "/app/",
+    origin: "https://pages.example.com",
+  };
+  g.history = {
+    replaceState: (_s: unknown, _t: string, url: string) => replaced.push(url),
+  };
+  try {
+    new Function(inline("script"))();
+    await new Promise((r) => setTimeout(r, 30));
+    await then(replaced);
+  } finally {
+    for (const [k, v, had] of saved) {
+      if (had) g[k] = v;
+      else delete g[k];
+    }
+  }
+}
 
 describe("the GitHub App setup page", () => {
   it("seals the code with the seal page's function, and the engine opens it", async () => {
@@ -141,6 +263,8 @@ describe("the GitHub App setup page", () => {
     expect(target).toEqual({
       href: `https://github.com/settings/apps/new?state=${KEY}`,
       state: KEY,
+      // No organisation in the address: the App would belong to the signed-in person's own account.
+      org: "",
     });
     const info = checkManifest(params.get("manifest")!, PAGE_URL);
     expect(info.error).toBeUndefined();
@@ -168,6 +292,8 @@ describe("the GitHub App setup page", () => {
     expect(checkAction(orgAction)?.href).toBe(
       `https://github.com/organizations/acme-inc/settings/apps/new?state=${KEY}`,
     );
+    // The owning account is read out of the address, for the page to show.
+    expect(checkAction(orgAction)?.org).toBe("acme-inc");
   });
 
   it("describes a host's sign-in App from the engine's link, and refuses one that sends sign-ins anywhere else", () => {
@@ -299,6 +425,259 @@ describe("the GitHub App setup page", () => {
     }
   });
 
+  it("posts a manifest built from an allow-list: a field the page does not describe, or a value outside it, is refused", () => {
+    const { checkManifest } = loaded();
+    const good = buildPurposeManifest({
+      purpose: "release",
+      repository: "acme/widgets",
+      redirectUrl: PAGE_URL,
+    });
+    const text = (o: Record<string, unknown>) =>
+      JSON.stringify({ ...good, ...o });
+    // Each of these passed the page before it posted the whole object it was given.
+    for (const probe of [
+      { setup_url: "https://evil.example/setup" },
+      { setup_url: "" },
+      { public: 1 },
+      { public: "true" },
+      { request_oauth_on_install: 1 },
+      { hook_attributes: {} },
+      { webhook_secret: "x" },
+      { default_events: ["workflow_run"] },
+      {
+        default_permissions: {
+          ...good.default_permissions,
+          administration: "write",
+        },
+      },
+      {
+        default_permissions: { ...good.default_permissions, secrets: "write" },
+      },
+      { default_permissions: { ...good.default_permissions, issues: "write" } },
+      { default_permissions: { contents: "write" } },
+      { default_permissions: { contents: "write", metadata: "write" } },
+      { callback_urls: ["https://evil.example/cb"] },
+      { name: "<b>x</b>" },
+      { description: "x".repeat(401) },
+      { description: 7 },
+    ]) {
+      const got = checkManifest(text(probe), PAGE_URL);
+      expect({ probe, error: typeof got.error }).toEqual({
+        probe,
+        error: "string",
+      });
+    }
+    // A field of the prototype's name is a field like any other.
+    expect(
+      checkManifest(`{"__proto__":{"x":1},"name":"a"}`, PAGE_URL).error,
+    ).toMatch(/field this page does not describe/);
+    // What is posted is rebuilt from the checked fields, so what it was given beyond them cannot ride along.
+    const ok = checkManifest(text({ public: false }), PAGE_URL);
+    expect(ok.error).toBeUndefined();
+    expect(JSON.parse(ok.manifest!)).toEqual({
+      name: good.name,
+      url: good.url,
+      redirect_url: good.redirect_url,
+      description: good.description,
+      public: false,
+      default_permissions: good.default_permissions,
+      default_events: [],
+      request_oauth_on_install: false,
+    });
+    expect(Object.keys(JSON.parse(ok.manifest!))).toEqual([
+      "name",
+      "url",
+      "redirect_url",
+      "description",
+      "public",
+      "default_permissions",
+      "default_events",
+      "request_oauth_on_install",
+    ]);
+  });
+
+  it("holds the same permission sets as the engine's manifests, and nothing wider", () => {
+    const { REPOSITORY_SETS, SITE_SETS, checkManifest } = loaded();
+    const sort = (sets: Record<string, string>[]) =>
+      sets.map((x) => JSON.stringify(Object.entries(x).sort())).sort();
+    // The sets a release App of each purpose holds, and the sign-in App's with and without the members.
+    expect(sort(REPOSITORY_SETS)).toEqual(
+      sort(
+        Object.values(GITHUB_APP_PURPOSES).map(
+          (p) => p.permissions as Record<string, string>,
+        ),
+      ),
+    );
+    const gateway = (extra: Record<string, unknown>) =>
+      HostSpecSchema.parse({
+        ...yaml.parse(
+          fs.readFileSync(
+            path.join(
+              ROOT,
+              "packages/orchestrator/test/fixtures/manifests/hosts/acme-hel1.yml",
+            ),
+            "utf8",
+          ),
+        ),
+        gateway: { host: "gw.acme.example", imageTag: "0.3.0", ...extra },
+      });
+    expect(sort(SITE_SETS)).toEqual(
+      sort([
+        signInPermissions(gateway({})),
+        signInPermissions(gateway({ githubOrg: "acme" })),
+      ]),
+    );
+    expect(SITE_SETS).toHaveLength(2);
+    // The sign-in App is never given Workflows (a pod's code would run with the repository's deploy secrets).
+    const spec = gateway({});
+    const signIn = buildManifest(spec, { redirectUrl: PAGE_URL });
+    expect(
+      checkManifest(
+        JSON.stringify({
+          ...signIn,
+          default_permissions: {
+            ...signIn.default_permissions,
+            workflows: "write",
+          },
+        }),
+        PAGE_URL,
+      ).error,
+    ).toMatch(/set of permissions/);
+    // Every set the engine builds passes.
+    expect(
+      checkManifest(JSON.stringify(signIn), PAGE_URL).error,
+    ).toBeUndefined();
+    expect(
+      checkManifest(
+        JSON.stringify(
+          buildManifest(gateway({ githubOrg: "acme" }), {
+            redirectUrl: PAGE_URL,
+          }),
+        ),
+        PAGE_URL,
+      ).error,
+    ).toBeUndefined();
+  });
+
+  it("fingerprints a key as the engine does", async () => {
+    const { fingerprint } = loaded();
+    expect(await fingerprint(VECTOR_KEY)).toBe(VECTOR_FINGERPRINT);
+    expect(inboxKeyFingerprint(VECTOR_KEY)).toBe(VECTOR_FINGERPRINT);
+    const made = await sealingKeyFromSeed(await seedFrom("an app fingerprint"));
+    for (const key of [
+      made.publicKey,
+      "A".repeat(43),
+      ...Array.from({ length: 25 }, () =>
+        crypto.randomBytes(32).toString("base64url"),
+      ),
+    ])
+      expect({ key, fp: await fingerprint(key) }).toEqual({
+        key,
+        fp: inboxKeyFingerprint(key),
+      });
+  });
+
+  it("shows who would own the App, and the key's fingerprint, before it posts anything", async () => {
+    const manifest = buildPurposeManifest({
+      purpose: "replicator",
+      repository: "acme/widgets",
+      redirectUrl: "https://pages.example.com/app/",
+    });
+    for (const [org, shown] of [
+      [undefined, /your personal account/],
+      ["acme-inc", /the organisation acme-inc/],
+    ] as const) {
+      const link = buildSetupLink({
+        manifest,
+        page: "https://pages.example.com/app/",
+        state: VECTOR_KEY,
+        org,
+      });
+      const dom = fakeDom(PAGE_IDS);
+      dom.el("start").hidden = true;
+      await runWired(dom, { hash: link.slice(link.indexOf("#")) }, () => {
+        expect(dom.el("start").hidden).toBe(false);
+        expect(dom.el("owner").textContent).toMatch(shown);
+        expect(dom.el("startfp").textContent).toBe(VECTOR_FINGERPRINT);
+        expect(dom.el("err").textContent).toBe("");
+        expect(JSON.parse(dom.el("manifest").value)).toEqual(manifest);
+        expect(dom.el("go").action).toContain(VECTOR_KEY);
+      });
+    }
+    // A description that carries a field the page does not describe shows nothing to post.
+    const link = buildSetupLink({
+      manifest: { ...manifest, setup_url: "https://evil.example/" } as never,
+      page: "https://pages.example.com/app/",
+      state: VECTOR_KEY,
+    });
+    const dom = fakeDom(PAGE_IDS);
+    dom.el("start").hidden = true;
+    await runWired(dom, { hash: link.slice(link.indexOf("#")) }, () => {
+      expect(dom.el("start").hidden).toBe(true);
+      expect(dom.el("manifest").value).toBe("");
+      expect(dom.el("err").textContent).toMatch(
+        /field this page does not describe \(setup_url\)/,
+      );
+    });
+  });
+
+  it("on GitHub's return it holds the code unsealed until the key's fingerprint is ticked as matching, then seals it to that key", async () => {
+    const keys = await sealingKeyFromSeed(await seedFrom("a return seed"));
+    const code = "0123456789abcdef0123";
+    const dom = fakeDom(PAGE_IDS);
+    dom.el("verify").hidden = true;
+    dom.el("result").hidden = true;
+    dom.el("match").disabled = true;
+    dom.el("sealit").disabled = true;
+    await runWired(
+      dom,
+      { search: `?code=${code}&state=${keys.publicKey}` },
+      async (replaced) => {
+        // The code is out of the address bar at once.
+        expect(replaced).toEqual(["/app/"]);
+        // The fingerprint is shown, and nothing is sealed yet: the code waits for the person.
+        expect(dom.el("verify").hidden).toBe(false);
+        expect(dom.el("fp").textContent).toBe(
+          inboxKeyFingerprint(keys.publicKey),
+        );
+        expect(dom.el("match").disabled).toBe(false);
+        expect(dom.el("sealit").disabled).toBe(true);
+        await dom.fire("sealit", "click");
+        expect(dom.el("sealed").value).toBe("");
+        expect(dom.el("result").hidden).toBe(true);
+        // The tick enables the button, and the sealed text opens with the key the fingerprint names.
+        dom.el("match").checked = true;
+        await dom.fire("match", "change");
+        expect(dom.el("sealit").disabled).toBe(false);
+        await dom.fire("sealit", "click");
+        await new Promise((r) => setTimeout(r, 30));
+        expect(dom.el("result").hidden).toBe(false);
+        expect(
+          await open(keys.privateKey, keys.publicKey, dom.el("sealed").value),
+        ).toBe(code);
+        expect(dom.el("sealed").value).not.toContain(code);
+      },
+    );
+    // A return without a key of the right shape, or without a code, offers nothing to seal.
+    for (const search of [
+      `?code=${code}&state=short`,
+      `?code=x&state=${keys.publicKey}`,
+      `?code=${code}`,
+    ]) {
+      const bad = fakeDom(PAGE_IDS);
+      bad.el("verify").hidden = true;
+      await runWired(bad, { search }, () => {
+        expect({ search, verify: bad.el("verify").hidden }).toEqual({
+          search,
+          verify: true,
+        });
+        expect(bad.el("err").textContent).toMatch(
+          /does not carry a one-time code/,
+        );
+      });
+    }
+  });
+
   it("names no other host and keeps nothing", () => {
     const script = inline("script");
     expect(script).not.toMatch(
@@ -407,12 +786,20 @@ describe("the GitHub App setup page", () => {
     for (const needed of [
       "setup-github-app",
       "sealed",
-      "never leaves this browser",
+      "passes through GitHub and this site's edge before the page runs",
       "makes no network request",
       "single use",
       "Continue to GitHub",
+      "This matches what my agent or the run printed.",
+      "Paste it only to your own agent or workflow.",
+      "The run log of a public repository is readable by anyone",
     ]) {
       expect(page).toContain(needed);
     }
+    // The claims that were not true are gone: the code does pass GitHub and the edge unsealed, and a sealed text
+    // opens for whoever holds the key in the link.
+    expect(page).not.toMatch(
+      /never leaves this browser|safe to paste|is not a secret/i,
+    );
   });
 });

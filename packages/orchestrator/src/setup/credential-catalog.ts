@@ -123,6 +123,12 @@ function credentialRows(spec: HostSpec): Map<string, Credential> {
         what: "the key connected credentials are encrypted under (optional)",
         how: `\`orchestrator secrets rotate GATEWAY_CONNECT_KEY --host ${id} --yes\` mints it; leave it out and Connect stays off`,
       });
+    if (!spec.gateway.remote)
+      put(spec.gateway.edgeSecretFrom, {
+        method: "engine",
+        what: "the secret the app's worker signs the visitor's address with on web sign-in (optional)",
+        how: `\`orchestrator secrets rotate GATEWAY_EDGE_SECRET --host ${id} --yes\` mints it; give the same value to the app's Pages project as GATEWAY_EDGE_SECRET; leave it out and every web sign-in shares one limit`,
+      });
   }
 
   put(spec.image?.pull?.tokenFrom, {

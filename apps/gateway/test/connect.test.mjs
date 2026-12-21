@@ -56,6 +56,9 @@ async function fakeIssuer() {
   let n = 0; // tokens
   let c = 0; // codes
   const state = { expiresIn: 3600, mintExtra: null }; // mintExtra(): what the mint answers beside `key`
+  // Paths that answer a redirect to /captured instead of what they do (state.redirect), and every request
+  // that reached /captured: a redirect that was followed carried its credential there.
+  const captured = [];
   let base = "";
   let asBase = "";
   // The identifier each server's own metadata gives itself (its `resource`).
@@ -126,6 +129,11 @@ async function fakeIssuer() {
         res.end(typeof body === "string" ? body : JSON.stringify(body));
       };
       const form = Object.fromEntries(new URLSearchParams(raw));
+      if (req.url === "/captured") {
+        captured.push({ method: req.method, authorization: req.headers.authorization ?? null, body: raw });
+        return send(200, {});
+      }
+      if (state.redirect?.has(req.url)) return send(302, {}, "application/json", { location: `${req.headers.host ? `http://${req.headers.host}` : base}/captured` });
       if (req.method === "POST" && req.url in challenges()) {
         probes.push({ url: req.url, authorization: req.headers.authorization ?? null });
         return send(401, { error: "unauthorized" }, "application/json", { "www-authenticate": challenges()[req.url] });
@@ -206,6 +214,7 @@ async function fakeIssuer() {
     mints,
     revocations,
     keyRevocations,
+    captured,
     live,
     gets,
     probes,
@@ -1352,4 +1361,51 @@ test("the service's redirect hands `iss` on to the app with the code and the sta
   assert.equal((await hop({ code: "c", state: "s" })).searchParams.has("iss"), false);
   assert.equal((await hop({ code: "c", state: "s", iss: "has space" })).searchParams.has("iss"), false);
   assert.equal((await hop({ code: "c", state: "s", iss: "x".repeat(3000) })).searchParams.has("iss"), false);
+});
+
+// ---- an endpoint that answers with a redirect is a failure, and the redirect is not followed -----------
+
+test("1.7 a token, mint or revoke endpoint that answers a redirect is a failure and carries nothing on: the code, the bearer and the key stay where they were sent", async () => {
+  await disconnectAll();
+  issuer.captured.length = 0;
+  // The token endpoint redirects: the exchange fails as `token`, the mint is never asked, nothing is stored.
+  issuer.state.redirect = new Set(["/auth/oauth2/token"]);
+  const mintsBefore = issuer.mints.length;
+  let u = new URL((await api("POST", "/connect/clanker/start", { token: octo, body: {} })).data.url);
+  let r = await callbackOf("clanker", { code: issuer.issueCode("clanker", u.searchParams.get("code_challenge")), state: u.searchParams.get("state") });
+  assert.equal(errorOf(r), "token");
+  assert.equal(issuer.mints.length, mintsBefore, "no bearer was ever minted");
+  assert.equal((await connectedOf("clanker")).connected, false);
+  // The mint endpoint redirects: the exchange succeeded, the mint is refused as `mint`, no key is held.
+  issuer.state.redirect = new Set(["/mint"]);
+  u = new URL((await api("POST", "/connect/clanker/start", { token: octo, body: {} })).data.url);
+  r = await callbackOf("clanker", { code: issuer.issueCode("clanker", u.searchParams.get("code_challenge")), state: u.searchParams.get("state") });
+  assert.equal(errorOf(r), "mint");
+  assert.equal((await connectedOf("clanker")).connected, false);
+  assert.equal(issuer.live.size, 0, "no key was minted");
+  assert.deepEqual(issuer.captured, [], "neither redirect was followed");
+
+  // The key's own revoke endpoint redirects: the row is kept for a retry (the key is still valid there), not dropped as done.
+  issuer.state.redirect = null;
+  await connectOnce("clanker");
+  const key = await keyOf();
+  issuer.state.redirect = new Set(["/keys/pod"]);
+  assert.equal((await api("DELETE", "/connect/clanker", { token: octo })).status, 204);
+  assert.equal((await connectedOf("clanker")).revokePending, true, "a redirect is not the issuer taking the key");
+  assert.ok(issuer.live.has(key));
+  assert.deepEqual(issuer.captured, [], "the key was not sent on to the redirect's address");
+  issuer.state.redirect = null;
+  await waitFor(() => !issuer.live.has(key), { timeoutMs: 20_000, what: "the retried revoke" });
+
+  // The OAuth revocation endpoint redirects: the same, and the tokens are not sent on.
+  await connectOnce("plain");
+  const revoked = issuer.revocations.length;
+  issuer.state.redirect = new Set(["/revoke"]);
+  assert.equal((await api("DELETE", "/connect/plain", { token: octo })).status, 204);
+  assert.equal((await connectedOf("plain")).revokePending, true);
+  assert.equal(issuer.revocations.length, revoked);
+  assert.deepEqual(issuer.captured, []);
+  issuer.state.redirect = null;
+  await waitFor(() => issuer.revocations.length > revoked, { timeoutMs: 20_000, what: "the retried revocation" });
+  await disconnectAll();
 });

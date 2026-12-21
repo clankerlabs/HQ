@@ -36,6 +36,11 @@
 //      directly). The session cookie is `__Host-` prefixed (SESSION_COOKIE:
 //      Secure, Path=/, no Domain, so no other host of the zone can set or
 //      read it); the script sees who signed in, never the credential.
+//      The sign-in's two start/callback requests carry the visitor's address to gateway for its
+//      per-address limit: `x-gateway-client-ip` plus a MAC over (address, minute) under the
+//      shared secret `GATEWAY_EDGE_SECRET`, sent only when that secret is set (gateway believes
+//      the address only when the MAC verifies; a visitor's own copy of either header is never
+//      forwarded). No secret: nothing is sent and one notice is logged.
 //      `POST /auth/logout` revokes the token on gateway and clears the
 //      cookie. `GET /auth/config` and `GET /auth/whoami` are forwarded; no
 //      other `/auth/*` path is (token minting and listing are the CLI's) --
@@ -55,7 +60,8 @@
 //      `Authorization: Bearer <the cookie's token>`; without the cookie it
 //      is a 401 JSON and never leaves this worker. The browser's own Cookie
 //      and Authorization headers never cross. A state-changing request
-//      (anything but GET/HEAD) must come from THIS origin (`Origin`), and a
+//      (anything but GET/HEAD) must come from THIS origin (`Origin` present and equal;
+//      a write with none is refused), and a
 //      body must be JSON: `SameSite=Lax` alone would let a page on another
 //      host of the zone (a pod's dev server is one) post a form here.
 //      `/w/<ws>/events?wait=` is a long poll; the upstream body is returned
@@ -91,9 +97,10 @@
 //      asking gateway before every request; a browser without THAT host's
 //      `__Host-cn_pod` cookie lands on `GET /auth/pod?next=<the pod URL>` here.
 //      Gated like any route (no session: `/login`, with this URL as `next`).
-//      With one, this worker asks gateway `POST /auth/pod-ticket {host}` with
-//      the session's bearer -- a single-use, 60-second ticket bound to that
-//      host and this person -- and 302s the browser to
+//      With one, this worker asks gateway `POST /auth/pod-ticket {host, bind}` with
+//      the session's bearer (`bind`: the digest of the nonce the gateway set as a cookie
+//      on the pod host, passed in `?bind=`; a malformed one is a 400) -- a single-use,
+//      60-second ticket bound to that host, this person and that browser -- and 302s the browser to
 //      `https://<host>/.cn/auth/callback?ticket=...&next=<path>`, where
 //      gateway turns the ticket into a cookie for that host alone. `next` must
 //      be an https URL of a host under POD_ZONE (a Pages variable; default:
@@ -209,6 +216,8 @@ const BOARD_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 /** A frontend ticket: `cft_` and URL-safe characters. Anything else from gateway is not forwarded. */
 const FRONTEND_TICKET_SHAPE = /^cft_[A-Za-z0-9_-]{20,200}$/;
 const POD_CALLBACK_PATH = "/.cn/auth/callback";
+/** The digest gateway's pod gate puts in the sign-in address (`bind=`): a SHA-256 in hex. */
+const POD_BIND_SHAPE = /^[a-f0-9]{64}$/;
 /** A pod ticket: `cpt_` and URL-safe characters. Anything else from gateway is not forwarded. */
 const TICKET_SHAPE = /^cpt_[A-Za-z0-9_-]{16,128}$/;
 
@@ -485,12 +494,14 @@ function unavailable(e) {
  * sends `Origin` on a cross-origin POST, and a form can only send
  * urlencoded, multipart or text/plain bodies -- so the two checks together
  * refuse a form posted from another host of the zone that the Lax cookie
- * would otherwise ride along with.
+ * would otherwise ride along with. A request with no `Origin` is refused too.
  */
 function refuseForeignWrite(request, url) {
   if (request.method === "GET" || request.method === "HEAD") return null;
-  const origin = request.headers.get("origin");
-  if (origin && origin !== url.origin) return jsonError(403, "foreign_origin", "Writes come from this app only.");
+  // This origin's own, and PRESENT: a browser sets `Origin` on every cross-origin write and on every
+  // same-origin one made by script, so a write that names none was not made by this app's page (as the
+  // socket and the board upload already require).
+  if (request.headers.get("origin") !== url.origin) return jsonError(403, "foreign_origin", "Writes come from this app only.");
   const type = (request.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
   if (request.body !== null && type !== "application/json")
     return jsonError(415, "json_only", "Request bodies are JSON.");
@@ -513,6 +524,8 @@ async function forward(request, url, origin, token, body) {
 /** Re-wrap an upstream answer with mutable headers; the BODY is the upstream stream itself. */
 function relay(upstream, extraHeaders) {
   const headers = new Headers(upstream.headers);
+  // A cookie is this worker's to set (`extraHeaders`), never the gateway's to plant on this origin.
+  headers.delete("set-cookie");
   headers.set("cache-control", "no-store");
   for (const [k, v] of Object.entries(extraHeaders || {})) headers.set(k, v);
   return new Response(upstream.body, { status: upstream.status, statusText: upstream.statusText, headers });
@@ -548,7 +561,8 @@ function podHostOf(next, zone, selfHost) {
   if (u.protocol !== "https:" || u.port !== "" || u.username || u.password) return "";
   const h = u.hostname.toLowerCase();
   if (!zone || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(h)) return "";
-  if (h !== zone && !h.endsWith("." + zone)) return "";
+  // Strictly below the zone: the zone itself is no pod.
+  if (!h.endsWith("." + zone)) return "";
   if (h === selfHost.toLowerCase()) return "";
   return h;
 }
@@ -570,10 +584,15 @@ async function podSignIn(request, url, origin, env) {
   const next = url.searchParams.get("next") || "";
   const host = podHostOf(next, zone, url.hostname);
   if (!host) return jsonError(400, "bad_next", "?next must be the https URL of a pod under " + (zone || "the pod zone") + ".");
+  // `bind` is the digest of the nonce cookie the pod host holds for this sign-in, which gateway's redirect to
+  // this route carried: the ticket then opens only in the browser that holds the cookie. A gateway that
+  // sends none (an older one) gets none back.
+  const bind = url.searchParams.get("bind") || "";
+  if (bind && !POD_BIND_SHAPE.test(bind)) return jsonError(400, "bad_bind", "?bind is the digest the pod's sign-in carries.");
   const upstream = await fetch(new URL(POD_TICKET_PATH, origin).toString(), {
     method: "POST",
     headers: { authorization: "Bearer " + token, "content-type": "application/json", accept: "application/json" },
-    body: JSON.stringify({ host }),
+    body: JSON.stringify(bind ? { host, bind } : { host }),
     redirect: "manual",
   });
   if (upstream.status === 401) {
@@ -796,7 +815,38 @@ function signInGateway(gateways, id) {
   return gateways.find((g) => g.id === id) || null;
 }
 
-async function githubStart(request, url, gateways) {
+// The visitor's address, stated to the gateway whose limits count it. Without it every visitor shares this
+// worker's one address and one anonymous client can fill the bucket for all. `cf-connecting-ip` is the
+// address the platform's edge saw; the MAC over it and the minute, under GATEWAY_EDGE_SECRET (a variable of
+// this worker and a setting of the gateway, the same value), is what lets the gateway believe it: the header
+// alone, written by anyone, is ignored there. No secret (or a short one): nothing is stated, and a notice
+// says so once.
+const EDGE_IP_HEADER = "x-gateway-client-ip";
+const EDGE_MAC_HEADER = "x-gateway-client-mac";
+const EDGE_SECRET_MIN_LENGTH = 16;
+let edgeNoticeShown = false;
+async function edgeHeaders(env, request, gw) {
+  const secret = env && typeof env.GATEWAY_EDGE_SECRET === "string" ? env.GATEWAY_EDGE_SECRET.trim() : "";
+  if (secret.length < EDGE_SECRET_MIN_LENGTH) {
+    if (!edgeNoticeShown) {
+      edgeNoticeShown = true;
+      console.warn(JSON.stringify({ app: "edge_secret_unset", detail: "GATEWAY_EDGE_SECRET is not set (or shorter than 16 characters): the gateway's sign-in limits count this app's address, not the visitor's" }));
+    }
+    return {};
+  }
+  // Only the home gateway shares the secret.
+  if (gw.id) return {};
+  const raw = (request.headers.get("cf-connecting-ip") || "").trim();
+  if (!/^[0-9a-fA-F:.]{2,45}$/.test(raw)) return {};
+  const address = raw.toLowerCase();
+  const minute = Math.floor(Date.now() / 60000);
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode("edge-v1\n" + address + "\n" + minute));
+  const hex = Array.from(new Uint8Array(mac), (b) => b.toString(16).padStart(2, "0")).join("");
+  return { [EDGE_IP_HEADER]: address, [EDGE_MAC_HEADER]: minute + "." + hex };
+}
+
+async function githubStart(request, url, gateways, env) {
   if (request.method !== "GET") return jsonError(405, "method_not_allowed", "GET only.");
   const gw = signInGateway(gateways, url.searchParams.get("gateway") || "");
   if (!gw) return loginFailure("failed", request);
@@ -816,7 +866,7 @@ async function githubStart(request, url, gateways) {
   const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
   const upstream = await fetch(new URL(UPSTREAM_START, origin).toString(), {
     method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json", origin: url.origin },
+    headers: { "content-type": "application/json", accept: "application/json", origin: url.origin, ...(await edgeHeaders(env, request, gw)) },
     body: JSON.stringify({
       provider: "github",
       callbackURL: FINISH_PATH + "?next=" + encodeURIComponent(next) + "&n=" + nonce,
@@ -843,7 +893,7 @@ async function githubStart(request, url, gateways) {
   return new Response(null, { status: 302, headers });
 }
 
-async function githubCallback(request, url, gateways) {
+async function githubCallback(request, url, gateways, env) {
   if (request.method !== "GET") return jsonError(405, "method_not_allowed", "GET only.");
   // The gateway this browser began the sign-in at: its cookie, checked against the list (a value that
   // names no gateway of ours is a sign-in that did not begin here).
@@ -853,7 +903,7 @@ async function githubCallback(request, url, gateways) {
   if (url.searchParams.get("error")) return loginFailure(loginReason(url.searchParams.get("error")), request, undefined, gw);
   const target = new URL(UPSTREAM_CALLBACK, origin);
   target.search = url.search;
-  const headers = new Headers({ accept: "application/json" });
+  const headers = new Headers({ accept: "application/json", ...(await edgeHeaders(env, request, gw)) });
   const cookie = baCookies(request);
   if (cookie) headers.set("cookie", cookie);
   const upstream = await fetch(target.toString(), { method: "GET", headers, redirect: "manual" });
@@ -942,8 +992,8 @@ async function authRoute(request, url, gateways, env, gw = gateways[0]) {
   const key = request.method + " " + bare;
   if (gw !== gateways[0] && !AUTH_ROUTES[key]) return jsonError(404, "not_found", "Not an app route: " + request.method + " " + url.pathname);
   if (gw === gateways[0]) {
-    if (bare === START_PATH) return githubStart(request, url, gateways);
-    if (bare === CALLBACK_PATH) return githubCallback(request, url, gateways);
+    if (bare === START_PATH) return githubStart(request, url, gateways, env);
+    if (bare === CALLBACK_PATH) return githubCallback(request, url, gateways, env);
     if (bare === FINISH_PATH) return githubFinish(request, url, gateways);
     if (bare === GATEWAYS_PATH) return gatewaysRoute(request, url, gateways);
     if (bare === POD_SIGNIN_PATH) return podSignIn(request, url, origin, env);

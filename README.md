@@ -28,7 +28,7 @@ Every step of setting up HQ is a command, so your coding agent can do all of it.
 already use, in the folder where your projects are cloned:
 
 ```text
-Set up HQ for my projects. Fetch https://hqrepo.com/setup.md and follow it step by step. Ask me only for the decisions and approvals it marks. Never ask me to paste a secret into this chat.
+Set up HQ for my projects. Fetch https://hqrepo.com/setup.md and follow it step by step. Show me each command that creates, deletes or stores anything, and wait for my yes before you run it. Never ask me to paste a secret into this chat.
 ```
 
 The runbook it follows is [docs/agent-setup.md](docs/agent-setup.md). It asks only for the choices that are yours

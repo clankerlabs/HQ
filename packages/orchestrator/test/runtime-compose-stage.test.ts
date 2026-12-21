@@ -281,7 +281,7 @@ describe("container provision", () => {
 describe("host down on a machine whose runtime is declared as stage resources", () => {
   const imagesStage = "local-images";
   const images = [
-    res(imagesStage, "docker:index/image:Image", "localhost/hq/factory-base:1"),
+    res(imagesStage, "docker:index/image:Image", "localhost/hq/factory-base:3"),
   ];
   const engineDeps = (
     containers: string,
@@ -338,7 +338,7 @@ describe("host down on a machine whose runtime is declared as stage resources", 
     };
     const steps = await hostDown(thisMachine(), deps, { dryRun: true });
     expect(steps.map(describeStep)).toEqual([
-      "keep image localhost/hq/factory-base:1",
+      "keep image localhost/hq/factory-base:3",
       "delete container traefik",
       "delete network traefik-public",
     ]);
@@ -393,7 +393,7 @@ describe("host down on a machine whose runtime is declared as stage resources", 
     const t = stageDeps({ [imagesStage]: images });
     const steps = await removeImages(thisMachine(), t.deps);
     expect(steps.map(describeStep)).toEqual([
-      "keep image localhost/hq/factory-base:1",
+      "keep image localhost/hq/factory-base:3",
     ]);
     expect(t.calls.map((c) => c.op)).toEqual(["open", "export", "destroy"]);
   });

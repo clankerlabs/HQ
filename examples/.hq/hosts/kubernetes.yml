@@ -78,7 +78,7 @@ state:
 # GitHub App it acts as is created by `orchestrator setup github-app`.
 gateway:
   host: api.example.dev
-  imageTag: v1.24.0
+  imageTag: v3.0.0
   app:
     # The host serves the web app people sign in through, out of the same image.
     serve: host

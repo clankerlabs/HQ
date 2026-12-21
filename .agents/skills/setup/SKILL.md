@@ -30,11 +30,9 @@ When a board is set up (`docs/board.md`), post the missing names as ONE task for
 
 ## With only a phone, or in a sandbox that is thrown away
 
-The engine then runs in this HQ's workflow, never where the agent is, and the person types
-each value into a page that seals it in their browser. Except: a sandbox with Docker Engine and
-compose runs a `docker` host itself (below), its state a folder that ends with the sandbox
-(`--state ephemeral`; `hq state export` keeps it). The whole order is in
-[docs/agent-setup.md](../../../docs/agent-setup.md#with-only-a-phone); in short:
+The engine then runs in this HQ's workflow, never where the agent is, and the person types each value into a
+page that seals it in their browser. (A sandbox with Docker Engine and compose runs a `docker` host itself, below,
+with `--state ephemeral`.) The whole order is in [docs/agent-setup.md](../../../docs/agent-setup.md#with-only-a-phone); in short:
 
 1. Push this HQ to GitHub with the host file and its workflow (`pnpm hq init workflow --host <id>`
    writes it, pinned), and have the person add the one Actions secret, `REPLICATOR_STATE_TOKEN`.
@@ -62,7 +60,7 @@ your own machine"; docs/known-limits.md, "A host on this machine").
 
 ```sh
 pnpm hq init host --profile docker
-pnpm hq init devcontainer --dir ../<name> --name <name> --port web=<port>:public:/ --image localhost/hq/factory-base:1
+pnpm hq init devcontainer --dir ../<name> --name <name> --port web=<port>:public:/ --image localhost/hq/factory-base:3
 pnpm hq validate ../<name>/.devcontainer/devcontainer.json --host local
 pnpm hq plan host local
 pnpm hq host images --host local
@@ -79,12 +77,18 @@ the server on `0.0.0.0`. Ask before `host images` and `host up`: they build imag
 and take port 80 of the loopback (`--port` on `init host` when it is taken). Remove it with
 `container teardown` (the same flags), then `host down --host local --yes`.
 
-## Where this is
+## Where, and who does the steps
 
-First find out what this place can do (changes nothing; [`where`](../../../docs/cli.md#where)): `pnpm hq where --json`.
-Read `recommendation`: `place` `docker` is the `docker` profile of step 2; `in-place` is `pnpm hq sandbox setup` and none
-of the steps below; `none` means a server (`ssh`, `aws`, `hetzner`) and step 1 asks for it. Tell the person what `notes`
-says: the proxy and CA, hosts to allow (`pnpm hq egress hosts --host <host id>`), a home folder that does not survive.
+Ask first, in one message, unless the request already says (wording:
+[docs/agent-setup.md](../../../docs/agent-setup.md#start-here-where-it-runs-and-who-does-the-steps)): **where should it run**, here in
+this environment or on GitHub in a cloud they control, and **who does the steps**: you, they by hand, a Claude on their computer, or the
+Claude app on a phone. Then:
+
+- **Here**: `pnpm hq where --json` (changes nothing; [`where`](../../../docs/cli.md#where)), read `recommendation`: `docker` is the
+  `docker` profile of step 2; `in-place` is `pnpm hq sandbox setup` and [docs/sandboxes.md](../../../docs/sandboxes.md), none of the
+  steps below; `none` means a server, and step 1 asks for it. Tell the person what `notes` says: the proxy and CA, hosts to allow
+  (`pnpm hq egress hosts --host <host id>`), a home folder that does not survive.
+- **GitHub**: the Steps below, then the runbook's step 12; from a phone or a throwaway sandbox, "With only a phone", above.
 
 ## Steps
 
@@ -188,10 +192,7 @@ says: the proxy and CA, hosts to allow (`pnpm hq egress hosts --host <host id>`)
 ## Later
 
 ```sh
-pnpm hq host converge --host <host id> --fleet .hq/factory.yml
-pnpm hq host trust --host <host id>
-pnpm hq host down --host <host id> --dry-run
+pnpm hq host converge --host <host id> --fleet .hq/factory.yml   # applies a changed host file
+pnpm hq host trust --host <host id>                              # records the host's new ssh key after a rebuild
+pnpm hq host down --host <host id> --dry-run                     # removes it; needs --yes: read the dry run with the person first
 ```
-
-`host converge` applies a changed host file; `host trust` records the host's new ssh key after a
-rebuild; `host down` removes the host and needs `--yes`: read the dry run with the person first.

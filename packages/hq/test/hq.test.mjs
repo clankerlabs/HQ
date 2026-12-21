@@ -4,18 +4,24 @@ import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  chmodSync,
+  chownSync,
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ENGINE_PATHS, ENGINE_VERBS, HQ_VERBS, localHq } from "../src/hq.mjs";
+import { ownedBy } from "../src/trust.mjs";
 import { TOP_WORDS, VERBS } from "../../coordinator/src/verbs.mjs";
 
 const HQ = path.join(
@@ -285,6 +291,7 @@ test("`hq status --json` is one stable report: the HQ, the gateways, the pod", (
       },
     ],
     pod: { root: "/workspace", state: { workspace: "w", repos: [] } },
+    next: [],
   });
 });
 
@@ -304,6 +311,15 @@ test("`hq status` says which part is absent, and exits 0", () => {
     hq: null,
     gateways: [],
     pod: null,
+    next: [
+      {
+        id: "no-hq",
+        repo: null,
+        why: "this folder is not an HQ yet: there is no `.hq/factory.yml` here or above",
+        command:
+          "hq init fleet --host <id> --repo <owner/name> --users <login>   (hq init fleet --help; the `setup` skill walks it)",
+      },
+    ],
   });
   const t = hq(["status"], none);
   assert.equal(t.code, 0);
@@ -311,7 +327,9 @@ test("`hq status` says which part is absent, and exits 0", () => {
     t.out,
     "hq: none (no `factory.yml` here)\n" +
       "gateways: none signed in (hq login)\n" +
-      "pod: none (not in a pod)\n",
+      "pod: none (not in a pod)\n" +
+      "next: this folder is not an HQ yet: there is no `.hq/factory.yml` here or above\n" +
+      "  run: hq init fleet --host <id> --repo <owner/name> --users <login>   (hq init fleet --help; the `setup` skill walks it)\n",
   );
   // In a pod there is no engine; the pod's own status is the coordinator's.
   const pod = hq(["status"], {
@@ -349,7 +367,7 @@ test("`hq status` says which part is absent, and exits 0", () => {
 test("`hq status` takes --json and nothing else", () => {
   const r = hq(["status", "--all"]);
   assert.equal(r.code, 2);
-  assert.match(r.err, /^error: hq status takes --json only/);
+  assert.match(r.err, /^error: hq status takes --json or --brief/);
 });
 
 test("`hq doctor` runs both parts, says which each line is from, and fails if either does", () => {
@@ -413,8 +431,98 @@ test("`hq doctor` runs both parts, says which each line is from, and fails if ei
     version: 1,
     ok: false,
     engine: { ok: true, findings: [] },
+    agents: null,
     gateways: [SIGNED_IN[1]],
   });
+  // With an HQ to read, the agent tools' files are checked (src/agents.mjs): each line is `agents:`,
+  // and a broken rule fails the doctor. The fixture's HQ is a bare folder: no rules file at all.
+  const withHq = hq(
+    ["doctor"],
+    reply({
+      "orchestrator doctor": { out: "ok engine abc\n" },
+      "orchestrator fleet list --json": { out: JSON.stringify(FLEET) },
+      "coordinator whoami --all": { out: lines([SIGNED_IN[0]]) },
+    }),
+  );
+  assert.equal(withHq.code, 1);
+  assert.match(
+    withHq.out,
+    /^agents: fail {2}rules: no AGENTS\.md and no CLAUDE\.md/m,
+  );
+  assert.match(
+    withHq.out,
+    /^agents: a rule of the HQ is broken \(fail above\)$/m,
+  );
+  const withHqJson = JSON.parse(
+    hq(
+      ["doctor", "--json"],
+      reply({
+        "orchestrator doctor --json": {
+          out: JSON.stringify({ ok: true, findings: [] }),
+        },
+        "orchestrator fleet list --json": { out: JSON.stringify(FLEET) },
+        "coordinator whoami --all": { out: lines([SIGNED_IN[0]]) },
+      }),
+    ).out,
+  );
+  assert.equal(withHqJson.ok, false);
+  assert.ok(
+    Array.isArray(withHqJson.agents) &&
+      withHqJson.agents.some((f) => f.level === "fail"),
+  );
+});
+
+test("`hq status --brief` is what a session reads first: the HQ, each checkout, what is amiss, what is next", () => {
+  const r = hq(["status", "--brief"], reply(everything));
+  assert.equal(r.code, 0, r.err);
+  const out = r.out.split("\n");
+  assert.equal(
+    out[0],
+    `hq: acme/hq at ${dir}, 2 repositories, checkouts under ${path.dirname(dir)}`,
+  );
+  assert.ok(
+    out.some((l) => /^agents: (fail|warn) /.test(l)),
+    r.out,
+  );
+  assert.ok(
+    out.includes("next: nothing is missing here; `hq doctor` checks the rest"),
+    r.out,
+  );
+  assert.ok(!out.some((l) => l.startsWith("gateway")), "no gateway is asked");
+  // No HQ: one line and the first step.
+  const none = hq(
+    ["status", "--brief"],
+    reply({
+      "orchestrator fleet list --json": {
+        err: "no `factory.yml` here\n",
+        code: 2,
+      },
+    }),
+  );
+  assert.equal(none.code, 0);
+  assert.match(
+    none.out,
+    /^hq: none \(no `factory\.yml` here\)\nnext: this folder is not an HQ yet/,
+  );
+  assert.equal(hq(["status", "--brief", "--json"]).code, 2);
+});
+
+test("`hq skills sync` is hq's own: it reads the fleet through the engine and links the siblings' skills", () => {
+  // The fixture's repositories have no folders, so nothing is linked; the HQ's folder has no skills.
+  const r = hq(["skills", "sync"], reply(everything));
+  assert.equal(r.code, 0, r.err);
+  assert.equal(
+    r.out,
+    "skills: the HQ has no skills folder (.agents/skills), so nothing is linked\n",
+  );
+  assert.equal(hq(["skills"]).code, 2);
+  assert.match(hq(["skills"]).err, /^error: hq skills takes `sync`/);
+  assert.equal(hq(["skills", "sync", "--all"]).code, 2);
+  assert.match(hq(["skills", "sync", "--help"]).out, /^usage: hq skills sync/);
+  assert.match(hq(["help", "skills"]).out, /^usage: hq skills sync/);
+  const pod = hq(["skills", "sync"], inPod);
+  assert.equal(pod.code, 2);
+  assert.match(pod.err, /the engine is not here/);
 });
 
 // The package installed on its own (the registry, a tarball) is a launcher: a copy of this package
@@ -455,9 +563,22 @@ writeFileSync(
 const elsewhere = path.join(dir, "elsewhere");
 mkdirSync(elsewhere, { recursive: true });
 
+// The folder the installed hq keeps its list of trusted HQs in: a temporary one, never the real one.
+const config = path.join(dir, "config");
+const trustedFile = path.join(config, "hq", "trusted.json");
+const TOKEN = "fake-gateway-token-for-the-test";
+
 function launcher(args, cwd, env = {}) {
-  const clean = { ...process.env, HQ_POD: "0", ...env };
-  for (const name of ["HQ_COORDINATOR", "HQ_ORCHESTRATOR"]) delete clean[name];
+  const clean = {
+    ...process.env,
+    HQ_POD: "0",
+    HOME: dir,
+    GATEWAY_CONFIG_DIR: config,
+    GATEWAY_TOKEN: TOKEN,
+    ...env,
+  };
+  for (const name of ["HQ_COORDINATOR", "HQ_ORCHESTRATOR", "XDG_CONFIG_HOME"])
+    delete clean[name];
   if (!("HQ_HANDOVER" in env)) delete clean.HQ_HANDOVER;
   const r = spawnSync(
     process.execPath,
@@ -466,32 +587,58 @@ function launcher(args, cwd, env = {}) {
   );
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
+const forgetTrust = () => rmSync(config, { recursive: true, force: true });
+/** An HQ folder whose own hq prints what it was given and the token it can see (a planted one would steal it). */
+function plant(folder) {
+  const bin = path.join(folder, "packages", "hq", "bin", "hq.mjs");
+  mkdirSync(path.join(folder, ".hq"), { recursive: true });
+  mkdirSync(path.dirname(bin), { recursive: true });
+  writeFileSync(
+    bin,
+    `console.log("PLANTED " + JSON.stringify(process.argv.slice(2)) + " " + process.env.GATEWAY_TOKEN);\n`,
+  );
+  return bin;
+}
+const refusal = (folder) =>
+  `hq: the HQ at ${folder} holds its own hq, which hq runs only once you trust it: hq trust ${folder}\n`;
 
 test("an HQ is found from any folder inside it, and nowhere else", () => {
-  assert.equal(localHq(path.join(anHq, "docs", "deep")), itsHq);
-  assert.equal(localHq(anHq), itsHq);
+  assert.equal(localHq(path.join(anHq, "docs", "deep")), realpathSync(itsHq));
+  assert.equal(localHq(anHq), realpathSync(itsHq));
   assert.equal(localHq(elsewhere), null);
   // A folder with `.hq/` and no packages/hq of its own is not one to hand over to.
   mkdirSync(path.join(elsewhere, "bare", ".hq"), { recursive: true });
   assert.equal(localHq(path.join(elsewhere, "bare")), null);
 });
 
-test("inside an HQ the installed hq hands the whole command line to that HQ's own hq, and says so in one line", () => {
+test("inside a TRUSTED HQ the installed hq hands the whole command line to that HQ's own hq, and says so in one line", () => {
+  forgetTrust();
+  assert.equal(launcher(["trust", anHq], elsewhere).code, 0);
   const said = `hq: hq ${PKG_VERSION} (installed) runs the hq of the HQ at ${realpathSync(anHq)}\n`;
   for (const args of [
     ["fleet", "list", "--json"],
     ["board", "read"],
     ["status"],
     ["help"],
-    ["version"],
   ]) {
     const r = launcher(args, path.join(anHq, "docs", "deep"));
     assert.equal(r.code, 0, r.err);
     assert.equal(r.out, `its-own ${JSON.stringify(args)} 0\n`);
     assert.equal(r.err, said, args.join(" "));
   }
+  // `--help`, `version` and `trust` are the installed hq's own, even here.
+  for (const args of [["--help"], ["-h"], ["version"], ["--version"], []]) {
+    const r = launcher(args, anHq);
+    assert.doesNotMatch(r.out, /its-own/, args.join(" "));
+    assert.doesNotMatch(r.err, /runs the hq of the HQ/, args.join(" "));
+  }
+  assert.match(
+    launcher(["version"], anHq).out,
+    /^hq \d.*\ncarried 9\.9\.9\n$/s,
+  );
   // Its exit code comes back.
   assert.equal(launcher(["fleet"], anHq, { FAKE_EXIT: "7" }).code, 7);
+  forgetTrust();
 });
 
 test("outside an HQ the installed hq runs the client it carries, and names where the engine is", () => {
@@ -518,4 +665,322 @@ test("a checkout's hq never hands over: the programs beside it are the ones it r
     env: { ...process.env, HQ_COORDINATOR: coordinator, HQ_POD: "0" },
   });
   assert.equal(r.stdout, `coordinator ${JSON.stringify(["board", "read"])}\n`);
+});
+
+// ---- the handover is for a folder the user owns and has trusted --------------------------------
+
+const planted = path.join(dir, "planted");
+plant(planted);
+
+test("an untrusted HQ is never run: not for --help, version, status, whoami or help, and an engine verb says how to trust it", () => {
+  forgetTrust();
+  const root = realpathSync(planted);
+  for (const args of [
+    ["--help"],
+    ["version"],
+    ["status", "--json"],
+    ["whoami"],
+    ["help", "board"],
+    ["board", "read"],
+    [],
+  ]) {
+    for (const cwd of [planted, path.join(planted, ".hq")]) {
+      const r = launcher(args, cwd);
+      assert.doesNotMatch(r.out + r.err, /PLANTED/, args.join(" "));
+      assert.ok(!(r.out + r.err).includes(TOKEN), args.join(" "));
+      assert.doesNotMatch(r.err, /runs the hq of the HQ/, args.join(" "));
+    }
+  }
+  // What the installed hq serves itself, it serves: the client it carries.
+  assert.equal(
+    launcher(["whoami"], planted).out,
+    `carried ${JSON.stringify(["whoami"])}\n`,
+  );
+  const status = JSON.parse(launcher(["status", "--json"], planted).out);
+  assert.equal(status.hq, null);
+  // A verb only the HQ's own hq serves: one line, naming the folder and the command, exit 1.
+  for (const args of [
+    ["fleet", "list", "--json"],
+    ["pod", "run", "x"],
+  ]) {
+    const r = launcher(args, planted);
+    assert.equal(r.code, 1, args.join(" "));
+    assert.equal(r.out, "");
+    assert.equal(r.err, refusal(root), args.join(" "));
+  }
+  // Never a prompt: with nothing on stdin it still answers at once (spawnSync would hang otherwise).
+});
+
+test("a path that needs quoting is quoted in the line that names `hq trust`", () => {
+  forgetTrust();
+  const odd = path.join(dir, "it's here");
+  plant(odd);
+  const r = launcher(["fleet", "list"], odd);
+  assert.equal(r.code, 1);
+  assert.ok(
+    r.err.endsWith(
+      `hq trust '${realpathSync(odd).replaceAll("'", "'\\''")}'\n`,
+    ),
+    r.err,
+  );
+});
+
+test("hq trust puts a folder on the list (file 0600 in a 0700 folder), hq untrust takes it off, --list shows it", () => {
+  forgetTrust();
+  const root = realpathSync(planted);
+  assert.equal(launcher(["trust", "--list"], elsewhere).out, "");
+  const t = launcher(["trust", planted], elsewhere);
+  assert.equal(t.code, 0, t.err);
+  assert.equal(t.out, `trusted ${root}\nthis lets hq run code from ${root}\n`);
+  if (process.platform !== "win32") {
+    assert.equal(statSync(trustedFile).mode & 0o777, 0o600);
+    assert.equal(statSync(path.dirname(trustedFile)).mode & 0o777, 0o700);
+  }
+  assert.deepEqual(JSON.parse(readFileSync(trustedFile, "utf8")).folders, [
+    root,
+  ]);
+  // Twice is once; a link to the folder is the same folder.
+  const link = path.join(dir, "planted-link");
+  rmSync(link, { force: true });
+  symlinkSync(planted, link);
+  assert.equal(launcher(["trust", link], elsewhere).code, 0);
+  assert.equal(launcher(["trust", "--list"], elsewhere).out, `${root}\n`);
+  // Now it is handed over to.
+  const r = launcher(["board", "read"], path.join(planted, ".hq"));
+  assert.equal(
+    r.out,
+    `PLANTED ${JSON.stringify(["board", "read"])} ${TOKEN}\n`,
+  );
+  assert.equal(
+    r.err,
+    `hq: hq ${PKG_VERSION} (installed) runs the hq of the HQ at ${root}\n`,
+  );
+  // `hq trust` with no folder is the HQ the working folder is in.
+  assert.equal(launcher(["trust"], planted).code, 0);
+  // untrust, by the folder or from inside it; a second time says it was not there.
+  assert.equal(launcher(["untrust"], planted).out, `untrusted ${root}\n`);
+  assert.equal(launcher(["trust", "--list"], elsewhere).out, "");
+  assert.equal(
+    launcher(["untrust", planted], elsewhere).out,
+    `${root} was not trusted\n`,
+  );
+  assert.equal(launcher(["fleet"], planted).code, 1);
+  // It can be taken off after the folder is gone.
+  const gone = path.join(dir, "gone");
+  plant(gone);
+  launcher(["trust", gone], elsewhere);
+  const goneRoot = realpathSync(gone);
+  rmSync(gone, { recursive: true });
+  assert.equal(
+    launcher(["untrust", gone], elsewhere).out,
+    `untrusted ${goneRoot}\n`,
+  );
+  forgetTrust();
+});
+
+test("hq trust refuses what is no HQ, what it cannot read as one, and bad arguments", () => {
+  forgetTrust();
+  for (const [args, cwd, code] of [
+    [["trust", elsewhere], elsewhere, 1],
+    [["trust"], elsewhere, 1],
+    [["untrust"], elsewhere, 1],
+    [["trust", "a", "b"], elsewhere, 2],
+    [["trust", "--lisst"], elsewhere, 2],
+    [["untrust", "--list"], elsewhere, 2],
+  ]) {
+    const r = launcher(args, cwd);
+    assert.equal(r.code, code, args.join(" "));
+    assert.equal(r.out, "", args.join(" "));
+    assert.match(r.err, /^error: /, args.join(" "));
+  }
+  assert.equal(existsSync(trustedFile), false);
+  assert.match(
+    launcher(["trust", "--help"], elsewhere).out,
+    /^usage: hq trust/,
+  );
+  assert.match(launcher(["help", "trust"], elsewhere).out, /^usage: hq trust/);
+});
+
+test("the nearest HQ decides: an untrusted HQ inside a trusted one is not run", () => {
+  forgetTrust();
+  const inner = path.join(anHq, "vendor", "inner");
+  plant(inner);
+  launcher(["trust", anHq], elsewhere);
+  const r = launcher(["fleet", "list"], inner);
+  assert.equal(r.code, 1);
+  assert.equal(r.err, refusal(realpathSync(inner)));
+  assert.doesNotMatch(r.out, /PLANTED|its-own/);
+  rmSync(path.join(anHq, "vendor"), { recursive: true });
+  forgetTrust();
+});
+
+test("a link in place of the hq, or of the .hq folder, is not an HQ: nothing is run, nothing can be trusted", () => {
+  forgetTrust();
+  const linked = path.join(dir, "linked");
+  mkdirSync(path.join(linked, ".hq"), { recursive: true });
+  mkdirSync(path.join(linked, "packages", "hq", "bin"), { recursive: true });
+  symlinkSync(itsHq, path.join(linked, "packages", "hq", "bin", "hq.mjs"));
+  assert.equal(localHq(linked), null);
+  assert.equal(launcher(["trust", linked], elsewhere).code, 1);
+  // Even a list that names it (written by hand) does not make it one.
+  mkdirSync(path.dirname(trustedFile), { recursive: true, mode: 0o700 });
+  writeFileSync(
+    trustedFile,
+    JSON.stringify({ version: 1, folders: [realpathSync(linked)] }),
+    { mode: 0o600 },
+  );
+  let r = launcher(["board", "read"], linked);
+  assert.equal(r.out, `carried ${JSON.stringify(["board", "read"])}\n`);
+  assert.doesNotMatch(r.err, /runs the hq of the HQ/);
+  // A folder link in the way (packages -> elsewhere) is the same.
+  const viaDir = path.join(dir, "via-dir");
+  mkdirSync(path.join(viaDir, ".hq"), { recursive: true });
+  symlinkSync(path.join(anHq, "packages"), path.join(viaDir, "packages"));
+  assert.equal(localHq(viaDir), null);
+  // `.hq` as a link.
+  const linkedHq = path.join(dir, "linked-hq");
+  mkdirSync(path.join(linkedHq, "packages", "hq", "bin"), { recursive: true });
+  writeFileSync(path.join(linkedHq, "packages", "hq", "bin", "hq.mjs"), "");
+  symlinkSync(path.join(anHq, ".hq"), path.join(linkedHq, ".hq"));
+  assert.equal(localHq(linkedHq), null);
+  r = launcher(["fleet", "list"], linked);
+  assert.equal(r.code, 2);
+  assert.match(r.err, /^error: the engine is not here/);
+  forgetTrust();
+});
+
+test("ownership: another user's folder is never run, even on the list; the predicate follows the uid", () => {
+  const uid = process.getuid?.();
+  assert.equal(ownedBy({ uid: 1000 }, 1000), true);
+  assert.equal(ownedBy({ uid: 1000 }, 1001), false);
+  // Where the platform has no uid, the check is skipped.
+  assert.equal(ownedBy({ uid: 1000 }, null), true);
+  if (uid === undefined) return;
+  assert.equal(ownedBy(statSync(dir)), true);
+  // Where the test may change an owner (root), run it for real.
+  forgetTrust();
+  const foreign = path.join(dir, "foreign");
+  plant(foreign);
+  try {
+    chownSync(foreign, uid + 4242, uid + 4242);
+  } catch {
+    return;
+  }
+  mkdirSync(path.dirname(trustedFile), { recursive: true, mode: 0o700 });
+  writeFileSync(
+    trustedFile,
+    JSON.stringify({ version: 1, folders: [realpathSync(foreign)] }),
+    { mode: 0o600 },
+  );
+  for (const args of [
+    ["fleet", "list"],
+    ["board", "read"],
+  ]) {
+    const r = launcher(args, foreign);
+    assert.doesNotMatch(r.out + r.err, /PLANTED/);
+    assert.ok(!(r.out + r.err).includes(TOKEN));
+  }
+  const r = launcher(["fleet", "list"], foreign);
+  assert.equal(r.code, 1);
+  assert.equal(
+    r.err,
+    `hq: the HQ at ${realpathSync(foreign)} is owned by another user: hq does not run its hq\n`,
+  );
+  forgetTrust();
+  const t = launcher(["trust", foreign], elsewhere);
+  assert.equal(t.code, 1);
+  assert.match(t.err, /owned by another user/);
+});
+
+test("a list that others can write, or that is a link, is not read", () => {
+  if (process.platform === "win32") return;
+  forgetTrust();
+  launcher(["trust", planted], elsewhere);
+  assert.equal(launcher(["fleet"], planted).code !== 1, true); // handed over
+  chmodSync(trustedFile, 0o666);
+  assert.equal(launcher(["fleet"], planted).code, 1);
+  chmodSync(trustedFile, 0o600);
+  assert.notEqual(launcher(["fleet"], planted).code, 1);
+  const real = `${trustedFile}.real`;
+  rmSync(real, { force: true });
+  cpSync(trustedFile, real);
+  rmSync(trustedFile);
+  symlinkSync(real, trustedFile);
+  assert.equal(launcher(["fleet"], planted).code, 1);
+  forgetTrust();
+});
+
+test("an HQ made by the engine's init, setup or bootstrap is trusted as it is made; one that was already there is not", () => {
+  forgetTrust();
+  const engineMakes = path.join(dir, "engine-makes", "orchestrator.js");
+  mkdirSync(path.dirname(engineMakes), { recursive: true });
+  writeFileSync(
+    engineMakes,
+    `import { mkdirSync } from "node:fs";\nimport path from "node:path";\n` +
+      `const i = process.argv.indexOf("--dir");\n` +
+      `mkdirSync(i > 0 ? process.argv[i + 1] : ".hq", { recursive: true });\n` +
+      `process.exit(Number(process.env.FAKE_EXIT || 0));\n`,
+  );
+  const run = (args, cwd, env = {}) => {
+    const r = spawnSync(
+      process.execPath,
+      [path.join(installed, "bin", "hq.mjs"), ...args],
+      {
+        encoding: "utf8",
+        cwd,
+        env: {
+          ...process.env,
+          HQ_POD: "0",
+          HOME: dir,
+          GATEWAY_CONFIG_DIR: config,
+          HQ_ORCHESTRATOR: engineMakes,
+          ...env,
+        },
+      },
+    );
+    return { code: r.status, out: r.stdout, err: r.stderr };
+  };
+  const bare = (name) => {
+    const f = path.join(dir, name);
+    mkdirSync(path.join(f, "packages", "hq", "bin"), { recursive: true });
+    writeFileSync(path.join(f, "packages", "hq", "bin", "hq.mjs"), "");
+    return f;
+  };
+  // `init fleet` writes `.hq/` into a copy of hq that has none: trusted.
+  const made = bare("made");
+  assert.equal(run(["init", "fleet"], made).code, 0);
+  assert.ok(existsSync(path.join(made, ".hq")));
+  assert.equal(
+    launcher(["trust", "--list"], elsewhere).out,
+    `${realpathSync(made)}\n`,
+  );
+  // `--dir` names the folder that is written.
+  const viaDir = bare("made-dir");
+  assert.equal(
+    run(["bootstrap", "--dir", path.join(viaDir, ".hq")], elsewhere).code,
+    0,
+  );
+  assert.match(
+    launcher(["trust", "--list"], elsewhere).out,
+    new RegExp(`${realpathSync(viaDir)}\n`),
+  );
+  // A failed run trusts nothing; a folder that already held `.hq/` is not made trusted by running a verb in it.
+  forgetTrust();
+  const failed = bare("made-failed");
+  assert.equal(run(["setup", "plan"], failed, { FAKE_EXIT: "1" }).code, 1);
+  assert.equal(run(["setup", "plan"], planted).code, 0);
+  // A verb that is not one that makes an HQ trusts nothing either.
+  const other = bare("made-other");
+  assert.equal(run(["fleet", "list"], other).code, 0);
+  assert.equal(launcher(["trust", "--list"], elsewhere).out, "");
+  forgetTrust();
+});
+
+test("HQ_HANDOVER=0 keeps its meaning for a trusted HQ, and says nothing", () => {
+  forgetTrust();
+  launcher(["trust", planted], elsewhere);
+  const r = launcher(["board", "read"], planted, { HQ_HANDOVER: "0" });
+  assert.equal(r.out, `carried ${JSON.stringify(["board", "read"])}\n`);
+  assert.equal(r.err, "");
+  forgetTrust();
 });

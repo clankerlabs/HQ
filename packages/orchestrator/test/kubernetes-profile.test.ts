@@ -196,7 +196,7 @@ describe("the host spec the profile writes", () => {
       loadBalancer: true,
       certIssuer: "letsencrypt-dns",
       gateway: true,
-      gatewayTag: "v1.24.0",
+      gatewayTag: "v3.0.0",
       imageNamespace: "ghcr.io/acme",
       imageSigner: "acme/hq@main",
     });

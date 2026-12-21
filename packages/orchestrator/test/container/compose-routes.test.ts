@@ -184,7 +184,7 @@ describe("generated compose (legacy NAMES, never legacy state)", () => {
         reservedNames: [],
       }),
     );
-    expect(mdoc.services.app.image).toBe("ghcr.io/clankerlabs/factory-base:1");
+    expect(mdoc.services.app.image).toBe("ghcr.io/clankerlabs/factory-base:3");
     expect(mdoc.services.app.runtime).toBeUndefined();
   });
 });
@@ -361,7 +361,7 @@ describe("the pod compose", () => {
     const { input } = alicePod();
     const doc = podComposeDocument({
       ...input,
-      netImage: "localhost/hq/factory-base:1",
+      netImage: "localhost/hq/factory-base:3",
     }) as { services: Record<string, Service> };
     expect(doc.services.net!.pull_policy).toBe("never");
     expect(doc.services.hello!.pull_policy).toBe("always");
@@ -385,7 +385,7 @@ describe("the pod compose", () => {
     ]);
     const net = doc.services.net!;
     expect(net).toMatchObject({
-      image: "ghcr.io/clankerlabs/factory-base:1",
+      image: "ghcr.io/clankerlabs/factory-base:3",
       pull_policy: "always",
       restart: "unless-stopped",
       environment: {
@@ -414,7 +414,7 @@ describe("the pod compose", () => {
         retries: 36,
       },
     });
-    expect(POD_NET_IMAGE).toBe("ghcr.io/clankerlabs/factory-base:1");
+    expect(POD_NET_IMAGE).toBe("ghcr.io/clankerlabs/factory-base:3");
     expect(net.volumes).toEqual([
       "tailscale-state:/var/lib/tailscale",
       "pod-state:/opt/factory/pod/state",
@@ -455,10 +455,10 @@ describe("the pod compose", () => {
     // A mirrored base image is an explicit override, per pod.
     const mirrored = podComposeDocument({
       ...input,
-      netImage: "registry.acme.example/factory-base:1",
+      netImage: "registry.acme.example/factory-base:3",
     }) as { services: Record<string, Service> };
     expect(mirrored.services.net!.image).toBe(
-      "registry.acme.example/factory-base:1",
+      "registry.acme.example/factory-base:3",
     );
   });
 

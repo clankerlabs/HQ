@@ -23,6 +23,7 @@ import { cleartextProblem, originOf } from "../src/gateways.mjs";
 import { runMcp } from "../src/mcp.mjs";
 import { hqSkills } from "../src/skills.mjs";
 import { runBoard } from "../src/board-cli.mjs";
+import * as worktrees from "../src/worktree.mjs";
 import { clear as clearReport, openTerminal, segment, stripControls, terminalEmitter, wrapForTmux } from "../src/status-osc.mjs";
 import { UsageError, findVerb, helpText, parseVerb, usageOf, verbsOf } from "../src/verbs.mjs";
 
@@ -245,7 +246,7 @@ async function logout() {
 // `mcp` asks for itself: it answers the protocol whoever it is run as, and each tool call refuses a
 // person's identity with the reason, so an agent is told why instead of finding no server.
 // `agent clear` only writes to the terminal.
-const NEEDS_NO_IDENTITY = new Set(["help", "version", "whoami", "mcp", "agent clear"]);
+const NEEDS_NO_IDENTITY = new Set(["help", "version", "whoami", "mcp", "agent clear", "worktree add", "worktree list", "worktree remove", "worktree prune"]);
 const PERSON_ONLY = new Set(["login", "logout"]);
 
 /** A count given on the command line: a whole number, at least `min`. */
@@ -254,6 +255,62 @@ function count(name, fallback, min = 0) {
   const n = Number(flags[name]);
   if (!Number.isInteger(n) || n < min) usageExit(`--${name} is a whole number${min ? ` of at least ${min}` : ""}`, cmd);
   return n;
+}
+
+// ---- worktrees ---------------------------------------------------------------
+
+/** What a Claude Code worktree hook is given on stdin (JSON), or {}. */
+function hookInput() {
+  try {
+    const t = readFileSync(0, "utf8").trim();
+    return t ? JSON.parse(t) : {};
+  } catch {
+    return die("--claude: stdin is not the hook's JSON", 1);
+  }
+}
+
+function worktreeVerb() {
+  const cwd = process.cwd();
+  const show = (rows) => {
+    for (const r of rows) out(r);
+  };
+  try {
+    if (cmd === "worktree add") {
+      let label = args[0];
+      let at = cwd;
+      if (flags.claude) {
+        const hook = hookInput();
+        label = worktrees.labelFrom(hook.name ?? label ?? "");
+        at = hook.cwd || cwd;
+      }
+      if (!label) usageExit("a label is needed: hq worktree add <label>", cmd);
+      const made = worktrees.add({ cwd: at, label, repos: flags.repo ?? [], all: !!flags.all, from: flags.from, detach: !!flags.detach });
+      // A Claude Code hook reads the folder to work in from the last line of stdout.
+      if (flags.claude) return console.log(made[0].path);
+      if (!flags.json) for (const m of made) log(`${m.created ? "made" : "found"} ${m.path}${m.branch ? ` on ${m.branch}` : ""}`);
+      return show(made);
+    }
+    if (cmd === "worktree list") {
+      const rows = worktrees.list({ cwd }).map(worktrees.publicView);
+      if (flags.json) return console.log(JSON.stringify(rows, null, 2));
+      return show(rows);
+    }
+    if (cmd === "worktree remove") {
+      let target = args[0];
+      if (flags.claude) target = hookInput().worktree_path ?? target;
+      if (!target) usageExit("a label or a path is needed: hq worktree remove <label|path>", cmd);
+      const done = worktrees.remove({ cwd, target });
+      show(done);
+      if (done.some((d) => !d.removed)) process.exit(1);
+      return;
+    }
+    const hours = flags.hours === undefined ? 24 : Number(flags.hours);
+    if (!Number.isFinite(hours) || hours < 0) usageExit("--hours is a number of hours", cmd);
+    return show(worktrees.prune({ cwd, write: !!flags.write, hours }));
+  } catch (e) {
+    if (e instanceof worktrees.WorktreeError) die(e.message);
+    throw e;
+  }
 }
 
 async function main() {
@@ -402,6 +459,11 @@ async function main() {
       return;
     case "hook revoke":
       return out(await client.revokeHook(args[0]));
+    case "worktree add":
+    case "worktree list":
+    case "worktree remove":
+    case "worktree prune":
+      return worktreeVerb();
     default:
       // A row of the table this program has no case for: the table and the program disagree.
       die(`hq ${cmd} is in the verb table and not in this program`);

@@ -267,7 +267,7 @@ describe("orchestrator init host", () => {
       expect.stringContaining("`orchestrator host images --host local`"),
       expect.stringContaining("`orchestrator host up --host local`"),
       expect.stringMatching(
-        /orchestrator init devcontainer --dir \.\.\/<repo> --image localhost\/hq\/factory-base:1.*repo\.url.*Procfile\.dev.*HTTP 200/,
+        /orchestrator init devcontainer --dir \.\.\/<repo> --image localhost\/hq\/factory-base:3.*repo\.url.*Procfile\.dev.*HTTP 200/,
       ),
       expect.stringContaining(
         "`orchestrator container provision --host local --user <your GitHub login> --repo ../<repo>/.devcontainer/devcontainer.json`",

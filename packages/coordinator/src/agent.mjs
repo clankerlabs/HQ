@@ -2291,7 +2291,7 @@ export class AgentRunner {
         : `Your working directory is ${this.workDir}, the pod's HQ: follow its AGENTS.md and use its skills. The pod's repositories are directories of ${this.cwd}${repos.length ? ` (${repos.join(", ")})` : ""}, next to it; cd into one to change it, and read its own AGENTS.md first.`,
       ...(own.length
         ? [
-            `${own.join(", ")} ${own.length === 1 ? "is" : "are"} your own git ${own.length === 1 ? "worktree" : "worktrees"}, on the branch agent/${this.me.slice(this.me.indexOf(".") + 1)}: change files there, commit there and push that branch. The pod's own checkouts belong to another agent; leave them as they are.`,
+            `${own.join(", ")} ${own.length === 1 ? "is" : "are"} your own git ${own.length === 1 ? "worktree" : "worktrees"}, on the branch agent/${this.me.slice(this.me.indexOf(".") + 1)}: change files there and commit there. To land, rebase on origin/main and push HEAD:main (that branch is yours alone and is never pushed). The pod's own checkouts belong to another agent; leave them as they are.`,
           ]
         : []),
       "Coordination with other agents (the board's threads and tasks, repository heads) goes through the `coordinator` CLI and its `gateway` MCP server. Nothing else coordinates this workspace.",

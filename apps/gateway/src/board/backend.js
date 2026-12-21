@@ -90,7 +90,8 @@ const hasCriteria = (filters) =>
 
 /**
  * The backend over `seam`. `options.now` is the clock; `options.blobChunk` the most one stored
- * row of a file holds (tests make it small to prove a file spans rows).
+ * row of a file holds (tests make it small to prove a file spans rows); `options.admit` the host's own
+ * answer to whether a scheduled send's creator may still act (see `createSchedules`).
  */
 export function createBoardBackend(seam, options = {}) {
   const clock = options.now ?? (() => Date.now());
@@ -781,6 +782,9 @@ export function createBoardBackend(seam, options = {}) {
     message: (id) => t.message(id),
     authorizePost,
     accessNow: (principal) => binding.accessNow(principal),
+    // Whether a schedule's creator is still admitted to the gateway and this board, as the host judges a live request
+    // (`options.admit(principal, token)`: `{ ok }`, or a throw when it cannot say). A board with no host has none to ask.
+    admit: options.admit ?? null,
     handle: (caller) => binding.handle(caller),
   });
 

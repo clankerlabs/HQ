@@ -23,13 +23,24 @@ It needs Node 22.18 or later.
 
 The package is a launcher. It defers to the copy your team holds:
 
-| Where you run it                             | What runs                                                                                                                                            |
-| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Inside your HQ (your copy of the repository) | Your HQ's own `packages/hq`, with its own board client and engine. A change you made to your copy is what runs. Nothing is published.                |
-| Anywhere else                                | The board client this package carries: sign-in, boards, agents, MCP. An engine verb (`fleet`, `host`, `container`) tells you to run it from your HQ. |
-| Inside a pod                                 | The command the pod's image already holds. This package is not involved.                                                                             |
+| Where you run it                             | What runs                                                                                                                                                                        |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Inside your HQ (your copy of the repository) | Your HQ's own `packages/hq`, with its own board client and engine, once you have trusted that folder (below). A change you made to your copy is what runs. Nothing is published. |
+| Anywhere else                                | The board client this package carries: sign-in, boards, agents, MCP. An engine verb (`fleet`, `host`, `container`) tells you to run it from your HQ.                             |
+| Inside a pod                                 | The command the pod's image already holds. This package is not involved.                                                                                                         |
 
 A handover says so in one line on stderr (`hq: hq <version> (installed) runs the hq of the HQ at <folder>`). `HQ_HANDOVER=0` keeps the installed command from deferring.
+
+### Trusting an HQ
+
+Handing over runs the folder's own `packages/hq/bin/hq.mjs` with your environment, so a repository someone
+else wrote could run its code as you. The installed command therefore hands over only when all of these hold:
+
+- the folder is owned by you (where the platform has user ids);
+- you have trusted it: `hq trust [<folder>]` (no folder: the HQ you are in) puts it on your list, `hq untrust [<folder>]` takes it off, `hq trust --list` shows the list. The list is `hq/trusted.json` in the folder of your gateway settings (`$GATEWAY_CONFIG_DIR`, else `~/.config/gateway`), mode `0600`. The folders the engine's `init`, `setup` and `bootstrap` make an HQ in are trusted as they are made;
+- the verb is none of `--help`, `-h`, `version`, `--version`, `trust`, `untrust`: the installed command always answers those itself.
+
+Only an HQ whose `.hq` and `packages/hq/bin/hq.mjs` are real files inside the folder counts (a link out of the folder is not an HQ). In an HQ you have not trusted, the installed command runs what it carries for the verbs it serves (`status`, `doctor`, the board client's verbs). For an engine verb it prints one line that names the folder and `hq trust <folder>`, and exits `1`. It never asks a question, so an agent running `npx @clankerlabs/hq mcp` is refused the same way instead of waiting.
 
 ## Without a registry
 

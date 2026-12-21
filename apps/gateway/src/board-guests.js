@@ -49,10 +49,14 @@ function guestMap(env) {
  * the login right now, `[{ board, peer, team, can }]`, from the peer's own answer kept per person and team;
  * `admits(env, login)` asks the peers once more, keeps nothing, and says whether any of them gives the login a board
  * (it runs at sign-in, which can happen inside the sign-in store, where nothing may call that store again).
+ * `decide(env, login, board, peerId?)` is `boards` for one board with the three answers kept apart, which a scheduled
+ * send needs: `{ ok: true }`, `{ ok: false, reason }` (no entry names the board, or every team said no) or a throw
+ * (no peer could be asked and none said yes). `peerId` limits it to the entries of that one peer.
  */
 export const peerGuests = {
   boards: async () => [],
   admits: async () => false,
+  decide: async () => ({ ok: false, reason: "this gateway has no peers" }),
 };
 
 /** Does this gateway name any guest: logins by name, or the teams of a peer? */

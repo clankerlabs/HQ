@@ -126,11 +126,15 @@ pod does it: set `agents.chat.worktrees` to `true` in the dev-container file
 of every repository of the pod for each agent after the first, in `/workspace/.worktrees/<agent label>/`, on the
 branch `agent/<agent label>`, and starts the agent there. The first agent keeps the pod's checkouts. What an agent
 edits and commits is its own, a restart reuses its worktrees, and switching an agent off leaves them for you.
-For an agent you start in your own terminal, one command makes one:
+For an agent you start in your own terminal, one command makes one, in the same place and on the same branch
+name as the pod's:
 
 ```bash
-git worktree add ../my-repo-task-a -b task-a
+pnpm hq worktree add task-a   # <root>/.worktrees/task-a/<repo>, branch agent/task-a
 ```
+
+`hq worktree list` shows them, and `hq worktree remove task-a` takes one away once it holds nothing the trunk
+lacks ([the commands](cli.md#worktrees)).
 
 A worktree is set up as the checkout is. The pod's git credentials, your repository's own hooks and the
 board's status and sync work in it the way they do in the checkout:

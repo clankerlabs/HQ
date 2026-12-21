@@ -406,7 +406,11 @@ test("the public commit and the changelog carry what the notes allow, and the ex
       "revert: schedule one reboot (the drill)",
       "fix(orchestrator): revert 1a2b3c4d5e6f",
     ];
-    const { kept } = selectSubjects(subjects);
+    const { kept } = selectSubjects(
+      subjects.map((s) =>
+        s.replace(/^([a-z]+(?:\([^)]*\))?!?: )/, "$1public: "),
+      ),
+    );
     assert.deepEqual(kept, [
       "feat(orchestrator): add the plan verb",
       "feat(host): ed25519 keys",

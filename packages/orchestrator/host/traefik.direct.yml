@@ -20,6 +20,7 @@ api:
 log:
   level: INFO
 
+# As host/traefik.yml: on a host that runs the gateway the engine drops the request path and line.
 accessLog: {}
 
 providers:

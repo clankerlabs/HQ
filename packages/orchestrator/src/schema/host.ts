@@ -1720,6 +1720,20 @@ const Gateway = z
       .describe(
         "People of another team who use one board of yours: `board-name: login`, or a list of logins. A guest uses that board and nothing else of the gateway (no pods, no workspace, no tokens for other boards), and loses access at the next converge after the entry is removed. Turns GitHub sign-in on, so an admission gate must be set.",
       ),
+    defaultManagers: z
+      .array(GithubLogin)
+      .min(1, "name at least one login")
+      .max(50)
+      .optional()
+      .describe(
+        "The logins who manage the gateway's default board. A default board made from now on lets every signed-in person read, post, react and label, and only these logins add, change or revoke its grants (an agent's token never does). With none listed nobody manages it: its grants stay as they were made, so list yourself.",
+      ),
+    narrowDefaultBoard: z
+      .boolean()
+      .optional()
+      .describe(
+        "Narrow a default board that already exists, once (default false). If its starting grant was never edited it becomes the member set (read, post, react, label) and `defaultManagers` get manage; if anyone edited it, nothing changes and the gateway logs why. Turn it off again after the gateway has started once.",
+      ),
     identity: GatewayIdentity.optional().describe(
       experimental(
         "This gateway's name and signing key among other gateways (peers): it signs short-lived tokens that name it and the gateway they are for. The private key is a stored value of the host (`secret:gatewayIdentityKey`, minted with `orchestrator secrets rotate GATEWAY_IDENTITY_KEY --yes`), the same on every node of a cluster. Needed when `peers` is set.",
@@ -1837,6 +1851,7 @@ const Gateway = z
     githubClientIdFrom: gatewayRef("GATEWAY_GITHUB_CLIENT_ID"),
     githubClientSecretFrom: gatewayRef("GATEWAY_GITHUB_CLIENT_SECRET"),
     connectKeyFrom: gatewayRef("GATEWAY_CONNECT_KEY"),
+    edgeSecretFrom: gatewayRef("GATEWAY_EDGE_SECRET"),
   })
   .strict();
 

@@ -51,11 +51,16 @@
 // server on that host alone -- so the app's own session token never reaches
 // a pod host, and a pod's page can read nothing that opens another pod. The
 // hop between the two is a TICKET: the signed-in app asks
-// `POST /auth/pod-ticket {host}` (bearer: the person's token) for a
-// single-use, 60-second nonce bound to host + login, and sends the browser to
+// `POST /auth/pod-ticket {host, bind}` (bearer: the person's token) for a
+// single-use, 60-second nonce bound to host + login + `bind`, and sends the browser to
 // `https://<host>/.cn/auth/callback?ticket=...`, a path Traefik routes to this
 // server WITHOUT the middleware; the server consumes the ticket and sets the
-// cookie. A person who loses push access loses every pod within
+// cookie. `bind` is the digest of a nonce the browser holds: /auth/verify sets that nonce
+// as a host-only, HttpOnly, 10-minute `__Host-cn_pod_nonce` cookie on the pod host before the
+// round trip and passes its digest on, and the callback takes the ticket only with the cookie's
+// own digest, so a ticket opens a session only in the browser that began it. A pod host is a
+// name strictly below the zone (never the zone itself, the gateway's or the app's name, or a
+// reserved service label). A person who loses push access loses every pod within
 // GATEWAY_ACCESS_RECHECK_S, because /auth/verify re-asks the same gate.
 // Settings: GATEWAY_POD_ZONE (the zone pods live under; default: the public
 // origin's host minus its first label) and GATEWAY_APP_ORIGIN (where a
@@ -296,6 +301,16 @@ const POD_COOKIE_MAX_AGE_S = 12 * 60 * 60;
 const WEB_SIGN_IN_MS = WEB_SESSION_SECONDS * 1000;
 const POD_TICKET_TTL_MS = 60_000;
 const POD_TICKET_SHAPE = /^cpt_[A-Za-z0-9_-]{43}$/;
+/**
+ * The pod sign-in's own cookie: set on the pod host by the gate's redirect to the app, read back at the
+ * callback. Host-only (`__Host-`), HttpOnly, short-lived. The ticket the app asks for carries a digest of
+ * the value (`bind`), and the callback takes a ticket only with the cookie that digest names, so a ticket
+ * an attacker minted for their own account opens nothing in a browser that did not begin that sign-in.
+ */
+const POD_NONCE_COOKIE = "__Host-cn_pod_nonce";
+const POD_NONCE_MAX_AGE_S = 10 * 60;
+const POD_NONCE_SHAPE = /^[a-f0-9]{32}$/;
+const POD_BIND_SHAPE = /^[a-f0-9]{64}$/;
 /** The pod-host path Traefik sends to this server unauthenticated; `/.cn/auth/<x>` is `/auth/pod/<x>` here. */
 const POD_PATH_PREFIX = "/.cn/auth";
 
@@ -366,12 +381,24 @@ export function podSettings(env) {
   return { zone, appOrigin, appHost: hostOf(appOrigin), gatewayHost, configured: !!(zone && appOrigin) };
 }
 
-/** A pod host under the zone (a port stripped, lowercased), or null: never the gateway's or the app's own host. */
+/**
+ * The first label of a name under the zone that is never a pod's: the project's own service names. A
+ * pod's hostnames come from templates this server does not read (`hostnames` in the fleet), so this is
+ * not a list of what a pod may be called, only of what it is certainly not.
+ */
+const NOT_A_POD_LABEL = new Set(["api", "app", "www", "gateway", "auth", "mail", "admin"]);
+
+/**
+ * A pod host under the zone (a port stripped, lowercased), or null. It is strictly BELOW the zone (never
+ * the zone itself) and never the gateway's own host, the app's own host or a service name of the project
+ * (`NOT_A_POD_LABEL`), because the gate sets a cookie that signs a person in to whatever name it is given.
+ */
 function podHost(pod, raw) {
   const h = String(raw ?? "").trim().toLowerCase().replace(/:\d+$/, "");
   if (!pod.zone || !HOST_RE.test(h)) return null;
-  if (h !== pod.zone && !h.endsWith(`.${pod.zone}`)) return null;
+  if (!h.endsWith(`.${pod.zone}`)) return null;
   if (h === pod.gatewayHost || h === pod.appHost) return null;
+  if (NOT_A_POD_LABEL.has(h.slice(0, -(pod.zone.length + 1)).split(".").at(-1))) return null;
   return h;
 }
 
@@ -406,6 +433,11 @@ export async function readPodCookie(env, value, host, now = Date.now()) {
 }
 
 const podCookieHeader = (value, maxAgeS) => `${POD_COOKIE}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${maxAgeS}`;
+const podNonceCookie = (value, maxAgeS) => `${POD_NONCE_COOKIE}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${maxAgeS}`;
+/** What a pod ticket is bound to: a digest of the nonce cookie's value, under its own domain. */
+const podBind = (nonce) => sha256(`pod-nonce-v1\n${nonce}`);
+/** How a ticket's `host` column names a pod ticket: the host, then the digest of the nonce cookie it was asked for. */
+const podTicketKey = (host, bind) => `${host}|${bind}`;
 
 /** A same-host path to land on after the callback, or `/`: never another origin. */
 function safePodPath(next) {
@@ -1559,7 +1591,18 @@ async function podVerify(env, gh, request, url) {
   const uri = request.headers.get("x-forwarded-uri") || "/";
   const proto = request.headers.get("x-forwarded-proto") === "http" ? "http" : "https";
   const next = `${proto}://${host}${uri.startsWith("/") ? uri : "/"}`;
-  const toApp = () => plain(302, `sign in at ${pod.appOrigin} to open ${host}`, { location: `${pod.appOrigin}/auth/pod?next=${encodeURIComponent(next)}` });
+  // The sign-in this browser begins here: a nonce cookie on THIS host, and its digest in the address the app is
+  // sent, so the ticket the app asks for can only be spent by the browser that holds the cookie (podCallback).
+  // A cookie already there is kept, so the requests a page makes at once (a favicon, a script) do not each
+  // replace the one the person's sign-in is about to be bound to.
+  const toApp = async () => {
+    const held = cookieValue(request, POD_NONCE_COOKIE);
+    const nonce = POD_NONCE_SHAPE.test(held) ? held : hex(crypto.getRandomValues(new Uint8Array(16)));
+    return plain(302, `sign in at ${pod.appOrigin} to open ${host}`, {
+      location: `${pod.appOrigin}/auth/pod?next=${encodeURIComponent(next)}&bind=${await podBind(nonce)}`,
+      "set-cookie": podNonceCookie(nonce, POD_NONCE_MAX_AGE_S),
+    });
+  };
   const who = await readPodCookie(env, cookieValue(request, POD_COOKIE), host);
   if (!who) return toApp();
   if (gated(gh)) {
@@ -1581,11 +1624,20 @@ async function podCallback(env, request, url) {
   if (!host) return plain(403, `${raw} is not a pod host under ${pod.zone}`);
   const ticket = url.searchParams.get("ticket") ?? "";
   if (!POD_TICKET_SHAPE.test(ticket)) return plain(400, "ticket is required");
-  const row = await authCall(env, { op: "ticket_take", ticket, host });
+  // Only the browser that began this sign-in on this host holds the nonce the ticket was bound to. Without
+  // it the link is someone else's (a ticket an attacker minted for their own account, sent to a victim),
+  // and the ticket is left alone: it is not spent by a browser that cannot use it.
+  const nonce = cookieValue(request, POD_NONCE_COOKIE);
+  if (!POD_NONCE_SHAPE.test(nonce)) return plain(403, `this sign-in did not begin in this browser; open ${host} again`);
+  const row = await authCall(env, { op: "ticket_take", ticket, host: podTicketKey(host, await podBind(nonce)) });
   if (!row) return plain(403, `this sign-in link is used up, expired, or not for ${host}; open the page again`);
   const now = Date.now();
   const cookie = await mintPodCookie(env, { host, login: row.login, github_id: row.github_id, exp: now + POD_COOKIE_MAX_AGE_S * 1000 });
-  return plain(302, `signed in to ${host} as ${row.login}`, { location: safePodPath(url.searchParams.get("next")), "set-cookie": podCookieHeader(cookie, POD_COOKIE_MAX_AGE_S) });
+  const headers = new Headers({ "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", location: safePodPath(url.searchParams.get("next")) });
+  headers.append("set-cookie", podCookieHeader(cookie, POD_COOKIE_MAX_AGE_S));
+  // The nonce is spent with the ticket.
+  headers.append("set-cookie", podNonceCookie("", 0));
+  return new Response(`signed in to ${host} as ${row.login}\n`, { status: 302, headers });
 }
 
 function podLogout(env, request, url) {
@@ -1671,7 +1723,12 @@ const signInScope = (gh) => (gh.orgs.length ? "read:org" : "");
 // The address is `cf-connecting-ip` (set by Cloudflare in front of the tunnel) or, without it, the
 // LAST `x-forwarded-for` entry (the one the nearest proxy added; the ones before it are the
 // client's own to write). The app's backend calls the sign-in start from its own address for every
-// visitor, so the web-flow limits are generous: they are a bound, not a fairness rule.
+// visitor, so it states the visitor's in two headers of its own (`EDGE_IP_HEADER` and `EDGE_MAC_HEADER`):
+// the address, and a MAC over it and the minute under a secret only the app and this server hold
+// (GATEWAY_EDGE_SECRET). The address is the visitor's only when the MAC verifies; a header without one, or
+// with a wrong or stale one, is ignored and the address is what it was before. Without the secret on this
+// side nothing is read from them, and a notice says so once. The web flow's limits are generous (a bound, not
+// a fairness rule) for as long as the app does not state the visitor.
 const OPEN_LIMITS = {
   "POST /auth/token": { name: "token", ip: 20, all: 600 },
   "POST /auth/device": { name: "device", ip: 20, all: 600 },
@@ -1680,14 +1737,41 @@ const OPEN_LIMITS = {
   "GET /auth/callback/github": { name: "web-callback", ip: 120, all: 1200 },
 };
 const OPEN_LIMIT_WINDOW_MS = 60_000;
+/** The headers the app's backend states the visitor's address in (written by apps/client/pages/_worker.js, which holds its own copy of the names). */
+const EDGE_IP_HEADER = "x-gateway-client-ip";
+const EDGE_MAC_HEADER = "x-gateway-client-mac";
+const EDGE_SECRET_MIN_LENGTH = 16;
+const EDGE_MAC_SHAPE = /^(\d{1,12})\.([0-9a-f]{64})$/;
+const EDGE_SKEW_MINUTES = 1;
+const addressShape = (v) => (/^[0-9a-fA-F:.]{2,45}$/.test(v) ? v.toLowerCase() : "");
+let edgeNoticeShown = false;
 
-/** The client's address as the proxy in front of this server states it, or "unknown". */
-function clientAddress(request) {
-  const ok = (v) => (/^[0-9a-fA-F:.]{2,45}$/.test(v) ? v.toLowerCase() : "");
-  const cf = ok((request.headers.get("cf-connecting-ip") ?? "").trim());
+/** The secret the app's backend and this server share, or "" (unset, or too short to be one). */
+function edgeSecret(env) {
+  const v = typeof env.GATEWAY_EDGE_SECRET === "string" ? env.GATEWAY_EDGE_SECRET.trim() : "";
+  return v.length >= EDGE_SECRET_MIN_LENGTH ? v : "";
+}
+
+/** The visitor's address the app's backend vouches for in this request, or "" (no secret, no header, a bad or stale MAC). */
+async function edgeAddress(env, request, now = Date.now()) {
+  const secret = edgeSecret(env);
+  const address = addressShape((request.headers.get(EDGE_IP_HEADER) ?? "").trim());
+  if (!secret || !address) return "";
+  const m = EDGE_MAC_SHAPE.exec((request.headers.get(EDGE_MAC_HEADER) ?? "").trim());
+  if (!m) return "";
+  const minute = Number(m[1]);
+  if (Math.abs(minute - Math.floor(now / 60_000)) > EDGE_SKEW_MINUTES) return "";
+  return sameHex(m[2], await hmacHex(secret, `edge-v1\n${address}\n${minute}`)) ? address : "";
+}
+
+/** The client's address as the proxy in front of this server states it (or the app's backend vouches for), or "unknown". */
+async function clientAddress(env, request) {
+  const vouched = await edgeAddress(env, request);
+  if (vouched) return vouched;
+  const cf = addressShape((request.headers.get("cf-connecting-ip") ?? "").trim());
   if (cf) return cf;
   const xff = (request.headers.get("x-forwarded-for") ?? "").split(",").map((x) => x.trim()).filter(Boolean);
-  return ok(xff.at(-1) ?? "") || "unknown";
+  return addressShape(xff.at(-1) ?? "") || "unknown";
 }
 
 // A 429 when this address (or the endpoint as a whole) is over its limit, else null.
@@ -1697,7 +1781,12 @@ async function openLimited(env, request, key) {
   // GATEWAY_OPEN_RATE_SCALE multiplies every limit (default 1): for a deployment whose people all
   // share one address, and for the test suites, which sign in far more often than any person does.
   const scale = Math.min(1000, Math.max(1, Math.floor(Number(env.GATEWAY_OPEN_RATE_SCALE)) || 1));
-  for (const [scope, max] of [[`ip:${clientAddress(request)}`, limit.ip * scale], ["all", limit.all * scale]]) {
+  if (!edgeNoticeShown && (limit.name === "web-start" || limit.name === "web-callback") && !edgeSecret(env)) {
+    edgeNoticeShown = true;
+    console.warn(JSON.stringify({ auth: "edge_secret_unset", detail: "GATEWAY_EDGE_SECRET is not set (or shorter than 16 characters): the web sign-in limits count the app's own address, not the visitor's" }));
+  }
+  const address = await clientAddress(env, request);
+  for (const [scope, max] of [[`ip:${address}`, limit.ip * scale], ["all", limit.all * scale]]) {
     const r = await authCall(env, { op: "rate_hit", key: `open:${limit.name}:${scope}`, limit: max, window_ms: OPEN_LIMIT_WINDOW_MS });
     if (!r.ok) {
       const res = fail(429, "rate_limited", `too many requests; try again in ${r.retry_after_s} s`);
@@ -1816,7 +1905,11 @@ export async function authRoutes(env, request, url) {
       const body = await readJson(request);
       const host = podHost(pod, body.host);
       if (!host) return fail(400, "bad_host", `host must be a pod hostname under ${pod.zone} (not the gateway's or the app's own)`);
-      const t = await authCall(env, { op: "ticket", host, login: p.login, github_id: p.github_id, ttl_ms: POD_TICKET_TTL_MS });
+      // The digest of the nonce cookie the pod host holds for this sign-in (what the gate's redirect to the app
+      // carried as `bind`): the ticket opens only in the browser that holds the cookie it names.
+      const bind = String(body.bind ?? "");
+      if (!POD_BIND_SHAPE.test(bind)) return fail(400, "bind_required", "bind is the digest the pod gate put in the sign-in address (`bind=`)");
+      const t = await authCall(env, { op: "ticket", host: podTicketKey(host, bind), login: p.login, github_id: p.github_id, ttl_ms: POD_TICKET_TTL_MS });
       return json({ ticket: t.ticket, host, expires_at: t.expires_at }, 201);
     }
     // A socket's ticket: single-use, 60 s, bound to one workspace and to the agent of the token that

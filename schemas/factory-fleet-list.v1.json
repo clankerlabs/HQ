@@ -147,6 +147,32 @@
               "string",
               "null"
             ]
+          },
+          "env": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string"
+                  },
+                  "secrets": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "file",
+                  "secrets"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -160,7 +186,8 @@
           "hq",
           "present",
           "rules",
-          "agent"
+          "agent",
+          "env"
         ],
         "additionalProperties": false
       }

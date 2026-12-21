@@ -31,6 +31,8 @@ const MAX_BYTES = 16 * 1024 * 1024;
 // A skill's name (the Agent Skills naming rule), and a segment a URI may carry as it is.
 const NAME = /^(?=.{1,64}$)[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const SEGMENT = /^(?!\.{1,2}$)[A-Za-z0-9._-]+$/;
+// A sibling's skill, linked into the folder by `hq skills sync` (packages/hq/src/skills.mjs): `<repo>--<skill>`.
+const SIBLING_LINK = /^[a-z0-9]+(?:-[a-z0-9]+)*--[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MIME = { ".md": "text/markdown", ".mjs": "text/javascript", ".js": "text/javascript", ".json": "application/json", ".sh": "text/x-shellscript", ".py": "text/x-python", ".txt": "text/plain", ".yml": "application/yaml", ".yaml": "application/yaml" };
 
 const isLink = (st) => st.isSymbolicLink();
@@ -174,8 +176,11 @@ export function listSkills(dir) {
   const skills = [];
   const problems = [];
   for (const e of readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
-    // A file beside the skills (owners.json) is not a skill; a link is reported, never followed.
+    // A file beside the skills (owners.json) is not a skill; a link is reported, never followed. The
+    // siblings' skills (`<repo>--<skill>`, links `hq skills sync` makes from the checkouts next to the HQ)
+    // are theirs to serve, not the HQ's: they are passed over without a word.
     if (!e.isDirectory() && !e.isSymbolicLink()) continue;
+    if (e.isSymbolicLink() && SIBLING_LINK.test(e.name)) continue;
     const r = readSkill(dir, e.name);
     if (r.problem) problems.push(r.problem);
     else skills.push(r);

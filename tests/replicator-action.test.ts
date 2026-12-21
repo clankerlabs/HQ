@@ -71,6 +71,8 @@ function sandbox() {
   git(dir, ["add", "-A"]);
   git(dir, ["commit", "-q", "-m", "feat: the release"]);
   git(dir, ["tag", "-a", TAG, "-m", TAG]);
+  // The caller checks out with fetch-depth 0, so the default branch is a remote-tracking ref of it.
+  git(dir, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
   fs.mkdirSync(path.join(dir, "tmp"));
   return { dir, log: path.join(dir, "stub.log") };
 }
@@ -128,6 +130,7 @@ const CALLER = {
   ENGINE: ".factory",
   API_ORIGIN: "https://api.example.com",
   STAGE: "production",
+  DEFAULT_BRANCH: "main",
 };
 
 describe("the replicator action is a composite with one secret", () => {
@@ -362,6 +365,35 @@ describe("the replicator action, executed: the inputs and the loop guard", () =>
     expect(r.outputs.owner).toBeUndefined();
   });
 
+  it("refuses a tag whose commit is not on the default branch, before anything else of the checkout is read", () => {
+    const { dir } = sandbox();
+    // a commit that only the tag holds: the trunk stays where it was
+    fs.writeFileSync(path.join(dir, "crafted.txt"), "x\n");
+    git(dir, ["add", "-A"]);
+    git(dir, ["commit", "-q", "-m", "feat: a commit nobody reviewed"]);
+    git(dir, ["tag", "-a", "v1.2.4", "-m", "v1.2.4"]);
+    const off = exec(resolve, dir, { ...CALLER, TAG: "v1.2.4" });
+    expect(off.status).not.toBe(0);
+    expect(off.out).toMatch(/is not an ancestor of main/);
+    expect(off.outputs.owner).toBeUndefined();
+    // a trunk that is not in the checkout, or a name that is not a branch name, is refused too
+    const { dir: fresh } = sandbox();
+    const gone = exec(resolve, fresh, { ...CALLER, DEFAULT_BRANCH: "trunk" });
+    expect(gone.status).not.toBe(0);
+    expect(gone.out).toMatch(/default branch \(trunk\) is not in the checkout/);
+    for (const branch of ["", "-x", "a b", "a;b"]) {
+      const r = exec(resolve, fresh, { ...CALLER, DEFAULT_BRANCH: branch });
+      expect({ branch, status: r.status }).toEqual({ branch, status: 1 });
+      expect(r.out).toMatch(/default branch of this repository is not known/);
+    }
+  });
+
+  it("checks the ancestry with git alone: the step runs no file of the checkout before it holds", () => {
+    const body = resolve.run ?? "";
+    const before = body.slice(0, body.indexOf("merge-base --is-ancestor"));
+    expect(before).not.toMatch(/\bnode\b|\bpnpm\b|\.factory\/|source\b.*\.sh/);
+  });
+
   it("refuses an engine checkout that has no replicator", () => {
     const { dir } = sandbox();
     fs.rmSync(path.join(dir, ".factory/packages/orchestrator/replicator"), {
@@ -494,6 +526,40 @@ describe("the replicator action, executed: what the target already holds", () =>
     expect(r.out).toMatch(/already holds v1\.2\.3 as a release/);
   });
 
+  it("reports the release commit a skip found, only when it is the release on the target's main", () => {
+    const { dir } = sandbox();
+    const remote = target(dir, { release: TAG });
+    const bare = remote.replace("file://", "");
+    const held = exec(guard, dir, env(remote));
+    expect(held.outputs.skip).toBe("true");
+    expect(held.outputs.commit).toBe(
+      git(bare, ["rev-parse", `refs/tags/${TAG}^{commit}`]).trim(),
+    );
+    // a branch-mode release has no commit on main, and a skip there reports none
+    const { dir: branch } = sandbox();
+    const branchHeld = exec(
+      guard,
+      branch,
+      env(target(branch, { branches: [`upgrade/${TAG}`] }), { MODE: "branch" }),
+    );
+    expect(branchHeld.outputs).toMatchObject({ skip: "true", commit: "" });
+    // a release commit that is not on the target's main is a skip with no commit
+    const { dir: odd } = sandbox();
+    const oddRemote = target(odd, { plain: "v0.0.1" });
+    const oddWork = path.join(odd, "target-work");
+    git(oddWork, ["switch", "-q", "-c", "side"]);
+    git(
+      oddWork,
+      ["commit", "-q", "--allow-empty", "-F", "-"],
+      `release ${TAG}\n\nSource tag: ${TAG}\n`,
+    );
+    git(oddWork, ["tag", "-a", TAG, "-m", `release ${TAG}`]);
+    git(oddWork, ["push", "-q", oddRemote, "side", `refs/tags/${TAG}`]);
+    const later = exec(guard, odd, env(oddRemote));
+    expect(later.outputs).toMatchObject({ skip: "true", commit: "" });
+    expect(later.out).toMatch(/not as a release commit on its main/);
+  });
+
   it("REFUSES a tag the target holds as anything else: the source of this copy holds every tag of its own", () => {
     const { dir } = sandbox();
     const r = exec(guard, dir, env(target(dir, { plain: TAG })));
@@ -560,13 +626,20 @@ console.log("secret " + name + " written to " + a[a.indexOf("--out") + 1]);
     return file;
   }
   const KEY = "-----BEGIN KEY-----\nabc\ndef\n-----END KEY-----";
+  /** The default branch's environment file, checked out at a path of its own: not a file of the tag's tree. */
+  const CONFIG_PATH = ".default-branch/orchestrator.config.ts";
+  const configAt = (dir: string) => {
+    fs.mkdirSync(path.join(dir, ".default-branch"), { recursive: true });
+    fs.writeFileSync(path.join(dir, CONFIG_PATH), "export default {};\n");
+    return CONFIG_PATH;
+  };
   const base = (dir: string, table: Record<string, string>) => ({
     FACTORY_BIN: engine(dir, table),
     STUB_LOG: path.join(dir, "engine.log"),
     REPLICATOR_STATE_TOKEN: "state-token-value",
     ORCHESTRATOR_STATE_ACCOUNT: "",
     STAGE: "production",
-    CONFIG: "orchestrator.config.ts",
+    CONFIG: configAt(dir),
     REPOSITORY: "Acme/hq",
   });
 
@@ -597,7 +670,7 @@ console.log("secret " + name + " written to " + a[a.indexOf("--out") + 1]);
           "--stage",
           "production",
           "--config",
-          "orchestrator.config.ts",
+          CONFIG_PATH,
         ]),
       );
     }
@@ -611,6 +684,38 @@ console.log("secret " + name + " written to " + a[a.indexOf("--out") + 1]);
         .join("\n"),
     ).not.toContain("BEGIN KEY");
     expect(r.raw).not.toContain("state-token-value");
+  });
+
+  it("refuses a config that is a file of the tag's own tree: it is loaded with the state token", () => {
+    const { dir } = sandbox();
+    fs.writeFileSync(
+      path.join(dir, "orchestrator.config.ts"),
+      "export default {};\n",
+    );
+    git(dir, ["add", "-A"]);
+    git(dir, ["commit", "-q", "-m", "feat: a config in the tag"]);
+    const r = exec(app, dir, {
+      ...base(dir, { replicatorAppId: "1", replicatorAppPrivateKey: KEY }),
+      CONFIG: "orchestrator.config.ts",
+    });
+    expect(r.status).not.toBe(0);
+    expect(r.out).toMatch(/is a file of the tag's tree/);
+    expect(r.outputs.id).toBeUndefined();
+    expect(fs.existsSync(path.join(dir, "engine.log"))).toBe(false);
+  });
+
+  it("refuses a config that is not there", () => {
+    const { dir } = sandbox();
+    fs.rmSync(path.join(dir, "default-branch"), {
+      recursive: true,
+      force: true,
+    });
+    const r = exec(app, dir, {
+      ...base(dir, { replicatorAppId: "1", replicatorAppPrivateKey: KEY }),
+      CONFIG: "default-branch/orchestrator.config.ts",
+    });
+    expect(r.status).not.toBe(0);
+    expect(r.out).toMatch(/is not there/);
   });
 
   it("reads the current names only: an App stored under any other name is not configured", () => {
@@ -874,6 +979,7 @@ describe("the replicator action, executed: the report", () => {
     SKIPPED: "",
     STATUS: "",
     COMMIT: "",
+    FOUND_COMMIT: "",
     TARGET: "Acme/hq",
     TAG,
     MODE: "push",
@@ -890,5 +996,13 @@ describe("the replicator action, executed: the report", () => {
     expect(
       exec(report, dir, env({ STATUS: "published", COMMIT: "abc" })).outputs,
     ).toMatchObject({ status: "published", commit: "abc" });
+    // a skip made no commit of its own: it reports the release commit the guard found on the target
+    expect(
+      exec(report, dir, env({ SKIPPED: "true", FOUND_COMMIT: "f".repeat(40) }))
+        .outputs,
+    ).toMatchObject({ status: "skipped", commit: "f".repeat(40) });
+    expect(
+      exec(report, dir, env({ SKIPPED: "true", COMMIT: "stale" })).outputs,
+    ).toMatchObject({ status: "skipped", commit: "" });
   });
 });

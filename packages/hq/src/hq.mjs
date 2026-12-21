@@ -23,20 +23,42 @@
 //   inside an HQ    it hands the whole command line to that HQ's own packages/hq, which runs that
 //                   HQ's own coordinator and engine. A team that changed its copy runs its copy, and
 //                   nothing has to be published. (Turborepo, Nx and the Angular CLI do the same: the
-//                   installed command defers to the one the project holds.)
+//                   installed command defers to the one the project holds.) That is running the
+//                   folder's code with this person's environment, so it happens only for a folder
+//                   this user owns AND has trusted (`hq trust`, src/trust.mjs; the folders the engine's
+//                   `init`, `setup` and `bootstrap` create are trusted as they are made), and never
+//                   for --help, version, trust or untrust. Otherwise the launcher runs what it carries
+//                   for the verbs it serves, and for an engine verb prints one line that names the
+//                   folder and `hq trust <folder>` and exits 1. It never asks a question.
 //   anywhere else   it runs the coordinator client it carries (dist/coordinator, copied in when the
 //                   package is packed), and an engine verb says where the engine is.
 //
 // HQ_HANDOVER=0 keeps the launcher from handing over. A handover says so in one line on stderr.
 //
-// Two verbs are hq's own, because they are about both parts: `status` (the HQ, the gateways this
-// machine is signed in to, and the pod when it runs in one) and `doctor` (the engine's doctor and
-// the coordinator's sign-ins, one exit code). Each asks the parts through their own commands.
+// Four verbs are hq's own, because they are about both parts or about hq itself: `status` (the HQ,
+// the gateways this machine is signed in to, and the pod when it runs in one; `--brief` is what a
+// session reads first: each checkout's branch and distance from the trunk, and what is amiss for the
+// agent tools), `doctor` (the engine's doctor, the agent tools' files (src/agents.mjs) and the
+// coordinator's sign-ins, one exit code), `skills` (the siblings' skills linked into the HQ's skills
+// folder, src/skills.mjs) and `trust` / `untrust`. The first two ask the parts through their own commands.
+import { agentChecks, stateLine } from "./agents.mjs";
+import { gapsOf, nextLines } from "./next.mjs";
+import { syncLines, syncLinks } from "./skills.mjs";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { constants } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import {
+  addTrusted,
+  canonical,
+  findHq,
+  hqAt,
+  isTrusted,
+  ownedBy,
+  removeTrusted,
+  trusted,
+} from "./trust.mjs";
 
 const PKG = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const VERSION = JSON.parse(
@@ -71,13 +93,37 @@ export const ENGINE_VERBS = [
 ];
 /** Engine verbs whose first word is the coordinator's (`pod`): matched on the first two words. */
 export const ENGINE_PATHS = ["pod run", "pod runs"];
-/** hq's own verbs: `status` and `doctor` report on each part, `version` names each. */
-export const HQ_VERBS = ["status", "doctor", "version", "help"];
+/** hq's own verbs: `status` and `doctor` report on each part, `version` names each, `skills` links the siblings'. */
+export const HQ_VERBS = [
+  "status",
+  "doctor",
+  "skills",
+  "version",
+  "help",
+  "trust",
+  "untrust",
+];
+/** Never handed over, whatever the folder: the installed hq answers them itself. */
+const NEVER_HANDED_OVER = [
+  undefined,
+  "--help",
+  "-h",
+  "version",
+  "--version",
+  "trust",
+  "untrust",
+];
+/** The engine's verbs that make an HQ's folder; the HQ they make is trusted (see `creates`). */
+const CREATING_VERBS = ["init", "setup", "bootstrap"];
 
 const STATUS_USAGE =
-  "usage: hq status [--json]\n  what is here: the HQ, the gateways this machine is signed in to, the pod it runs in (exit 0 whatever is absent)\n";
+  "usage: hq status [--json]   hq status --brief\n  what is here: the HQ, the gateways this machine is signed in to, the pod it runs in (exit 0 whatever is absent)\n  --brief: what a session reads first: each checkout's branch and distance from the trunk, stray worktrees, what is amiss for the agent tools, and what is missing here\n";
+const SKILLS_USAGE =
+  "usage: hq skills sync [--json] [--dry-run]\n  link every sibling's skills into the HQ's skills folder as <repo>--<skill>, and remove the links whose skill is gone; exit 3 when a folder of that name is not a link\n";
+const TRUST_USAGE =
+  "usage: hq trust [<folder>]   hq trust --list   hq untrust [<folder>]\n  the installed hq runs the hq of an HQ only for a folder you trust (it runs that folder's code with your environment)\n  trust: put the HQ at <folder> (default: the HQ this folder is in) on the list; --list prints the list\n  untrust: take it off\n";
 const DOCTOR_USAGE =
-  "usage: hq doctor [the engine doctor's options, --json]\n  the engine's doctor where the engine is, then each gateway's sign-in; exit non-zero when either fails\n";
+  "usage: hq doctor [the engine doctor's options, --json]\n  the engine's doctor where the engine is, the files every agent tool reads (rules, skills, hooks, the sandbox script, each checkout's state), then each gateway's sign-in; exit non-zero when any fails\n";
 
 /** Text from the command line, fit for a terminal: no control character. */
 const printable = (v) => String(v).replace(/\p{Cc}/gu, "?");
@@ -125,7 +171,7 @@ function usage(table) {
   ]);
   rows.push([
     "hq",
-    `${HQ_VERBS.join(" ")}   (status [--json], doctor: every part that is here)`,
+    `${HQ_VERBS.join(" ")}   (status [--json|--brief], doctor: every part that is here; skills sync: the siblings' skills, linked; trust: which HQ folders hq may run)`,
   ]);
   const w = Math.max(...rows.map((r) => r[0].length));
   const lines = rows.map(([group, verbs]) => `  ${group.padEnd(w)}  ${verbs}`);
@@ -168,22 +214,70 @@ const standalone = () =>
   !existsSync(path.join(PKG, "..", "coordinator", "bin", "coordinator.mjs"));
 
 /**
- * The `hq` of the HQ that `from` is in: the nearest folder, from `from` upwards, that holds an
- * `.hq/` folder and its own `packages/hq`. Null outside an HQ.
+ * The `hq` of the HQ that `from` is in: the nearest folder, from `from` upwards, that holds a real
+ * `.hq/` folder and its own `packages/hq/bin/hq.mjs` (a file that is not a link out of the folder).
+ * Null outside an HQ. Whether the launcher may run it is `handover`'s question, not this one's.
  */
 export function localHq(from) {
-  for (let dir = path.resolve(from); ; dir = path.dirname(dir)) {
-    const bin = path.join(dir, "packages", "hq", "bin", "hq.mjs");
-    if (existsSync(path.join(dir, ".hq")) && existsSync(bin)) return bin;
-    if (dir === path.dirname(dir)) return null;
-  }
+  return findHq(from)?.bin ?? null;
 }
 
-/** The HQ's own `hq` this launcher hands over to, or null: not a launcher, not in an HQ, or told not to. */
-function handover(env, cwd = process.cwd()) {
-  if (env.HQ_HANDOVER === "0" || !standalone()) return null;
-  const bin = localHq(cwd);
-  return bin && bin !== path.join(PKG, "bin", "hq.mjs") ? bin : null;
+/** `'<path>'` for a shell when it needs it, so that the line shown can be pasted. */
+const shellWord = (p) =>
+  /^[\w@%+=:,./-]+$/.test(p) ? p : `'${p.replaceAll("'", "'\\''")}'`;
+
+/**
+ * What the launcher does with the HQ it is in: `{ bin, root }` to hand over to, `{ root, why }` when
+ * there is an HQ it will not run (`why`: "owner" or "untrusted"), or null: not a launcher, not in an
+ * HQ, told not to, or a verb that is never handed over.
+ */
+function handover(env, verb, cwd = process.cwd()) {
+  if (
+    env.HQ_HANDOVER === "0" ||
+    !standalone() ||
+    NEVER_HANDED_OVER.includes(verb)
+  )
+    return null;
+  const hq = findHq(cwd);
+  if (!hq) return null;
+  let mine = null;
+  try {
+    mine = realpathSync.native(path.join(PKG, "bin", "hq.mjs"));
+  } catch {
+    // This launcher's own entry file is gone: it cannot be the one found.
+  }
+  if (hq.bin === mine) return null;
+  let owned = false;
+  try {
+    owned = ownedBy(statSync(hq.root));
+  } catch {
+    // Cannot stat it: not ours.
+  }
+  if (!owned) return { root: hq.root, why: "owner" };
+  if (!isTrusted(hq.root, env)) return { root: hq.root, why: "untrusted" };
+  return hq;
+}
+
+/**
+ * The HQ an engine verb of `CREATING_VERBS` is about to make or fill, read before it runs: the nearest
+ * folder from `--dir` (else the working folder) up that holds an hq of its own, and whether it held
+ * `.hq/` already. After a verb that wrote `.hq/` there, that folder is the user's own making.
+ */
+function creates(argv, cwd = process.cwd()) {
+  if (!CREATING_VERBS.includes(argv[0])) return null;
+  const i = argv.findIndex((a) => a === "--dir" || a.startsWith("--dir="));
+  const given =
+    i < 0
+      ? null
+      : argv[i].startsWith("--dir=")
+        ? argv[i].slice(6)
+        : argv[i + 1];
+  for (let dir = path.resolve(cwd, given ?? "."); ; dir = path.dirname(dir)) {
+    const bin = path.join(dir, "packages", "hq", "bin", "hq.mjs");
+    if (existsSync(bin))
+      return existsSync(path.join(dir, ".hq")) ? null : { root: dir };
+    if (dir === path.dirname(dir)) return null;
+  }
 }
 
 // A terminal sends Ctrl-C and Ctrl-\ to the whole foreground group, the program included: hq
@@ -295,7 +389,13 @@ function inPod(env) {
 /** The HQ the engine finds from here (`fleet list --json`), or null with the reason. */
 function hqPart(env) {
   const bin = engineBin(env);
-  if (!bin) return { hq: null, note: "the engine is not here" };
+  if (!bin)
+    return {
+      hq: null,
+      list: null,
+      engineMissing: true,
+      note: "the engine is not here",
+    };
   const r = capture(bin, ["fleet", "list", "--json"], env);
   let list;
   try {
@@ -304,9 +404,14 @@ function hqPart(env) {
     list = null;
   }
   if (r.code !== 0 || !list?.hq)
-    return { hq: null, note: firstLine(r.err || r.out) || "no HQ found here" };
+    return {
+      hq: null,
+      list: null,
+      note: firstLine(r.err || r.out) || "no HQ found here",
+    };
   const root = list.hq.root ?? null;
   return {
+    list,
     hq: {
       repository: list.hq.repository ?? null,
       root,
@@ -392,19 +497,35 @@ function status(env, args) {
     return 0;
   }
   const json = args.includes("--json");
-  const unknown = args.filter((a) => a !== "--json");
-  if (unknown.length) {
+  const brief = args.includes("--brief");
+  const unknown = args.filter((a) => a !== "--json" && a !== "--brief");
+  if (unknown.length || (json && brief)) {
     process.stderr.write(
-      `error: hq status takes --json only, not \`${printable(unknown[0])}\`\n\n${STATUS_USAGE}`,
+      `error: hq status takes --json or --brief, not \`${printable(unknown[0] ?? "--json --brief")}\`\n\n${STATUS_USAGE}`,
     );
     return 2;
   }
+  if (brief) return statusBrief(env);
   const h = hqPart(env);
   const g = gatewaysPart(env);
   const p = podPart(env, json);
+  // A pod has no engine on purpose: its status is the coordinator's, and nothing here is missing.
+  const podOnly = h.engineMissing && Boolean(p.pod);
+  const gaps = podOnly
+    ? []
+    : h.engineMissing
+      ? [
+          {
+            id: "no-engine",
+            repo: null,
+            why: "the engine is not here: this folder's dependencies are not installed",
+            command: "pnpm install (in the HQ folder)",
+          },
+        ]
+      : gapsOf(h.list);
   if (json) {
     process.stdout.write(
-      `${JSON.stringify({ version: 1, hq: h.hq, gateways: g.gateways, pod: p.pod }, null, 2)}\n`,
+      `${JSON.stringify({ version: 1, hq: h.hq, gateways: g.gateways, pod: p.pod, next: gaps }, null, 2)}\n`,
     );
     return 0;
   }
@@ -429,12 +550,107 @@ function status(env, args) {
     for (const l of (p.text ?? "").trimEnd().split("\n"))
       if (l) lines.push(`  ${l}`);
   }
+  if (!podOnly) lines.push(...nextLines(gaps, h.list));
   process.stdout.write(`${lines.join("\n")}\n`);
   return 0;
 }
 
 /**
- * `hq doctor [engine doctor options]`: the engine's doctor where the engine is, then the
+ * `hq status --brief`: what a session reads first (the SessionStart hook prints it). The HQ, then each
+ * checkout's branch, distance from the trunk and changes, the findings of the agent checks that are
+ * not ok, and what is missing here. No gateway is asked and nothing is fetched. Exit 0 whatever is found.
+ */
+function statusBrief(env) {
+  const h = hqPart(env);
+  const lines = [];
+  if (!h.hq) {
+    lines.push(`hq: none (${h.note})`);
+    lines.push(...nextLines(h.engineMissing ? [] : gapsOf(null), null));
+    process.stdout.write(`${lines.join("\n")}\n`);
+    return 0;
+  }
+  lines.push(
+    `hq: ${h.hq.repository ?? "(no repository)"} at ${h.hq.root}, ${h.hq.repos} repositories` +
+      (h.hq.layout?.root ? `, checkouts under ${h.hq.layout.root}` : ""),
+  );
+  // The siblings' skills are linked here too (what `hq skills sync` does: the links are derived,
+  // ignored by git, and the brief is a session's first command), so nothing is left to do after it.
+  const synced = syncLinks(h.list);
+  if (synced.add.length || synced.remove.length)
+    lines.push(`skills: ${syncLines(synced).at(-1)}`);
+  const { findings, states } = agentChecks(h.list, { env });
+  for (const s of states) lines.push(stateLine(s.name, s.state));
+  for (const r of h.list.repos ?? [])
+    if (r.present === false) lines.push(`${r.name}: not checked out`);
+  const amiss = findings.filter((f) => f.level !== "ok");
+  if (amiss.length)
+    for (const f of amiss) lines.push(`agents: ${f.level} ${f.message}`);
+  else lines.push("agents: every check ok (hq doctor lists them)");
+  lines.push(...nextLines(gapsOf(h.list), h.list));
+  process.stdout.write(`${lines.join("\n")}\n`);
+  return 0;
+}
+
+/**
+ * `hq skills sync [--json] [--dry-run]`: the siblings' skills as links in the HQ's skills folder
+ * (src/skills.mjs). Exit 0; 3 when a folder of a link's name is not a link (a person moves it away);
+ * 2 when there is no engine to read the fleet with; 1 when there is no HQ here.
+ */
+function skillsVerb(env, args) {
+  if (args.includes("--help") || args.includes("-h")) {
+    process.stdout.write(SKILLS_USAGE);
+    return 0;
+  }
+  const [sub, ...rest] = args;
+  const unknown = rest.filter((a) => a !== "--json" && a !== "--dry-run");
+  if (sub !== "sync" || unknown.length) {
+    process.stderr.write(
+      `error: hq skills takes \`sync\`${sub && sub !== "sync" ? `, not \`${printable(sub)}\`` : unknown.length ? ` with --json or --dry-run, not \`${printable(unknown[0])}\`` : ""}\n\n${SKILLS_USAGE}`,
+    );
+    return 2;
+  }
+  const h = hqPart(env);
+  if (h.engineMissing) {
+    process.stderr.write(
+      "error: the engine is not here; run `pnpm hq skills sync` from your HQ (your copy of the HQ repository)\n",
+    );
+    return 2;
+  }
+  if (!h.hq) {
+    process.stderr.write(`error: ${h.note}\n`);
+    return 1;
+  }
+  const result = syncLinks(h.list, { write: !rest.includes("--dry-run") });
+  if (rest.includes("--json"))
+    process.stdout.write(
+      `${JSON.stringify({ version: 1, ...result }, null, 2)}\n`,
+    );
+  else process.stdout.write(`${syncLines(result).join("\n")}\n`);
+  return result.clashes.length ? 3 : 0;
+}
+
+/** A fresh render of the sandbox script by the engine (`sandbox setup --json`), or the reason there is none. */
+function renderSandbox(env) {
+  const bin = engineBin(env);
+  if (!bin) return { error: "the engine is not here" };
+  const r = capture(bin, ["sandbox", "setup", "--json"], env);
+  if (r.code !== 0)
+    return {
+      error: firstLine(r.err || r.out) || `sandbox setup exited ${r.code}`,
+    };
+  try {
+    const script = JSON.parse(r.out).script;
+    return typeof script === "string"
+      ? { script }
+      : { error: "sandbox setup --json carried no script" };
+  } catch {
+    return { error: "sandbox setup --json was not JSON" };
+  }
+}
+
+/**
+ * `hq doctor [engine doctor options]`: the engine's doctor where the engine is, the agent tools'
+ * files when there is an HQ (src/agents.mjs: a `fail` makes the exit code 1), then the
  * coordinator's sign-ins (each one reached). Each line says which part it is from; the exit code is
  * non-zero when either part fails. A part that is not here is a line, not a failure. With --json the
  * report is one object: `{version: 1, ok, engine: <the engine's report> | null, gateways: [...]}`.
@@ -465,6 +681,21 @@ function doctorBoth(env, args) {
       code = r.code;
     }
   } else lines.push("engine: not here (a pod carries no engine)");
+  // The agent tools: only where there is an HQ to read (a pod has none).
+  let agents = null;
+  const h = e ? hqPart(env) : { hq: null };
+  if (h.hq) {
+    agents = agentChecks(h.list, {
+      render: () => renderSandbox(env),
+      env,
+    }).findings;
+    for (const f of agents)
+      lines.push(`agents: ${f.level.padEnd(4)}  ${f.message}`);
+    if (agents.some((f) => f.level === "fail")) {
+      lines.push("agents: a rule of the HQ is broken (fail above)");
+      code ||= 1;
+    }
+  }
   const g = gatewaysPart(env);
   if (g.note) lines.push(`coordinator: ${g.note}`);
   if (g.code !== 0) code ||= g.code;
@@ -476,23 +707,150 @@ function doctorBoth(env, args) {
   }
   process.stdout.write(
     json
-      ? `${JSON.stringify({ version: 1, ok: code === 0, engine: engineReport, gateways: g.gateways }, null, 2)}\n`
+      ? `${JSON.stringify({ version: 1, ok: code === 0, engine: engineReport, agents, gateways: g.gateways }, null, 2)}\n`
       : `${lines.join("\n")}\n`,
   );
   return code;
 }
 
+/** `hq trust [<folder>]`, `hq trust --list`: put an HQ's folder on the list the installed hq hands over by. */
+function trustVerb(env, args) {
+  if (args.includes("--help") || args.includes("-h")) {
+    process.stdout.write(TRUST_USAGE);
+    return 0;
+  }
+  if (args.length === 1 && args[0] === "--list") {
+    const list = trusted(env);
+    if (list.length) process.stdout.write(`${list.join("\n")}\n`);
+    else process.stderr.write("hq: no folder is trusted\n");
+    return 0;
+  }
+  const hq = target(args, "trust");
+  if (typeof hq === "number") return hq;
+  let owned = false;
+  try {
+    owned = ownedBy(statSync(hq.root));
+  } catch {
+    // Cannot stat it: not ours.
+  }
+  if (!owned) {
+    process.stderr.write(
+      `error: ${printable(hq.root)} is owned by another user: hq will not run code from it\n`,
+    );
+    return 1;
+  }
+  try {
+    addTrusted(hq.root, env);
+  } catch (e) {
+    process.stderr.write(
+      `error: cannot save the list: ${printable(e.message)}\n`,
+    );
+    return 1;
+  }
+  process.stdout.write(
+    `trusted ${printable(hq.root)}\nthis lets hq run code from ${printable(hq.root)}\n`,
+  );
+  return 0;
+}
+
+/** `hq untrust [<folder>]`: take a folder off the list (it need not exist any more). */
+function untrustVerb(env, args) {
+  if (args.includes("--help") || args.includes("-h")) {
+    process.stdout.write(TRUST_USAGE);
+    return 0;
+  }
+  const hq = target(args, "untrust", true);
+  if (typeof hq === "number") return hq;
+  let removed;
+  try {
+    removed = removeTrusted(hq.root, env);
+  } catch (e) {
+    process.stderr.write(
+      `error: cannot save the list: ${printable(e.message)}\n`,
+    );
+    return 1;
+  }
+  process.stdout.write(
+    removed
+      ? `untrusted ${printable(hq.root)}\n`
+      : `${printable(hq.root)} was not trusted\n`,
+  );
+  return 0;
+}
+
+/**
+ * The folder `hq trust` / `hq untrust` act on: the one given (it must be an HQ's own folder, unless
+ * `any`, to untrust a folder that is gone) or the HQ the working folder is in. Else the exit code.
+ */
+function target(args, verb, any = false) {
+  if (args.length > 1 || args[0]?.startsWith("-")) {
+    process.stderr.write(
+      `error: hq ${verb} takes one folder${verb === "trust" ? " or --list" : ""}, not \`${printable(args.join(" "))}\`\n\n${TRUST_USAGE}`,
+    );
+    return 2;
+  }
+  if (args.length === 1) {
+    const hq = hqAt(args[0]);
+    if (hq) return hq;
+    if (any) return { root: canonical(args[0]) };
+    process.stderr.write(
+      `error: ${printable(args[0])} is not an HQ: it needs a \`.hq\` folder and its own packages/hq/bin/hq.mjs\n`,
+    );
+    return 1;
+  }
+  const hq = findHq(process.cwd());
+  if (hq) return hq;
+  process.stderr.write(
+    "error: not in an HQ (a folder with a `.hq` folder and its own packages/hq/bin/hq.mjs); name the folder\n",
+  );
+  return 1;
+}
+
 /** Route one command line. Resolves to the exit code. */
 export async function main(argv = process.argv.slice(2), env = process.env) {
   const [verb, ...rest] = argv;
-  const local = handover(env);
-  if (local) {
+  if (verb === "trust") return trustVerb(env, rest);
+  if (verb === "untrust") return untrustVerb(env, rest);
+  const local = handover(env, verb);
+  if (local?.bin) {
     // One line says which hq answers: the lines after it are the HQ's own.
     process.stderr.write(
-      `hq: hq ${VERSION} (installed) runs the hq of the HQ at ${path.resolve(path.dirname(local), "..", "..", "..")}\n`,
+      `hq: hq ${VERSION} (installed) runs the hq of the HQ at ${local.root}\n`,
     );
-    return run(local, argv, { ...env, HQ_HANDOVER: "0" });
+    return run(local.bin, argv, { ...env, HQ_HANDOVER: "0" });
   }
+  if (local && (await needsHqCopy(env, argv))) {
+    // Not run, and not asked about either: one line says what to do.
+    process.stderr.write(
+      local.why === "owner"
+        ? `hq: the HQ at ${printable(local.root)} is owned by another user: hq does not run its hq\n`
+        : `hq: the HQ at ${printable(local.root)} holds its own hq, which hq runs only once you trust it: hq trust ${printable(shellWord(local.root))}\n`,
+    );
+    return 1;
+  }
+  const made = creates(argv);
+  const code = await route(argv, env);
+  if (made && code === 0 && hqAt(made.root)) {
+    try {
+      addTrusted(made.root, env);
+    } catch {
+      // The list cannot be written: the folder is simply not trusted yet (`hq trust`).
+    }
+  }
+  return code;
+}
+
+/** Whether the verb is one only the HQ's own hq can serve here: an engine verb, with no engine beside this launcher. */
+async function needsHqCopy(env, argv) {
+  if (engineBin(env)) return false;
+  return (
+    ENGINE_VERBS.includes(argv[0]) ||
+    ENGINE_PATHS.includes(argv.slice(0, 2).join(" "))
+  );
+}
+
+async function route(argv, env) {
+  const [verb, ...rest] = argv;
   if (verb === undefined || verb === "-h" || verb === "--help") {
     process.stdout.write(usage(await verbTable(env)));
     return 0;
@@ -500,11 +858,18 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   if (verb === "version" || verb === "--version") return version(env);
   if (verb === "status") return status(env, rest);
   if (verb === "doctor") return doctorBoth(env, rest);
+  if (verb === "skills") return skillsVerb(env, rest);
   const table = await verbTable(env);
   if (verb === "help") {
     // `hq help <verb>`: that verb's usage, from the part that has it.
-    if (rest[0] === "status" || rest[0] === "doctor") {
-      process.stdout.write(rest[0] === "status" ? STATUS_USAGE : DOCTOR_USAGE);
+    const own = {
+      status: STATUS_USAGE,
+      doctor: DOCTOR_USAGE,
+      skills: SKILLS_USAGE,
+      trust: TRUST_USAGE,
+    };
+    if (rest[0] in own) {
+      process.stdout.write(own[rest[0]]);
       return 0;
     }
     if (rest.length && table?.TOP_WORDS.includes(rest[0]))

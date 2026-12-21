@@ -38,14 +38,14 @@ export function credentialsOf(
     .map((s) => ({
       name: s.name,
       token: tokens[s.name]!,
-      hosts: [...s.hosts],
-      headers: [...s.headers],
+      hosts: s.hosts,
+      headers: s.headers,
     }));
   const held = new Set(swapped.map((s) => s.name));
   return {
     secrets: manifest.env.secrets.filter((n) => !held.has(n)),
     optionalSecrets: manifest.env.optionalSecrets.filter((n) => !held.has(n)),
-    minted: [...manifest.env.minted],
+    minted: manifest.env.minted,
     swapped,
   };
 }

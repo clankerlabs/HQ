@@ -4,7 +4,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync, chmodSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync, renameSync } from "node:fs";
 import { hostname, userInfo, homedir } from "node:os";
 import path from "node:path";
 import { step } from "./machine-kit.mjs";
@@ -165,8 +165,10 @@ export function saveCredential(server, cred, env = process.env) {
   if (cred) all.servers[serverKey(server)] = cred;
   else delete all.servers[serverKey(server)];
   mkdirSync(configDir(env), { recursive: true, mode: 0o700 });
-  writeFileSync(credentialsFile(env), JSON.stringify(all, null, 2) + "\n", { mode: 0o600 });
-  chmodSync(credentialsFile(env), 0o600);
+  // One rename, so a crash never leaves a half-written file holding every saved sign-in.
+  const tmp = `${credentialsFile(env)}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(all, null, 2) + "\n", { mode: 0o600 });
+  renameSync(tmp, credentialsFile(env));
 }
 
 /** The saved sign-ins as they are kept: {<server>: {token, token_id, login, agent, expires_at}}. */

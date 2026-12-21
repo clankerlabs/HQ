@@ -32,6 +32,7 @@ overrides:
   "handlebars@<4.7.10": 4.7.10
   "cross-spawn@>=7.0.0 <7.1.1": 7.1.1
   "tar@>=7.5.22 <8.0.0": 8.0.4
+  "http-cache-semantics@<4.3.0": 4.3.0
 
 # The registry occasionally drops a connection mid-install: retry with a generous
 # timeout instead of failing the run.

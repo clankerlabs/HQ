@@ -84,7 +84,7 @@ export const RESERVED_ENV = [
   "FACTORY_BROKER_EXPIRY",
   // The Cloudflare Access service token that admits a pod to the broker
   // Optional, both or neither, written to
-  // broker.env beside the secret and sent by `factory-git-credential`.
+  // broker.env beside the secret (root's) and sent by `factory-brokerd`.
   "FACTORY_BROKER_ACCESS_ID",
   "FACTORY_BROKER_ACCESS_SECRET",
   "GIT_USER_NAME",

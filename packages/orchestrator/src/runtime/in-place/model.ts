@@ -18,6 +18,7 @@ import {
 } from "../../features/catalog.js";
 import type { FleetTarget } from "../../fleet/list.js";
 import { isSha } from "../../schema/fleet.js";
+import { ENV_NAME } from "../../container/minted.js";
 import { credentialsOf, type InPlaceSwap } from "./credentials.js";
 import { inPlaceHow } from "./features.js";
 
@@ -32,9 +33,6 @@ import { inPlaceHow } from "./features.js";
 
 /** Where a repository declares its container. */
 export const DEVCONTAINER_PATH = ".devcontainer/devcontainer.json";
-
-/** An env name: what a shell assigns to, and nothing a shell could read as more. */
-const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 interface InPlaceHook {
   /** The command, run in the repository with the env file sourced. */
@@ -288,11 +286,15 @@ export function buildInPlaceModel(input: BuildInPlaceInput): InPlaceModel {
     // The credentials for other hosts are held as a pod holds them: a token in the env file, the value
     // with whatever proxy the platform runs. Only a proxy the repository turned on swaps anything.
     const creds = credentialsOf(m, t.name);
-    const swapped = creds.swapped;
-    if (m.egress?.proxy?.enabled)
+    if (m.egress?.proxy?.enabled) {
+      const held =
+        creds.swapped.length === 0
+          ? ""
+          : `, and the values behind ${creds.swapped.map((s) => s.name).join(", ")} are held by the platform's proxy, not here (its env file holds their tokens)`;
       notDone.push(
-        `${t.name}: the allow list of its \`egress\` block is not enforced${swapped.length > 0 ? `, and the values behind ${swapped.map((s) => s.name).join(", ")} are held by the platform's proxy, not here (its env file holds their tokens)` : ""}`,
+        `${t.name}: the allow list of its \`egress\` block is not enforced${held}`,
       );
+    }
     if (m.services.postgres)
       wantPostgres(t.name, {
         port: m.services.postgres.port ?? 5432,
@@ -308,7 +310,7 @@ export function buildInPlaceModel(input: BuildInPlaceInput): InPlaceModel {
       secrets: creds.secrets,
       optionalSecrets: creds.optionalSecrets,
       minted: creds.minted,
-      swapped,
+      swapped: creds.swapped,
       postgresExports: Object.entries(m.services.postgres?.exports ?? {}),
       hooks: {
         postClone: m.hooks.postClone.map(hookOf),

@@ -197,6 +197,7 @@ COPY --chmod=0755 images/bin/factory-start           /usr/local/bin/factory-star
 COPY --chmod=0755 images/bin/factory-sync            /usr/local/bin/factory-sync
 COPY --chmod=0755 images/bin/factory-git-credential  /usr/local/bin/factory-git-credential
 COPY --chmod=0755 images/bin/factory-gateway       /usr/local/bin/factory-gateway
+COPY --chmod=0755 images/bin/factory-brokerd       /usr/local/bin/factory-brokerd
 COPY --chmod=0755 images/bin/factory-acp           /usr/local/bin/factory-acp
 COPY --chmod=0755 images/bin/factory-status-resend /usr/local/bin/factory-status-resend
 COPY --chmod=0755 images/bin/factory-gh            /usr/local/bin/factory-gh

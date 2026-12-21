@@ -140,11 +140,8 @@ function envOf(
     file: read.manifest.env.file,
     secrets: c.secrets,
     minted: c.minted,
-    swapped: c.swapped.map(({ name, hosts, headers }) => ({
-      name,
-      hosts,
-      headers,
-    })),
+    // The token is the script's own: the report names what is held, never a value.
+    swapped: c.swapped.map(({ token: _token, ...swap }) => swap),
   };
 }
 

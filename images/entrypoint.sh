@@ -991,11 +991,13 @@ start_sshd() {
 
 # ── git credential ──────────────────────────────────
 # No GitHub token is ever stored. The pod holds ONE capability (broker.env, a
-# 0600 file the developer owns): the gateway's broker URL, the person this pod
+# 0600 file that ROOT owns, in /run/factory): the gateway's broker URL, the person this pod
 # works as, and a secret derived from that person under the gateway's own key
 # (plus, when the gateway sits behind Cloudflare Access, this pod's service
-# token). On every git operation `factory-git-credential` presents it to the
-# broker and relays the answer -- a short-lived GitHub App installation token, which lives
+# token). `factory-brokerd`, a root process started here, reads it once and answers on a
+# unix socket; the developer's user, and so a coding agent, can read neither the file nor the
+# process's memory. On every git operation `factory-git-credential` asks that socket and relays the
+# answer -- a short-lived GitHub App installation token, which lives
 # in git's memory for that one operation and in no file. Reads and pushes both go
 # to GitHub directly; which branches may move is the repository's own rules.
 # `provision` probes the broker for every repository first, so a pod that boots
@@ -1009,6 +1011,8 @@ start_sshd() {
 # same helper answers git with it. A pod gets exactly one of the two: the engine
 # never hands both, and a container that is handed both stops.
 GIT_CRED_HELPER=/usr/local/bin/factory-git-credential
+BROKER_FILE="${FACTORY_BROKER_FILE:-/run/factory/broker.env}"
+BROKER_SOCKET="${FACTORY_BROKER_SOCKET:-/run/factory/broker.sock}"
 TOKEN_SECRET="${FACTORY_TOKEN_SECRET:-/run/secrets/git-token}"
 # The pod's egress proxy (manifest `egress.proxy`) re-signs TLS with a CA the
 # engine generated and compose mounts read-only at $FACTORY_EGRESS_CA. The
@@ -1283,34 +1287,57 @@ write_git_credentials() {
   case "${FACTORY_BROKER_REPOS}" in
     *[!A-Za-z0-9_./,-]*|,*|*,|*,,*) warn "the broker repository list is malformed; this pod has no git credential"; return 0 ;;
   esac
-  # The helper SOURCES broker.env, so a value holding a quote would end its
-  # line early; such a value is refused, never escaped.
+  # The broker reads broker.env line by line as KEY='value', so a value holding a quote
+  # would end its line early; such a value is refused, never escaped.
   case "${FACTORY_BROKER_URL}${FACTORY_BROKER_SUBJECT:-}${FACTORY_BROKER_SECRET}${FACTORY_BROKER_EXPIRY:-}${FACTORY_BROKER_ACCESS_ID:-}${FACTORY_BROKER_ACCESS_SECRET:-}" in
     *\'*) warn "the broker credential holds a quote; this pod has no git credential"; return 0 ;;
   esac
-  local f="$CFG_HOME/.config/factory/broker.env"
-  mkdir -p "$(dirname "$f")"
-  # Created 0600 BEFORE any value is written: no window in which the file is
-  # readable by anyone else.
+  mkdir -p "$(dirname "$BROKER_FILE")"
+  # Created 0600 BEFORE any value is written, and left owned by root: no window in which the
+  # file is readable by anyone else, and the developer's user never gets one.
   (
     umask 077
     printf "FACTORY_BROKER_URL='%s'\nFACTORY_BROKER_REPOS='%s'\nFACTORY_BROKER_SUBJECT='%s'\nFACTORY_BROKER_SECRET='%s'\n" \
-      "$FACTORY_BROKER_URL" "$FACTORY_BROKER_REPOS" "${FACTORY_BROKER_SUBJECT:-}" "$FACTORY_BROKER_SECRET" > "$f"
-    # The capability's expiry proof, when the engine minted one: the helpers send it
-    # beside the capability. Absent (an engine from before it), they send nothing.
+      "$FACTORY_BROKER_URL" "$FACTORY_BROKER_REPOS" "${FACTORY_BROKER_SUBJECT:-}" "$FACTORY_BROKER_SECRET" > "$BROKER_FILE"
+    # The capability's expiry proof, when the engine minted one: the broker sends it
+    # beside the capability. Absent (an engine from before it), it sends nothing.
     if [ -n "${FACTORY_BROKER_EXPIRY:-}" ]; then
-      printf "FACTORY_BROKER_EXPIRY='%s'\n" "$FACTORY_BROKER_EXPIRY" >> "$f"
+      printf "FACTORY_BROKER_EXPIRY='%s'\n" "$FACTORY_BROKER_EXPIRY" >> "$BROKER_FILE"
     fi
     # The Cloudflare Access service token that admits this pod to the gateway:
-    # both halves or neither. Absent, the helper sends no Access header.
+    # both halves or neither. Absent, the broker sends no Access header.
     if [ -n "${FACTORY_BROKER_ACCESS_ID:-}" ] && [ -n "${FACTORY_BROKER_ACCESS_SECRET:-}" ]; then
       printf "FACTORY_BROKER_ACCESS_ID='%s'\nFACTORY_BROKER_ACCESS_SECRET='%s'\n" \
-        "$FACTORY_BROKER_ACCESS_ID" "$FACTORY_BROKER_ACCESS_SECRET" >> "$f"
+        "$FACTORY_BROKER_ACCESS_ID" "$FACTORY_BROKER_ACCESS_SECRET" >> "$BROKER_FILE"
     fi
   )
-  chmod 600 "$f"
-  chown "$CFG_REPO_USER:$CFG_REPO_USER" "$CFG_HOME/.config" "$CFG_HOME/.config/factory" "$f"
-  GIT_CRED_FILE="$f"
+  chmod 600 "$BROKER_FILE"
+  start_broker || { warn "the pod's broker did not come up; this pod has no git credential"; return 0; }
+  GIT_CRED_FILE="$BROKER_SOCKET"
+}
+
+# start_broker -- run factory-brokerd as root, kept running (a crash restarts it after 2s), and wait
+# until its socket answers. The one holder of the broker capability: the programs the developer's
+# user runs ask this socket and never see the file. Returns 1 when it does not come up in 10s.
+supervise_broker() {
+  local rc
+  while :; do
+    rc=0
+    factory-brokerd || rc=$?
+    warn "factory-brokerd ended (rc $rc); restarting in 2s"
+    sleep 2
+  done
+}
+start_broker() {
+  local i
+  rm -f "$BROKER_SOCKET"
+  supervise_broker &
+  BROKER_PID=$!
+  for i in $(seq 1 "${FACTORY_BROKER_WAIT:-50}"); do
+    [ -S "$BROKER_SOCKET" ] && return 0
+    sleep 0.2
+  done
+  return 1
 }
 
 # write_git_token -- the token of a host with no gateway, copied from the read-only
@@ -1359,11 +1386,11 @@ git_clone_as_user() {
   local -a cred=() branch=() broker_env=()
   [ -z "${GIT_CRED_FILE:-}" ] || cred=(-c "credential.helper=$GIT_CRED_HELPER" -c credential.useHttpPath=true)
   if [ -n "${GIT_CRED_FILE:-}" ]; then
-    if [ "${GIT_CRED_KIND:-broker}" = token ]; then broker_env=("FACTORY_TOKEN_FILE=$GIT_CRED_FILE"); else broker_env=("FACTORY_BROKER_ENV=$GIT_CRED_FILE"); fi
+    if [ "${GIT_CRED_KIND:-broker}" = token ]; then broker_env=("FACTORY_TOKEN_FILE=$GIT_CRED_FILE"); else broker_env=("FACTORY_BROKER_SOCKET=$GIT_CRED_FILE"); fi
   fi
   [ -z "${3:-}" ] || branch=(--branch "$3")
-  # The helper reads broker.env from the repo user's home. Set HOME explicitly
-  # and pass the exact file path so sudo's caller-HOME policy cannot hide it.
+  # The helper reads the credential from the broker's socket or the token file. Set HOME explicitly
+  # and pass the exact path so sudo's caller-HOME policy cannot hide it.
   sudo -u "$CFG_REPO_USER" -H env GIT_TERMINAL_PROMPT=0 "${broker_env[@]}" git "${cred[@]}" clone "${branch[@]}" "$1" "$2"
 }
 
@@ -3057,6 +3084,7 @@ main() {
     kill "${TAILSCALE_WATCHDOG_PID:-}" 2>/dev/null || true
     kill "${POD_NS_WATCHDOG_PID:-}" 2>/dev/null || true
     kill "${SSH_KEYS_WATCHDOG_PID:-}" 2>/dev/null || true
+    kill "${BROKER_PID:-}" 2>/dev/null || true
     kill "${DOCKERD_PID:-}" 2>/dev/null || true
     kill "${SSHD_PID:-}" 2>/dev/null || true
     kill "${TAILSCALED_PID:-}" 2>/dev/null || true

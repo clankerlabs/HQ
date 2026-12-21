@@ -3,7 +3,7 @@
 // links this package.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -118,6 +118,24 @@ test("the command line: an unknown verb or option exits 2 with the verb's usage,
     const r = run(...args);
     assert.equal(r.status, 0, args.join(" "));
     assert.match(r.stdout, /^usage: hq pod /, args.join(" "));
+  }
+});
+
+test("login and logout refuse inside a pod (its broker socket is there), whoever types them, and say where to sign in", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "coordinator-pod-"));
+  try {
+    const sock = path.join(dir, "broker.sock");
+    // any file stands for the socket: the program only asks whether it exists
+    writeFileSync(sock, "");
+    for (const verb of ["login", "logout"]) {
+      const r = spawnSync(process.execPath, [bin, verb], { encoding: "utf8", env: { ...process.env, FACTORY_BROKER_SOCKET: sock } });
+      assert.equal(r.status, 1, verb);
+      assert.match(r.stderr, /on your own machine, not in a pod/, verb);
+    }
+    const away = spawnSync(process.execPath, [bin, "logout"], { encoding: "utf8", env: { ...process.env, FACTORY_BROKER_SOCKET: path.join(dir, "none"), HOME: dir } });
+    assert.doesNotMatch(away.stderr, /not in a pod/, "no socket, no refusal");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

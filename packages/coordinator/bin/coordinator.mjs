@@ -15,7 +15,7 @@
 //
 // GATEWAY_ROLE=agent marks a program an agent runs: the CLI then acts only under an agent's identity
 // (<login>.<name>) and refuses a person's. `mcp` always does.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createClient, clientOptions, githubBase, githubDeviceFlow, listSignIns, savedCredential, saveCredential, scopeProblem, short, GatewayError } from "../src/client.mjs";
@@ -315,6 +315,9 @@ function worktreeVerb() {
 
 async function main() {
   if (opts.role === "agent" && cmd === "token revoke" && flags.all) die("hq token revoke --all is a person's: an agent's tool does not end its siblings' tokens");
+  // A pod's programs are an agent's, whoever types them: a person's token saved there would be readable by
+  // every process of the pod. The pod is told by its broker's socket.
+  if (PERSON_ONLY.has(cmd) && existsSync(process.env.FACTORY_BROKER_SOCKET || "/run/factory/broker.sock")) die(`hq ${cmd} is run on your own machine, not in a pod: a token saved in a pod is readable by every process there`);
   if (opts.role === "agent" && PERSON_ONLY.has(cmd)) die(`hq ${cmd} is a person's: an agent's tool does not sign anyone in or out`);
   if (opts.role === "agent" && !NEEDS_NO_IDENTITY.has(cmd)) await client.requireAgent();
   switch (cmd) {

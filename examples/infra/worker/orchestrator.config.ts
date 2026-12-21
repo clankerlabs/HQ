@@ -16,7 +16,7 @@ const ACCOUNT_ID = "0123456789abcdef0123456789abcdef";
 
 export default orchestrator.app({
   name: "acme-api",
-  engine: ">=3.2.0 <4.0.0",
+  engine: ">=3.3.0 <4.0.0",
   state: { accountId: ACCOUNT_ID },
   stages: { staging: {}, production: {} },
   // The stored values this file reads: required ones are checked before anything is planned.

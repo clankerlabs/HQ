@@ -79,10 +79,10 @@ sync_clear_owed() {
 
 is_sha40() { case "$1" in *[!0-9a-f]*|"") return 1 ;; esac; [ "${#1}" -eq 40 ]; }
 
-# The broker file (write_git_credentials, 0600) and the helper every clone's
+# The pod's broker socket (`factory-brokerd`) and the helper every clone's
 # `credential.helper` names: a workspace added to the fleet after this member
 # booted is CLONED here, not left for a restart.
-CRED_FILE="${FACTORY_BROKER_ENV:-${HOME:-/nonexistent}/.config/factory/broker.env}"
+BROKER_SOCK="${FACTORY_BROKER_SOCKET:-/run/factory/broker.sock}"
 CRED_HELPER=/usr/local/bin/factory-git-credential
 
 # clone_workspace_dir NAME PATH URL REF -- a clone that is not there yet
@@ -95,7 +95,7 @@ clone_workspace_dir() {
   case "$url" in -*) return 1 ;; esac
   case "$ref" in -*) return 1 ;; esac
   case "$dir" in -*) return 1 ;; esac
-  [ ! -r "$CRED_FILE" ] || cred=(-c "credential.helper=$CRED_HELPER" -c credential.useHttpPath=true)
+  [ ! -S "$BROKER_SOCK" ] || cred=(-c "credential.helper=$CRED_HELPER" -c credential.useHttpPath=true)
   mkdir -p "$dir" || return 1
   if is_sha40 "$ref"; then
     GIT_TERMINAL_PROMPT=0 git "${cred[@]}" clone -q -- "$url" "$dir" || return 1
@@ -104,7 +104,7 @@ clone_workspace_dir() {
   else
     GIT_TERMINAL_PROMPT=0 git "${cred[@]}" clone -q ${ref:+--branch "$ref"} -- "$url" "$dir" || return 1
   fi
-  if [ -r "$CRED_FILE" ]; then
+  if [ -S "$BROKER_SOCK" ]; then
     git -C "$dir" config credential.helper "$CRED_HELPER"
     git -C "$dir" config credential.useHttpPath true
   fi

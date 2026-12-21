@@ -167,7 +167,12 @@ import {
   type PodMemberPaths,
   type PodPaths,
 } from "./layout.js";
-import { mintedReadLines, mintedValues, parseMinted } from "./minted.js";
+import {
+  mintedReadLines,
+  mintedValues,
+  parseMinted,
+  unquoteEnv,
+} from "./minted.js";
 import {
   departedHostnames,
   publishContainerDns,
@@ -2474,19 +2479,15 @@ export function parsePodState(output: string): PodHostState {
       state.record = undefined;
     }
   }
-  const unquote = (raw: string) => {
-    const q = /^'(.*)'$/.exec(raw.trim());
-    return q ? q[1]! : raw.trim().replace(/^"(.*)"$/, "$1");
-  };
   for (const m of output.matchAll(/^pod-redis-token=([^:\n]+):(.*)$/gm)) {
-    const value = unquote(m[2]!);
+    const value = unquoteEnv(m[2]!);
     if (value) state.redisTokens[m[1]!] = value;
   }
   for (const m of output.matchAll(/^pod-s3-secret=([^:\n]+):(.*)$/gm)) {
-    const value = unquote(m[2]!);
+    const value = unquoteEnv(m[2]!);
     if (value) state.s3Secrets[m[1]!] = value;
   }
-  const key = unquote(/^pod-egress-key=(.*)$/m.exec(output)?.[1] ?? "");
+  const key = unquoteEnv(/^pod-egress-key=(.*)$/m.exec(output)?.[1] ?? "");
   if (/^[A-Za-z0-9_-]{16,}$/.test(key)) state.egressManagementKey = key;
   const count = /^pod-count=(\d+)$/m.exec(output)?.[1];
   if (count !== undefined) state.podCount = Number(count);

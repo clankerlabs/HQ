@@ -79,21 +79,24 @@ describe("a linked worktree is set up as the checkout is", () => {
       const bin = path.join(r.dir, "bin");
       fs.mkdirSync(bin);
       const log = path.join(r.dir, "curl.argv");
+      // The pod's broker answers on a socket: the helper asks it and sends no header of its own.
+      const sock = path.join(r.dir, "broker.sock");
+      const bound = spawnSync("python3", [
+        "-c",
+        "import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])",
+        sock,
+      ]);
+      if (bound.status !== 0) throw new Error("could not bind a socket file");
       fs.writeFileSync(
         path.join(bin, "curl"),
-        `#!/bin/sh\nprintf '%s\\n' "$@" >> '${log}'\ncat >/dev/null\nprintf 'username=x-access-token\\npassword=fake-credential\\n'\n`,
+        `#!/bin/sh\nprintf '%s\\n' "$@" >> '${log}'\nprintf 'username=x-access-token\\npassword=fake-credential\\n'\n`,
         { mode: 0o755 },
-      );
-      const envFile = path.join(r.dir, "broker.env");
-      fs.writeFileSync(
-        envFile,
-        "FACTORY_BROKER_URL='https://gw.example/broker/git-credential'\nFACTORY_BROKER_REPOS='o/a'\nFACTORY_BROKER_SUBJECT='github:42'\nFACTORY_BROKER_SECRET='s3cret'\n",
       );
       must(git(r.main, ["config", "credential.helper", HELPER]));
       must(git(r.main, ["config", "credential.useHttpPath", "true"]));
       const env = {
         PATH: `${bin}:${CLEAN_ENV.PATH ?? "/usr/bin:/bin"}`,
-        FACTORY_BROKER_ENV: envFile,
+        FACTORY_BROKER_SOCKET: sock,
       };
       const fill = (cwd: string, repoPath: string) =>
         git(
@@ -132,10 +135,10 @@ describe("a linked worktree is set up as the checkout is", () => {
       const calls = fs
         .readFileSync(r.log, "utf8")
         .split("\n")
-        .filter((l) => l.includes("gw.example"));
+        .filter((l) => l.includes("broker/git-credential"));
       expect(calls).toEqual([
-        "https://gw.example/broker/git-credential?repo=o/a",
-        "https://gw.example/broker/git-credential?repo=o/a",
+        "http://broker/git-credential?repo=o/a",
+        "http://broker/git-credential?repo=o/a",
       ]);
     });
 

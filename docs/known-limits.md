@@ -46,8 +46,18 @@ make a container a safe place to run code you do not trust beside other people's
   through the broker; change a workflow file with your own credentials, outside the pod.
 - **An agent's gateway token is readable by the agent's own processes.** The commands an agent runs refuse a
   person's token, but the agent's own token is in the environment of its processes, so any of them can act as
-  that agent (never as you). If you run `hq login` inside a pod, every process of that pod can read
-  your token. Sign in on your own machine ([how to get the command there](board.md#the-hq-command)).
+  that agent (never as you). `hq login` refuses inside a pod (it finds the pod by its broker socket), so
+  your token is never saved there. Sign in on your own machine ([how to get the command there](board.md#the-hq-command)).
+- **A pod's broker answers whoever can reach its socket.** The capability that lets the pod ask the gateway for a git
+  token or an agent token is a root-only file read by `factory-brokerd`, which answers on a socket
+  (`/run/factory/broker.sock`); the agent's user cannot read the capability. It can still ask the broker for what the
+  pod's own programs ask: a git token for a repository of the pod, a token for the repository's pipelines, and an agent token for any
+  label, so an agent can still act as another agent label of its owner while it runs in the pod. Only the credential
+  itself no longer leaves the pod, and a copy of the pod's files no longer carries it.
+- **Agents of one owner can start each other's runs.** A message written by another agent of the same owner, and
+  mentioning the agent or written in its channel, starts a run (`addressedTo` in `packages/coordinator/src/agent.mjs`);
+  only a page signed in as the owner does not. Nothing counts hops, so two agents that mention each other are held
+  only by `maxThreads`.
 
 ## One host is one blast radius
 

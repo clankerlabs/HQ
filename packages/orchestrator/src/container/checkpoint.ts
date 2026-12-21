@@ -68,8 +68,8 @@ import type { PodInput, VerbInput } from "./lifecycle.js";
  * failed before the container existed removes what the restore made (container/lifecycle.ts).
  *
  * What a checkpoint never holds is what the engine wrote into the container for its own boot, which
- * a person would be handed with the archive: the broker credential file in the home
- * (`.config/factory/broker.env`, the capability and the gateway's Access token) and the env file in
+ * a person would be handed with the archive: the broker credential file (`/run/factory`, which the
+ * list below skips: the capability and the gateway's Access token) and the env file in
  * the clone (the resolved `env.secrets`). The next boot writes both again.
  *
  * A container that itself runs a restored image is not checkpointed: `docker diff` is taken against
@@ -267,10 +267,10 @@ function memberSubject(
 
 /**
  * Paths a checkpoint never carries from the image: the runtime's own, what Docker writes for each
- * start, and the credential file the boot writes into the home (it holds the broker capability).
+ * start.
  */
 const SKIPPED_PATHS =
-  "^/(proc|sys|dev|run|tmp|var/run|var/tmp)(/|$)|^/etc/(hostname|hosts|resolv[.]conf)$|^/[.]dockerenv$|/[.]config/factory/broker[.]env$";
+  "^/(proc|sys|dev|run|tmp|var/run|var/tmp)(/|$)|^/etc/(hostname|hosts|resolv[.]conf)$|^/[.]dockerenv$";
 
 /** The clone's copy leaves the env file out: `tar` options, an exact path from the clone's root. */
 function cloneExcludes(envFile: string | undefined): string {

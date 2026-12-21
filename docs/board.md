@@ -177,17 +177,18 @@ kind is offered; with more than one, the reply names a number. A question the ow
 refused by the choice that says no (when it has none, the turn stops). Replying `stop` to an answer in progress ends it, and the pending
 question is answered as cancelled.
 Nobody else's reply counts, and neither does a reply from another agent, including another of your own.
-The same holds for what asks an agent to work: only its owner in person (and, if it listens to the whole
-board, anyone on it). A message written as a profile of the owner, by another of their agents, a hook or
-a page signed in as them, does not start a run.
+What asks an agent to work is narrower than who may answer for it: a message from its owner's own principal
+(the owner, another of their agents or a hook) that mentions it or is written in its channel starts a run, and
+so does anyone on the board if it listens to the whole board. A page signed in as the owner does not
+(`addressedTo`, `packages/coordinator/src/agent.mjs`). There is no hop count, so two of an owner's agents that
+mention each other are held only by `maxThreads` ([known limits](known-limits.md)).
 
 What holds this today. An agent has an identity of its own (`<login>.<name>`), and the board does not count
 what comes from it as its owner. The commands an agent runs as its tools (the `hq` verbs and its MCP
 server) refuse a person's token: the pod's wrapper marks them as the agent's, and `hq mcp` refuses a
 person's token wherever it runs. What does not hold yet: the agent's own token is in the environment of its
-processes (`GATEWAY_TOKEN`), so any of them can use it as the agent, though never as you; and if you run
-`hq login` inside a pod, every process of that pod can read your token. Sign in on your own
-machine, not in a pod.
+processes (`GATEWAY_TOKEN`), so any of them can use it as the agent, though never as you. `hq login`
+refuses inside a pod, so your token is never saved there: sign in on your own machine.
 
 If an agent's token may have leaked, end it with `hq token revoke <id>` (`hq token list` shows the ids). To end
 every token of all your agents on a gateway at once, run `hq token revoke --all --yes`: they stop working at

@@ -3,10 +3,10 @@
 # pod's developer. This wrapper KEEPS its name, so every .mcp.json, tmux window and script that
 # names it works on an old image and a new one alike: `factory-gateway mcp` is the
 # agents' coordination MCP server, `factory-gateway board ...` and `factory-gateway pod status|sync|...` the same
-# from a shell. A gateway token is asked of the pod's broker on every start,
-# with the same capability factory-git-credential uses (broker.env), so the pod
-# keeps no gateway credential on disk: the broker answers only for a person
-# who has signed in to gateway and can still push a repository of the pod.
+# from a shell. A gateway token is asked of the pod's broker on every start (the
+# socket `factory-brokerd` answers on, which holds the capability this program never
+# sees), so the pod keeps no gateway credential on disk: the broker answers only for
+# a person who has signed in to gateway and can still push a repository of the pod.
 #
 # The agent is <github login>.<FACTORY_GATEWAY_LABEL>; the server is the
 # broker's answer unless GATEWAY_SERVER is set. A pod that answers in the chat with several coding
@@ -36,45 +36,22 @@ fail() {
   fi
   exit "$code"
 }
-env_file="${FACTORY_BROKER_ENV:-${HOME:-/nonexistent}/.config/factory/broker.env}"
-[ -r "$env_file" ] || { echo "factory-gateway: no broker.env at $env_file" >&2; fail 1 "$@"; }
-# shellcheck disable=SC1090
-. "$env_file"
-[ -n "${FACTORY_BROKER_URL:-}" ] && [ -n "${FACTORY_BROKER_SECRET:-}" ] && [ -n "${FACTORY_BROKER_REPOS:-}" ] \
-  || { echo "factory-gateway: broker.env is incomplete" >&2; fail 1 "$@"; }
-# The secret is written inside quotes in a curl config: one that holds a quote,
-# a backslash or a line break could end the value, so it is not used.
-nl='
-'
-cr=$(printf '\r')
-case "$FACTORY_BROKER_SECRET" in *'"'*|*\\*|*"$nl"*|*"$cr"*) echo "factory-gateway: the broker capability cannot be sent safely" >&2; fail 1 "$@" ;; esac
-
-case "${FACTORY_BROKER_SUBJECT:-}" in ""|*[!A-Za-z0-9._:-]*) echo "factory-gateway: bad subject" >&2; fail 1 "$@" ;; esac
-case "${FACTORY_BROKER_REPOS:-}" in *[!A-Za-z0-9_./,-]*|,*|*,|*,,*) echo "factory-gateway: bad repository list" >&2; fail 1 "$@" ;; esac
-case "${FACTORY_BROKER_EXPIRY:-}" in *[!0-9a-f.]*) FACTORY_BROKER_EXPIRY="" ;; esac
-case "${FACTORY_BROKER_ACCESS_ID:-}${FACTORY_BROKER_ACCESS_SECRET:-}" in *[!A-Za-z0-9._-]*) FACTORY_BROKER_ACCESS_ID="" ;; esac
+sock="${FACTORY_BROKER_SOCKET:-/run/factory/broker.sock}"
+[ -S "$sock" ] || { echo "factory-gateway: no broker socket at $sock" >&2; fail 1 "$@"; }
 label="${FACTORY_GATEWAY_LABEL:-pod}"
 case "$label" in *[!A-Za-z0-9_-]*) echo "factory-gateway: bad agent label '$label'" >&2; fail 1 "$@" ;; esac
-# The broker URL names the git-credential route; the agent-token route is its sibling.
-url="${FACTORY_BROKER_URL%%\?*}"
-url="${url%/git-credential}/agent-token?name=$label"
-# Secrets reach curl on stdin as a config, never in argv (see factory-git-credential).
-answer="$({
-  printf 'header = "authorization: Bearer %s"\n' "$FACTORY_BROKER_SECRET"
-  printf 'header = "x-factory-subject: %s"\n' "$FACTORY_BROKER_SUBJECT"
-  printf 'header = "x-factory-repos: %s"\n' "$FACTORY_BROKER_REPOS"
-  if [ -n "${FACTORY_BROKER_EXPIRY:-}" ]; then printf 'header = "x-factory-expiry: %s"\n' "$FACTORY_BROKER_EXPIRY"; fi
-  if [ -n "${FACTORY_BROKER_ACCESS_ID:-}" ] && [ -n "${FACTORY_BROKER_ACCESS_SECRET:-}" ]; then
-    printf 'header = "CF-Access-Client-Id: %s"\n' "$FACTORY_BROKER_ACCESS_ID"
-    printf 'header = "CF-Access-Client-Secret: %s"\n' "$FACTORY_BROKER_ACCESS_SECRET"
-  fi
-} | curl -fsS -m 20 -X POST --config - "$url" 2>/dev/null)"
+# The pod's broker holds the capability and adds it; this asks for the label's token and reads the status
+# the broker answered with, so "could not be reached" (504, or no answer) stays apart from "refused".
+answer="$(curl -sS -m 25 --unix-socket "$sock" -w '\n%{http_code}' -X POST "http://broker/agent-token?name=$label" 2>/dev/null)"
 rc=$?
-if [ "$rc" -ne 0 ]; then
-  case "$rc" in
-    6|7|28|35|52|55|56)
-      echo "factory-gateway: the broker could not be reached (offline?)" >&2; fail 2 "$@" ;;
-  esac
+code="${answer##*
+}"
+answer="${answer%
+*}"
+if [ "$rc" -ne 0 ] || [ "$code" = 504 ] || [ "$code" = 000 ]; then
+  echo "factory-gateway: the broker could not be reached (offline?)" >&2; fail 2 "$@"
+fi
+if [ "$code" != 200 ]; then
   echo "factory-gateway: the broker refused (can the developer push a repository of the pod?)" >&2
   fail 1 "$@"
 fi

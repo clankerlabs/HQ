@@ -9,8 +9,14 @@ import { shellQuote } from "../host/shell.js";
  * (a credential for another host, which the egress proxy swaps and the store holds).
  */
 
-/** What an `env.minted` name is: a shell variable name, safe inside the `sed` the host runs. */
-const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/** What an environment variable's name is: safe inside the `sed` the host runs and in a shell assignment. */
+export const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** A value as the env file or the host's state answer holds it: `'…'` (the engine's own quoting) or `"…"`. */
+export function unquoteEnv(raw: string): string {
+  const q = /^'(.*)'$/.exec(raw.trim());
+  return q ? q[1]! : raw.trim().replace(/^"(.*)"$/, "$1");
+}
 
 /** One member whose kept values are to be read back: `service` is the pod slug, or `""` for a single container. */
 export interface MintedRead {
@@ -26,7 +32,7 @@ export function mintedReadLines(reads: readonly MintedRead[]): string[] {
   for (const r of reads) {
     const f = shellQuote(r.envFile);
     for (const name of r.names) {
-      if (!NAME.test(name))
+      if (!ENV_NAME.test(name))
         throw new Error(`\`${name}\` is not an environment variable name`);
       lines.push(
         `if [ -f ${f} ]; then v="$(sed -n 's/^${name}=//p' ${f} | head -1)"; if [ -n "$v" ]; then printf 'minted=%s:%s:%s\\n' ${shellQuote(r.service)} ${shellQuote(name)} "$v"; fi; fi`,
@@ -44,8 +50,7 @@ export function parseMinted(
   for (const m of output.matchAll(
     /^minted=([^:\n]*):([A-Za-z0-9_]+):(.*)$/gm,
   )) {
-    const raw = m[3]!.trim();
-    const value = /^'(.*)'$/.exec(raw)?.[1] ?? raw;
+    const value = unquoteEnv(m[3]!);
     if (value === "") continue;
     (out[m[1]!] ??= {})[m[2]!] = value;
   }

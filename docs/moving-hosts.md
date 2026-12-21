@@ -140,8 +140,8 @@ hq container provision --host <second host id> --user <login> --repo <file> --fr
   the provision already uses, logged in before the pull), or you build it with `hq host images`. Then the clone
   (`repo-data`) and the database (`postgres-data`), whole. Not the tailnet device's state (two devices would share one
   identity), the ssh keys (a provision writes them) or the nested engine's images.
-- **What the engine wrote for the container's boot is left out**: the broker credential file in the home
-  (`.config/factory/broker.env`, the git capability and the gateway's Access token) and the env file in the clone
+- **What the engine wrote for the container's boot is left out**: the broker credential file
+  (`/run/factory/broker.env`, root's, the git capability and the gateway's Access token) and the env file in the clone
   (`env.file`, the resolved `env.secrets`). The boot writes both again, so a restored container has them fresh and the
   state home never holds them.
 - **The container stops while it is copied**, so the database's files are consistent, and starts again as soon as

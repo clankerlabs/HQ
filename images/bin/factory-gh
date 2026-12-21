@@ -31,29 +31,15 @@ set -eu
 
 die() { printf 'factory-gh: %s\n' "$1" >&2; exit 1; }
 
-env_file="${FACTORY_BROKER_ENV:-${HOME:-/nonexistent}/.config/factory/broker.env}"
-[ -r "$env_file" ] || die "no broker credential at $env_file: this member was not provisioned with one"
-# shellcheck disable=SC1090
-. "$env_file"
-[ -n "${FACTORY_BROKER_URL:-}" ] || die "broker.env names no FACTORY_BROKER_URL"
-[ -n "${FACTORY_BROKER_SECRET:-}" ] || die "broker.env carries no capability"
-[ -n "${FACTORY_BROKER_REPOS:-}" ] || die "broker.env names no repositories"
-# The secret is written inside quotes in a curl config: one that holds a quote,
-# a backslash or a line break could end the value, so it is not used.
-nl='
-'
-cr=$(printf '\r')
-case "$FACTORY_BROKER_SECRET" in *'"'*|*\\*|*"$nl"*|*"$cr"*) die "broker.env has a capability that cannot be sent safely" ;; esac
-
-# The same shapes factory-git-credential refuses on: these end up in a quoted
-# curl config, so a value that could break out of the quotes is not sent.
-case "${FACTORY_BROKER_SUBJECT:-}" in ""|*[!A-Za-z0-9._:-]*) die "broker.env has no usable subject" ;; esac
-case "$FACTORY_BROKER_REPOS" in *[!A-Za-z0-9_./,-]*|,*|*,|*,,*) die "broker.env has a malformed repository list" ;; esac
-case "${FACTORY_BROKER_EXPIRY:-}" in *[!0-9a-f.]*) FACTORY_BROKER_EXPIRY="" ;; esac
-case "${FACTORY_BROKER_ACCESS_ID:-}${FACTORY_BROKER_ACCESS_SECRET:-}" in *[!A-Za-z0-9._-]*) FACTORY_BROKER_ACCESS_ID="" ;; esac
-
-# The JSON path sits beside the git one; the engine renders only the git URL.
-token_url="${FACTORY_BROKER_URL%/broker/git-credential}/broker/github-token"
+# The capability lives in the pod's broker (`factory-brokerd`, root, on a unix socket), never here:
+# this program asks it for the pod's repository list and for an Actions token, and nothing it asks
+# for can be larger than what the broker allows.
+sock="${FACTORY_BROKER_SOCKET:-/run/factory/broker.sock}"
+[ -S "$sock" ] || die "no broker socket at $sock: this member was not provisioned with a broker"
+repo_lines="$(curl -fsS -m 10 --unix-socket "$sock" http://broker/repos 2>/dev/null)" \
+  || die "the pod's broker did not answer"
+FACTORY_BROKER_REPOS="$(printf '%s\n' "$repo_lines" | paste -sd, -)"
+[ -n "$FACTORY_BROKER_REPOS" ] || die "the pod's broker names no repositories"
 
 # `owner/name` for a bare name, from the pod's own signed list: a member knows
 # its repository's NAME (FACTORY_REPO) but not its owner.
@@ -95,26 +81,12 @@ resolve_repo() {
   printf '%s\n' "$found"
 }
 
-# Every header carrying a secret goes to curl on STDIN as a config, never as an
-# argument: argv is visible to every process of the container. printf is a
-# builtin, so the values are not in an argv on the way in either.
-broker_headers() {
-  printf 'header = "authorization: Bearer %s"\n' "$FACTORY_BROKER_SECRET"
-  printf 'header = "x-factory-subject: %s"\n' "$FACTORY_BROKER_SUBJECT"
-  printf 'header = "x-factory-repos: %s"\n' "$FACTORY_BROKER_REPOS"
-  if [ -n "${FACTORY_BROKER_EXPIRY:-}" ]; then printf 'header = "x-factory-expiry: %s"\n' "$FACTORY_BROKER_EXPIRY"; fi
-  if [ -n "${FACTORY_BROKER_ACCESS_ID:-}" ] && [ -n "${FACTORY_BROKER_ACCESS_SECRET:-}" ]; then
-    printf 'header = "CF-Access-Client-Id: %s"\n' "$FACTORY_BROKER_ACCESS_ID"
-    printf 'header = "CF-Access-Client-Secret: %s"\n' "$FACTORY_BROKER_ACCESS_SECRET"
-  fi
-}
-
 # An Actions token for one repository, on stdout. The caller keeps it in a
 # variable; it is never written anywhere.
 mint() {
   repo="$1"
-  body=$(broker_headers | curl -fsS -m 15 -X POST --config - \
-    "$token_url?repo=$repo&scope=actions" 2>&1) || {
+  body=$(curl -fsS -m 25 --unix-socket "$sock" -X POST \
+    "http://broker/github-token?repo=$repo&scope=actions" 2>&1) || {
     printf 'factory-gh: the broker refused a token for %s\n' "$repo" >&2
     # The broker's own refusals say what an operator must do; relay them, and
     # a 404 is gateway's own answer: no such GitHub account, or the

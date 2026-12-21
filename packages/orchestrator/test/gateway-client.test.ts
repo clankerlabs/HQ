@@ -1,9 +1,9 @@
 /**
  * `factory-gateway`, EXECUTED against a `curl` and a `coordinator` stub on
- * PATH: the broker's agent-token route is derived from the credential route's
- * URL with the member's label, every secret reaches curl on stdin and never in
- * argv, a failure runs nothing and prints nothing on stdout, and the CLI starts
- * with the token and the server in its environment and its own arguments.
+ * PATH and a real socket file: the agent's token is asked of the pod's broker
+ * over the unix socket (the capability never reaches this program), a failure
+ * runs nothing and prints nothing on stdout, and the CLI starts with the token
+ * and the server in its environment and its own arguments.
  */
 import { describe, it, expect, beforeEach, afterEach } from "@jest/globals";
 import { spawnSync } from "node:child_process";
@@ -12,11 +12,10 @@ import os from "node:os";
 import path from "node:path";
 
 const BIN = path.resolve(__dirname, "../../../images/bin");
-const SECRET = "broker-capability-secret";
 
 let dir: string;
 let stubs: string;
-let home: string;
+let sock: string;
 
 function write(file: string, body: string, mode = 0o755): void {
   fs.writeFileSync(file, body, { mode });
@@ -27,8 +26,9 @@ function run(args: string[] = [], env: Record<string, string> = {}) {
     encoding: "utf8",
     env: {
       PATH: `${stubs}:${process.env.PATH}`,
-      HOME: home,
+      HOME: dir,
       CALLS: path.join(dir, "calls"),
+      FACTORY_BROKER_SOCKET: sock,
       ...env,
     },
   });
@@ -39,29 +39,26 @@ const calls = () => fs.readFileSync(path.join(dir, "calls"), "utf8");
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "gateway-client-"));
   stubs = path.join(dir, "stubs");
-  home = path.join(dir, "home");
+  sock = path.join(dir, "broker.sock");
   fs.mkdirSync(stubs);
-  fs.mkdirSync(path.join(home, ".config", "factory"), { recursive: true });
-  write(
-    path.join(home, ".config", "factory", "broker.env"),
-    [
-      "FACTORY_BROKER_URL='https://api.example.test/broker/git-credential?x=1'",
-      `FACTORY_BROKER_SECRET='${SECRET}'`,
-      "FACTORY_BROKER_SUBJECT='dev-alice'",
-      "FACTORY_BROKER_REPOS='clankerlabs/gateway,clankerlabs/HQ'",
-      "",
-    ].join("\n"),
-    0o600,
-  );
-  // curl: record argv and the config on stdin, answer per CURL_MODE.
+  // a real socket file: the program only tests that one is there
+  const bound = spawnSync("python3", [
+    "-c",
+    "import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])",
+    sock,
+  ]);
+  expect(bound.status).toBe(0);
+  // curl: record argv, answer per CURL_MODE (`-w` asks for the status after the body).
   write(
     path.join(stubs, "curl"),
     `#!/bin/sh
-{ echo "ARGV: $*"; echo "STDIN:"; cat; } >> "$CALLS"
-[ "\${CURL_MODE:-ok}" = fail ] && exit 22
+echo "ARGV: $*" >> "$CALLS"
 [ "\${CURL_MODE:-ok}" = offline ] && exit 7
-[ "\${CURL_MODE:-ok}" = empty ] && { printf '%s' '{"ok":true}'; exit 0; }
-printf '%s' '{"ok":true,"token":"cbt_secret","base":"https://cb.example.test","agent":"alice.dev-alice"}'
+status=200 body='{"ok":true,"token":"cbt_secret","base":"https://cb.example.test","agent":"alice.dev-alice"}'
+[ "\${CURL_MODE:-ok}" = fail ] && { status=403; body='{"error":"refused"}'; }
+[ "\${CURL_MODE:-ok}" = down ] && { status=504; body='{"error":"offline"}'; }
+[ "\${CURL_MODE:-ok}" = empty ] && body='{"ok":true}'
+printf '%s\n%s' "$body" "$status"
 `,
   );
   write(
@@ -75,7 +72,7 @@ echo "COORDINATOR $* token=$GATEWAY_TOKEN server=$GATEWAY_SERVER role=$GATEWAY_R
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 describe("factory-gateway", () => {
-  it("asks the agent-token sibling of the credential route for the member's label, secrets on stdin only, then runs the CLI with its arguments", () => {
+  it("asks the pod's broker over its socket for the member's label, then runs the CLI with its arguments", () => {
     const r = run(["mcp", "--workspace", "gateway"], {
       FACTORY_GATEWAY_LABEL: "dev-alice",
     });
@@ -83,23 +80,18 @@ describe("factory-gateway", () => {
     expect(r.stdout.trim()).toBe(
       "COORDINATOR mcp --workspace gateway token=cbt_secret server=https://cb.example.test role=agent",
     );
-    const [argv, stdin] = calls().split("STDIN:\n");
-    expect(argv).toContain(
-      "https://api.example.test/broker/agent-token?name=dev-alice",
-    );
-    expect(argv).not.toContain(SECRET);
-    expect(argv).not.toContain("git-credential");
-    expect(stdin).toContain(`authorization: Bearer ${SECRET}`);
-    expect(stdin).toContain("x-factory-subject: dev-alice");
-    // a constant, so the line breaks the same whatever the repositories are called
-    const repos = "x-factory-repos: clankerlabs/gateway,clankerlabs/HQ";
-    expect(stdin).toContain(repos);
+    const argv = calls();
+    expect(argv).toContain(`--unix-socket ${sock}`);
+    expect(argv).toContain("-X POST");
+    expect(argv).toContain("http://broker/agent-token?name=dev-alice");
+    // no capability header travels from this program: the broker adds it
+    expect(argv).not.toMatch(/authorization|x-factory|--config|-K/i);
   });
 
-  it("runs `agent clear` without a token: it asks no broker, so it works with no broker.env, with the broker down, and for an agent that has no capability", () => {
+  it("runs `agent clear` without a token: it asks no broker, so it works with the broker down and for an agent that has no capability", () => {
     // It only writes a status sequence to the terminal; the restart loop of a chat window calls it
     // after the runner returns, when the broker may be the very thing that is down.
-    fs.rmSync(path.join(home, ".config", "factory", "broker.env"));
+    fs.rmSync(sock);
     const r = run(["agent", "clear", "--name", "octo-claude"], {
       CURL_MODE: "offline",
     });
@@ -111,28 +103,15 @@ describe("factory-gateway", () => {
     // Every other verb still asks for a token first, and refuses without a broker.
     const other = run(["status"]);
     expect(other.status).toBe(1);
-    expect(other.stderr).toMatch(/no broker\.env/);
+    expect(other.stderr).toMatch(/no broker socket/);
     expect(other.stdout).toBe("");
-  });
-
-  it("sends the capability's expiry proof with it when broker.env holds one", () => {
-    const proof = `1900000000.${"ab12".repeat(16)}`;
-    fs.appendFileSync(
-      path.join(home, ".config", "factory", "broker.env"),
-      `FACTORY_BROKER_EXPIRY='${proof}'\n`,
-    );
-    const r = run(["status"], { FACTORY_GATEWAY_LABEL: "dev-alice" });
-    expect(r.status).toBe(0);
-    const [argv, stdin] = calls().split("STDIN:\n");
-    expect(stdin).toContain(`x-factory-expiry: ${proof}`);
-    expect(argv).not.toContain(proof);
   });
 
   it("defaults the label to `pod` and keeps a GATEWAY_SERVER the session set", () => {
     const r = run(["status"], { GATEWAY_SERVER: "https://gateway.test:9876" });
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("server=https://gateway.test:9876");
-    expect(calls()).toContain("/broker/agent-token?name=pod");
+    expect(calls()).toContain("/agent-token?name=pod");
   });
 
   it("ignores a GATEWAY_SERVER that is not https, so the token goes only where the broker said", () => {
@@ -164,21 +143,17 @@ describe("factory-gateway", () => {
     expect(r.stderr).toMatch(/coordinator/);
   });
 
-  it("exits 2, not 1, when the broker cannot be reached at all", () => {
-    const r = run(["status"], { CURL_MODE: "offline" });
-    expect(r.status).toBe(2);
-    expect(r.stdout).toBe("");
-    expect(r.stderr).toMatch(/could not be reached/);
+  it("exits 2, not 1, when the broker cannot be reached at all (no answer, or the gateway behind it is down)", () => {
+    for (const mode of ["offline", "down"]) {
+      const r = run(["status"], { CURL_MODE: mode });
+      expect(r.status).toBe(2);
+      expect(r.stdout).toBe("");
+      expect(r.stderr).toMatch(/could not be reached/);
+    }
   });
 
-  it("refuses a hostile subject or label before any request is made", () => {
-    const bad = run(["status"], { FACTORY_GATEWAY_LABEL: "a&b" });
-    expect(bad.status).toBe(1);
-    fs.appendFileSync(
-      path.join(home, ".config", "factory", "broker.env"),
-      "FACTORY_BROKER_SUBJECT='a b;rm'\n",
-    );
-    const r = run(["status"]);
+  it("refuses a hostile label before any request is made", () => {
+    const r = run(["status"], { FACTORY_GATEWAY_LABEL: "a&b" });
     expect(r.status).toBe(1);
     expect(r.stdout).toBe("");
     expect(fs.existsSync(path.join(dir, "calls"))).toBe(false);
@@ -189,6 +164,7 @@ describe("factory-gateway", () => {
       { CURL_MODE: "fail" },
       { CURL_MODE: "empty" },
       { CURL_MODE: "offline" },
+      { CURL_MODE: "down" },
       { FACTORY_GATEWAY_LABEL: "a&b" },
     ];
     for (const env of cases) {
@@ -199,7 +175,7 @@ describe("factory-gateway", () => {
       );
       expect(r.stderr).not.toBe("");
     }
-    fs.rmSync(path.join(home, ".config", "factory", "broker.env"));
+    fs.rmSync(sock);
     const none = run(["mcp"]);
     expect(none.status).toBe(0);
     expect(none.stdout.trim()).toBe(

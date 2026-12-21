@@ -84,7 +84,7 @@ You are the model. A value never reaches you, by design, and no verb you run pri
 
 | You can learn                                                                                       | You cannot learn                                                    |
 | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| The names a host reads, and whether each is stored (`hq setup plan`, `hq secrets list`)             | A stored value, or any part, hash or length of one                  |
+| The names a host reads, and whether each is stored (`hq setup plan`, `hq secrets list`)             | A stored value, or any part or hash of one                          |
 | How old each stored value is, and which verb stored it (`hq secrets list --stale <days>`, `--json`) | The sealed text's contents: it is ciphertext only the host can open |
 | What the sealed text stored: names and byte counts (`stored <NAME> (<n> bytes)`)                    | A token another person created, after it was shown to them once     |
 

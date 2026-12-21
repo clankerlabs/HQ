@@ -286,8 +286,8 @@ describe("the host scripts", () => {
   });
 
   it("leaves out what the engine wrote for its own boot: the broker credential file and the env file", () => {
-    // The image changes: the file in the home that holds the broker capability is never listed.
-    expect(script).toContain("/[.]config/factory/broker[.]env$");
+    // The broker capability lives in /run/factory, which the image diff never lists.
+    expect(script).toContain("^/(proc|sys|dev|run|");
     // The clone's copy: the env file (the resolved env.secrets) is excluded, by its exact path.
     const withEnv = checkpointScript({
       subject: { ...SUBJECT, envFile: "./config/.env.dev" },
@@ -959,7 +959,7 @@ const live = process.env.HQ_LIVE_DOCKER === "1";
         src.container,
         "sh",
         "-c",
-        "echo clone > /home/dev/repo/README && mkdir -p /var/lib/postgresql/16/main && echo row1 > /var/lib/postgresql/16/main/table && chown -R 999:999 /var/lib/postgresql/16 && echo note > /root/note && useradd -m bob && rm /etc/issue && mkdir -p /root/.config/factory && echo SECRET-BROKER > /root/.config/factory/broker.env && echo SECRET-ENV > /home/dev/repo/.env.local",
+        "echo clone > /home/dev/repo/README && mkdir -p /var/lib/postgresql/16/main && echo row1 > /var/lib/postgresql/16/main/table && chown -R 999:999 /var/lib/postgresql/16 && echo note > /root/note && useradd -m bob && rm /etc/issue && mkdir -p /run/factory && echo SECRET-BROKER > /run/factory/broker.env && echo SECRET-ENV > /home/dev/repo/.env.local",
       );
       const taken = await takeCheckpoint(
         thisMachine(),
@@ -1002,7 +1002,7 @@ const live = process.env.HQ_LIVE_DOCKER === "1";
         r.image,
         "sh",
         "-c",
-        "cat /home/dev/repo/README /var/lib/postgresql/16/main/table /root/note; stat -c %u /var/lib/postgresql/16/main/table; id -u bob; test -e /etc/issue && echo issue || echo no-issue; test -e /.hq-checkpoint && echo leftover || echo clean; test -e /root/.config/factory/broker.env && echo broker || echo no-broker; test -e /home/dev/repo/.env.local && echo env || echo no-env",
+        "cat /home/dev/repo/README /var/lib/postgresql/16/main/table /root/note; stat -c %u /var/lib/postgresql/16/main/table; id -u bob; test -e /etc/issue && echo issue || echo no-issue; test -e /.hq-checkpoint && echo leftover || echo clean; test -e /run/factory/broker.env && echo broker || echo no-broker; test -e /home/dev/repo/.env.local && echo env || echo no-env",
       );
       expect(read.trim().split("\n")).toEqual([
         "clone",

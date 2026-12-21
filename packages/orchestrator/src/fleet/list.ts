@@ -20,6 +20,7 @@ import {
 import { agentDirectories, resolveLayout, type LayoutInput } from "./layout.js";
 import { parseFleetText } from "./read.js";
 import { readDevcontainer } from "../devcontainer/read.js";
+import { credentialsOf } from "../runtime/in-place/credentials.js";
 import type { FleetList, FleetListRow } from "../schema/fleet-list.js";
 
 /**
@@ -132,9 +133,19 @@ function envOf(
     hostRef: "./hosts/fleet-list.yml",
     skipEngineRange: true,
   });
-  return read.ok
-    ? { file: read.manifest.env.file, secrets: [...read.manifest.env.secrets] }
-    : null;
+  if (!read.ok) return null;
+  // What a sandbox reads from its environment, swaps for a proxy or makes itself (`credentialsOf`).
+  const c = credentialsOf(read.manifest, repo.name);
+  return {
+    file: read.manifest.env.file,
+    secrets: c.secrets,
+    minted: c.minted,
+    swapped: c.swapped.map(({ name, hosts, headers }) => ({
+      name,
+      hosts,
+      headers,
+    })),
+  };
 }
 
 export function fleetList(loaded: HqFleet): FleetList {

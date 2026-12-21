@@ -117,6 +117,8 @@ export interface FakeOptions {
   hostRedisTokens?: Record<string, string>;
   /** POD: `ROOT_SECRET_ACCESS_KEY` of each member's on-host `s3.env`, by service. */
   hostS3Secrets?: Record<string, string>;
+  /** POD: the `env.minted` values each member's on-host env file holds, by service then name. */
+  hostMinted?: Record<string, Record<string, string>>;
   /** POD: the egress proxy's management key the host's `_egress/management.env` holds (read back, reused). */
   hostEgressKey?: string;
   /** The pod's slot in the host's ledger of proxy networks (`pod-egress-slot=`); the first one unless a test says otherwise. */
@@ -518,6 +520,13 @@ export async function containerFake(opts: FakeOptions = {}): Promise<Fake> {
           const s3 = Object.entries(opts.hostS3Secrets ?? {})
             .map(([svc, t]) => `pod-s3-secret=${svc}:'${t}'\n`)
             .join("");
+          const minted = Object.entries(opts.hostMinted ?? {})
+            .flatMap(([svc, names]) =>
+              Object.entries(names).map(
+                ([n, v]) => `minted=${svc}:${n}:'${v}'\n`,
+              ),
+            )
+            .join("");
           const key = opts.hostEgressKey
             ? `pod-egress-key='${opts.hostEgressKey}'\n`
             : "";
@@ -531,7 +540,7 @@ export async function containerFake(opts: FakeOptions = {}): Promise<Fake> {
           const free = script.includes("disk-free-gib=")
             ? `disk-free-gib=${opts.hostDiskFreeGib ?? 500}\n`
             : "";
-          return `${rec}pod-record-digest=${digest}\n${toks}${s3}${key}${slot}${count}${free}`;
+          return `${rec}pod-record-digest=${digest}\n${toks}${s3}${minted}${key}${slot}${count}${free}`;
         }
         if (script.includes("pod-selected=")) {
           // The upgrade block ran (a v1 record, the flag): what it copied is

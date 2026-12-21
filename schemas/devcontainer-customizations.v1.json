@@ -460,6 +460,14 @@
             "pattern": "^[A-Z][A-Z0-9_]*$"
           }
         },
+        "minted": {
+          "description": "Names of secrets that only this repository's own services share with each other (an HMAC key, an internal token, a development master key). The engine makes each one at random, once per container (per pod, for a pod member), and keeps it: nothing is fetched from the host's store for them and no person sets them. A value is worthless anywhere else. Never a credential for another host: that is an `env.secrets` name the egress proxy swaps.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9_]*$"
+          }
+        },
         "computed": {
           "type": "array",
           "items": {

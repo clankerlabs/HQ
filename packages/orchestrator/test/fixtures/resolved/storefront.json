@@ -183,6 +183,7 @@
       "SIGNING_MASTER_KEY"
     ],
     "optionalSecrets": [],
+    "minted": [],
     "computed": [
       {
         "script": "scripts/dev/resolve-search-index.sh",

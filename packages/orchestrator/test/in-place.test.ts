@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { run, type Io } from "../src/cli.js";
+import { egressToken } from "../src/container/egress.js";
 import { replicaRoot } from "../src/replica.js";
 import { FEATURE_NAMES } from "../src/features/catalog.js";
 import { runtimeOf } from "../src/runtime/index.js";
@@ -563,6 +564,143 @@ maybe("the setup script", () => {
     });
     expect(r.status).not.toBe(0);
     expect(r.stderr).toContain("run this as root");
+  });
+});
+
+const CREDS = {
+  name: "svc",
+  image: "acme/svc",
+  forwardPorts: [3000],
+  portsAttributes: { "3000": { label: "web" } },
+  customizations: {
+    orchestrator: {
+      ports: { web: { auth: "none" } },
+      env: {
+        file: ".env.local",
+        secrets: ["HOST_API_KEY", "SHARED_LICENCE"],
+        optionalSecrets: ["MAYBE_HOST_KEY"],
+        minted: ["HMAC_KEY"],
+      },
+      egress: {
+        proxy: {
+          secrets: [
+            {
+              name: "HOST_API_KEY",
+              hosts: ["api.example.com"],
+              headers: ["x-api-key"],
+            },
+            { name: "MAYBE_HOST_KEY", hosts: ["maybe.example.com"] },
+          ],
+        },
+      },
+    },
+  },
+};
+
+maybe("the credentials of a repository", () => {
+  it("holds a credential for another host as a token, a secret of its own services as a made value, and reads only the rest from the environment", () => {
+    setup({ svc: CREDS });
+    const svc = model().repos[0]!;
+    expect(svc.secrets).toEqual(["SHARED_LICENCE"]);
+    expect(svc.optionalSecrets).toEqual([]);
+    expect(svc.minted).toEqual(["HMAC_KEY"]);
+    expect(svc.swapped).toEqual([
+      {
+        name: "HOST_API_KEY",
+        token: egressToken("sandbox-svc", "HOST_API_KEY"),
+        hosts: ["api.example.com"],
+        headers: ["x-api-key"],
+      },
+      {
+        name: "MAYBE_HOST_KEY",
+        token: egressToken("sandbox-svc", "MAYBE_HOST_KEY"),
+        hosts: ["maybe.example.com"],
+        headers: [],
+      },
+    ]);
+  });
+
+  it("never asks the environment for a credential the proxy swaps, so the repository is not left for later for want of one", () => {
+    setup({ svc: CREDS });
+    const script = renderSetupScript(model());
+    expect(script).toContain(`ready 'svc' "$DIR_0" 'SHARED_LICENCE'`);
+    expect(script).not.toContain("${HOST_API_KEY");
+    expect(script).not.toContain("${MAYBE_HOST_KEY");
+    expect(script).toContain(
+      `printf '%s=%s\\n' 'HOST_API_KEY' "$(sq '${egressToken("sandbox-svc", "HOST_API_KEY")}')"`,
+    );
+    expect(script).toContain(
+      `printf '%s=%s\\n' 'HMAC_KEY' "$(sq "$(minted_value 'svc' 'HMAC_KEY')")"`,
+    );
+  });
+
+  it("says what a sandbox does not do about the proxy: the allow list is not enforced and the values are the platform's", () => {
+    setup({ svc: CREDS });
+    const limits = model().limits.join("\n");
+    expect(limits).toMatch(
+      /svc: the allow list of its `egress` block is not enforced/,
+    );
+    expect(limits).toMatch(
+      /HOST_API_KEY, MAYBE_HOST_KEY are held by the platform's proxy/,
+    );
+  });
+
+  it("a repository that turned its proxy off holds the real value, as in a pod", () => {
+    const off = JSON.parse(JSON.stringify(CREDS)) as typeof CREDS;
+    off.customizations.orchestrator.egress.proxy = {
+      enabled: false,
+      secrets: CREDS.customizations.orchestrator.egress.proxy.secrets,
+    } as never;
+    setup({ svc: off });
+    const svc = model().repos[0]!;
+    expect(svc.swapped).toEqual([]);
+    expect(svc.secrets).toEqual(["HOST_API_KEY", "SHARED_LICENCE"]);
+  });
+
+  it("makes a minted value once and keeps it: a second run writes the same one, 0600 in a 0700 folder", () => {
+    setup({ svc: CREDS });
+    const script = renderSetupScript(model());
+    const fn = /^minted_value\(\) \{.*?^\}$/ms.exec(script)?.[0];
+    expect(fn).toBeDefined();
+    const state = path.join(tmp, "state");
+    const call = () =>
+      spawnSync(
+        "bash",
+        [
+          "-c",
+          `set -euo pipefail\nSTATE_DIR=${state}\n${fn}\nminted_value svc HMAC_KEY`,
+        ],
+        { encoding: "utf8" },
+      );
+    const first = call();
+    expect(first.status).toBe(0);
+    expect(first.stdout).toMatch(/^[A-Za-z0-9_-]{32}$/);
+    expect(call().stdout).toBe(first.stdout);
+    const file = path.join(state, "minted", "svc", "HMAC_KEY");
+    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+    expect(fs.statSync(path.dirname(file)).mode & 0o777).toBe(0o700);
+    // Another name, or another repository, is another value.
+    const other = spawnSync(
+      "bash",
+      [
+        "-c",
+        `set -euo pipefail\nSTATE_DIR=${state}\n${fn}\nminted_value svc OTHER`,
+      ],
+      { encoding: "utf8" },
+    );
+    expect(other.stdout).not.toBe(first.stdout);
+  });
+
+  it("deepens the HQ's checkout (the HQ's own checks read its history and tags) and installs ssh-keygen", () => {
+    setup();
+    const script = renderSetupScript(model());
+    expect(script).toContain("need ssh-keygen openssh-client");
+    expect(script).toContain("rev-parse --is-shallow-repository");
+    expect(script).toContain("fetch --unshallow --tags");
+    // Before the HQ's dependencies are installed and its command run.
+    expect(script.indexOf("deepen_hq\n")).toBeLessThan(
+      script.indexOf("hq_cmd install"),
+    );
   });
 });
 

@@ -161,11 +161,48 @@
                     "items": {
                       "type": "string"
                     }
+                  },
+                  "minted": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "swapped": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "hosts": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "headers": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "hosts",
+                        "headers"
+                      ],
+                      "additionalProperties": false
+                    }
                   }
                 },
                 "required": [
                   "file",
-                  "secrets"
+                  "secrets",
+                  "minted",
+                  "swapped"
                 ],
                 "additionalProperties": false
               },

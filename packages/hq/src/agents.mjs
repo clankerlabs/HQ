@@ -177,6 +177,13 @@ function sandboxFindings(list, env) {
         level: "ok",
         message: `${r.name}: env file ${r.env.file} written`,
       });
+    // A credential for another host is a token in the env file and the platform's proxy holds the value:
+    // the one thing in the sandbox no file or variable can say is whether the platform has it, so it is said.
+    if (r.env.swapped.length)
+      out.push({
+        level: "warn",
+        message: `${r.name}: the values behind ${r.env.swapped.map((s) => `${s.name} (${s.hosts.join(", ")}${s.headers.length ? `, header ${s.headers.join(", ")}` : ""})`).join("; ")} are held by the platform's proxy, not here: save each as the environment's network secret for its host (in Claude Code on the web, the credential form), never in a conversation`,
+      });
   }
   return out;
 }

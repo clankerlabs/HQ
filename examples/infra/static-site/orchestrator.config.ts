@@ -21,7 +21,7 @@ const PROJECTS: Record<string, string> = {
 
 export default orchestrator.app({
   name: "acme-site",
-  engine: ">=3.1.0 <4.0.0",
+  engine: ">=3.2.0 <4.0.0",
   state: { accountId: ACCOUNT_ID },
   stages: { staging: {}, production: {} },
   // This site reads no stored value; list each one here when it does.

@@ -143,7 +143,11 @@ export function startEgressRelay({ socketPath, proxy: proxyUrl, noProxy = "", al
         r.pipe(res);
       });
       upstream.once("error", fail);
-      req.once("aborted", () => upstream.destroy());
+      req.once("aborted", () => {
+        // Named, so a reset the far end reports as a bare "socket hang up" can be told from the caller leaving.
+        log(`[gateway] egress relay: ${req.method} ${target.origin}: the caller went away`);
+        upstream.destroy();
+      });
       req.pipe(upstream);
     } catch (e) {
       fail(e);

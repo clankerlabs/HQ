@@ -197,6 +197,8 @@ export interface ResolvedManifest {
     secrets: string[];
     /** Names fetched when the provider holds them, skipped otherwise (an integration wired up later). */
     optionalSecrets: string[];
+    /** Names the engine makes at random, once per container, and keeps; nothing else holds them. */
+    minted: string[];
     computed: {
       /** Run ON THE RUNNER before provision; prints `NAME=value` lines. */
       script: string;

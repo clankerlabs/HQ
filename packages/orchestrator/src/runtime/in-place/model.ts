@@ -18,6 +18,7 @@ import {
 } from "../../features/catalog.js";
 import type { FleetTarget } from "../../fleet/list.js";
 import { isSha } from "../../schema/fleet.js";
+import { credentialsOf, type InPlaceSwap } from "./credentials.js";
 import { inPlaceHow } from "./features.js";
 
 /**
@@ -55,10 +56,14 @@ export interface InPlaceRepo {
   envFile?: string;
   /** Plain entries, in the order the file lists them. */
   env: [string, string][];
-  /** Names read from the sandbox's own environment at run time. */
+  /** Names read from the sandbox's own environment at run time (never a name the proxy swaps). */
   secrets: string[];
   /** Like `secrets`, skipped when the sandbox does not hold them. */
   optionalSecrets: string[];
+  /** `env.minted`: made at random by the script, once, and kept under the state folder. */
+  minted: string[];
+  /** `egress.proxy.secrets`: the env file holds the token; no value is read or written here. */
+  swapped: InPlaceSwap[];
   /** `services.postgres.exports`: env name → database. */
   postgresExports: [string, string][];
   hooks: { postClone: InPlaceHook[]; provision: InPlaceHook[] };
@@ -117,7 +122,7 @@ export interface InPlaceModel {
 /** The facts that hold for every sandbox, whatever the fleet declares. */
 const STANDING_LIMITS: readonly string[] = [
   "no isolation between the repositories: they share one machine, one user, one network and one set of files",
-  "no egress proxy of ours: the platform's own network rules apply, and the `egress` block a repository declares is not enforced here",
+  "no egress proxy of ours: the platform's own network rules apply, and the allow list of a repository's `egress` block is not enforced here",
   "one person: everything runs as the user who runs the script, with the credentials of that user and of the sandbox",
   "nothing keeps it current: a service started here lives as long as the sandbox does, and no repository is synced after the script ends",
 ];
@@ -219,6 +224,8 @@ export function buildInPlaceModel(input: BuildInPlaceInput): InPlaceModel {
         env: [],
         secrets: [],
         optionalSecrets: [],
+        minted: [],
+        swapped: [],
         postgresExports: [],
         hooks: { postClone: [], provision: [] },
         notDone: [
@@ -251,6 +258,7 @@ export function buildInPlaceModel(input: BuildInPlaceInput): InPlaceModel {
       ...Object.keys(m.env.static),
       ...m.env.secrets,
       ...m.env.optionalSecrets,
+      ...m.env.minted,
       ...Object.keys(m.services.postgres?.exports ?? {}),
     ])
       if (!ENV_NAME.test(n))
@@ -277,9 +285,13 @@ export function buildInPlaceModel(input: BuildInPlaceInput): InPlaceModel {
       notDone.push(
         `${t.name}: \`services.s3\` is a container and is not started (its exports are not written)`,
       );
-    if (m.egress)
+    // The credentials for other hosts are held as a pod holds them: a token in the env file, the value
+    // with whatever proxy the platform runs. Only a proxy the repository turned on swaps anything.
+    const creds = credentialsOf(m, t.name);
+    const swapped = creds.swapped;
+    if (m.egress?.proxy?.enabled)
       notDone.push(
-        `${t.name}: its \`egress\` block (the proxy and its allow list) is not enforced`,
+        `${t.name}: the allow list of its \`egress\` block is not enforced${swapped.length > 0 ? `, and the values behind ${swapped.map((s) => s.name).join(", ")} are held by the platform's proxy, not here (its env file holds their tokens)` : ""}`,
       );
     if (m.services.postgres)
       wantPostgres(t.name, {
@@ -293,8 +305,10 @@ export function buildInPlaceModel(input: BuildInPlaceInput): InPlaceModel {
       ...base,
       envFile,
       env: Object.entries(m.env.static),
-      secrets: [...m.env.secrets],
-      optionalSecrets: [...m.env.optionalSecrets],
+      secrets: creds.secrets,
+      optionalSecrets: creds.optionalSecrets,
+      minted: creds.minted,
+      swapped,
       postgresExports: Object.entries(m.services.postgres?.exports ?? {}),
       hooks: {
         postClone: m.hooks.postClone.map(hookOf),

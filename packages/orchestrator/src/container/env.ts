@@ -72,6 +72,7 @@ type EnvSource =
   | "static"
   | "templated"
   | "secrets"
+  | "minted"
   | "computed"
   | "resources"
   | "services"
@@ -285,6 +286,8 @@ export interface ResolveEnvInput {
   plan: ContainerPlan;
   /** Every secret the provider resolved; only `env.secrets` names are read here. */
   secrets: Record<string, string>;
+  /** The value of each `env.minted` name (`minted.ts`: kept from the last provision, else made now). */
+  minted: Record<string, string>;
   computed: EnvEntry[];
   resources: EnvEntry[];
   /** The `services.redis` REST token, when a REST export is named. */
@@ -384,7 +387,7 @@ export function s3Exports(
   return out;
 }
 
-/** The env FILE's entries: `static ∪ templated ∪ secrets ∪ computed ∪ resources ∪ services`, in that order. */
+/** The env FILE's entries: `static ∪ templated ∪ secrets ∪ minted ∪ computed ∪ resources ∪ services`, in that order. */
 export function resolveEnv(input: ResolveEnvInput): EnvEntry[] {
   const { manifest, plan } = input;
   const out: EnvEntry[] = [];
@@ -417,6 +420,12 @@ export function resolveEnv(input: ResolveEnvInput): EnvEntry[] {
       value: token ?? value!,
       source: "secrets",
     });
+  }
+  for (const name of manifest.env.minted) {
+    const value = input.minted[name];
+    if (value === undefined || value === "")
+      throw new Error(`env.minted names ${name} but no value was made for it`);
+    out.push({ name, value, source: "minted" });
   }
   out.push(...input.computed);
   out.push(...input.resources);

@@ -55,6 +55,12 @@ function envFunction(repo: InPlaceRepo, n: number): string[] {
     out.push(`  printf '%s=%s\\n' ${q(name)} "$(sq ${q(value)})"`);
   for (const name of repo.secrets)
     out.push(`  printf '%s=%s\\n' ${q(name)} "$(sq "\${${name}}")"`);
+  for (const s of repo.swapped)
+    out.push(`  printf '%s=%s\\n' ${q(s.name)} "$(sq ${q(s.token)})"`);
+  for (const name of repo.minted)
+    out.push(
+      `  printf '%s=%s\\n' ${q(name)} "$(sq "$(minted_value ${q(slug(repo.name))} ${q(name)})")"`,
+    );
   for (const name of repo.optionalSecrets)
     out.push(
       `  if [ -n "\${${name}:-}" ]; then printf '%s=%s\\n' ${q(name)} "$(sq "\${${name}}")"; fi`,
@@ -94,7 +100,9 @@ export function renderSetupScript(model: InPlaceModel): string {
     "# What it does: clones the repositories next to the HQ folder, installs the HQ's own command (pnpm hq),",
     "# links the siblings' skills and writes the pointer files of the folder above, runs the Features' install.sh",
     "# with their options, starts PostgreSQL from the system's package archive, writes each repository's env",
-    "# file (mode 0600, from the secrets this environment holds) and runs its postClone and provision hooks.",
+    "# file (mode 0600) and runs its postClone and provision hooks. The env file holds the plain entries, the",
+    "# secrets this environment holds, a value made once for each `env.minted` name and, as a pod's does, a token",
+    "# for each credential of another host (`egress.proxy.secrets`): the platform's proxy holds that value.",
     "# A repository that is not cloned, or whose secrets this environment does not hold, is left for later",
     "# and the rest goes on: `hq status --brief` says what is left and what makes it. What it does not do:",
     ...model.limits.map((l) => `#   - ${l.replace(/\n/g, " ")}`),
@@ -158,6 +166,8 @@ export function renderSetupScript(model: InPlaceModel): string {
     "need curl curl",
     "need jq jq",
     "need runuser util-linux",
+    "# ssh-keygen: the HQ's own tests mint host keys with it.",
+    "need ssh-keygen openssh-client",
     "if [ ! -e /etc/ssl/certs/ca-certificates.crt ]; then to_install+=(ca-certificates); fi",
   );
   for (const p of model.apt) add(`need ${q(p)} ${q(p)}`);
@@ -229,7 +239,15 @@ export function renderSetupScript(model: InPlaceModel): string {
   add(
     "# ---- the HQ's own command: its dependencies, the siblings' skills linked, the pointer files of the folder above ----",
     'hq_cmd() { (cd "$HQ_ROOT" && as_dev env COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm "$@"); }',
+    "# A platform clones the selected repository shallow and without tags; the HQ's checks (`pnpm run verify`) read the history and the release tags.",
+    "deepen_hq() {",
+    '  if [ "$(as_dev git -C "$HQ_ROOT" rev-parse --is-shallow-repository)" = true ]; then',
+    '    log "the HQ: fetch its history and tags"',
+    '    as_dev env GIT_TERMINAL_PROMPT=0 git -C "$HQ_ROOT" fetch --unshallow --tags || warn "the HQ\'s history was not fetched: its checks that read the release tags fail until it is (git fetch --unshallow --tags)"',
+    "  fi",
+    "}",
     "setup_hq() {",
+    "  deepen_hq",
     '  hq_cmd install --frozen-lockfile || { warn "pnpm install failed in $HQ_ROOT: pnpm hq is not usable until it succeeds"; return 0; }',
     '  hq_cmd hq skills sync || warn "the siblings\' skills were not linked (pnpm hq skills sync says why)"',
     '  hq_cmd hq sandbox pointers --dir "$(dirname "$HQ_ROOT")" || warn "the pointer files of $(dirname "$HQ_ROOT") were not written"',
@@ -353,6 +371,16 @@ export function renderSetupScript(model: InPlaceModel): string {
     "  if [ \"$4\" = true ]; then printf 'error: %s\\n' \"$1: the hook '$5' failed\" >&2; return 1; fi",
     "  warn \"$1: the hook '$5' failed (it is not fatal)\"",
     "}",
+    "# A value only a repository's own services share (`env.minted`): made at random once, kept (0600, in a",
+    "# 0700 folder) under the state folder, so a second run writes the same one and a purged state makes a new one.",
+    "minted_value() { # repo name",
+    '  local dir="$STATE_DIR/minted/$1" f="$STATE_DIR/minted/$1/$2"',
+    '  if [ ! -s "$f" ]; then',
+    '    install -d -m 0700 "$dir"',
+    "    (umask 077; head -c 24 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\\n' > \"$f.tmp\") && mv -f \"$f.tmp\" \"$f\"",
+    "  fi",
+    '  cat "$f"',
+    "}",
     "once() { # marker name, then the command: run it once, and only a success is kept",
     '  local marker="$STATE_DIR/$1"; shift',
     '  if [ -e "$marker" ]; then return 0; fi',
@@ -427,7 +455,10 @@ export function platformGuidance(
         "  The platform runs a setup script as root, in the folder it clones the selected repositories into, before the",
         "  session starts; the script finds its HQ from its own path. A setup script that fails stops the session from",
         "  starting, hence `|| true`: what the script left for later, `hq status --brief` says again in the session.",
-        "  Secrets the fleet reads are the environment's own variables, set in the same place; this script reads them by name.",
+        "  A repository's credentials for other hosts (`egress.proxy.secrets`) are not variables: its env file holds a token and",
+        "  Claude Code's own proxy swaps the real value in. Save each as the environment's network secret for its host",
+        "  (`hq status --brief` lists the host and the header; the agent asks for it with its credential form, never in the",
+        "  conversation). A secret that has no host is the environment's own variable, set in the same place; this script reads it by name.",
       ];
     case "codex":
       return [
@@ -436,7 +467,9 @@ export function platformGuidance(
         `    bash ./${file}`,
         "  (run from the HQ repository's checkout). Codex re-runs a separate maintenance script on a cached container: the same",
         "  command is right there, because a second run changes nothing.",
-        "  The environment's secrets are available to the setup script; this script reads the ones the fleet names.",
+        "  The environment's secrets are available to the setup script; this script reads the ones the fleet names. Codex has no",
+        "  proxy that swaps a token for a credential: a repository's credentials for other hosts (`egress.proxy.secrets`) stay",
+        "  tokens here, and its calls to those hosts are refused by the host until the platform offers one.",
       ];
     case "github-actions":
       return [
@@ -445,7 +478,8 @@ export function platformGuidance(
         "  next to it or let the script clone them, and add",
         `    - run: sudo -E bash ./${file} "$GITHUB_WORKSPACE"`,
         "  with the secrets the fleet reads in that step's `env:`. A runner is a fresh machine every time, so the script",
-        "  runs in full each run (a cache of the tools folder is the only thing that shortens it).",
+        "  runs in full each run (a cache of the tools folder is the only thing that shortens it). A runner has no proxy that",
+        "  swaps a token for a credential: a repository's credentials for other hosts (`egress.proxy.secrets`) stay tokens.",
       ];
   }
 }

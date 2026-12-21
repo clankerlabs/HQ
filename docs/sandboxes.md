@@ -36,11 +36,12 @@ It is one idempotent bash script, in this order:
    activates through corepack when the sandbox has another (or none).
 5. Starts the local database from the system's package archive (whatever major it carries; the Feature's own script names Debian's 15 and is not run), makes the role and the databases
    `services.postgres` declares, and checks the major when a repository asks for one.
-6. Sets up each repository on its own, when it is ready: cloned, and every secret its env file names (`env.secrets`)
-   set in the sandbox's own environment. One that is not ready is **left for later**, with the reason (the names of
+6. Sets up each repository on its own, when it is ready: cloned, and every secret its env file names that the
+   sandbox itself has to hold (`env.secrets` that no proxy swaps) set in the sandbox's own environment. One that is not ready is **left for later**, with the reason (the names of
    the secrets not set; a value is never printed), and the next repository is taken. For one that is ready it writes
-   the env file (mode 0600: the plain entries, the secrets, the optional ones the sandbox holds, the database exports;
-   rewritten only when its content changed), runs its `postClone` hooks once and its `provision` hooks on every run,
+   the env file (mode 0600: the plain entries, the secrets, the optional ones the sandbox holds, a made value for
+   each `env.minted` name, a token for each credential of another host, the database exports; rewritten only when
+   its content changed; see "Secrets in a sandbox"), runs its `postClone` hooks once and its `provision` hooks on every run,
    in the repository, with the env file sourced. A fatal hook that fails ends that repository's setup; one declared
    `fatal: false` warns.
 7. Says what was left for later. The script exits 0 then, since leaving a repository for later is the environment's
@@ -108,10 +109,10 @@ it (`../<name>`), the layout of a pod; where it cannot, the folder it starts in 
 
    Codex cloud runs the setup script in the HQ's checkout: `bash ./.hq/sandbox-setup.sh`.
 
-   The fleet's secrets are the environment's own variables (set where the environment is configured, never in a
-   conversation). A repository whose secrets are not set is left for later, not an error: the session starts, and
-   `pnpm hq status --brief` names the repository and the variables; the agent tells the person, who sets them (or
-   does without that repository) and runs `bash .hq/sandbox-setup.sh` again, which then sets up what it left.
+   What a sandbox holds, by kind, is under "Secrets in a sandbox" below. A repository whose own secrets are not set
+   is left for later, not an error: the session starts, and `pnpm hq status --brief` names the repository and the
+   variables; the agent tells the person, who sets them (or does without that repository) and runs
+   `bash .hq/sandbox-setup.sh` again, which then sets up what it left.
 
 4. **Check it** in the first turn: `pnpm hq status --brief` shows every checkout at its trunk and what is left for
    later, `pnpm hq fleet list` shows every repository checked out, and `pnpm hq doctor` reports no skew and every
@@ -126,14 +127,35 @@ a repository for later and goes on.
 Antigravity has no cloud sandbox of its own: it runs on a laptop or in a pod. `hq where` says which place this is. A
 pod where containers run, `hq sandbox setup` where they do not; the rules and skills are the same files in both.
 
+## Secrets in a sandbox
+
+A repository's dev-container file sorts its secrets by who holds the value, and the sandbox follows the same sort a
+pod does, so a repository behaves the same in both:
+
+| What the file says                                            | In a pod                                                                               | In a sandbox                                                                                                            |
+| ------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `egress.proxy.secrets` (a credential for another host)        | The env file holds a token, the pod's proxy holds the value and swaps it in            | The env file holds the same kind of token; the platform's proxy holds the value (see below); nothing is read or written |
+| `env.minted` (a secret between the repository's own services) | Made once per member, kept from the last provision, in the env file; no store holds it | Made once by the script, kept under the state folder (0600, in a 0700 folder), in the env file; nobody sets it          |
+| `env.secrets`, `env.optionalSecrets` (anything else)          | Fetched by name from the host's store                                                  | Read by name from the sandbox's own environment, never printed; a name not set leaves the repository for later          |
+
+Nothing falls back to anything else: a credential for another host is never read from the environment, and a name the
+sandbox does not hold is never made up.
+
+**The value behind a token** is the platform's to hold. In Claude Code on the web it is the environment's network
+secret for the host: saved once, with the header the file names, through the credential form the agent opens
+(`request_credential`), and added to the request by the platform's proxy whatever the program sent in the header.
+`hq status --brief` lists the hosts and headers of each repository, because no file or variable of the sandbox can say
+whether the platform has them. Codex cloud and a GitHub runner have no such proxy: the token stays a token, and a
+request that needs the value is refused by the host.
+
 ## What it does not do
 
 The limits are printed with every script, and sit in its header. These hold for every sandbox:
 
 - **No isolation between the repositories.** They share one machine, one user, one network and one set of files. A pod
   gives each repository its own container; here nothing does.
-- **No egress proxy of ours.** The platform's own network rules apply. A repository's `egress` block (the proxy and its
-  allow list) is not enforced.
+- **No egress proxy of ours.** The platform's own network rules apply. The allow list of a repository's `egress` block
+  is not enforced, and the values of its `egress.proxy.secrets` are the platform's proxy's, not the sandbox's.
 - **One person.** Everything runs as the user who runs the script, with that user's credentials and the sandbox's.
   There is no second developer, no gateway and no tailnet: those belong to a host.
 - **Nothing keeps it current.** A service started here lives as long as the sandbox does, and no repository is synced

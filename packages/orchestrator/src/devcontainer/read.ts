@@ -442,6 +442,7 @@ function devcontainerToManifestInput(
       ...(cn.env?.optionalSecrets
         ? { optionalSecrets: cn.env.optionalSecrets }
         : {}),
+      ...(cn.env?.minted ? { minted: cn.env.minted } : {}),
       ...(cn.env?.computed ? { computed: cn.env.computed } : {}),
       ...(cn.env?.git ? { git: cn.env.git } : {}),
     },

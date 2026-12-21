@@ -447,7 +447,21 @@ maybe("fleet list", () => {
         customizations: {
           orchestrator: {
             ports: { api: { auth: "none" } },
-            env: { secrets: ["API_TOKEN"] },
+            env: {
+              secrets: ["API_TOKEN", "HOST_KEY"],
+              minted: ["HMAC_KEY"],
+            },
+            egress: {
+              proxy: {
+                secrets: [
+                  {
+                    name: "HOST_KEY",
+                    hosts: ["api.example.com"],
+                    headers: ["x-api-key"],
+                  },
+                ],
+              },
+            },
           },
         },
       }),
@@ -503,7 +517,19 @@ maybe("fleet list", () => {
         present: true,
         rules: ["AGENTS.md"],
         agent: "by-file",
-        env: { file: ".env.local", secrets: ["API_TOKEN"] },
+        env: {
+          file: ".env.local",
+          // What a sandbox reads from its environment: not the credential a proxy swaps, not the minted one.
+          secrets: ["API_TOKEN"],
+          minted: ["HMAC_KEY"],
+          swapped: [
+            {
+              name: "HOST_KEY",
+              hosts: ["api.example.com"],
+              headers: ["x-api-key"],
+            },
+          ],
+        },
       },
       {
         name: "web",

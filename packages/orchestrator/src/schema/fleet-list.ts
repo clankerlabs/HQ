@@ -40,11 +40,27 @@ const FleetListRowSchema = z
     /** The worker `fleet run` starts there; `null` without an `agents:` block. */
     agent: z.string().nullable(),
     /**
-     * The env file its dev-container file names (`customizations.orchestrator.env.file`) and the secrets that
-     * file reads from the environment by name; `null` when the checkout has no dev-container file that reads.
+     * The env file its dev-container file names (`customizations.orchestrator.env.file`) and what a sandbox does
+     * about its secrets: `secrets` are read from the environment by name, `minted` are made once by the setup
+     * script, and `swapped` are credentials for another host, held as a token in the file while the platform's
+     * proxy holds the value (a network secret per host, with the header it goes in). `null` when the checkout has
+     * no dev-container file that reads.
      */
     env: z
-      .object({ file: z.string(), secrets: z.array(z.string()) })
+      .object({
+        file: z.string(),
+        secrets: z.array(z.string()),
+        minted: z.array(z.string()),
+        swapped: z.array(
+          z
+            .object({
+              name: z.string(),
+              hosts: z.array(z.string()),
+              headers: z.array(z.string()),
+            })
+            .strict(),
+        ),
+      })
       .strict()
       .nullable(),
   })

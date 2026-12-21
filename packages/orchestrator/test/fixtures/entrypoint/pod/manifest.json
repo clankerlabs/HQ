@@ -53,6 +53,7 @@
     "templated": {},
     "secrets": [],
     "optionalSecrets": [],
+    "minted": [],
     "computed": [],
     "git": {}
   },

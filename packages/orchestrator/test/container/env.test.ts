@@ -40,6 +40,7 @@ describe("env resolution", () => {
       manifest: input.manifest,
       plan,
       secrets: CONTAINER_SECRETS,
+      minted: {},
       computed: [{ name: "SANDBOX_TEMPLATE", value: "t", source: "computed" }],
       resources: [{ name: "R2_BUCKET_NAME", value: "b", source: "resources" }],
     });
@@ -62,6 +63,7 @@ describe("env resolution", () => {
         manifest: input.manifest,
         plan,
         secrets: {},
+        minted: {},
         computed: [],
         resources: [],
       }),
@@ -73,7 +75,13 @@ describe("env resolution", () => {
   it("refuses a reserved name or a duplicate from any producer (defence in depth behind the schema)", async () => {
     const input = await loadInput("minimal", "bob");
     const plan = planContainer(input.manifest, input.spec, "bob", input.zone);
-    const base = { manifest: input.manifest, plan, secrets: {}, resources: [] };
+    const base = {
+      manifest: input.manifest,
+      plan,
+      secrets: {},
+      minted: {},
+      resources: [],
+    };
     expect(() =>
       resolveEnv({
         ...base,

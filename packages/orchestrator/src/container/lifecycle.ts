@@ -167,6 +167,7 @@ import {
   type PodMemberPaths,
   type PodPaths,
 } from "./layout.js";
+import { mintedReadLines, mintedValues, parseMinted } from "./minted.js";
 import {
   departedHostnames,
   publishContainerDns,
@@ -840,10 +841,24 @@ async function provisionContainer(
     ? deps.mintToken()
     : undefined;
   const s3SecretAccessKey = manifest.services.s3 ? deps.mintToken() : undefined;
+  // What the container's own services share is kept from the last provision, never made again.
+  const minted = mintedValues(
+    manifest.env.minted,
+    manifest.env.minted.length
+      ? parseMinted(
+          await deps.ssh.run(
+            target,
+            `${mintedReadLines([{ service: "", envFile: paths.envFile, names: manifest.env.minted }]).join("\n")}\n`,
+          ),
+        )[""]
+      : undefined,
+    deps.mintToken,
+  );
   const fileEnv = resolveEnv({
     manifest,
     plan,
     secrets,
+    minted,
     computed,
     resources,
     redisRestToken,
@@ -2269,6 +2284,8 @@ export interface PodHostState {
    * binary and the env file that exports the secret to the app.
    */
   s3Secrets: Record<string, string>;
+  /** The `env.minted` values each member's on-host env file carries, by service then name — kept, never made again. */
+  minted: Record<string, Record<string, string>>;
   /** The egress proxy's management key from `_egress/management.env` — minted once, then reused. */
   egressManagementKey?: string | undefined;
   /** The pod's slot in the host's ledger of proxy networks (`egressSlotScript`), when the read asked for one: a number, `full` (every slot is held) or `locked`. */
@@ -2344,6 +2361,8 @@ function podStateScript(
   opts: {
     egressSlotFor?: string | undefined;
     engine?: ContainerEngineId | undefined;
+    /** The `env.minted` names of each member, by service: their kept values are read from the member's env file. */
+    minted?: Readonly<Record<string, readonly string[]>> | undefined;
   } = {},
 ): string {
   const lines = [
@@ -2363,6 +2382,15 @@ function podStateScript(
       `if [ -f ${g} ]; then printf 'pod-s3-secret=%s:%s\\n' ${shellQuote(svc)} "$(sed -n 's/^${S3_ROOT_SECRET_KEY_ENV}=//p' ${g} | head -1)"; fi`,
     );
   }
+  lines.push(
+    ...mintedReadLines(
+      Object.entries(opts.minted ?? {}).map(([service, names]) => ({
+        service,
+        envFile: paths.member(service).envFile,
+        names,
+      })),
+    ),
+  );
   if (opts.egressSlotFor)
     lines.push(egressSlotScript(paths, opts.egressSlotFor));
   // The other pods on the host (a record each; a single container counts as one):
@@ -2433,6 +2461,7 @@ export function parsePodState(output: string): PodHostState {
     record: undefined,
     redisTokens: {},
     s3Secrets: {},
+    minted: parseMinted(output),
     digest: /^pod-record-digest=(\S+)$/m.exec(output)?.[1] ?? "absent",
   };
   const rec = /^pod-record-begin\n([\s\S]*?)\npod-record-end$/m.exec(output);
@@ -3314,6 +3343,11 @@ async function provisionPodOn(
               ? pod.project
               : undefined,
             engine: target.containerEngine,
+            minted: Object.fromEntries(
+              ctx.planned.kept
+                .filter((m) => m.manifest.env.minted.length > 0)
+                .map((m) => [m.plan.service, m.manifest.env.minted]),
+            ),
           },
         ),
       ),
@@ -3564,6 +3598,11 @@ async function provisionPodOn(
         manifest,
         plan,
         secrets,
+        minted: mintedValues(
+          manifest.env.minted,
+          state.minted[m.plan.service],
+          deps.mintToken,
+        ),
         computed,
         resources,
         redisRestToken,

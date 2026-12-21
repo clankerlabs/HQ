@@ -342,7 +342,12 @@ test("the hook files a settings file names", () => {
 
 test("reads back what the sandbox script left: nothing on a laptop, that it has not run in a sandbox, else each repository's secrets and env file", () => {
   const f = wholeHq("setup");
-  f.list.repos[0].env = { file: ".env.local", secrets: ["API_TOKEN"] };
+  f.list.repos[0].env = {
+    file: ".env.local",
+    secrets: ["API_TOKEN"],
+    minted: [],
+    swapped: [],
+  };
   const said = (env) =>
     agentChecks(f.list, { env })
       .findings.filter(
@@ -373,8 +378,32 @@ test("reads back what the sandbox script left: nothing on a laptop, that it has 
   assert.deepEqual(said({ HQ_SANDBOX_STATE: state, API_TOKEN: "x" }), [
     "ok api: env file .env.local written",
   ]);
+  // A credential for another host is no variable the sandbox has to hold: the platform's proxy holds the
+  // value, and the brief says which hosts and headers (the one thing no file can say is whether it has).
+  f.list.repos[0].env = {
+    file: ".env.local",
+    secrets: [],
+    minted: ["HMAC_KEY"],
+    swapped: [
+      { name: "HOST_KEY", hosts: ["api.example.com"], headers: ["x-api-key"] },
+      {
+        name: "OTHER_KEY",
+        hosts: ["a.example.com", "b.example.com"],
+        headers: [],
+      },
+    ],
+  };
+  assert.deepEqual(said({ HQ_SANDBOX_STATE: state }), [
+    "ok api: env file .env.local written",
+    "warn api: the values behind HOST_KEY (api.example.com, header x-api-key); OTHER_KEY (a.example.com, b.example.com) are held by the platform's proxy, not here: save each as the environment's network secret for its host (in Claude Code on the web, the credential form), never in a conversation",
+  ]);
   // The HQ is not set up by the script, so it is not read back; a repository without an env file has nothing to.
-  f.list.repos[1].env = { file: ".env.local", secrets: ["HQ_TOKEN"] };
+  f.list.repos[1].env = {
+    file: ".env.local",
+    secrets: ["HQ_TOKEN"],
+    minted: [],
+    swapped: [],
+  };
   f.list.repos[0].env = null;
   assert.deepEqual(said({ HQ_SANDBOX_STATE: state }), []);
   assert.ok(

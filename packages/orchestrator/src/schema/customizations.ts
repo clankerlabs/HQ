@@ -7,6 +7,7 @@ import {
   EGRESS_DESCRIPTION,
   EnvComputedEntry,
   EnvGit,
+  MINTED_DESCRIPTION,
   HooksEnv,
   HOOKS_ENV_DESCRIPTION,
   Hostnames,
@@ -209,6 +210,7 @@ export const HqCustomizationsSchema = z
           .describe(
             "Like `secrets`, but a name the provider does not hold is skipped instead of refusing the provision — for an integration wired up later (a key for a service added later).",
           ),
+        minted: z.array(EnvName).optional().describe(MINTED_DESCRIPTION),
         computed: z.array(EnvComputedEntry).optional(),
         git: EnvGit.optional(),
       })

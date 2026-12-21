@@ -283,6 +283,10 @@ export const EnvGit = z
   })
   .strict();
 
+/** `env.minted` — shared with `customizations.ts`. */
+export const MINTED_DESCRIPTION =
+  "Names of secrets that only this repository's own services share with each other (an HMAC key, an internal token, a development master key). The engine makes each one at random, once per container (per pod, for a pod member), and keeps it: nothing is fetched from the host's store for them and no person sets them. A value is worthless anywhere else. Never a credential for another host: that is an `env.secrets` name the egress proxy swaps.";
+
 const Env = z
   .object({
     file: RelativePath.default(".env.local").describe(
@@ -308,6 +312,7 @@ const Env = z
       .describe(
         "Like `secrets`, but a name the provider does not hold is SKIPPED (not in the env file, not swapped by the egress proxy) instead of refusing the provision — for an integration that is wired up later, such as a key for a service added later.",
       ),
+    minted: z.array(EnvName).default([]).describe(MINTED_DESCRIPTION),
     computed: z.array(EnvComputedEntry).default([]),
     git: EnvGit.default({}),
   })
@@ -1018,6 +1023,7 @@ const ContainerConfigBase = z
       templated: {},
       secrets: [],
       optionalSecrets: [],
+      minted: [],
       computed: [],
       git: {},
     }),
@@ -1231,6 +1237,12 @@ const ContainerConfigBase = z
     );
     m.env.secrets.forEach((n, i) =>
       claim(n, "env.secrets", ["env", "secrets", i]),
+    );
+    m.env.optionalSecrets.forEach((n, i) =>
+      claim(n, "env.optionalSecrets", ["env", "optionalSecrets", i]),
+    );
+    m.env.minted.forEach((n, i) =>
+      claim(n, "env.minted", ["env", "minted", i]),
     );
     m.env.computed.forEach((c, i) =>
       c.exports.forEach((n, j) =>

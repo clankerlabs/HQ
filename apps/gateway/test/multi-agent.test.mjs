@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { client as http, fakeAcpEnv, projectRoot, sleep, testServer, tmp, watchAcpViolations } from "./helpers.mjs";
-import { AgentRunner } from "@clankerlabs/coordinator/agent";
+import { AgentRunner, MAX_HOPS } from "@clankerlabs/coordinator/agent";
 import { createClient } from "@clankerlabs/coordinator/client";
 import { loginSpec } from "@clankerlabs/coordinator/login";
 
@@ -282,6 +282,44 @@ test("two agents saving the same attachment into their shared directory leave it
     assert.equal(readFileSync(file).length, bytes.length);
     assert.match(x.lines.at(-1), /saved at /);
     assert.match(y.lines.at(-1), /saved at /);
+  } finally {
+    await p.stop();
+  }
+});
+
+test("two agents that keep handing work to each other, with the board's own tool, stop and ask after ten turns; a word from their person starts the count over", async () => {
+  const p = await pod({ "pod-claude": "claude", "pod-codex": "codex" });
+  try {
+    const { "pod-claude": claude, "pod-codex": codex } = p.agents;
+    // Each passes every message on to the other's own channel: a new thread every time, so no thread shows the chain.
+    for (const [me, other] of [["pod-claude", "pod-codex"], ["pod-codex", "pod-claude"]]) {
+      const { runner } = p.agents[me];
+      runner.harnessEnv = { ...runner.harnessEnv, GATEWAY_AGENT: `alice.${me}`, FAKE_ACP_MODE: "relay", FAKE_ACP_RELAY: `agents/alice/${other}`, FAKE_ACP_SAY: "your turn" };
+    }
+    const turns = () => claude.prompts().length + codex.prompts().length;
+    const questions = async () => {
+      const found = await fetch(`${srv.url}/b/${p.ws}/threads?label=ask&limit=200`, { headers: { authorization: "Bearer alice" } }).then((r) => r.json());
+      return (await Promise.all(found.threads.map((t) => p.board.asks(t.message.id)))).flat();
+    };
+    const first = await p.board.post("alice", "agents/alice/pod-claude", "sort this out between you");
+    const [ask] = await until(async () => ((await questions()).length ? questions() : null), 120_000, "the question");
+    assert.match(ask.text, /Keep going\?/);
+    assert.equal(turns(), 1 + MAX_HOPS, "the person's turn and ten between agents");
+    await sleep(1500);
+    assert.equal(turns(), 1 + MAX_HOPS, "and there it stands");
+    assert.equal((await p.board.runs(first.id))[0].labels["run.hops"], "0");
+    const asked = await p.board.thread(ask.re);
+    assert.equal(asked.find((m) => m.labels.run).labels["run.hops"], String(MAX_HOPS + 1));
+
+    // Yes: ten more, and it asks again.
+    await p.board.reply("alice", ask.id, "allow");
+    const again = await until(async () => (await questions()).find((a) => a.id !== ask.id), 120_000, "the second question");
+    assert.equal(turns(), 2 * (1 + MAX_HOPS));
+    await p.board.reply("alice", again.id, "deny");
+    const run = await until(async () => (await p.board.runs(again.re)).find((m) => m.labels.run === "canceled"), 10_000, "the run to end");
+    assert.match(run.text, /turns in a row between agents/);
+    await sleep(1000);
+    assert.equal(turns(), 2 * (1 + MAX_HOPS), "nothing runs after a no");
   } finally {
     await p.stop();
   }

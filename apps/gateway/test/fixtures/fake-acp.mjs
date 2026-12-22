@@ -23,7 +23,9 @@
 // (answer without asking, then say the session moved to the mode that skips the questions, between
 // turns), "split" (one message split inside a multi-byte character), "garbage" (lines that are no
 // message, then the answer), "updates" (every kind of session update), "many" (a question that
-// offers more than one choice of a kind).
+// offers more than one choice of a kind), "say" (answer FAKE_ACP_SAY without asking, FAKE_ACP_SAY_BY
+// characters at a time, a moment apart), "relay" (post FAKE_ACP_SAY in the channel FAKE_ACP_RELAY with the
+// `board_post` tool of the board's server it was handed, then say so).
 // FAKE_ACP_LOG: a file each prompt's text is appended to. FAKE_CREDS: when set, a prompt (and a
 // load) is refused with ACP's authRequired (-32000) until that file exists. FAKE_ACP_WRITE:
 // "<file>=<text>" -- the allowed tool writes that file. FAKE_ACP_NEW_DELAY_MS: session/new answers that
@@ -36,6 +38,7 @@
 // FAKE_ACP_CARRIER: "both" (default), "config", "modes" or "none": where a session reports its mode.
 // FAKE_ACP_PROTOCOL: the version `initialize` answers with. FAKE_ACP_OPTIONS: the choices of a
 // question ("one-kind": allow_once only, "real": claude's three).
+import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { wire } from "../acp-wire.mjs";
 
@@ -75,6 +78,38 @@ const ask = (params) =>
     askedAbout.set(id, params.sessionId);
     send({ id, method: "session/request_permission", params });
   });
+
+/** Calls one tool of the server named `gateway` that the client handed over, as an agent does: start it, shake hands, call. */
+let handed = [];
+async function callTool(name, args) {
+  const entry = handed.find((x) => x.name === "gateway");
+  const child = spawn(entry.command, entry.args, { env: { ...process.env, ...Object.fromEntries(entry.env.map((e) => [e.name, e.value])) }, stdio: ["pipe", "pipe", "inherit"] });
+  const answers = new Map();
+  let text = "";
+  child.stdout.setEncoding("utf8").on("data", (d) => {
+    const lines = (text += d).split("\n");
+    text = lines.pop();
+    for (const line of lines.filter(Boolean)) {
+      const m = JSON.parse(line);
+      answers.get(m.id)?.(m);
+    }
+  });
+  const request = (id, method, params) =>
+    new Promise((resolve, reject) => {
+      answers.set(id, resolve);
+      child.once("exit", () => reject(new Error("the board's server is gone")));
+      child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+    });
+  try {
+    await request(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fake-acp", version: "0" } });
+    child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
+    const r = await request(2, "tools/call", { name, arguments: args });
+    if (r.error || r.result?.isError) throw new Error(JSON.stringify(r.error ?? r.result));
+    return r.result;
+  } finally {
+    child.kill();
+  }
+}
 
 // ---- the adapters' own words -----------------------------------------------------------------
 
@@ -201,6 +236,7 @@ async function handle(msg) {
   if (msg.method === "initialize") {
     return send({ id: msg.id, result: { protocolVersion: Number(process.env.FAKE_ACP_PROTOCOL || 1), ...INIT[harness] } });
   }
+  if (msg.method === "session/new" || msg.method === "session/load") handed = msg.params.mcpServers ?? [];
   if (msg.method === "session/new") {
     if (process.env.FAKE_ACP_NEW_DELAY_MS) await new Promise((r) => setTimeout(r, Number(process.env.FAKE_ACP_NEW_DELAY_MS)));
     const sessionId = "s" + Math.random().toString(16).slice(2, 8);
@@ -251,6 +287,20 @@ async function handle(msg) {
       update(sessionId, { sessionUpdate: "tool_call", toolCallId: "t9", title: "A long job", kind: "execute", status: "in_progress" });
       await new Promise((r) => (cancelled = r));
       return send({ id: msg.id, result: { stopReason: "cancelled" } });
+    }
+    if (mode === "relay") {
+      const said = await callTool("board_post", { channel: process.env.FAKE_ACP_RELAY, text: process.env.FAKE_ACP_SAY }).then(() => "Passed it on.", (e) => `Could not: ${e.message}`);
+      update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: said } });
+      return send({ id: msg.id, result: { stopReason: "end_turn" } });
+    }
+    if (mode === "say") {
+      const say = process.env.FAKE_ACP_SAY;
+      const by = Number(process.env.FAKE_ACP_SAY_BY) || say.length;
+      for (let i = 0; i < say.length; i += by) {
+        update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: say.slice(i, i + by) } });
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      return send({ id: msg.id, result: { stopReason: "end_turn" } });
     }
     if (mode === "switch-config") {
       // Between turns the session leaves its mode, and the agent says so through its config option only.

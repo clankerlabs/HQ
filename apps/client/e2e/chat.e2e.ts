@@ -319,6 +319,94 @@ test('stop: my agent\'s run is mine to stop, by its button or /stop; nobody else
   }
 });
 
+test('a key in what my agent says reads as redacted, in place, for everyone; what I wrote stays as I wrote it', async () => {
+  const agent = await h.startAgent('ada.pod');
+  try {
+    // Made here, never written out: a key of the real shape in a file is what the credential scan refuses.
+    const key = `ghp_${'aB3dE5gH7j'.repeat(3)}Kq9ZtR`;
+    const ada = await signIn('ada');
+    const bob = await signIn('bob');
+    await ada.page.goto(at('e2e', HOME));
+    await bob.page.goto(at('e2e', HOME));
+    await ada.page.locator(id('channel-title')).filter({ hasText: 'Claude Code · your computer' }).waitFor({ timeout: 15000 });
+    await send(ada.page, `push with ${key} please`);
+    // The agent repeats what it read (test/fixtures/fake-acp.mjs).
+    for (const { page } of [ada, bob]) {
+      const body = row(page, 'push with').locator(id('run-body'));
+      await body.filter({ hasText: 'I read: push with ghp_[redacted] please.' }).waitFor({ timeout: 15000 });
+      assert.ok(!(await body.innerText()).includes(key));
+    }
+    await message(ada.page, `push with ${key} please`).first().waitFor();
+    await shot(ada.page, '06-redacted');
+    await ada.page.locator(id('ask-deny')).click();
+    await row(ada.page, 'push with').locator('[data-testid^="thread-run-"][data-state="done"]').waitFor({ timeout: 15000 });
+    await ada.context.close();
+    await bob.context.close();
+  } finally {
+    await agent.stop();
+  }
+});
+
+test('agents that kept each other going: my agent asks me whether to go on, with buttons only I have; no ends it with the reason, yes lets it work', async () => {
+  const agent = await h.startAgent('ada.pod');
+  try {
+    const ada = await signIn('ada');
+    const bob = await signIn('bob');
+    // Another agent of ada's, ten turns into a chain, hands over (what its own runner writes).
+    const other = h.board('ada.other');
+    const started = await other('POST', '/messages', { channel: 'agents/ada/other', text: 'a chain' });
+    const from = started.data.message.id;
+    await other('POST', '/messages', { re: from, text: 'on it', labels: { run: 'running', 'run.of': from, 'run.hops': '10' } });
+    await ada.page.goto(at('e2e', 'relay'));
+    await bob.page.goto(at('e2e', 'relay'));
+    for (const [text, button, state, says] of [
+      ['take this over', 'ask-deny', 'canceled', /10 turns in a row between agents: write to me to go on/],
+      ['and this too', 'ask-allow', 'running', /I read: and this too/],
+    ] as const) {
+      await other('POST', '/messages', { channel: 'relay', text: `@ada/pod ${text}` });
+      const mine = row(ada.page, text);
+      await mine.locator(id(button)).waitFor({ timeout: 15000 });
+      assert.match(await mine.locator('[data-testid^="ask-"][data-state="pending"]').innerText(), /Keep going\?/);
+      await row(bob.page, text).locator(id('ask-waiting')).filter({ hasText: 'Waiting for ada to answer.' }).waitFor({ timeout: 10000 });
+      assert.equal(await bob.page.locator(id('ask-allow')).count(), 0);
+      const before = agent.prompts().length;
+      await shot(ada.page, `07-keep-going-${state}`);
+      await mine.locator(id(button)).click();
+      if (state === 'canceled') {
+        await mine.locator('[data-testid^="thread-run-"][data-state="canceled"]').filter({ hasText: says }).waitFor({ timeout: 15000 });
+        assert.equal(agent.prompts().length, before, 'the agent was not asked');
+      } else {
+        await mine.locator(id('run-body')).filter({ hasText: says }).waitFor({ timeout: 15000 });
+        assert.equal(agent.prompts().length, before + 1);
+        // It works as ever from here: its next question is about the tool.
+        await mine.locator('[data-testid^="ask-"][data-state="pending"]').filter({ hasText: /Permission needed: npm test/ }).waitFor({ timeout: 15000 });
+        await mine.locator(id('ask-allow')).last().click();
+        await mine.locator('[data-testid^="thread-run-"][data-state="done"]').waitFor({ timeout: 15000 });
+      }
+    }
+    await ada.context.close();
+    await bob.context.close();
+  } finally {
+    await agent.stop();
+  }
+});
+
+test('a message posted while its channel is opening is there when it opens', async () => {
+  const ada = await signIn('ada');
+  // The board has answered the channel's list, and the answer is still on its way when cy posts.
+  let posted: Promise<unknown> | null = null;
+  await ada.page.route((url) => url.pathname.endsWith('/threads') && url.searchParams.get('channel') === 'opening', async (route) => {
+    const answer = await route.fetch();
+    posted ??= h.board('cy').post('opening', 'just now');
+    await posted;
+    await sleep(500);
+    await route.fulfill({ response: answer });
+  });
+  await ada.page.goto(at('e2e', 'opening'));
+  await ada.page.locator(id('msg-body')).filter({ hasText: /^just now$/ }).waitFor({ timeout: 10000 });
+  await ada.context.close();
+});
+
 test('a channel\'s threads page in as you go back', async () => {
   // cy writes them: 55 threads, one page (50) and some.
   const say = h.board('cy');

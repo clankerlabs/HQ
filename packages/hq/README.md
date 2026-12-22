@@ -1,6 +1,6 @@
 # hq
 
-`hq` is the one command of HQ, the open-source headquarters for your coding agents: sign in to your
+`hq` is the one command of HQ, the open-source headquarters for your engineering team and its coding agents: sign in to your
 team's gateway, read and post on its boards, serve them to your coding agent over MCP, and run the
 engine from your HQ.
 

@@ -63,7 +63,7 @@ test("2026-07-28: no handshake, server/discover says what is served, and both er
     c.raw("{not json");
     const found = await c.init();
     assert.equal(c.lines.length, 1, "the discovery answer and nothing for the unreadable line");
-    assert.match(c.stderr, /Parse error: not answered/);
+    await waitFor(() => /Parse error: not answered/.test(c.stderr), { what: "the unreadable line in the log" });
     const r = found.result;
     assert.equal(r.resultType, "complete");
     assert.deepEqual(r.supportedVersions, [PER_REQUEST, "2025-11-25", "2025-06-18"]);
@@ -267,8 +267,8 @@ test("a request whose id cannot be read: an error with no id under 2025-11-25, n
   old.raw('{"jsonrpc":"2.0","id":null,"method":"ping"}');
   assert.deepEqual((await old.request("ping", {})).result, {});
   assert.equal(old.lines.length, 3, "the two pings and the initialize, and nothing for the unreadable lines");
-  assert.match(old.stderr, /Parse error: not answered/);
-  assert.match(old.stderr, /Invalid Request: not answered/);
+  // stderr and stdout are separate pipes: the ping's answer does not mean the log lines have been read yet
+  await waitFor(() => /Parse error: not answered/.test(old.stderr) && /Invalid Request: not answered/.test(old.stderr), { what: "the unreadable lines in the log" });
   assert.equal(await old.close(), 0);
 });
 

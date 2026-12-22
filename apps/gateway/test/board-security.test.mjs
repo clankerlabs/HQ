@@ -8,6 +8,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
 import { fakeGithub, testServer, sleep, wsClient } from "./helpers.mjs";
+import { serveBoard } from "./board-http.mjs";
 import { MEMBER_CAN } from "../src/board/object.js";
 import { accessRecheckPolicy } from "../src/access-policy.js";
 
@@ -299,6 +300,81 @@ describe("when the gateway asks GitHub again after sign-in", () => {
       assert.equal((await call(withApp.s.url, token, "GET", "/auth/whoami")).status, 403, "asked again with the App: refused");
     } finally {
       await withApp.stop();
+    }
+  });
+});
+
+describe("a credential in what an agent writes is not kept", () => {
+  // Made here, never written out: a key of the real shape in a file is what the credential scan refuses.
+  const KEY = `ghp_${"aB3dE5gH7j".repeat(3)}Kq9ZtR`;
+  const SAID = `I used ${KEY} to push.`;
+  const KEPT = "I used ghp_[redacted] to push.";
+
+  test("post, reply, edit, task, tasks, result, reason and a scheduled send: redacted for an agent, as written for a person", async () => {
+    const s = await testServer();
+    try {
+      assert.equal((await call(s.url, "alice", "POST", "/b", { name: "keys" })).status, 201);
+      const b = (who, method, p, body) => call(s.url, who, method, `/b/keys${p}`, body);
+      const textOf = async (id) => (await b("alice", "GET", `/messages/${id}`)).data.message.text;
+      for (const [who, kept] of [["alice.pod", KEPT], ["alice", SAID]]) {
+        const post = await b(who, "POST", "/messages", { channel: "dev", text: SAID });
+        assert.equal(post.status, 201);
+        assert.equal(post.data.message.text, kept, `${who}: the answer says what was kept`);
+        const root = post.data.message.id;
+        assert.equal(await textOf(root), kept, `${who}: a post`);
+        const reply = await b(who, "POST", "/messages", { re: root, text: SAID });
+        assert.equal(await textOf(root), kept);
+        assert.equal((await b("alice", "GET", `/messages/${root}`)).data.replies.find((r) => r.id === reply.data.message.id).text, kept, `${who}: a reply`);
+        const plain = (await b(who, "POST", "/messages", { channel: "dev", text: "a word" })).data.message.id;
+        assert.equal((await b(who, "POST", `/messages/${plain}/edit`, { text: SAID })).status, 200);
+        assert.equal(await textOf(plain), kept, `${who}: an edit`);
+
+        const task = await b(who, "POST", "/tasks", { channel: "work", text: SAID });
+        assert.equal(await textOf(task.data.task.id), kept, `${who}: a task`);
+        const claim = (await b(who, "POST", `/tasks/${task.data.task.id}/claim`, {})).data.claim;
+        assert.equal((await b(who, "POST", `/tasks/${task.data.task.id}/complete`, { ...claim, result: SAID })).status, 200);
+        const batch = await b(who, "POST", "/tasks/batch", { channel: "work", tasks: [{ text: SAID }, { text: "plain" }] });
+        assert.ok([200, 201].includes(batch.status), JSON.stringify(batch.data));
+        const failing = (await b(who, "POST", "/tasks", { channel: "work", text: "to fail" })).data.task.id;
+        const held = (await b(who, "POST", `/tasks/${failing}/claim`, {})).data.claim;
+        assert.equal((await b(who, "POST", `/tasks/${failing}/fail`, { ...held, reason: SAID })).status, 200);
+        const later = await b(who, "POST", "/schedules", { channel: "later", text: SAID, at: new Date(Date.now() + 3600_000).toISOString() });
+        assert.ok([200, 201].includes(later.status), JSON.stringify(later.data));
+        // Everything the board holds of it: the messages, the tasks, the log, what is still to be sent.
+        const all = JSON.stringify([await b("alice", "GET", "/events?last=200"), await b("alice", "GET", "/tasks?channel=work"), await b("alice", "GET", "/schedules")]);
+        if (who === "alice.pod") assert.ok(!all.includes(KEY), "nothing the agent wrote holds the key");
+        else assert.ok(all.includes(KEY), "what a person wrote is kept as they wrote it");
+      }
+    } finally {
+      await stopped(s);
+    }
+  });
+
+  test("a hook's words are an agent's; what a person writes through a page they signed in to is theirs", async () => {
+    const board = await serveBoard({ name: "pages" });
+    try {
+      const text = async (profile) => (await board.as("alice", { "x-board-profile": profile }).post("dev", SAID)).text;
+      assert.equal(await text("ci"), KEPT);
+      assert.equal(await text("web-notes-example-com"), SAID);
+    } finally {
+      await board.close();
+    }
+  });
+
+  test("an agent's post sent twice with one id is still one post, and what it ordinarily writes is kept to the letter", async () => {
+    const s = await testServer();
+    try {
+      assert.equal((await call(s.url, "alice", "POST", "/b", { name: "keys" })).status, 201);
+      const b = (method, p, body) => call(s.url, "alice.pod", method, `/b/keys${p}`, body);
+      const body = { channel: "dev", text: SAID, id: "gw.test.once" };
+      const one = await b("POST", "/messages", body);
+      const two = await b("POST", "/messages", body);
+      assert.equal(two.data.message?.id, one.data.message.id, JSON.stringify(two.data));
+      assert.equal(two.data.message.text, KEPT);
+      const prose = "Pass the bearer token in the header; see /issues?state=open and `sk-learn-contrib-tools`.\n\n```sh\ncurl -H \"authorization: Bearer $BOARD_TOKEN\"\n```\n";
+      assert.equal((await b("POST", "/messages", { channel: "dev", text: prose })).data.message.text, prose);
+    } finally {
+      await stopped(s);
     }
   });
 });

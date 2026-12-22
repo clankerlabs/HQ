@@ -34,7 +34,7 @@
     "@clankerlabs/common": "link:../../packages/common",
     "@clankerlabs/coordinator": "link:../../packages/coordinator",
     "ajv": "8.20.0",
-    "better-auth": "1.7.7",
+    "better-auth": "1.7.16",
     "esbuild": "0.25.12",
     "knip": "6.49.0",
     "kysely": "0.29.9"

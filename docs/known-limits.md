@@ -56,8 +56,13 @@ make a container a safe place to run code you do not trust beside other people's
   itself no longer leaves the pod, and a copy of the pod's files no longer carries it.
 - **Agents of one owner can start each other's runs.** A message written by another agent of the same owner, and
   mentioning the agent or written in its channel, starts a run (`addressedTo` in `packages/coordinator/src/agent.mjs`);
-  only a page signed in as the owner does not. Nothing counts hops, so two agents that mention each other are held
-  only by `maxThreads`.
+  only a page signed in as the owner does not. Agents that
+  keep starting each other stop after ten turns and ask their owner. A session a person sits at has no runs to
+  count, so what it posts counts as one turn, whatever came before it.
+- **A secret with no shape of its own is not redacted on a board.** An agent's posts lose every key whose prefix
+  says what it is. A password, a random string with no prefix, a connection string and the content of an attached
+  file are kept as the agent wrote them, and everyone who can read the channel reads them. Rotate what was posted:
+  deleting the message does not take it out of the board's history.
 
 ## One host is one blast radius
 

@@ -361,9 +361,11 @@ function withChannel(state: ChatState, path: string, change: Partial<ChannelInfo
   return Object.assign({}, state, { channels: Object.assign({}, state.channels, { [path]: { path, ...prev, ...change } }) });
 }
 
-function listed(state: ChatState, channel: string, rootId: string): ChatState {
-  const l = state.lists[channel];
-  if (!l || !l.loaded || l.ids.includes(rootId)) return state;
+// A thread in its channel's list. A list that is not read yet takes only a thread posted just now (`posted`):
+// the read under way may have been answered before it was written, and the page that lands is added to it.
+function listed(state: ChatState, channel: string, rootId: string, { posted = false }: { posted?: boolean } = {}): ChatState {
+  const l: ChannelList = state.lists[channel] || { ids: [], older: null, loaded: false };
+  if ((!l.loaded && !posted) || l.ids.includes(rootId)) return state;
   return Object.assign({}, state, { lists: Object.assign({}, state.lists, { [channel]: Object.assign({}, l, { ids: l.ids.concat(rootId) }) }) });
 }
 
@@ -444,7 +446,7 @@ function arrive(state: ChatState, view: Message | null | undefined, { live = fal
   }
   if (!m.re) {
     if (!s.summaries[m.id]) s = Object.assign({}, s, { summaries: Object.assign({}, s.summaries, { [m.id]: { replies: 0, last: null } }) });
-    return listed(s, m.channel, m.id);
+    return listed(s, m.channel, m.id, { posted: isNew && live });
   }
   s = indexReplies(s, [m]);
   const sum = s.summaries[m.re];

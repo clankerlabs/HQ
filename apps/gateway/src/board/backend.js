@@ -31,6 +31,7 @@ import {
   actorView, concernedMessageId, eventView, indexOf, linkedIds, mentionTerm, mentionTerms, meTerms,
   messageView, ref, extractMentions,
 } from "./model.js";
+import { redactCredentials } from "@clankerlabs/coordinator/diff-safety";
 
 /** The protocol version this backend speaks: the pinned package's. A test holds the two together. */
 const PROTOCOL_VERSION = "0.64.0";
@@ -46,6 +47,27 @@ const OWN = { self: null, origin: { via: { kind: "client", name: null } } };
 const noScheduler = () => new HttpError(501, "no_scheduler", "this board has no scheduler, so it can't send later");
 const NEVER = new AbortController().signal;
 const noManagedSync = () => new HttpError(501, "no_managed_sync", "this board runs no syncs of its own: Vercel's board does, and a board kept here syncs what board({ sync }) names");
+
+/**
+ * What an agent writes is kept without the credentials in it (`redactCredentials`: exact key shapes, prose
+ * untouched), whatever it was sent with: the runner, a tool, the board's own CLI, a scheduled send. Each
+ * method that keeps text, and where its text is. Done before the method runs, so a post sent twice is
+ * compared as it was kept.
+ */
+const redacted = (...fields) => (input) => ({ ...input, ...Object.fromEntries(fields.filter((f) => typeof input[f] === "string").map((f) => [f, redactCredentials(input[f])])) });
+const AGENT_TEXT = {
+  post: redacted("text"),
+  edit: redacted("text"),
+  schedule: redacted("text"),
+  createTask: redacted("text"),
+  createTasks: (input) => ({ ...input, tasks: input.tasks.map(redacted("text")) }),
+  completeTask: redacted("result"),
+  failTask: redacted("reason"),
+  blockTask: redacted("reason"),
+  cancelTask: redacted("reason"),
+};
+/** Written by a profile of a person (an agent, a hook), and not by the person through a page (`web-<host>`, src/frontends.js), whose words are theirs. */
+const byAgent = ({ author }) => typeof author.profile === "string" && !author.profile.startsWith("web-");
 
 const parse = (row) => (row === undefined || row === null ? null : JSON.parse(String(row.data)));
 const base64url = (bytes) => {
@@ -1203,8 +1225,13 @@ export function createBoardBackend(seam, options = {}) {
     return out;
   }
 
+  const redacting = Object.fromEntries(
+    Object.entries(AGENT_TEXT).map(([name, clear]) => [name, async (caller, input, ...rest) => methods[name](caller, byAgent(identityOf(caller)) ? clear(input) : input, ...rest)]),
+  );
+
   const backend = {
     ...methods,
+    ...redacting,
     routes: [],
     keeps: true,
     trust: access.trust,

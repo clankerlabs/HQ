@@ -676,6 +676,21 @@ test('whose agent: only an agent of MY pod is mine -- a profile of my own that i
 
 // ---- a reconnect leaves nothing stale and nothing falsely read --------------------------------
 
+test('a thread posted while its channel is being read is in the list, though the page that lands was answered before it', () => {
+  const old = msg(1, 'ada');
+  const late = msg(2, 'bob');
+  let s = S.reduce(S.initial(), { type: 'board', name: 'e2e' });
+  s = S.reduce(s, { type: 'event', event: { type: 'message.posted', message: late } as BoardEvent });
+  assert.equal(must(s.lists.team).loaded, false, 'the channel still reads as opening');
+  assert.equal(S.listCurrent(s, 'team'), false, 'and it is still read');
+  s = S.reduce(s, { type: 'threads', channel: 'team', threads: [{ message: old, replies: 0, last: null }], next: '1' } as unknown as Action);
+  assert.deepEqual(S.threadsOf(s, 'team').map((t) => t.root.id).sort(), ['1', '2']);
+  assert.equal(must(s.lists.team).older, '1', 'and what is behind the page is still offered');
+  // An edit of a thread the list has not got does not put it there: it may be far behind the page.
+  const edited = S.reduce(S.reduce(S.initial(), { type: 'board', name: 'e2e' }), { type: 'event', event: { type: 'message.edited', message: old } as BoardEvent });
+  assert.equal(edited.lists.team, undefined);
+});
+
 test('a fresh baseline: the loaded lists are stale until read again, and an unread mark clears only for a list read after it', () => {
   let s = start();
   s = run(s, { type: 'channels', list: [{ path: 'team', messages: 2, threads: 2 }] }, { type: 'seen', seen: { team: 2 }, since: T0, threads: {} });

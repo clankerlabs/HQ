@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { client as http, fakeAcpEnv, projectRoot, sleep, testServer, tmp, watchAcpViolations } from "./helpers.mjs";
-import { AgentRunner, WORKING, chooseOption } from "@clankerlabs/coordinator/agent";
+import { AgentRunner, MAX_HOPS, WORKING, chooseOption } from "@clankerlabs/coordinator/agent";
 import { createClient } from "@clankerlabs/coordinator/client";
 import { loginSpec, runLogin } from "@clankerlabs/coordinator/login";
 import { FakeBoard } from "./fixtures/fake-board.mjs";
@@ -771,4 +771,149 @@ test("the agent works in the pod's HQ when it is a directory of the pod's root, 
   const plain = at({});
   plain.me = "alice.pod";
   assert.match(plain.context(), /Your working directory is .*, and these repositories are directories in it/);
+});
+
+// ---- 7: what an agent's answer may hold ----------------------------------------------------------------
+
+// Made here, never written out: a key of the real shape in a file is what the credential scan refuses.
+const KEY_BODY = "aB3dE5gH7jK9mN2pQ4rS6tU8vW1xY0zCfLnTqX";
+const KEY = `ghp_${KEY_BODY}`;
+/** Every text the runner sent to the board, in order: a board keeps each edit. */
+const sent = (r) => r.fake.calls.map((c) => c.body?.text).filter((t) => typeof t === "string");
+const ended = (r, m) => until(() => (["running", undefined].includes(r.fake.runs(m.id)[0]?.labels.run) ? null : r.fake.runs(m.id)[0]), 15_000, "the run to end");
+
+test("7.1 a credential in an answer is redacted before it is sent, also while it is still being written", async () => {
+  const r = rig({ env: { FAKE_ACP_MODE: "say", FAKE_ACP_SAY: `I pushed with ${KEY} just now. Pass the bearer token in the header.`, FAKE_ACP_SAY_BY: "5" }, runner: { flushMs: 10 } });
+  await r.start();
+  const m = r.fake.say("push it");
+  const run = await ended(r, m);
+  assert.equal(run.labels.run, "done");
+  assert.equal(run.text, "I pushed with ghp_[redacted] just now. Pass the bearer token in the header.");
+  assert.ok(sent(r).length > 5, "the answer was shown as it grew");
+  for (const t of sent(r)) assert.ok(!t.includes(KEY_BODY.slice(0, 3)), `no part of the key was ever sent: ${t}`);
+});
+
+test("7.2 a credential that lies across two parts of a long answer is redacted, and no part is lost", async () => {
+  const filler = (n, c) => `${c.repeat(79)}\n`.repeat(Math.ceil(n / 80)).slice(0, n);
+  // One long line around the place a part is cut (9,000 characters), so the cut falls inside the key.
+  const say = `${filler(4000, "a")}${"b".repeat(4980)} ${KEY} ${"c".repeat(3000)} the end`;
+  const r = rig({ env: { FAKE_ACP_MODE: "say", FAKE_ACP_SAY: say, FAKE_ACP_SAY_BY: "700" }, runner: { flushMs: 10 } });
+  await r.start();
+  const m = r.fake.say("a long one");
+  assert.equal((await ended(r, m)).labels.run, "done");
+  const whole = r.fake.thread(m.id).filter((x) => x.by.profile === r.fake.profile).map((x) => x.text).join("");
+  assert.equal(whole, say.replace(KEY, "ghp_[redacted]"));
+  for (const t of sent(r)) assert.ok(!t.includes(KEY_BODY.slice(0, 4)) && !t.includes(KEY_BODY.slice(-4)), "neither end of the key was sent");
+});
+
+test("7.3 an answer that stops in the middle of what may be a key is still written whole", async () => {
+  const r = rig({ env: { FAKE_ACP_MODE: "say", FAKE_ACP_SAY: "Such a token starts with ghp_abc", FAKE_ACP_SAY_BY: "4" }, runner: { flushMs: 10 } });
+  await r.start();
+  const m = r.fake.say("how does it start?");
+  assert.equal((await ended(r, m)).text, "Such a token starts with ghp_abc");
+});
+
+// ---- 8: agents that keep starting each other -------------------------------------------------------------
+
+/** A message to this agent from a sibling of the same owner, written in a run of its own that stands at `hops`. */
+function fromSibling(r, hops, { state = "running", at } = {}) {
+  const root = r.fake.say("something for the sibling", { channel: "agents/alice/other", at });
+  r.fake.post({ re: root.id, text: "on it", labels: { run: state, "run.of": root.id, "run.hops": String(hops) }, who: "sibling", at });
+  return r.fake.say("your turn", { who: "sibling" });
+}
+const hopsOf = (r, m) => r.fake.runs(m.id)[0]?.labels["run.hops"];
+
+test("8.1 a run says how many turns in a row agents started: 0 for a person, one more than the run it came from for an agent", async () => {
+  const r = rig({ env: { FAKE_ACP_MODE: "say", FAKE_ACP_SAY: "ok" } });
+  await r.start();
+  const person = r.fake.say("hello");
+  await ended(r, person);
+  assert.equal(hopsOf(r, person), "0");
+  const bare = r.fake.say("your turn", { who: "sibling" });
+  await ended(r, bare);
+  assert.equal(hopsOf(r, bare), "1", "an agent with no run of its own (a session its owner sits at)");
+  const under = fromSibling(r, 3);
+  await ended(r, under);
+  assert.equal(hopsOf(r, under), "4", "the run under way when it wrote");
+  assert.equal(r.fake.asks(under.id).length, 0);
+});
+
+test("8.2 a run that has ended by the time its message is read still counts: the last one, not the longest there ever was", async () => {
+  const r = rig({ env: { FAKE_ACP_MODE: "say", FAKE_ACP_SAY: "ok" } });
+  await r.start();
+  fromSibling(r, 9, { state: "done", at: Date.now() - 60_000 });
+  const m = fromSibling(r, 2, { state: "done" });
+  await ended(r, m);
+  assert.equal(hopsOf(r, m), "3");
+});
+
+test("8.3 up to the limit nobody is asked; past it the owner is, before the agent hears anything, and `allow` starts the count over", async () => {
+  const r = rig({ env: { FAKE_ACP_MODE: "say", FAKE_ACP_SAY: "ok" } });
+  await r.start();
+  const last = fromSibling(r, MAX_HOPS - 1, { state: "done" });
+  await ended(r, last);
+  assert.equal(r.fake.asks(last.id).length, 0, "the last one of the ten just runs");
+  assert.equal(r.prompts().length, 1);
+  const over = fromSibling(r, MAX_HOPS);
+  const ask = await until(() => r.fake.asks(over.id)[0], 6000, "the question");
+  assert.match(ask.text, /Keep going\?/);
+  await sleep(200);
+  assert.equal(r.prompts().length, 1, "the agent was not asked yet");
+  // Another agent's yes is nobody's yes.
+  r.fake.say("allow", { re: ask.id, who: "sibling" });
+  await sleep(200);
+  assert.equal(r.prompts().length, 1);
+  r.fake.say("allow", { re: ask.id });
+  const run = await ended(r, over);
+  assert.equal(run.labels.run, "done");
+  assert.equal(run.labels["run.hops"], "0");
+  assert.equal(run.text, "ok");
+  assert.equal(r.fake.get(ask.id).labels.answer, "allow");
+  assert.equal(r.prompts().length, 2);
+});
+
+for (const [how, act, answer] of [
+  ["`deny`", (r, ask) => r.fake.say("deny", { re: ask.id }), "deny"],
+  ["Stop", (r, ask, run) => r.fake.say("stop", { re: run.id }), "cancel"],
+  ["no answer", () => {}, "expired"],
+]) {
+  test(`8.4 past the limit, ${how} ends the run and the agent is never asked`, async () => {
+    const r = rig({ env: { FAKE_ACP_MODE: "say", FAKE_ACP_SAY: "ok" }, runner: { askTimeoutMs: how === "no answer" ? 300 : 60_000 } });
+    await r.start();
+    const m = fromSibling(r, MAX_HOPS);
+    const ask = await until(() => r.fake.asks(m.id)[0], 6000, "the question");
+    act(r, ask, r.fake.runs(m.id)[0]);
+    const run = await ended(r, m);
+    assert.equal(run.labels.run, "canceled");
+    if (how !== "Stop") assert.match(run.text, /10 turns in a row between agents: write to me to go on/);
+    assert.equal(r.fake.get(ask.id).labels.answer, answer);
+    assert.equal(r.prompts().length, 0);
+    // The person writes: that is a new start, asked nothing.
+    const next = r.fake.say("go on then");
+    assert.equal((await ended(r, next)).labels.run, "done");
+    assert.equal(hopsOf(r, next), "0");
+  });
+}
+
+test("8.5 a runner that dies while it asks whether to go on: the next start closes the question and the run, and nothing runs", async () => {
+  const r = rig({ env: { FAKE_ACP_MODE: "say", FAKE_ACP_SAY: "ok" } });
+  await r.start();
+  const m = fromSibling(r, MAX_HOPS);
+  const ask = await until(() => r.fake.asks(m.id)[0], 6000, "the question");
+  r.crash();
+  const r2 = restart(r);
+  await r2.start();
+  assert.equal(r.fake.runs(m.id)[0].labels["run.reason"], "interrupted");
+  assert.equal(r.fake.get(ask.id).labels.answer, "expired");
+  await sleep(200);
+  assert.equal(r.prompts().length, 0);
+});
+
+test("8.6 a count that cannot be read is not a guess: the message is tried again, and answered once", async () => {
+  const r = rig({ env: { FAKE_ACP_MODE: "say", FAKE_ACP_SAY: "ok" } });
+  await r.start();
+  r.fake.failing({ method: "GET", path: /^\/threads/ }, { status: 503, times: 1 });
+  const m = fromSibling(r, 4);
+  assert.equal((await ended(r, m)).labels["run.hops"], "5");
+  assert.equal(r.fake.runs(m.id).length, 1);
 });

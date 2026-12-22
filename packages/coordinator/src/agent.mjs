@@ -53,7 +53,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { diffFiles, diffLines, isAgentIdentity } from "./client.mjs";
-import { redactText } from "./diff-safety.mjs";
+import { redactCredentials, redactText, settledText } from "./diff-safety.mjs";
 import { loginSpec, runLogin, signedIn } from "./login.mjs";
 import { EVENT, refusedForGood } from "./event.machine.mjs";
 import { ANSWER_EVENT, ASK, LOGIN_ASK, RUN, move } from "./run.machine.mjs";
@@ -99,6 +99,18 @@ const WRITE_TRIES = 3;
 const AUTH_TRIES = 5;
 // A reply to a question this runner has not registered yet (its post has not answered) waits this long.
 const EARLY_ANSWER_MS = 5000;
+/**
+ * How many runs in a row agents may start for each other with no person in between: the next one asks the
+ * owner first. A run's own answer never starts another agent, but what an agent posts with a tool does, so
+ * two agents can keep each other going. Each run says where it stands in its label `run.hops`: 0 when a
+ * person started it, else one more than the run it came from (`hopsOf`).
+ */
+export const MAX_HOPS = 10;
+const GO_ON = [
+  { optionId: "go-on", kind: "allow_once", name: "Keep going" },
+  { optionId: "stop", kind: "reject_once", name: "Stop here" },
+];
+const CHAIN_STOPPED = `stopped after ${MAX_HOPS} turns in a row between agents: write to me to go on`;
 /** What the board says of a run that was running when its runner died. */
 const INTERRUPTED = "interrupted: the agent restarted";
 const SKIPPED = "Skipped: this message waited too long for the agent (it was away or busy), so it was not run. Send it again to run it.";
@@ -1253,7 +1265,8 @@ export class AgentRunner {
     }
     if (r.effects.includes("abort-login")) {
       run.abort?.abort();
-      for (const w of [...this.waiting.values()]) if (w.run === runId && w.kind === "login") this.resolveAsk(w, "cancel");
+      // What is asked before the prompt goes out: the sign-in, or whether to go on at all.
+      for (const w of [...this.waiting.values()]) if (w.run === runId) this.resolveAsk(w, "cancel");
     }
     if (r.effects.includes("deny-asks")) for (const w of [...this.waiting.values()]) if (w.run === runId) this.resolveAsk(w, "cancel");
   }
@@ -1315,6 +1328,45 @@ export class AgentRunner {
     } finally {
       uncount();
     }
+  }
+
+  /** Writes on a question how it ended. The question is closed once its label is on the board; a label the board
+   * refused is tried again on the heartbeat tick (ASK `unsettled`), never left for the next start to call expired. */
+  async closeAsk({ id, entry, answer }) {
+    const labels = { answer: answer?.said ?? "expired", ...(answer?.option ? { "answer.option": String(answer.option.n) } : {}) };
+    const what = `label the question ${id}`;
+    const write = () => this.labelled(id, labels);
+    if (await this.wrote(what, write)) move(ASK, entry, "labelled");
+    else if (move(ASK, entry, "label_failed").ok) this.unsettled.set(id, { what, write, landed: async () => move(ASK, entry, "labelled") });
+  }
+
+  /**
+   * How many runs in a row agents started to get to message `m`: 0 when a person wrote it. Read off the board
+   * (the runs of the agent that wrote it: the ones under way when it did, else its last), so it holds
+   * however the message was posted and no agent has to say it of itself. A read that fails is thrown, and the
+   * message is tried again (`dispatch`), never counted on a guess.
+   */
+  async hopsOf(m) {
+    const by = m.by ?? {};
+    if (!by.profile || isFrontendProfile(by.profile)) return 0;
+    const before = (run) => run.by?.actor === by.actor && Date.parse(run.createdAt) <= Date.parse(m.createdAt);
+    const runsOf = async (label, limit) => {
+      const found = await this.board("GET", `/threads?label=${encodeURIComponent(label)}&by=${encodeURIComponent(by.actor)}&limit=${limit}`);
+      const threads = await Promise.all(
+        (found.threads ?? []).filter((t) => t.message?.id).map((t) =>
+          this.board("GET", `/messages/${encodeURIComponent(t.message.id)}`).catch((e) => {
+            if (e?.status === 404) return null;
+            throw e;
+          }),
+        ),
+      );
+      return threads.flatMap((t) => (t ? [t.message, ...(t.replies ?? [])] : [])).filter((x) => x?.labels?.run !== undefined && before(x));
+    };
+    const hops = (run) => Number(run?.labels["run.hops"]) || 0;
+    const open = (await runsOf("run=running", 20)).filter((x) => x.labels.run === "running");
+    if (open.length) return 1 + Math.max(...open.map(hops));
+    const last = (await runsOf("run", 10)).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
+    return 1 + hops(last);
   }
 
   // One session per thread of the board: a reply continues the conversation its thread is.
@@ -1458,9 +1510,10 @@ export class AgentRunner {
       await this.post({ re: m.id, text: SKIPPED, labels: { run: "failed", "run.reason": "skipped", "run.of": m.id }, id: startKey });
       return;
     }
+    const hops = await this.hopsOf(m);
     let started;
     try {
-      started = await this.post({ re: m.id, text: WORKING, labels: { run: "running", "run.of": m.id }, id: startKey });
+      started = await this.post({ re: m.id, text: WORKING, labels: { run: "running", "run.of": m.id, "run.hops": String(hops) }, id: startKey });
     } catch (e) {
       // The board's status goes with it: a refusal for good parks the message (src/event.machine.mjs).
       throw Object.assign(new Error(`could not start a run under ${m.id}: ${e.message}`), { status: e?.status });
@@ -1512,7 +1565,10 @@ export class AgentRunner {
     // -> {ok}: every part of the answer is on the board as it should be.
     const flush = (final = false, note = "") => {
       flushing = flushing.catch(() => ({ ok: false })).then(async () => {
-        const body = final ? `${text}${note}` || "_(no answer)_" : `${text || WORKING}${doing ? `\n\n_${doing}…_` : ""}`;
+        // No credential leaves the pod in an answer: redacted before it is cut into parts, and one that is
+        // still being written waits until it is whole (the board keeps every edit).
+        const said = redactCredentials(final ? text : settledText(text));
+        const body = final ? `${said}${note}` || "_(no answer)_" : `${said || WORKING}${doing ? `\n\n_${doing}…_` : ""}`;
         const chunks = splitParts(body);
         let ok = true;
         for (let i = 0; i < chunks.length; i++) {
@@ -1692,15 +1748,7 @@ export class AgentRunner {
           else run.tell();
         }
         const answer = asking?.answer ?? null;
-        if (asking) {
-          // The question is closed once its label is on the board; a label the board refused is
-          // tried again on the heartbeat tick (ASK `unsettled`), never left for the next start to call expired.
-          const labels = { answer: answer?.said ?? "expired", ...(answer?.option ? { "answer.option": String(answer.option.n) } : {}) };
-          const what = `label the question ${asking.id}`;
-          const write = () => this.labelled(asking.id, labels);
-          if (await this.wrote(what, write)) move(ASK, asking.entry, "labelled");
-          else if (move(ASK, asking.entry, "label_failed").ok) this.unsettled.set(asking.id, { what, write, landed: async () => move(ASK, asking.entry, "labelled") });
-        }
+        if (asking) await this.closeAsk(asking);
         // Stopped, or ended by the runner, while the question was open.
         if (run.cancelled || run.aborted) return cancelled();
         if (answer?.option) return { outcome: "selected", optionId: answer.option.optionId };
@@ -1793,8 +1841,21 @@ export class AgentRunner {
         });
       this.heartbeat(this.active > 1);
     };
+    // Agents have been starting each other for a while: whether to go on is the owner's to say, before anything
+    // is opened. Yes starts the count over; no, a stop and no answer end the run, and it says why.
+    const mayGoOn = async () => {
+      if (hops <= MAX_HOPS) return true;
+      this.log(`${key}: ${MAX_HOPS} turns in a row between agents; asking ${owner} whether to go on`);
+      const list = optionList(GO_ON).map((o) => `${o.n}. ${o.name}`).join("\n");
+      const asking = await this.ask(runId, "permission", `**Keep going?** ${MAX_HOPS} turns in a row were started by agents, with no message from a person. The next is what ${cardText(asker, 100)} just asked me.\n\n${list}\n\nOnly ${owner} can answer. Reply to this message with the number of your choice (or \`allow\`, \`deny\`).`, this.askTimeoutMs, {}, GO_ON);
+      await this.closeAsk(asking);
+      if (asking.answer?.option?.optionId !== "go-on") return false;
+      await this.wrote(`start the count of run ${runId} over`, () => this.labelled(runId, { "run.hops": "0" }));
+      return true;
+    };
     try {
       clearTimeout(t.idleTimer);
+      if (!(await mayGoOn())) return await end("cancelled", run.cancelled ? undefined : CHAIN_STOPPED);
       for (let attempt = 0; ; attempt++) {
         try {
           // Stop (or the runner's own end) is honoured before anything starts, and again after a

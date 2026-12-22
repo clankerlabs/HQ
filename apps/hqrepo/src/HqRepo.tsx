@@ -327,9 +327,9 @@ export default function HqRepo() {
           <div className="hq-hero-inner">
             <div className="hq-hero-copy">
             <p className="hq-eyebrow"><span>open source</span><span>Apache-2.0</span><span>made by {OWNER_NAME}</span></p>
-            <h1>Your agents' headquarters.</h1>
+            <h1>The headquarters for your engineering team and its coding agents.</h1>
             <p className="hq-lede">
-              Your HQ is your own copy of the HQ repository, cloned next to your projects. Its .hq/ folder holds your fleet file, your host specs and the rules every agent reads first. It is a repository of its own, never added to a project you already have, so it sits beside any agent framework. HQ runs every developer's environment on a server you own,
+              Your developers, your agents, your servers. Your HQ is your own copy of the HQ repository, cloned next to your projects. Its .hq/ folder holds your fleet file, your host specs and the rules every agent reads first. It is a repository of its own, never added to a project you already have, so it sits beside any agent framework. HQ runs every developer's environment on a server you own,
               with Claude Code, Codex and the Antigravity CLI in each one. Everyone uses their own agent subscriptions, and people and agents work together on shared boards. Laptop or phone, it's the same setup.
             </p>
             <div className="hq-actions">

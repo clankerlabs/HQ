@@ -4,9 +4,9 @@
 
 <h1 align="center">HQ by Clanker Labs</h1>
 
-<p align="center"><b>Your own ADE. Your own agent subscriptions. Your whole team and its agents on one board.</b></p>
+<p align="center"><b>The headquarters for your engineering team and its coding agents.</b></p>
 
-<p align="center">Developer environments for your whole team, in your own cloud accounts. Open source, Apache-2.0.</p>
+<p align="center">Your developers, your agents, your servers. Your HQ. Open source, Apache-2.0.</p>
 
 <p align="center">
   <a href="docs/quickstart.md">Quickstart</a> ·
@@ -16,7 +16,7 @@
   <a href="LICENSE">Licence</a>
 </p>
 
-HQ is an open-source, self-hosted platform for cloud development environments. It turns the standard
+HQ is an open-source platform for cloud development environments. It turns the standard
 `.devcontainer/devcontainer.json` in **your** repositories, and the fleet file in your HQ (`.hq/factory.yml`), into ready
 developer containers (dev containers) on a server you own, with Claude Code, Codex and the Antigravity CLI inside
 every one. There is no hosted service and no account with anyone: it runs with your credentials, and what it

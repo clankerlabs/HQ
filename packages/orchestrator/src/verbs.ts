@@ -43,7 +43,7 @@ export const GROUP_ERRORS: Readonly<Record<string, string>> = {
   egress:
     "egress takes one verb: `orchestrator egress hosts --host <id>` (see `orchestrator help`)",
   sandbox:
-    "sandbox takes one of: `orchestrator sandbox setup [--fleet <file>] [--platform claude-code|codex|github-actions] [--out <file>]` or `orchestrator sandbox pointers --dir <folder>` (see `orchestrator help`)",
+    "sandbox takes one of: `orchestrator sandbox setup [--fleet <file>] [--platform claude-code|codex|antigravity|github-actions] [--out <file>]` or `orchestrator sandbox pointers --dir <folder>` (see `orchestrator help`)",
   features:
     "features takes one of: `orchestrator features list [--json]` or `orchestrator features build --devcontainer <file> --host <id> [--tag <ref>] [--from <image>]` (see `orchestrator help`)",
   standard:
@@ -113,12 +113,15 @@ const FEATURES_BUILD = `  features build --devcontainer <file> --host <id> [--ta
                                                    build, on this machine, the image of the Features the file asks for:
                                                    the slim base (or --from) plus those Features and no others;
                                                    --print prints the Dockerfile and builds nothing`;
-const SANDBOX_SETUP = `  sandbox setup [--fleet ${FLEET_FILE}] [--workspace-root <dir>] [--platform claude-code|codex|github-actions] [--out <file>] [--json]
+const SANDBOX_SETUP = `  sandbox setup [--fleet ${FLEET_FILE}] [--workspace-root <dir>] [--platform claude-code|codex|antigravity|github-actions] [--out <file>] [--json] [--pins]
                                                    the setup script of a sandbox with no container runtime: the fleet's
                                                    repositories cloned, the Features' install scripts run, Postgres from the
                                                    package archive, each env file and the lifecycle hooks, as ONE idempotent
                                                    script (stdout, or --out); where it goes on each platform and what it
-                                                   does not do are printed beside it, and no platform's settings are written`;
+                                                   does not do are printed beside it, with the hosts the environment has to
+                                                   allow and the secrets its platform holds, and no platform's settings are
+                                                   written; --platform antigravity with --out writes .agents/environment.json;
+                                                   --pins prints the images the services run, which the script asks for`;
 const SANDBOX_POINTERS = `  sandbox pointers --dir <folder> [--fleet ${FLEET_FILE}] [--dry-run] [--json]
                                                    the pointer files of the folder a session starts in when it holds
                                                    several repositories (AGENTS.md, CLAUDE.md, .claude/settings.json,
@@ -695,6 +698,7 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
       ...JSON_FLAG,
       platform: str,
       out: str,
+      pins: bool,
     },
     load: async () =>
       (

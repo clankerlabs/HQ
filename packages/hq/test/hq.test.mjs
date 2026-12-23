@@ -75,6 +75,9 @@ function hq(args, env = {}) {
       HQ_COORDINATOR: coordinator,
       HQ_ORCHESTRATOR: engine,
       HQ_POD: "0",
+      // Not the sandbox these tests may run in.
+      CLAUDE_CODE_REMOTE: "",
+      HQ_SANDBOX_STATE: path.join(dir, "no-sandbox"),
       ...env,
     },
   });
@@ -505,6 +508,45 @@ test("`hq status --brief` is what a session reads first: the HQ, each checkout, 
     /^hq: none \(no `factory\.yml` here\)\nnext: this folder is not an HQ yet/,
   );
   assert.equal(hq(["status", "--brief", "--json"]).code, 2);
+});
+
+test("in a sandbox the brief says how to run things there and which checks no sandbox runs", () => {
+  // An HQ whose repository folder is the test's own: its `.hq/` is the fleet's root.
+  const here = reply({
+    ...everything,
+    "orchestrator fleet list --json": {
+      out: JSON.stringify({
+        ...FLEET,
+        hq: { ...FLEET.hq, root: path.join(dir, ".hq") },
+      }),
+    },
+  });
+  const outside = hq(["status", "--brief"], here);
+  assert.doesNotMatch(outside.out, /^(sandbox|left to CI):/m);
+  const state = path.join(dir, "sandbox-state");
+  const scripts = path.join(dir, "scripts");
+  mkdirSync(state, { recursive: true });
+  mkdirSync(scripts, { recursive: true });
+  writeFileSync(
+    path.join(state, "last.json"),
+    JSON.stringify({ version: 1, status: "ok", repos: [], warnings: [] }),
+  );
+  writeFileSync(
+    path.join(scripts, "verify.mjs"),
+    'if (process.argv.includes("--left-to-ci")) console.log("docker smokes\\nbrowser tests");\n',
+  );
+  try {
+    const r = hq(["status", "--brief"], {
+      ...here,
+      HQ_SANDBOX_STATE: state,
+    });
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /^sandbox: bash \.hq\/sandbox-setup\.sh --start /m);
+    assert.match(r.out, /^left to CI: docker smokes; browser tests$/m);
+  } finally {
+    rmSync(state, { recursive: true, force: true });
+    rmSync(scripts, { recursive: true, force: true });
+  }
 });
 
 test("`hq skills sync` is hq's own: it reads the fleet through the engine and links the siblings' skills", () => {

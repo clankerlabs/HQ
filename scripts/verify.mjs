@@ -300,6 +300,11 @@ const LEFT_TO_CI = [
 ];
 
 function main() {
+  // What no run of this script covers, for `hq status --brief` to say in a sandbox.
+  if (flag("--left-to-ci")) {
+    for (const l of LEFT_TO_CI) console.log(l.name);
+    return 0;
+  }
   if (flag("--plan")) return verify();
   sweepStaleScratch();
   SCRATCH = fs.mkdtempSync(

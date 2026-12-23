@@ -4,7 +4,9 @@
 //
 // The ladder, first gap first:
 //   1. no HQ here (no `.hq/factory.yml`)            -> make one (the `setup` skill, `hq init`)
-//   2. a repository of the fleet is not checked out -> `hq fleet clone`
+//   2. a repository of the fleet is not checked out -> `hq fleet clone` (in a cloud sandbox, the platform's
+//      own step first: the repository is added to the session or selected for the environment)
+//      then, where the sandbox script's last run failed -> run it again after the fix
 //   3. a container repository has no dev-container file -> `hq init --dir <dir>`
 //   4. a container repository does not declare the standard -> `hq standard adopt --dir <dir>`
 //   5. a checked-out repository has no rules file   -> `hq standard sync --dir <dir>` (dry run first)
@@ -21,8 +23,9 @@ const gap = (id, repo, why, command) => ({ id, repo, why, command });
 /**
  * The gaps of an HQ, in the order to close them.
  * `list` is `fleet list --json`'s object, or null with `note` (the engine's own sentence) when there is no HQ.
+ * `record` is the sandbox script's record of its last run, where there is one.
  */
-export function gapsOf(list) {
+export function gapsOf(list, { record } = {}) {
   if (!list?.hq) {
     return [
       gap(
@@ -45,6 +48,20 @@ export function gapsOf(list) {
         "hq fleet clone",
       ),
     );
+  if (record?.status === "failed") {
+    const names = (record.repos ?? [])
+      .filter((r) => r.state === "failed")
+      .map((r) => r.name)
+      .join(", ");
+    out.push(
+      gap(
+        "setup-failed",
+        names || null,
+        `the sandbox's last setup run failed${names ? ` for ${names}` : ""}: fix what its log names (${record.log}), then run it again`,
+        `bash .hq/${SANDBOX_SCRIPT_FILE}`,
+      ),
+    );
+  }
   for (const r of repos) {
     if (r.present === false || !r.dir) continue;
     if (
@@ -120,14 +137,24 @@ const WHERE_LINES = {
   ],
 };
 
-/** The one line (or two) `hq status` ends with, then, if no answer is on disk yet, the question to ask. */
-export function nextLines(gaps, list) {
+/**
+ * The one line (or two) `hq status` ends with, then, if no answer is on disk yet, the question to ask.
+ * `platform` is the cloud sandbox this session is in (`platforms.mjs`), or null.
+ */
+export function nextLines(gaps, list, { platform = null } = {}) {
   const runs = runsWhere(list);
   // With no HQ at all, the gap line already sends the agent to the `setup` skill.
   const where = list ? WHERE_LINES[runs] : [];
   if (gaps.length) {
     const first = gaps[0];
-    const lines = [`next: ${first.why}`, `  run: ${first.command}`];
+    const lines = [
+      `next: ${first.why}`,
+      // `hq` cannot widen git access: a sandbox may have to be given the repository first.
+      ...(first.id === "not-cloned" && platform
+        ? [`  ${platform.beforeClone(first.repo)}`]
+        : []),
+      `  run: ${first.command}`,
+    ];
     if (gaps.length > 1)
       lines.push(
         `  (${gaps.length - 1} more after this one; hq status --json lists them)`,

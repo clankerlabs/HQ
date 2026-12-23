@@ -79,6 +79,8 @@ const DEVCONTAINER = {
       services: {
         postgres: {
           version: "image-provided",
+          // The containers share the host's network, and a set-up sandbox runs its own database on 5432.
+          port: 15432,
           databases: ["app_dev", "app_test"],
           exports: { DATABASE_URL: "app_dev", TEST_DATABASE_URL: "app_test" },
         },
@@ -95,12 +97,12 @@ const DEVCONTAINER = {
 /**
  * Every file of the container by name, type, mode, owner and size, and by content: what a second run
  * must not change. Left out are what is not the script's to hold still: the running programs' own
- * files (\`/proc\`, \`/run\`, the logs, PostgreSQL's data, which changes while it runs) and the mounts
- * of this test.
+ * files (\`/proc\`, \`/run\`, the logs, PostgreSQL's data, which changes while it runs), the script's record
+ * of each run (\`last.json\` and \`runs/\`, which every run writes) and the mounts of this test.
  */
 const TREE = `
 set -eu
-skip='^/(proc|sys|dev|run|tmp|ca\\.crt|opt/node22|remotes|var/log|var/lib/postgresql)(/|$)'
+skip='^/(proc|sys|dev|run|tmp|ca\\.crt|opt/node22|remotes|var/log|var/lib/postgresql|var/lib/hq-sandbox/runs|var/lib/hq-sandbox/last\\.json)(/|[[:space:]]|$)'
 find / /work -xdev \\( -type f -o -type d -o -type l \\) -printf '%p\\t%y\\t%m\\t%U:%G\\t%s\\t%l\\n' | grep -Ev "$skip" | sort
 echo ----
 find / /work -xdev -type f -print0 | grep -zEv "$skip" | sort -z | xargs -0 sha256sum
@@ -136,6 +138,8 @@ maybe("the in-place script, run twice in a fresh Ubuntu with no Docker", () => {
    */
   async function scenario(user: "root" | "dev"): Promise<void> {
     const name = NAME(user);
+    // The containers share the host's network: an earlier scenario's database would hold the port.
+    docker(["rm", "-f", NAME("root"), NAME("dev")]);
     const tmp = fs.realpathSync(
       fs.mkdtempSync(path.join(os.tmpdir(), "in-place-net-")),
     );
@@ -309,6 +313,9 @@ for f in /opt/node22/bin/*; do ln -s "$f" /usr/local/bin/; done`,
       "/usr/lib/postgresql/16/bin/postgres",
     ])
       expect(treeOne).toContain(made);
+    expect(sh("cat /work/app/.env.local").stdout).toContain(
+      "@localhost:15432/",
+    );
 
     const second = setup();
     succeeded("the second run", second);
@@ -321,6 +328,14 @@ for f in /opt/node22/bin/*; do ln -s "$f" /usr/local/bin/; done`,
     expect(second.stdout).not.toMatch(/env file \/work\/app/);
     const treeTwo = sh(TREE).stdout;
     expect(treeTwo).toBe(treeOne);
+    // Each run left its record, and the second one says nothing failed.
+    expect(
+      JSON.parse(sh("cat /var/lib/hq-sandbox/last.json").stdout),
+    ).toMatchObject({
+      status: "ok",
+      repos: [{ name: "app", state: "ok" }],
+    });
+    expect(sh("ls /var/lib/hq-sandbox/runs | wc -l").stdout.trim()).toBe("2");
 
     // The secret is in the env file (0600) and in nothing the script printed.
     expect(sh("stat -c '%a' /work/app/.env.local").stdout.trim()).toBe("600");
@@ -349,7 +364,7 @@ for f in /opt/node22/bin/*; do ln -s "$f" /usr/local/bin/; done`,
 
     // A rotated password reaches the role that already exists: the env file and the role agree again.
     const old =
-      "PGPASSWORD=factory psql -h localhost -U factory -d app_dev -tAc 'select 1' 2>&1";
+      "PGPASSWORD=factory psql -h localhost -p 15432 -U factory -d app_dev -tAc 'select 1' 2>&1";
     expect(sh(old).stdout.trim()).toBe("1");
     const third = setup("FACTORY_PG_PASSWORD=rotated");
     succeeded("the third run, with a rotated password", third);

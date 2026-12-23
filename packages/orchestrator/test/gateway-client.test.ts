@@ -85,7 +85,10 @@ describe("factory-gateway", () => {
     expect(argv).toContain("-X POST");
     expect(argv).toContain("http://broker/agent-token?name=dev-alice");
     // no capability header travels from this program: the broker adds it
-    expect(argv).not.toMatch(/authorization|x-factory|--config|-K/i);
+    // The socket's path is a temporary folder's random name, which can itself read as a flag (`-K8ajxK`).
+    expect(argv.replaceAll(sock, "SOCKET")).not.toMatch(
+      /authorization|x-factory|--config|-K/i,
+    );
   });
 
   it("runs `agent clear` without a token: it asks no broker, so it works with the broker down and for an agent that has no capability", () => {

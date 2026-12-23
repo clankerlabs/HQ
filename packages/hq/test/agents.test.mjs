@@ -412,3 +412,92 @@ test("reads back what the sandbox script left: nothing on a laptop, that it has 
     ),
   );
 });
+
+test("reads the record of the script's last run: what failed fails the doctor, a warning and a slow run are said", () => {
+  const f = wholeHq("record");
+  f.list.repos[0].env = {
+    file: ".env.local",
+    secrets: [],
+    minted: [],
+    swapped: [],
+  };
+  write(f.api.dir, ".env.local", "");
+  const state = path.join(f.root, "sandbox-state");
+  const record = (over) =>
+    write(
+      state,
+      "last.json",
+      JSON.stringify({
+        version: 1,
+        status: "ok",
+        error: "",
+        updated: "2026-01-02T03:04:05Z",
+        seconds: 12,
+        log: "/state/runs/a.log",
+        repos: [{ name: "api", state: "ok", why: "" }],
+        warnings: [],
+        ...over,
+      }),
+    );
+  const said = (env = {}) =>
+    agentChecks(f.list, { env: { HQ_SANDBOX_STATE: state, ...env } })
+      .findings.filter((x) => /^(api|sandbox): /.test(x.message))
+      .map((x) => `${x.level} ${x.message}`);
+  record({});
+  assert.deepEqual(said(), ["ok api: env file .env.local written"]);
+  // A failed run: the doctor fails, and the env file it left behind is not reported as written.
+  record({
+    status: "failed",
+    error: "not set up: api",
+    repos: [{ name: "api", state: "failed", why: "the hook 'migrate' failed" }],
+  });
+  assert.deepEqual(said(), [
+    "fail sandbox: the last run of .hq/sandbox-setup.sh failed (2026-01-02T03:04:05Z): not set up: api; its log is /state/runs/a.log",
+    "fail api: its setup failed in the last run: the hook 'migrate' failed (fix it, then bash .hq/sandbox-setup.sh)",
+  ]);
+  record({ status: "running" });
+  assert.match(said()[0], /^warn sandbox: a run of .* has not finished/);
+  record({ warnings: ["the store was not started"], seconds: 400 });
+  assert.deepEqual(said(), [
+    "warn sandbox: the last run warned: the store was not started",
+    "ok api: env file .env.local written",
+  ]);
+  // Only Claude Code on the web keeps a snapshot by that window.
+  assert.match(
+    said({ CLAUDE_CODE_REMOTE: "true" }).join("\n"),
+    /took 400 s: .* within 300 s/,
+  );
+});
+
+test("a shallow HQ is a warning with the command that deepens it", () => {
+  const f = wholeHq("shallow");
+  commit(f.hq.seed, "second.md", "x", "chore: second");
+  git(f.hq.seed, "push", "-q", "origin", "main");
+  const dir = path.join(f.root, "hq-shallow");
+  git(f.root, "clone", "-q", "--depth", "1", `file://${f.hq.origin}`, dir);
+  const list = { ...f.list, hq: { root: path.join(dir, ".hq") }, repos: [] };
+  mkdirSync(path.join(dir, ".hq"), { recursive: true });
+  assert.ok(
+    agentChecks(list, { env: {} }).findings.some(
+      (x) =>
+        x.level === "warn" &&
+        /the HQ is shallow: .*git fetch --unshallow --tags/.test(x.message),
+    ),
+  );
+});
+
+test("a platform's own file that differs from a fresh render is stale", () => {
+  const f = wholeHq("adapters");
+  const adapter = ".agents/environment.json";
+  const render = () => ({ ...f.render(), adapters: { [adapter]: "{}\n" } });
+  const said = () =>
+    agentChecks(f.list, { render, env: {} })
+      .findings.filter((x) => x.message.includes(adapter))
+      .map((x) => x.level);
+  // None committed: nothing to say.
+  assert.deepEqual(said(), []);
+  write(f.hq.dir, adapter, "{}\n");
+  assert.deepEqual(said(), ["ok"]);
+  write(f.hq.dir, adapter, '{"install":"old"}\n');
+  assert.deepEqual(said(), ["warn"]);
+});

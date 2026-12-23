@@ -17,7 +17,9 @@ export function isSecretPath(p) {
 export function redactText(s) {
   return String(s ?? "")
     .replace(/(Bearer\s+)[^\s"']+/gi, "$1[redacted]")
-    .replace(/\b(cbt|ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{8,}/g, "$1_[redacted]")
+    // A gateway token is base64url: it may hold a `-`, where the others end.
+    .replace(/\bcbt_[A-Za-z0-9_-]{8,}/g, "cbt_[redacted]")
+    .replace(/\b(ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{8,}/g, "$1_[redacted]")
     .replace(/\bsk-[A-Za-z0-9_-]{12,}/g, "sk-[redacted]")
     .replace(/\bAKIA[0-9A-Z]{16}\b/g, "AKIA[redacted]")
     .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g, "[redacted private key]")

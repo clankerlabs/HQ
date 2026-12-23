@@ -118,7 +118,7 @@ export const REDIS_REST_IMAGE =
  * lost. The REST proxy keeps its own port and is guarded by its token; the object store by
  * its minted secret.
  */
-const REDIS_COMMAND: readonly string[] = [
+export const REDIS_COMMAND: readonly string[] = [
   "redis-server",
   "--save",
   "60",
@@ -181,6 +181,20 @@ const S3_INIT_SERVICE = "s3-init";
 const S3_VOLUME = "s3-data";
 export const S3_IMAGE =
   "ghcr.io/versity/versitygw:v1.8.0@sha256:30292fc2eeacc67a36993b01f7a7a5e3361a19cced0e80c1d71cfa2a4b0a2499";
+/**
+ * The same release as `S3_IMAGE`, as the binaries a sandbox with no container
+ * runtime downloads (`runtime/in-place`), each pinned by the SHA-256 the
+ * release's own checksums file states.
+ */
+export const S3_BINARY = {
+  version: "1.8.0",
+  sha256: {
+    x86_64:
+      "sha256:2ba2c734d10d2c4e651d03182cb4b246656bc735a2f282db7b0b73fba6073467",
+    arm64:
+      "sha256:b34051d33f5a9c457f790896acb7bd7d7e15ad8d92efb70616b924f37e401910",
+  },
+} as const;
 /**
  * `s3-init`'s image. The gateway ships no S3 client of its own (versitygw is
  * the server and nothing else), so the one-shot is the AWS CLI — the same

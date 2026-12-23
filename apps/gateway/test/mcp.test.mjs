@@ -543,7 +543,8 @@ test("signed out or unreachable: the server still starts, and each tool call say
     // The protocol is answered whatever the sign-in says.
     assert.equal((await frank.init()).result.protocolVersion, LATEST);
     assert.equal((await frank.request("tools/list", {})).result.tools.length, 21);
-    await waitFor(() => asked >= 1, { what: "the first question at start" });
+    // Until the client has the answer, a call would share that question instead of asking again.
+    await waitFor(() => /no tool will run yet:[\s\S]*token expired/.test(frank.stderr), { what: "the first answer at start" });
     assert.deepEqual(seen, ["GET /auth/whoami"], "no heartbeat and no call before the identity holds");
     const refused = await frank.call("status");
     assert.equal(refused.isError, true);

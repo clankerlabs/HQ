@@ -32,7 +32,7 @@ export const IN_PLACE_FEATURES = {
   codex: { how: "install", node: true },
   "inner-docker": {
     how: "skip",
-    why: "it needs a container runtime and this sandbox has none (nothing here starts a Docker daemon)",
+    why: "it installs a container engine inside a pod; a sandbox that has its own Docker keeps it, and the script starts its daemon for the services",
   },
   "local-ci": { how: "install", node: true },
   mosh: {

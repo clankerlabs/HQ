@@ -41,9 +41,10 @@
 // agent tools), `doctor` (the engine's doctor, the agent tools' files (src/agents.mjs) and the
 // coordinator's sign-ins, one exit code), `skills` (the siblings' skills linked into the HQ's skills
 // folder, src/skills.mjs) and `trust` / `untrust`. The first two ask the parts through their own commands.
-import { agentChecks, stateLine } from "./agents.mjs";
-import { gapsOf, nextLines } from "./next.mjs";
-import { syncLines, syncLinks } from "./skills.mjs";
+import { agentChecks, runRecord, scriptHasRun, stateLine } from "./agents.mjs";
+import { gapsOf, nextLines, SANDBOX_SCRIPT_FILE } from "./next.mjs";
+import { platformOf } from "./platforms.mjs";
+import { hqRepoDir, syncLines, syncLinks } from "./skills.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { constants } from "node:os";
@@ -522,7 +523,7 @@ function status(env, args) {
             command: "pnpm install (in the HQ folder)",
           },
         ]
-      : gapsOf(h.list);
+      : gapsOf(h.list, { record: runRecord(env) });
   if (json) {
     process.stdout.write(
       `${JSON.stringify({ version: 1, hq: h.hq, gateways: g.gateways, pod: p.pod, next: gaps }, null, 2)}\n`,
@@ -550,9 +551,41 @@ function status(env, args) {
     for (const l of (p.text ?? "").trimEnd().split("\n"))
       if (l) lines.push(`  ${l}`);
   }
-  if (!podOnly) lines.push(...nextLines(gaps, h.list));
+  if (!podOnly)
+    lines.push(
+      ...nextLines(gaps, h.list, {
+        platform: platformOf(env, scriptHasRun(env)),
+      }),
+    );
   process.stdout.write(`${lines.join("\n")}\n`);
   return 0;
+}
+
+/**
+ * What a session in a sandbox is told besides: how to run things where the script set it up, and which
+ * checks no sandbox runs (`scripts/verify.mjs --left-to-ci` of the HQ), so nobody calls a change
+ * verified end to end without them.
+ */
+function sandboxLines(list, env) {
+  if (platformOf(env, scriptHasRun(env)) === null) return [];
+  const lines = [];
+  if (runRecord(env))
+    lines.push(
+      `sandbox: bash .hq/${SANDBOX_SCRIPT_FILE} --start (services), --in <repository> <command> (with its env file), --up <repository> (its processes)`,
+    );
+  const root = hqRepoDir(list);
+  const verify = root && path.join(root, "scripts", "verify.mjs");
+  // An older verify.mjs ignores a flag it does not know and runs every check, so it is asked only if it has it.
+  if (
+    verify &&
+    existsSync(verify) &&
+    readFileSync(verify, "utf8").includes('"--left-to-ci"')
+  ) {
+    const r = capture(verify, ["--left-to-ci"], env);
+    const names = r.code === 0 ? r.out.trim().split("\n").filter(Boolean) : [];
+    if (names.length) lines.push(`left to CI: ${names.join("; ")}`);
+  }
+  return lines;
 }
 
 /**
@@ -586,7 +619,12 @@ function statusBrief(env) {
   if (amiss.length)
     for (const f of amiss) lines.push(`agents: ${f.level} ${f.message}`);
   else lines.push("agents: every check ok (hq doctor lists them)");
-  lines.push(...nextLines(gapsOf(h.list), h.list));
+  lines.push(
+    ...nextLines(gapsOf(h.list, { record: runRecord(env) }), h.list, {
+      platform: platformOf(env, scriptHasRun(env)),
+    }),
+  );
+  lines.push(...sandboxLines(h.list, env));
   process.stdout.write(`${lines.join("\n")}\n`);
   return 0;
 }
@@ -639,9 +677,9 @@ function renderSandbox(env) {
       error: firstLine(r.err || r.out) || `sandbox setup exited ${r.code}`,
     };
   try {
-    const script = JSON.parse(r.out).script;
+    const { script, adapters } = JSON.parse(r.out);
     return typeof script === "string"
-      ? { script }
+      ? { script, adapters }
       : { error: "sandbox setup --json carried no script" };
   } catch {
     return { error: "sandbox setup --json was not JSON" };

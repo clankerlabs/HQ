@@ -105,7 +105,11 @@ const APP = {
       },
       env: {
         file: ".env.local",
-        templated: { PUBLIC_URL: "https://{hostname}" },
+        templated: {
+          PUBLIC_URL: "https://{hostname}",
+          ACCOUNT: "https://gateway.example/{host:accountId}",
+          OWNER: "{user}",
+        },
         secrets: ["API_TOKEN"],
         optionalSecrets: ["MAYBE_TOKEN"],
       },
@@ -149,6 +153,11 @@ function model() {
   if (load.status !== "ok") throw new Error(JSON.stringify(load));
   const { targets } = selectTargets(load.value, {});
   return buildInPlaceModel({
+    grants: new Map(
+      load.value.fleet.repos.flatMap((r) =>
+        r.allow ? [[r.url, r.allow] as const] : [],
+      ),
+    ),
     hqRoot: hqRepoDir(load.value.hq.root),
     targets,
     readDevcontainerText: (t) => {
@@ -277,8 +286,15 @@ maybe("the in-place model of a fleet", () => {
     expect(limits).toMatch(/one person/);
     expect(limits).toMatch(/inner-docker is not installed/);
     expect(limits).toMatch(/mosh is not installed/);
-    expect(limits).toMatch(/PUBLIC_URL/);
-    expect(limits).toMatch(/services\.redis/);
+    // A value only a pod has (its user's) is said; a port's hostname is that port on loopback.
+    expect(limits).toMatch(/OWNER, ACCOUNT|ACCOUNT, OWNER/);
+    expect(limits).not.toMatch(/PUBLIC_URL/);
+    expect(model().repos[0]!.env).toContainEqual([
+      "PUBLIC_URL",
+      "http://localhost:3000",
+    ]);
+    // A redis the repository declares is started here, so it is no limit.
+    expect(limits).not.toMatch(/services\.redis/);
   });
 
   it("does the same for two repositories that name the same Feature with different options: refused, naming both", () => {
@@ -404,12 +420,11 @@ maybe("the setup script", () => {
     const s = renderSetupScript(model());
     // The HQ is the folder the script is in, unless told; a repository is checked right before its own setup.
     expect(s).toContain('[ -f "$(dirname "$0")/factory.yml" ]');
+    expect(s).toContain("if ready 'app' \"$DIR_0\" 'API_TOKEN'; then");
     expect(s).toContain(
-      "if ready 'app' \"$DIR_0\" 'API_TOKEN' && ! setup_0; then FAILED+=('app'); fi",
+      "if setup_0; then note 'app' ok ''; else FAILED+=('app'); note 'app' failed \"$WHY\"; fi",
     );
-    expect(s).toContain(
-      "if ready 'lib' \"$DIR_1\" && ! setup_1; then FAILED+=('lib'); fi",
-    );
+    expect(s).toContain("if ready 'lib' \"$DIR_1\"; then");
     // A clone that fails, a fatal hook that fails: said, never the end of the script.
     expect(s).not.toMatch(/die "these are read from the environment/);
     expect(s).toMatch(
@@ -417,7 +432,35 @@ maybe("the setup script", () => {
     );
     expect(s).toMatch(/true 'migrate' 'echo migrating .*' \|\| return 1$/m);
     expect(s).toMatch(
-      /if \[ "\$4" = true \]; then printf 'error: %s\\n' .*; return 1; fi/,
+      /if \[ "\$4" = true \]; then WHY=.*; printf 'error: %s\\n' .*; return 1; fi/,
+    );
+    // The dependencies come from the lockfile before any hook of the repository, and a hook that leaves a
+    // link leading nowhere (a link into an image) is a failure, not a success.
+    const setup0 = s.slice(
+      s.indexOf("setup_0() {"),
+      s.indexOf("if ready 'app'"),
+    );
+    expect(setup0.indexOf("install_deps 'app'")).toBeGreaterThan(0);
+    expect(setup0.indexOf("install_deps 'app'")).toBeLessThan(
+      setup0.indexOf("post_clone_0"),
+    );
+    expect(s).toContain('links_resolve \'app\' "$DIR_0" "$before" || return 1');
+    expect(s).toContain(
+      "pnpm install --frozen-lockfile --config.confirmModulesPurge=false",
+    );
+    // `--start` starts the services again and stops there, before anything is installed.
+    const start = s.indexOf('if [ "$MODE" = start ]; then');
+    expect(start).toBeGreaterThan(0);
+    expect(start).toBeLessThan(s.indexOf("to_install=()"));
+    expect(s.slice(start, s.indexOf("\nfi\n", start))).toContain("exit 0");
+    // `--in` runs a repository's command with its env file, so nobody reads the file to run one.
+    expect(s).toContain(`'run:app') in_repo '../app' '.env.local' "$@" ;;`);
+    // `--up` starts what a pod's windows run, from the repository's own Procfile.
+    expect(s).toMatch(
+      /'up:app'\) up_repo '\.\.\/app' '\.env\.local' '[^']+' "\$@" ;;/,
+    );
+    expect(s.indexOf('if [ "$MODE" = run ]; then\n')).toBeLessThan(
+      s.indexOf("to_install=()"),
     );
     // The HQ's own command, the siblings' skills and the pointer files of the folder above, before any Feature.
     const hq = s.indexOf("setup_hq\n");
@@ -432,6 +475,57 @@ maybe("the setup script", () => {
     expect(tail).toMatch(/log "left for later: \$\{LATER\[\*\]\}/);
     expect(tail).toMatch(/die "not set up: \$\{FAILED\[\*\]\}/);
     expect(tail.trim().endsWith("log 'done'")).toBe(true);
+  });
+
+  it("runs `env.computed` as a pod's runner does, only where the fleet grants it", () => {
+    const app = JSON.parse(JSON.stringify(APP));
+    app.customizations.orchestrator.env.computed = [
+      { script: "make.sh", exports: ["TEMPLATE"] },
+    ];
+    setup({ app });
+    expect(model().repos[0]!.computed).toEqual([]);
+    expect(model().limits.join("\n")).toMatch(/TEMPLATE .*does not grant/);
+
+    const fleet = path.join(hqDir, "factory.yml");
+    fs.writeFileSync(
+      fleet,
+      fs
+        .readFileSync(fleet, "utf8")
+        .replace(
+          /(acme\/app\n {4}ref: main\n)/,
+          "$1    allow: { computed: true, computedEnv: [CHANNEL] }\n",
+        ),
+    );
+    const s = renderSetupScript(model());
+    expect(s).toContain(
+      `computed_env "$DIR_0" 'make.sh' 'TEMPLATE' 'CHANNEL' || return 1`,
+    );
+
+    // The function itself: the granted variable reaches the script, no other does, and a name outside
+    // the exports is refused.
+    const fn = s.slice(
+      s.indexOf("computed_env() {"),
+      s.indexOf("run_hook() {"),
+    );
+    const run = (script: string) => {
+      fs.writeFileSync(path.join(tmp, "make.sh"), script);
+      return spawnSync(
+        "bash",
+        [
+          "-c",
+          `set -euo pipefail\nas_dev() { "$@"; }\nsq() { printf "'%s'" "$1"; }\n${fn}\ncomputed_env "${tmp}" make.sh TEMPLATE CHANNEL || echo "$WHY"`,
+        ],
+        {
+          encoding: "utf8",
+          env: { ...env, CHANNEL: "staging", OTHER_TOKEN: "no" },
+        },
+      ).stdout.trim();
+    };
+    expect(run('echo "TEMPLATE=t-$CHANNEL-${OTHER_TOKEN:-unseen}"')).toBe(
+      "TEMPLATE='t-staging-unseen'",
+    );
+    expect(run("echo TEMPLATE=a; echo EXTRA=b")).toContain("EXTRA");
+    expect(run("true")).toBe("make.sh did not print TEMPLATE");
   });
 
   it("holds the pinned pnpm of the base image and activates it through corepack, never by running npm", () => {
@@ -709,13 +803,28 @@ describe("where the script goes on each platform", () => {
     expect([...SANDBOX_PLATFORMS]).toEqual([
       "claude-code",
       "codex",
+      "antigravity",
       "github-actions",
     ]);
     const text = SANDBOX_PLATFORMS.map((p) => platformGuidance(p).join("\n"));
     expect(text[0]).toMatch(/Claude Code[^]*setup script/);
-    expect(text[1]).toMatch(/Codex[^]*setup script/);
-    expect(text[2]).toMatch(/GitHub Actions[^]*run:/);
+    expect(text[1]).toMatch(
+      /Codex[^]*Install script[^]*Start skill[^]*--start/,
+    );
+    expect(text[2]).toMatch(/Antigravity[^]*\.agents\/environment\.json/);
+    expect(text[3]).toMatch(/GitHub Actions[^]*run:/);
     for (const t of text) expect(t).toContain(".hq/sandbox-setup.sh");
+  });
+
+  it("keeps the script itself agent-agnostic: no platform's variable decides what it does", () => {
+    // Platforms get helpers around the script (guidance, a hook, a file of theirs); the script is one.
+    for (const file of ["render.ts", "parts.ts", "model.ts"]) {
+      const source = fs.readFileSync(
+        path.join(__dirname, "..", "src", "runtime", "in-place", file),
+        "utf8",
+      );
+      expect(source).not.toMatch(/\b(CLAUDE_CODE_\w+|CLAUDECODE|CODEX_\w+)/);
+    }
   });
 
   it("names the file it was given, not a default, when there is one", () => {
@@ -788,7 +897,44 @@ maybe("`sandbox setup`", () => {
     );
     expect(bad.code).toBe(2);
     expect(bad.err).toMatch(
-      /--platform is one of claude-code, codex, github-actions/,
+      /--platform is one of claude-code, codex, antigravity, github-actions/,
+    );
+  });
+
+  it("lists the hosts to allow and the secrets the platform holds, and writes Antigravity's own file", async () => {
+    setup();
+    const fleet = path.join(hqDir, "factory.yml");
+    const adapter = path.join(tmp, "environment.json");
+    const r = await cli(
+      "sandbox",
+      "setup",
+      "--fleet",
+      fleet,
+      "--platform",
+      "antigravity",
+      "--out",
+      adapter,
+      "--json",
+    );
+    expect(r.code).toBe(0);
+    const j = JSON.parse(r.out);
+    const hosts = (j.hosts as { host: string; why: string[] }[]).map(
+      (h) => h.host,
+    );
+    // The package archive and npm, always; the list is sorted and each name is said once.
+    expect(hosts).toEqual(
+      expect.arrayContaining(["archive.ubuntu.com", "registry.npmjs.org"]),
+    );
+    expect(hosts).toEqual([...new Set(hosts)].sort());
+    // The file Antigravity reads, not the script.
+    const file = JSON.parse(fs.readFileSync(adapter, "utf8"));
+    expect(file.install).toBe("bash .hq/sandbox-setup.sh");
+    expect(file.terminals).toContainEqual({
+      name: "app",
+      command: "bash .hq/sandbox-setup.sh --up app",
+    });
+    expect(j.adapters[".agents/environment.json"]).toBe(
+      fs.readFileSync(adapter, "utf8"),
     );
   });
 

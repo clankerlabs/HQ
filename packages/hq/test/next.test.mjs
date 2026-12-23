@@ -1,10 +1,19 @@
 // The ladder `hq status` ends with (src/next.mjs): the first gap of an HQ, and the command that closes it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { gapsOf, hasHost, nextLines, runsWhere } from "../src/next.mjs";
+import { platformOf } from "../src/platforms.mjs";
 
 const base = mkdtempSync(path.join(tmpdir(), "hq-next-"));
 process.on("exit", () => rmSync(base, { recursive: true, force: true }));
@@ -118,4 +127,56 @@ test("with several gaps the first is named and the rest are counted", () => {
   assert.match(lines[0], /^next: bare has no \.devcontainer/);
   assert.match(lines[1], /^ {2}run: hq init --dir/);
   assert.match(lines[2], /2 more/);
+});
+
+test("a missing repository in a cloud sandbox: the platform's own step comes before the clone", () => {
+  const l = list([entry("a", path.join(base, "a"), { present: false })]);
+  const next = (platform) => nextLines(gapsOf(l), l, { platform }).join("\n");
+  assert.match(
+    next(platformOf({ CLAUDE_CODE_REMOTE: "true" }, false)),
+    /first: add a to this session .*add-repository tool.*\n {2}run: hq fleet clone/,
+  );
+  assert.match(
+    next(platformOf({}, true)),
+    /make every repository of the fleet available/,
+  );
+  assert.doesNotMatch(next(platformOf({}, false)), /first:|refused/);
+});
+
+test("a setup that failed in its last run is the next thing, after a missing repository", () => {
+  const record = {
+    status: "failed",
+    log: "/state/runs/a.log",
+    repos: [{ name: "a", state: "failed", why: "x" }],
+  };
+  const here = list([entry("a", repo("failed-a"))]);
+  const [first] = gapsOf(here, { record });
+  assert.equal(first.id, "setup-failed");
+  assert.equal(first.command, "bash .hq/sandbox-setup.sh");
+  assert.match(first.why, /failed for a: .*\/state\/runs\/a\.log/);
+  const missing = list([entry("a", path.join(base, "a"), { present: false })]);
+  assert.deepEqual(
+    gapsOf(missing, { record }).map((g) => g.id),
+    ["not-cloned", "setup-failed"],
+  );
+  assert.ok(
+    !gapsOf(here, { record: { status: "ok" } }).some(
+      (g) => g.id === "setup-failed",
+    ),
+  );
+});
+
+test("only platforms.mjs names a platform's variable: the brief and the doctor read what it declares", () => {
+  const src = path.join(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "..",
+    "src",
+  );
+  for (const file of readdirSync(src))
+    if (file !== "platforms.mjs")
+      assert.doesNotMatch(
+        readFileSync(path.join(src, file), "utf8"),
+        /\bCLAUDE_CODE_\w+|\bCODEX_\w+/,
+        file,
+      );
 });

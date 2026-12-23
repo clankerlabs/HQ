@@ -3,8 +3,9 @@
 // far behind the trunk, worktrees made by hand). `hq doctor` prints the findings as its `agents` part,
 // `hq status --brief` prints the ones that are not ok and the checkouts' state. Offline: no fetch, no
 // network; it reads `fleet list --json`'s report and the disk, and runs git for what git knows. Where
-// the sandbox script has run (or a sandbox says so in its environment), it also reads back what the
-// script left for later: each repository's secrets against the environment, its env file on the disk.
+// the sandbox script has run (or a sandbox says so in its environment), it also reads back the record
+// of the script's last run (`<state>/last.json`: what failed, what it warned, how long it took) and what
+// it left for later: each repository's secrets against the environment, its env file on the disk.
 //
 // A finding is `{ level, message }`: `ok`, `warn` (a person may want to act) or `fail` (a rule of the
 // HQ is broken, and `hq doctor` exits 1).
@@ -12,14 +13,57 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { SANDBOX_SCRIPT_FILE } from "./next.mjs";
+import { PLATFORMS, platformOf } from "./platforms.mjs";
 import { hqRepoDir, lstat, planLinks, real, skillsDirOf } from "./skills.mjs";
 
 const WORKTREES = ".worktrees";
 const SANDBOX_SCRIPT = `.hq/${SANDBOX_SCRIPT_FILE}`;
 // What a sandbox says of itself in its environment (the engine's `where` reads the same names), and the
 // folder the sandbox script keeps its markers in (its `HQ_SANDBOX_STATE`).
-const SANDBOX_MARKERS = ["CLAUDE_CODE_REMOTE", "GITHUB_ACTIONS", "CI"];
+const SANDBOX_MARKERS = [
+  ...PLATFORMS.map((p) => p.marker),
+  "GITHUB_ACTIONS",
+  "CI",
+];
 const sandboxState = (env) => env.HQ_SANDBOX_STATE || "/var/lib/hq-sandbox";
+
+/** The record the sandbox script wrote of its last full run, or null where there is none. */
+export function runRecord(env = process.env) {
+  const record = readJson(path.join(sandboxState(env), "last.json"));
+  return record?.version === 1 && typeof record.status === "string"
+    ? record
+    : null;
+}
+
+/** Whether the sandbox script has run here. */
+export const scriptHasRun = (env = process.env) =>
+  existsSync(sandboxState(env));
+
+/** What the last run says of itself: that it failed or did not finish, what it warned, that it is slow. */
+function recordFindings(record, env) {
+  if (!record) return [];
+  const out = [];
+  const add = (level, message) => out.push({ level, message });
+  if (record.status === "failed")
+    add(
+      "fail",
+      `sandbox: the last run of ${SANDBOX_SCRIPT} failed (${record.updated}): ${record.error || "the log says why"}; its log is ${record.log}`,
+    );
+  else if (record.status === "running")
+    add(
+      "warn",
+      `sandbox: a run of ${SANDBOX_SCRIPT} has not finished (still running, or stopped before its end); its log is ${record.log}`,
+    );
+  for (const w of record.warnings ?? [])
+    add("warn", `sandbox: the last run warned: ${w}`);
+  const window = platformOf(env, true)?.setupWindowSeconds;
+  if (window && record.seconds > window)
+    add(
+      "warn",
+      `sandbox: the last run took ${record.seconds} s: this platform keeps the snapshot only when the setup script finishes within ${window} s (the record's \`steps\` say where the time went)`,
+    );
+  return out;
+}
 
 const GIT_ENV = {
   ...process.env,
@@ -141,7 +185,7 @@ export function stateLine(name, s) {
  * set in the environment, or whether the file is written.
  */
 function sandboxFindings(list, env) {
-  const ran = existsSync(sandboxState(env));
+  const ran = scriptHasRun(env);
   if (!ran && !SANDBOX_MARKERS.some((m) => env[m])) return [];
   if (!ran)
     return [
@@ -150,7 +194,13 @@ function sandboxFindings(list, env) {
         message: `sandbox: ${SANDBOX_SCRIPT} has not run here (bash ${SANDBOX_SCRIPT})`,
       },
     ];
-  const out = [];
+  const record = runRecord(env);
+  const out = recordFindings(record, env);
+  const failed = new Map(
+    (record?.repos ?? [])
+      .filter((r) => r.state === "failed")
+      .map((r) => [r.name, r.why]),
+  );
   // The script sets up the enabled entries that are not the HQ: the same ones are read back.
   for (const r of list.repos ?? []) {
     if (
@@ -162,7 +212,12 @@ function sandboxFindings(list, env) {
     )
       continue;
     const missing = r.env.secrets.filter((s) => !env[s]);
-    if (missing.length)
+    if (failed.has(r.name))
+      out.push({
+        level: "fail",
+        message: `${r.name}: its setup failed in the last run${failed.get(r.name) ? `: ${failed.get(r.name)}` : ""} (fix it, then bash ${SANDBOX_SCRIPT})`,
+      });
+    else if (missing.length)
       out.push({
         level: "warn",
         message: `${r.name}: left for later, these secrets are not set in this environment: ${missing.join(", ")} (set them as the environment's own variables, never in a conversation, then bash ${SANDBOX_SCRIPT})`,
@@ -198,6 +253,14 @@ export function agentChecks(list, { render, env = process.env } = {}) {
   const findings = [];
   const add = (level, message) => findings.push({ level, message });
   const repo = hqRepoDir(list);
+  if (
+    repo &&
+    git(repo, ["rev-parse", "--is-shallow-repository"]).out === "true"
+  )
+    add(
+      "warn",
+      "the HQ is shallow: its checks that read the history and the release tags fail (git fetch --unshallow --tags)",
+    );
   const at = (...p) => path.join(repo, ...p);
 
   // The rules each tool reads.
@@ -316,13 +379,16 @@ export function agentChecks(list, { render, env = process.env } = {}) {
 
   // The sandbox script: against a fresh render when one is given, and what it left where it runs.
   const script = path.join(list.hq.root, SANDBOX_SCRIPT_FILE);
+  // One render serves the script and every platform file.
+  let once;
+  const rendered = () => (once ??= render?.());
   if (!existsSync(script))
     add(
       "ok",
       `sandbox: no ${SANDBOX_SCRIPT} (hq sandbox setup --out ${SANDBOX_SCRIPT} renders one when a sandbox runs this HQ)`,
     );
   else {
-    const fresh = render?.();
+    const fresh = rendered();
     if (fresh?.error)
       add(
         "warn",
@@ -336,6 +402,20 @@ export function agentChecks(list, { render, env = process.env } = {}) {
         `sandbox: ${SANDBOX_SCRIPT} is stale: hq sandbox setup --out ${SANDBOX_SCRIPT}`,
       );
     for (const f of sandboxFindings(list, env)) add(f.level, f.message);
+  }
+  // A platform's own file (Antigravity's environment file) is rendered from the same fleet: a
+  // committed one that differs from a fresh render is stale. A render that failed is said above.
+  const adapters = existsSync(script) ? rendered()?.adapters : undefined;
+  for (const [file, fresh] of Object.entries(adapters ?? {})) {
+    const committed = read(path.join(repo, file));
+    if (committed === null) continue;
+    if (committed === fresh)
+      add("ok", `sandbox: ${file} is what the fleet renders to`);
+    else
+      add(
+        "warn",
+        `sandbox: ${file} is stale: hq sandbox setup --platform antigravity --out ${file}`,
+      );
   }
 
   // Each checkout: behind the trunk, stray worktrees.

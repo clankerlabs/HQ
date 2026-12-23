@@ -26,7 +26,8 @@
         "src/runtime/kubernetes/entry.ts",
         "scripts/*.mjs",
         "test/helpers/*.mjs",
-        "src/mail/service/entry.ts"
+        "src/mail/service/entry.ts",
+        "src/runtime/in-place/redis-rest.mjs"
       ],
       "project": ["src/**", "bin/**", "scripts/**", "test/**"],
       "ignoreBinaries": [

@@ -86,8 +86,8 @@ Claude app on a phone. Then:
 
 - **Here**: `pnpm hq where --json` (changes nothing; [`where`](../../../docs/cli.md#where)), read `recommendation`: `docker` is the
   `docker` profile of step 2; `in-place` is `pnpm hq sandbox setup` and [docs/sandboxes.md](../../../docs/sandboxes.md), none of the
-  steps below; `none` means a server, and step 1 asks for it. Tell the person what `notes` says: the proxy and CA, hosts to allow
-  (`pnpm hq egress hosts --host <host id>`), a home folder that does not survive.
+  steps below (`--platform <name>` lists the hosts and secrets to set on the environment first); `none` means a server, and step 1
+  asks for it. Tell the person what `notes` says: the proxy and CA, hosts to allow (`pnpm hq egress hosts --host <host id>`), a lost home.
 - **GitHub**: the Steps below, then the runbook's step 12; from a phone or a throwaway sandbox, "With only a phone", above.
 
 ## Steps

@@ -17,6 +17,7 @@ test("credential-shaped text is redacted and the rest is kept", () => {
   assert.equal(redactText("Authorization: Bearer abc.def-123"), "Authorization: Bearer [redacted]");
   assert.equal(redactText("token ghp_abcdefghijklmnop and gho_ABCDEFGH12"), "token ghp_[redacted] and gho_[redacted]");
   assert.equal(redactText("github_pat_11ABCDEFG0123456789"), "github_pat_[redacted]");
+  assert.equal(redactText("cbt_Ab-cdEfGh1234-ijklmnop and on"), "cbt_[redacted] and on", "a gateway token with a `-` in it goes whole");
   assert.equal(redactText("key sk-abcdefghijklmnopqrst"), "key sk-[redacted]");
   assert.equal(redactText("AKIAABCDEFGHIJKLMNOP"), "AKIA[redacted]");
   assert.equal(redactText("-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----"), "[redacted private key]");

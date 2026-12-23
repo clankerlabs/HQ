@@ -34,17 +34,23 @@ It is one idempotent bash script, in this order:
    use), with the options the repository gives. The Feature folders are embedded in the script, which needs nothing
    beside itself. The Features that install with pnpm need Node 18 or later; the pnpm they run with is the one the base image pins, which the script
    activates through corepack when the sandbox has another (or none).
-5. Starts the local database from the system's package archive (whatever major it carries; the Feature's own script names Debian's 15 and is not run), makes the role and the databases
+5. Where `services.redis` or `services.s3` is declared, starts them: the pod's own images at the pod's ports where a
+   container engine is installed (the script starts its daemon when it does not answer), else natively (Redis from the
+   package archive, a small REST server in front of it on Node, and the versitygw release binary, whose checksum is pinned),
+   and makes the buckets. The env file holds the same names a pod's does.
+6. Starts the local database from the system's package archive (whatever major it carries; the Feature's own script names Debian's 15 and is not run), makes the role and the databases
    `services.postgres` declares, and checks the major when a repository asks for one.
-6. Sets up each repository on its own, when it is ready: cloned, and every secret its env file names that the
+7. Sets up each repository on its own, when it is ready: cloned, and every secret its env file names that the
    sandbox itself has to hold (`env.secrets` that no proxy swaps) set in the sandbox's own environment. One that is not ready is **left for later**, with the reason (the names of
    the secrets not set; a value is never printed), and the next repository is taken. For one that is ready it writes
    the env file (mode 0600: the plain entries, the secrets, the optional ones the sandbox holds, a made value for
    each `env.minted` name, a token for each credential of another host, the database exports; rewritten only when
-   its content changed; see "Secrets in a sandbox"), runs its `postClone` hooks once and its `provision` hooks on every run,
-   in the repository, with the env file sourced. A fatal hook that fails ends that repository's setup; one declared
+   its content changed; see "Secrets in a sandbox"), installs its dependencies from the lockfile (`pnpm install
+--frozen-lockfile`, where it has a `pnpm-lock.yaml`; again only when the lockfile changes), runs its `postClone`
+   hooks once and its `provision` hooks on every run, in the repository, with the env file sourced. A `postClone` hook
+   that leaves a link leading nowhere (to a folder only the pod image has) fails. A fatal hook that fails ends that repository's setup; one declared
    `fatal: false` warns.
-7. Says what was left for later. The script exits 0 then, since leaving a repository for later is the environment's
+8. Says what was left for later. The script exits 0 then, since leaving a repository for later is the environment's
    state and not an error; it exits 1 only when a repository's setup failed, naming it.
 
 No step decides for the next, and nothing is read from a log of an earlier run: each repository is judged from what
@@ -55,21 +61,52 @@ that is done leaves a marker file named for it (and, for a Feature, for the hash
 `/var/lib/hq-sandbox` (`HQ_SANDBOX_STATE` moves it), and a second run skips it: it changes nothing. The same fleet
 renders to the same script, byte for byte.
 
+Every full run keeps a record under that folder: `last.json` (the outcome, each repository's state, the warnings and
+the seconds each step took) and a log of its output in `runs/`. `hq status --brief` and `hq doctor` read the record: a
+run that failed is the next thing to fix and makes the doctor exit 1, and a run slower than the five minutes Claude
+Code on the web caches a setup script within is a warning there.
+
 Run it as root (a platform's setup script is), or with `sudo`; with `sudo` the clones, the env files and the hooks belong to
 the user who ran it. The HQ folder is the folder the script is in (`.hq/sandbox-setup.sh` of the HQ), unless the
 script's first argument or `HQ_ROOT` names another.
 
+## Running things in the sandbox
+
+The script also runs what it set up, so nobody has to read or copy an env file:
+
+```sh
+bash .hq/sandbox-setup.sh --start                            # the database and the services again, and nothing else
+bash .hq/sandbox-setup.sh --in <repository> <command>        # a command there, with its env file
+bash .hq/sandbox-setup.sh --up <repository> [process ...]    # its Procfile's processes (all, or the named)
+```
+
+A sandbox restored from a snapshot holds the files and none of the processes. In Claude Code on the web the HQ's
+SessionStart hook runs `--start` for you; elsewhere run it first (`--in` and `--up` start the services themselves).
+
 ## Where the script goes
 
 The command prints where it goes on each platform and never writes a platform's settings (`--platform claude-code`,
-`codex` or `github-actions` prints one; the platforms keep their own settings and rename them, so check the wording
-against the platform):
+`codex`, `antigravity` or `github-actions` prints one; the platforms keep their own settings and rename them, so check
+the wording against the platform). Beside it are the hosts the environment's network access has to allow and, for
+Claude Code, the network secrets to save: compare them with the environment's settings once, rather than find them one
+refused request at a time.
 
 | Platform               | Where                                                                                                                                                                                                                                 |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Claude Code on the web | The environment's setup script: `bash */.hq/sandbox-setup.sh \|\| true`. It runs as root, in the folder the selected repositories are cloned into, before the session; a setup script that fails stops the session, hence `\|\| true` |
-| Codex cloud            | The environment's setup script: `bash ./.hq/sandbox-setup.sh`. The maintenance script re-runs on a cached container: the same command is right there                                                                                  |
+| Codex cloud            | The environment's Install script `bash ./.hq/sandbox-setup.sh` and Start skill `bash ./.hq/sandbox-setup.sh --start` (on the legacy flow, the setup and maintenance scripts are the install line)                                     |
+| Antigravity            | A committed environment file (`hq sandbox setup --platform antigravity --out .agents/environment.json`): the script as `install`, a terminal per repository running `--up`                                                            |
 | A GitHub workflow      | A step after the checkout: `sudo -E bash ./.hq/sandbox-setup.sh "$GITHUB_WORKSPACE"`, the secrets in the step's `env:`                                                                                                                |
+
+What differs between the cloud sandboxes:
+
+|                         | Claude Code on the web                             | Codex cloud                              | Antigravity remote agents                       |
+| ----------------------- | -------------------------------------------------- | ---------------------------------------- | ----------------------------------------------- |
+| Several repositories    | Selected for the session, or added by the agent    | Selected for the environment             | Added to the project, under one GitHub owner    |
+| What runs the setup     | The setup script, cached when it ends within 5 min | The Install script, then the Start skill | `install`, then `terminals`, in a fresh machine |
+| A credential for a host | A network secret; the platform's proxy adds it     | Not held: the token stays a token        | Not held: the token stays a token               |
+| Containers              | An engine is installed; the script starts it       | No daemon: the services run natively     | As the machine has it: the script detects it    |
+| What holds the rules    | The HQ's hooks                                     | `AGENTS.md`; `hq doctor` after the fact  | `AGENTS.md`; `hq doctor` after the fact         |
 
 ## One HQ for every tool
 
@@ -107,7 +144,7 @@ it (`../<name>`), the layout of a pod; where it cannot, the folder it starts in 
    bash */.hq/sandbox-setup.sh || true
    ```
 
-   Codex cloud runs the setup script in the HQ's checkout: `bash ./.hq/sandbox-setup.sh`.
+   Codex cloud runs its Install script in the HQ's checkout: `bash ./.hq/sandbox-setup.sh`.
 
    What a sandbox holds, by kind, is under "Secrets in a sandbox" below. A repository whose own secrets are not set
    is left for later, not an error: the session starts, and `pnpm hq status --brief` names the repository and the
@@ -124,8 +161,9 @@ script of that day stopped at its first step because the fleet's secrets were no
 The first limit is the platform's (select every repository, or add them); the second is why the script now leaves such
 a repository for later and goes on.
 
-Antigravity has no cloud sandbox of its own: it runs on a laptop or in a pod. `hq where` says which place this is. A
-pod where containers run, `hq sandbox setup` where they do not; the rules and skills are the same files in both.
+A sandbox and a pod on your own host are made from the same files: the dev-container files, their pinned service
+images, their exports and their hooks. Run a pod where you have a host; run the script where the platform gives you a
+sandbox instead.
 
 ## Secrets in a sandbox
 
@@ -162,10 +200,11 @@ The limits are printed with every script, and sit in its header. These hold for 
   after the script ends.
 
 And, from what the fleet declares, each time it is rendered: the Features that need a container runtime, a published
-port or a private network (`inner-docker`, `mosh`, `tailscale`, `preview-browser`) are skipped and named; `services.redis`
-and `services.s3` are containers and are not started; `env.templated` and `env.computed` entries name a pod's hostname or
-run on a pod's runner and are not written; `resources` are made by a host's stage and are not made here. A sandbox must
-use apt (Debian or Ubuntu); the script says so and stops on one that does not.
+port or a private network (`inner-docker`, `mosh`, `tailscale`, `preview-browser`) are skipped and named; an
+`env.computed` script runs only where the fleet grants it (`allow: { computed: true }`), with the variables that grant
+names; an `env.templated` URL with a hostname becomes a `localhost` one, and one naming `{user}` or `{zone}` is not
+written and is listed; `resources` are made by a host's stage and are not made here. A sandbox must use apt (Debian or
+Ubuntu); the script says so and stops on one that does not.
 
 ## The model
 

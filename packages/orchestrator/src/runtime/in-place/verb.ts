@@ -3,17 +3,48 @@ import * as path from "node:path";
 import { hqRepoDir } from "../../fleet/hq.js";
 import { resolveFleetFile } from "../../fleet/fleet-file.js";
 import { WORKSPACE_ROOT_FLAG } from "../../fleet/layout.js";
-import { loadHqFleet, selectTargets } from "../../fleet/list.js";
+import { loadHqFleet, selectTargets, type HqFleet } from "../../fleet/list.js";
+import { resolveFleetHost } from "../../fleet/read.js";
+import { parseHostRef } from "../../hostref.js";
 import { replicaRoot } from "../../replica.js";
+import { shellQuote } from "../../host/shell.js";
 import { flagString, UsageError, type VerbContext } from "../../verb-io.js";
 import { buildInPlaceModel, DEVCONTAINER_PATH } from "./model.js";
+import { servicePins } from "./pins.js";
+import { sandboxHosts, sandboxSecrets } from "./network.js";
 import {
+  ANTIGRAVITY_FILE,
+  antigravityEnvironment,
   platformGuidance,
   renderLimits,
   renderSetupScript,
   SANDBOX_PLATFORMS,
   type SandboxPlatform,
 } from "./render.js";
+
+/**
+ * The Cloudflare account of the fleet's one host spec, read from a file beside the fleet or inline:
+ * no network. A fleet of several hosts, a host named by a URL, or a spec that does not read gives none,
+ * and the values that need it are listed as not written.
+ */
+async function accountOfFleetHost(
+  loaded: HqFleet,
+  fleetPath: string,
+): Promise<string | undefined> {
+  const { host } = loaded.fleet;
+  if (host === undefined) return undefined;
+  if (typeof host === "string" && parseHostRef(host).kind !== "file")
+    return undefined;
+  try {
+    const { spec } = await resolveFleetHost(loaded.fleet, {
+      baseDir: path.dirname(fleetPath),
+      label: fleetPath,
+    });
+    return "accountId" in spec.ingress ? spec.ingress.accountId : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * `sandbox setup [--fleet <file>] [--workspace-root <dir>] [--platform <name>] [--out <file>] [--json]`:
@@ -40,6 +71,12 @@ export async function sandboxSetupVerb(ctx: VerbContext): Promise<number> {
     throw new UsageError(
       `--platform is one of ${SANDBOX_PLATFORMS.join(", ")}, got \`${platformFlag}\``,
     );
+  // What the script asks while it runs: the images and the release its services are (no fleet is read).
+  if (flags.pins === true) {
+    for (const [name, value] of servicePins())
+      io.out(`${name}=${shellQuote(value)}`);
+    return 0;
+  }
   const platforms: readonly SandboxPlatform[] = platformFlag
     ? [platformFlag as SandboxPlatform]
     : SANDBOX_PLATFORMS;
@@ -58,6 +95,7 @@ export async function sandboxSetupVerb(ctx: VerbContext): Promise<number> {
     return 1;
   }
   const { targets } = selectTargets(load.value, {});
+  const hostAccountId = await accountOfFleetHost(load.value, fleetPath);
   const model = buildInPlaceModel({
     hqRoot: hqRepoDir(load.value.hq.root),
     targets,
@@ -67,18 +105,33 @@ export async function sandboxSetupVerb(ctx: VerbContext): Promise<number> {
     },
     root: replicaRoot(),
     env: io.env,
+    hostAccountId,
+    grants: new Map(
+      load.value.fleet.repos.flatMap((r) =>
+        r.allow ? [[r.url, r.allow] as const] : [],
+      ),
+    ),
   });
   const script = renderSetupScript(model);
+  // Antigravity reads a file of its own, so `--out` with that platform writes it, not the script.
+  const adapter = antigravityEnvironment(model);
+  const writesAdapter = platformFlag === "antigravity";
   const out = flagString(flags, "out");
+  const scriptFile = writesAdapter ? undefined : out;
+  const needs = {
+    hosts: sandboxHosts(model, replicaRoot()),
+    secrets: sandboxSecrets(model),
+  };
   const guidance = platforms.flatMap((p, i) => [
     ...(i > 0 ? [""] : []),
-    ...platformGuidance(p, out),
+    ...platformGuidance(p, scriptFile, needs),
   ]);
   const limits = renderLimits(model);
-
   if (out !== undefined) {
     fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
-    fs.writeFileSync(out, script, { mode: 0o755 });
+    fs.writeFileSync(out, writesAdapter ? adapter : script, {
+      mode: writesAdapter ? 0o644 : 0o755,
+    });
   }
   if (flags.json === true) {
     io.out(
@@ -94,8 +147,11 @@ export async function sandboxSetupVerb(ctx: VerbContext): Promise<number> {
           skipped: model.skipped,
           limits: model.limits,
           platforms: Object.fromEntries(
-            platforms.map((p) => [p, platformGuidance(p, out)]),
+            platforms.map((p) => [p, platformGuidance(p, scriptFile, needs)]),
           ),
+          hosts: needs.hosts,
+          secrets: needs.secrets,
+          adapters: { [ANTIGRAVITY_FILE]: adapter },
         },
         null,
         2,

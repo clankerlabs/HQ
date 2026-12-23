@@ -11,7 +11,7 @@ import http from "node:http";
 import https from "node:https";
 import net from "node:net";
 import path from "node:path";
-import { bypassesProxy, isLocalTarget, parseProxy } from "../lib/egress-relay.mjs";
+import { bypassesProxy, isLocalTarget, parseProxy, startEgressRelay } from "../lib/egress-relay.mjs";
 import { renderConfig, waitForServer } from "../lib/serve.mjs";
 import { SERVER_CLI, fakeGithub, freePort, tmp, waitFor } from "./helpers.mjs";
 
@@ -44,6 +44,34 @@ test("the config sends outbound to the relay's socket, and is what it was withou
   const withRelay = renderConfig({ ...base, egress: { socketPath: "/data/egress-relay.sock" } });
   assert.match(withRelay, /\(name = "internet", external = \(address = "unix:\/data\/egress-relay\.sock", http = \(style = proxy\)\)\)/);
   assert.ok(!withRelay.includes("network = (allow"));
+});
+
+test("a tunnel reset during the TLS handshake is opened once more, and only once", async () => {
+  const folder = tmp("cb-reset-");
+  const socketPath = path.join(folder, "relay.sock");
+  let tunnels = 0;
+  const resetting = http.createServer();
+  resetting.on("connect", (_req, client) => {
+    tunnels += 1;
+    client.once("data", () => client.destroy());
+    client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+  });
+  await new Promise((r) => resetting.listen(0, "127.0.0.1", r));
+  const relay = startEgressRelay({ socketPath, proxy: `http://127.0.0.1:${resetting.address().port}`, log: () => {} });
+  await new Promise((r) => relay.server.once("listening", r));
+  const status = await new Promise((resolve, reject) => {
+    const req = http.request({ socketPath, path: `https://${HOST}/user`, agent: false }, (res) => {
+      res.resume();
+      resolve(res.statusCode);
+    });
+    req.once("error", reject);
+    req.end();
+  });
+  relay.close();
+  resetting.close();
+  rmSync(folder, { recursive: true, force: true });
+  assert.equal(status, 502);
+  assert.equal(tunnels, 2);
 });
 
 // ── end to end ───────────────────────────────────────────────────────────────

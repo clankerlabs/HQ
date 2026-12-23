@@ -4,9 +4,9 @@
 
 <h1 align="center">HQ by Clanker Labs</h1>
 
-<p align="center"><b>The headquarters for your engineering team and its coding agents.</b></p>
+<p align="center"><b>Your team's headquarters.</b></p>
 
-<p align="center">Your developers, your agents, your servers. Your HQ. Open source, Apache-2.0.</p>
+<p align="center">Your team, your agents, your servers. Open source, Apache-2.0.</p>
 
 <p align="center">
   <a href="docs/quickstart.md">Quickstart</a> ·

@@ -60,7 +60,7 @@
 .hq-eyebrow span { padding: 6px 12px; border-right: 2px solid var(--chalk); background: var(--panel); color: var(--chalk); font: 700 12px var(--mono); text-transform: uppercase; letter-spacing: .1em; }
 .hq-eyebrow span:last-child { border-right: 0; }
 .hq-eyebrow span:first-child { background: var(--accent); color: var(--on-accent); }
-.hq-hero h1 { font: 800 clamp(42px, 5.4vw, 76px)/.92 var(--display); letter-spacing: -.01em; text-transform: uppercase; text-wrap: balance; animation: hq-rise .9s cubic-bezier(.2, .8, .2, 1) both; }
+.hq-hero h1 { font: 800 clamp(54px, 7.6vw, 108px)/.86 var(--display); letter-spacing: -.01em; text-transform: uppercase; text-wrap: balance; animation: hq-rise .9s cubic-bezier(.2, .8, .2, 1) both; }
 .hq-hero h1::after { content: ""; display: block; width: 120px; height: 10px; margin-top: 22px; background: repeating-linear-gradient(-45deg, var(--signal) 0 8px, transparent 8px 14px); }
 .hq-lede { max-width: 52ch; margin-top: 24px; color: var(--text-soft); font-size: clamp(17px, 1.5vw, 19px); line-height: 1.6; animation: hq-rise .9s .12s cubic-bezier(.2, .8, .2, 1) both; }
 .hq-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 34px; animation: hq-rise .9s .22s cubic-bezier(.2, .8, .2, 1) both; }

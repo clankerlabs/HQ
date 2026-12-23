@@ -61,7 +61,7 @@ pods:
 
 gateway:
   host: api.beta.example.dev # own: the team's own gateway name
-  imageTag: "v3.3.0"
+  imageTag: "v3.4.0"
   appFrom: {}
   githubOrg: beta
   cluster:

@@ -89,6 +89,19 @@ function tunnel(proxy, host, port) {
   });
 }
 
+// A TLS connection to host:port, through the proxy's tunnel unless NO_PROXY names the host; resolves once
+// the handshake is done. The error listener stays, so a later reset is never an unhandled one.
+async function connectTls(proxy, host, port, direct) {
+  const socket = direct ? net.connect(port, host) : await tunnel(proxy, host, port);
+  return new Promise((resolve, reject) => {
+    const secureSocket = tls.connect({ socket, servername: net.isIP(host) ? undefined : host });
+    const fail = (e) => reject(Object.assign(new Error(`TLS to ${host}: ${e.message}`), { code: e.code }));
+    secureSocket.on("error", fail);
+    secureSocket.once("close", () => fail({ message: "the connection closed during the handshake", code: "ECONNRESET" }));
+    secureSocket.once("secureConnect", () => resolve(secureSocket));
+  });
+}
+
 /**
  * Starts the relay on a unix socket. `proxy` is HTTPS_PROXY's value; `noProxy` NO_PROXY's.
  * Returns `{ server, close }`; a failure to listen is the caller's (it is an `error` event on `server`).
@@ -125,9 +138,13 @@ export function startEgressRelay({ socketPath, proxy: proxyUrl, noProxy = "", al
       const headers = forwardedHeaders(req.headers, target.host);
       let upstream;
       if (secure) {
-        const socket = direct ? net.connect(port, host) : await tunnel(proxy, host, port);
-        const secureSocket = tls.connect({ socket, servername: net.isIP(host) ? undefined : host });
-        secureSocket.once("error", (e) => log(`[gateway] egress relay: TLS to ${host}: ${e.message}${e.code ? ` (${e.code})` : ""}`));
+        // Nothing of the request is sent before the handshake is done, so a reset there is safe to try again, once.
+        const secureSocket = await connectTls(proxy, host, port, direct).catch((e) => {
+          if (e.code !== "ECONNRESET") throw e;
+          log(`[gateway] egress relay: ${e.message} (${e.code}), trying once more`);
+          return connectTls(proxy, host, port, direct);
+        });
+        if (req.socket.destroyed) return void secureSocket.destroy();
         // The request goes over the socket already open: an agent that hands it out once.
         const agent = new http.Agent({ keepAlive: false });
         agent.createConnection = () => secureSocket;

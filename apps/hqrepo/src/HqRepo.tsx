@@ -6,7 +6,7 @@ import RepoMap from "./RepoMap";
 import { DELAY_MS, WAITING, nextTyping, position, type Typing, type TypingEvent } from "./setup-typing.machine";
 import { OWNER_NAME, OWNER_URL, REPO, REPO_URL, formatCount, useRepoStats, type StatsState } from "./useRepoStats";
 
-// The install command, the one way in, on one line with a copy button. On a narrow screen the line scrolls sideways
+// The install command, the one way in, shown once, on one line with a copy button at its right end. On a narrow screen the line scrolls sideways
 // instead of breaking, so the command reads as one command; the button copies it either way.
 function InstallLine() {
   const command = `curl -fsSL ${new URL("/install.sh", __SITE_ORIGIN__ || window.location.href).href} | sh`;
@@ -25,7 +25,7 @@ function InstallLine() {
     }
   };
   return (
-    <div className="hq-install">
+    <div className="hq-install" id="install">
       <code><span aria-hidden="true">$</span> {command}</code>
       <button type="button" className="hq-install-copy" onClick={copy} aria-label={copied ? "Copied" : "Copy the install command"}>
         {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
@@ -378,9 +378,8 @@ export default function HqRepo() {
 
         <section className="hq-section hq-reveal" id="path">
           <Heading n="01" kicker="get started" title="Start with one repository. Grow when you need to.">
-            <p>Install <code>hq</code> with one line. Then there are four steps, and each one is useful by itself. Every command shows what it would do before it does it, and <code>hq status</code> says where you are and what comes next.</p>
+            <p>Install <code>hq</code> first, with <a href="#install">the one line at the top</a>. Then there are four steps, and each one is useful by itself. Every command shows what it would do before it does it, and <code>hq status</code> says where you are and what comes next.</p>
           </Heading>
-          <InstallLine />
           <ol className="hq-cards hq-path">
             {PATH.map(({ icon: Icon, title, get, need, command }, i) => (
               <li key={title} className="hq-card">
@@ -495,7 +494,6 @@ export default function HqRepo() {
             <p className="hq-kicker"><b>08</b>your turn</p>
             <h2>Go build your HQ.</h2>
             <p>Install it, set up one repository, and give your agents a home. A server and a team can come later.</p>
-            <InstallLine />
             <div className="hq-actions">
               {starButton}
               <a className="hq-button hq-button-ghost" href={QUICKSTART_URL} target="_blank" rel="noreferrer">

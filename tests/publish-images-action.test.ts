@@ -310,6 +310,18 @@ describe("the publish-images action, executed", () => {
       expect(t.calls()).toContain(`--tag ${GATEWAY}:v1.45.0`);
     });
 
+    it("reads the blank the workflow joins two empty outputs with as no digests", () => {
+      const t = tools(both(["linux/amd64", "linux/arm64"]));
+      const r = exec(step, t, {
+        ...CALLER,
+        BASE_DIGESTS: " ",
+        GATEWAY_DIGESTS: " ",
+      });
+      expect(r.status).toBe(0);
+      expect(r.outputs).toEqual({ base: INDEX, gateway: INDEX });
+      expect(t.calls()).not.toContain("imagetools create");
+    });
+
     it("checks an existing tag's platforms like a new one's, and refuses one that does not exist", () => {
       const wrong = exec(step, tools(both(["linux/amd64"])), {
         ...CALLER,

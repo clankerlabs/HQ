@@ -134,7 +134,8 @@ runs:
         # the run before anything is signed.
         publish() { # <output name> <repository> <digests>
           local out="$1" repo="$2" digests="$3" sources=() d platforms digest
-          if [ -n "$digests" ]; then
+          # The workflow joins the two platforms' outputs with a space: two empty ones are a blank, not a digest.
+          if [ -n "${digests//[[:space:]]/}" ]; then
             for d in $digests; do sources+=("$repo@$d"); done
             docker buildx imagetools create --tag "$repo:$TAG" "${sources[@]}"
           else

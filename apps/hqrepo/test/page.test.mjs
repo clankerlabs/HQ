@@ -187,6 +187,8 @@ test("the path: four steps in order, each with what it gives, what it needs and 
   assert.match(page, /<a href="#path">Get started<\/a>/);
   assert.match(page, /hq-button-ghost" href="#path"/);
   assert.doesNotMatch(page, /git clone|Clone it/);
+  assert.equal([...page.matchAll(/<InstallLine \/>/g)].length, 1, "the install command is shown once");
+  assert.match(page, /<a href="#install">/, "and the steps link to it");
   assert.match(page, /curl -fsSL \$\{new URL\("\/install\.sh", __SITE_ORIGIN__ \|\| window\.location\.href\)\.href\} \| sh/, "the installer is this site's own");
   assert.match(page, /Start alone, with one repository\./);
   // The sections are numbered in order.

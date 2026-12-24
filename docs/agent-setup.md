@@ -55,6 +55,10 @@ yourself, and each step is a command, so you can run any of them by hand.
 
 ## Start here: where it runs, and who does the steps
 
+**One repository and no server?** Then there is no HQ to make: do [One repository, on its own](#one-repository-on-its-own) and
+stop there. When the user has several repositories, wants a server or has a team, go on here. The four steps in order are
+[From one repository to your team](growing.md).
+
 Ask this before any step, in one message, unless the user's request already answers it. The answer decides which
 steps apply, so do not begin one until it is given. Whoever does them, the rules above hold: no secret in the
 conversation, and a yes before anything is created.
@@ -72,11 +76,38 @@ conversation, and a yes before anything is created.
 Most users start with 1 to see it work and go to 2 later. The HQ keeps its files, so nothing is done twice
 ([step 12](#12-give-the-hq-a-home-of-its-own)). Offer 2 again whenever the user asks how to run it for a team.
 
-| They chose                                               | Follow                                                                                                                                                                                                                                                                                                                     |
-| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1, here                                                  | `pnpm hq where` says what this place can run. `docker`: [On this machine](#on-this-machine). `in-place`, a sandbox that cannot run containers (Claude Code on the web, Codex cloud): [Sandboxes without containers](sandboxes.md), where the HQ's own script sets the sandbox up and `hq status --brief` says what is left |
-| 2, and the user by hand, or a Claude on their computer   | The numbered steps below, run on the user's computer. Step 12 pushes the HQ to GitHub, and [the quickstart](quickstart.md) is the same path for a person who writes the files and runs each command                                                                                                                        |
-| 2, and the Claude app on a phone, or a throwaway sandbox | [With only a phone](#with-only-a-phone): the engine runs in the HQ's GitHub workflow, and each secret is typed into a page that seals it                                                                                                                                                                                   |
+| They chose                                               | Follow                                                                                                                                                                                                                                                                                                         |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1, here                                                  | `pnpm hq where` says what this place can run. `docker`: [On this machine](#on-this-machine). `in-place`, an agent's cloud sandbox (Claude Code on the web, Codex cloud): [Sandboxes without containers](sandboxes.md), where the HQ's own script sets the sandbox up and `hq status --brief` says what is left |
+| 2, and the user by hand, or a Claude on their computer   | The numbered steps below, run on the user's computer. Step 12 pushes the HQ to GitHub, and [the quickstart](quickstart.md) is the same path for a person who writes the files and runs each command                                                                                                            |
+| 2, and the Claude app on a phone, or a throwaway sandbox | [With only a phone](#with-only-a-phone): the engine runs in the HQ's GitHub workflow, and each secret is typed into a page that seals it                                                                                                                                                                       |
+
+## One repository, on its own
+
+For a user with one repository who works with an agent in a cloud sandbox. It creates nothing in a cloud, needs no account besides
+GitHub, and makes every later session start set up.
+
+```sh
+curl -fsSL https://hqrepo.com/install.sh | sh
+cd <the repository>
+hq setup repo
+```
+
+The installer gets one release from GitHub and checks that it is the commit the site was published with. Where `hq` is not found, its
+last line gives the whole path to write. Where the sandbox does not
+reach hqrepo.com, fetch the same file from
+`https://raw.githubusercontent.com/clankerlabs/hq/main/apps/hqrepo/install.sh`. The last command writes nothing: show the
+user what it found and the files it would write, and wait for a yes. Then:
+
+```sh
+hq setup repo --write
+bash .devcontainer/sandbox-setup.sh        # sets this sandbox up now; needs root
+```
+
+Read the dev-container file it wrote against the repository, and correct what it guessed wrong (the port, a database it does not use); then run
+`setup repo --write` again. Commit the files on a branch and say which: sessions start set up once it is merged. If the report names
+secrets, tell the user which variables to set in the environment, by name. End with what the next step would be, once, and only that:
+several repositories in one session ([From one repository to your team](growing.md)).
 
 ## What the model sees
 

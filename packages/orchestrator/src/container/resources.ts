@@ -125,7 +125,7 @@ export async function resolveResourceExports(c: {
     const db = listed.find((d) => d.database_name === dbName);
     if (!db)
       throw new Error(
-        `resources.upstash[${r.name}]: no Upstash database named \`${dbName}\` exists — has \`orchestrator host up\` created it?`,
+        `resources.upstash[${r.name}]: no Upstash database named \`${dbName}\` exists — has \`hq host up\` created it?`,
       );
     push(r.exports.restUrl, `https://${db.endpoint}`);
     push(r.exports.restToken, db.rest_token);

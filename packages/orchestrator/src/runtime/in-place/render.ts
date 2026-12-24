@@ -55,11 +55,60 @@ function delimiterFor(files: readonly EmbeddedFile[]): string {
   return d;
 }
 
+/** The script's first words, for a fleet and for one repository on its own. */
+const USAGE_LINES: readonly string[] = [
+  "#   bash <this file> --start                                  start the services again",
+  "#   bash <this file> --in <repository> <command>              run a command there, with its env file",
+  "#   bash <this file> --up <repository> [--but <process>] [process ...]   start its Procfile's processes (all, all",
+  "#                                                             but one, or the named)",
+  "#   bash <this file> --down <repository> [process ...]        stop what --up started (all, or the named)",
+];
+
+const HQ_HEADER: readonly string[] = [
+  "# The setup script of a sandbox that has no container runtime, rendered by `hq sandbox setup`",
+  "# from the fleet and from each repository's own dev-container file. Run it as root (the",
+  "# platform's setup script does), or with sudo; a second run changes nothing.",
+  "#",
+  "#   bash <this file> [<folder holding .hq/factory.yml>]     (default: the folder this file is in)",
+  ...USAGE_LINES,
+  "#",
+  "# What it does: clones the repositories next to the HQ folder, installs the HQ's own command (pnpm hq),",
+  "# links the siblings' skills and writes the pointer files of the folder above, runs the Features' install.sh",
+  "# with their options, starts PostgreSQL from the system's package archive and the redis and object store the",
+  "# repositories declare (a pod's images where a container runtime answers, else the same releases natively),",
+  "# writes each repository's env file (mode 0600), installs its dependencies from its pnpm lockfile and runs its",
+  "# postClone and provision hooks. A platform keeps a sandbox's files and not its processes, hence `--start`;",
+  "# `--in` starts them too, so it is the way to run a repository's command (no env file is ever read by hand).",
+  "# What happened is in <state>/last.json, with its log beside it. The env file holds the plain entries, the",
+  "# secrets this environment holds, a value made once for each `env.minted` name and, as a pod's does, a token",
+  "# for each credential of another host (`egress.proxy.secrets`): the platform's proxy holds that value.",
+  "# A repository that is not cloned, or whose secrets this environment does not hold, is left for later",
+  "# and the rest goes on: `hq status --brief` says what is left and what makes it. What it does not do:",
+];
+
+const ALONE_HEADER: readonly string[] = [
+  "# Sets a cloud agent's sandbox up for this repository, from .devcontainer/devcontainer.json: rendered by",
+  "# `hq setup repo --write`, and again after an edit of that file. Run it as root (a platform's setup script",
+  "# does), or with sudo; a second run changes nothing.",
+  "#",
+  "#   bash <this file>                                          set the sandbox up",
+  ...USAGE_LINES,
+  "#",
+  "# What it does: runs the Features' install.sh, starts the services the file declares (PostgreSQL from the",
+  "# system's package archive, redis and the object store from a container runtime where one answers, else",
+  "# natively), writes the repository's env file (mode 0600, and never over one a person wrote), installs its",
+  "# dependencies from its lockfile and runs its postClone and provision hooks. A platform keeps a sandbox's",
+  "# files and not its processes, hence `--start`; `--in` starts the services too. What happened is in",
+  "# <state>/last.json, with its log beside it. What it does not do:",
+];
+
+/** The first line of an env file the script writes: how it knows its own. */
+const ENV_HEADER =
+  "# Written by the in-place setup script of hq, and again whenever it changes. Do not edit it by hand.";
+
 function envFunction(repo: InPlaceRepo, n: number): string[] {
   const out = [`env_${n}() {`];
-  out.push(
-    `  printf '%s\\n' '# Written by the in-place setup script of hq, and again whenever it changes. Do not edit it by hand.'`,
-  );
+  out.push(`  printf '%s\\n' ${q(ENV_HEADER)}`);
   for (const [name, value] of repo.env)
     out.push(`  printf '%s=%s\\n' ${q(name)} "$(sq ${q(value)})"`);
   for (const name of repo.secrets)
@@ -103,242 +152,11 @@ function hookCalls(
   ]);
 }
 
-/** The script. */
-export function renderSetupScript(model: InPlaceModel): string {
-  const L: string[] = [];
-  const add = (...lines: string[]): void => void L.push(...lines);
-
-  add(
-    "#!/usr/bin/env bash",
-    "# The setup script of a sandbox that has no container runtime, rendered by `hq sandbox setup`",
-    "# from the fleet and from each repository's own dev-container file. Run it as root (the",
-    "# platform's setup script does), or with sudo; a second run changes nothing.",
-    "#",
-    "#   bash <this file> [<folder holding .hq/factory.yml>]     (default: the folder this file is in)",
-    "#   bash <this file> --start                                  start the services again",
-    "#   bash <this file> --in <repository> <command>              run a command there, with its env file",
-    "#   bash <this file> --up <repository> [process ...]          start its Procfile's processes (all, or the named)",
-    "#",
-    "# What it does: clones the repositories next to the HQ folder, installs the HQ's own command (pnpm hq),",
-    "# links the siblings' skills and writes the pointer files of the folder above, runs the Features' install.sh",
-    "# with their options, starts PostgreSQL from the system's package archive and the redis and object store the",
-    "# repositories declare (a pod's images where a container runtime answers, else the same releases natively),",
-    "# writes each repository's env file (mode 0600), installs its dependencies from its pnpm lockfile and runs its",
-    "# postClone and provision hooks. A platform keeps a sandbox's files and not its processes, hence `--start`;",
-    "# `--in` starts them too, so it is the way to run a repository's command (no env file is ever read by hand).",
-    "# What happened is in <state>/last.json, with its log beside it. The env file holds the plain entries, the",
-    "# secrets this environment holds, a value made once for each `env.minted` name and, as a pod's does, a token",
-    "# for each credential of another host (`egress.proxy.secrets`): the platform's proxy holds that value.",
-    "# A repository that is not cloned, or whose secrets this environment does not hold, is left for later",
-    "# and the rest goes on: `hq status --brief` says what is left and what makes it. What it does not do:",
-    ...model.limits.map((l) => `#   - ${l.replace(/\n/g, " ")}`),
-    "",
-    "set -euo pipefail",
-    "",
-    'STATE_DIR="${HQ_SANDBOX_STATE:-/var/lib/hq-sandbox}"',
-    'FEATURES_DIR=""',
-    "",
-    "log() { printf '==> %s\\n' \"$*\"; }",
-    'warn() { WARNINGS+=("$*"); printf \'warning: %s\\n\' "$*" >&2; }',
-    'die() { ERROR="$*"; printf \'error: %s\\n\' "$*" >&2; exit 1; }',
-    "# A value as a single-quoted shell word, for the env files (they are sourced).",
-    "sq() { printf \"'%s'\" \"${1//\\'/\\'\\\\\\'\\'}\"; }",
-    "",
-    'cleanup() { if [ -n "$FEATURES_DIR" ]; then rm -rf "$FEATURES_DIR"; fi; }',
-    "",
-  );
-  add(...recordFunctions());
-  add(
-    "# ---- who runs it, and where the HQ is ----",
-    'if [ "$(id -u)" != 0 ]; then',
-    '  if [ -r "$0" ] && command -v sudo >/dev/null 2>&1; then exec sudo -E bash "$0" "$@"; fi',
-    '  die "run this as root (a platform\'s setup script does), or with sudo"',
-    "fi",
-    'DEV_USER="${SUDO_USER:-root}"',
-    "as_dev() {",
-    '  if [ "$DEV_USER" = root ]; then "$@"; else runuser -u "$DEV_USER" -- "$@"; fi',
-    "}",
-    "MODE=full",
-    'IN_REPO=""',
-    'case "${1:-}" in',
-    "  --start) MODE=start; shift ;;",
-    "  --in)",
-    '    [ "$#" -ge 3 ] || die "say which repository and what to run: bash $0 --in <repository> <command>"',
-    '    MODE=run; IN_REPO="$2"; shift 2 ;;',
-    "  --up)",
-    '    [ "$#" -ge 2 ] || die "say which repository: bash $0 --up <repository> [process ...]"',
-    '    MODE=up; IN_REPO="$2"; shift 2 ;;',
-    "esac",
-    "# With --in and --up, every word that is left is theirs: the HQ is the folder this script is in.",
-    'case "$MODE" in run | up) HQ_ROOT="${HQ_ROOT:-}" ;; *) HQ_ROOT="${1:-${HQ_ROOT:-}}" ;; esac',
-    'if [ -z "$HQ_ROOT" ] && [ -f "$(dirname "$0")/factory.yml" ]; then HQ_ROOT="$(dirname "$0")/.."; fi',
-    'if [ -z "$HQ_ROOT" ] && [ -f "$PWD/.hq/factory.yml" ]; then HQ_ROOT="$PWD"; fi',
-    '[ -n "$HQ_ROOT" ] || die "say where the HQ folder is: bash $0 <folder holding .hq/factory.yml>, or set HQ_ROOT"',
-    '[ -d "$HQ_ROOT" ] || die "$HQ_ROOT is not a folder"',
-    'HQ_ROOT="$(cd "$HQ_ROOT" && pwd -P)"',
-    'repo_dir() { realpath -m "$HQ_ROOT/$1"; }',
-    "# A long-running program, apart from this script: its own session, its output in its own log.",
-    'spawn() { local out="$1"; shift; setsid nohup "$@" >> "$out" 2>&1 < /dev/null 9>&- & }',
-    'mkdir -p "$STATE_DIR"',
-    'hq_cmd() { (cd "$HQ_ROOT" && as_dev env COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm "$@"); }',
-    "take_lock",
-    "start_record",
-    "",
-    "# A value only a repository's own services share (`env.minted`, and the secrets of the sandbox's own",
-    "# services): made at random once, kept (0600, in a 0700 folder) under the state folder, so a second run",
-    "# writes the same one and a purged state makes a new one.",
-    "minted_value() { # repo name",
-    '  local dir="$STATE_DIR/minted/$1" f="$STATE_DIR/minted/$1/$2"',
-    '  if [ ! -s "$f" ]; then',
-    '    install -d -m 0700 "$dir"',
-    "    (umask 077; head -c 24 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\\n' > \"$f.tmp\") && mv -f \"$f.tmp\" \"$f\"",
-    "  fi",
-    '  cat "$f"',
-    "}",
-    "",
-  );
-
-  const pg = model.postgres;
-  if (pg) add(...postgresFunctions(pg));
-  const services = model.redis !== undefined || model.s3 !== undefined;
-  if (services) add(...serviceFunctions(model));
-  const starts = [
-    ...(pg
-      ? ["if command -v pg_lsclusters >/dev/null 2>&1; then setup_postgres; fi"]
-      : []),
-    ...(services ? ["start_services"] : []),
-  ];
-  add(
-    "# ---- --start: the services again, and nothing else ----",
-    'if [ "$MODE" = start ]; then',
-    ...starts.map((l) => `  ${l}`),
-    "  log 'services started'",
-    "  exit 0",
-    "fi",
-    "",
-    "# ---- --in: a repository's command with its env file, as a pod's shell has it ----",
-    "in_repo() { # path env-file command ...",
-    '  local dir; dir="$(repo_dir "$1")"',
-    '  local file="$dir/$2"; shift 2',
-    '  [ -f "$file" ] || die "$file is not written yet: run this script with no arguments first"',
-    "  # shellcheck disable=SC2016",
-    '  as_dev bash -c \'cd "$1" && set -a && . "$2" && set +a && shift 2 && exec "$@"\' in "$dir" "$file" "$@"',
-    "}",
-    "# ---- --up: a repository's long-running processes, as a pod's windows run them ----",
-    "up_repo() { # path env-file procfile [process ...]",
-    "  local dir file list name cmd pid log names=() as=()",
-    '  dir="$(repo_dir "$1")"; file="$dir/$2"; list="$dir/$3"; shift 3',
-    '  [ -f "$file" ] || die "$file is not written yet: run this script with no arguments first"',
-    '  [ -f "$list" ] || die "$list is not there"',
-    '  if [ "$#" = 0 ]; then mapfile -t names < <(sed -n \'s/^\\([A-Za-z0-9_-]*\\):.*/\\1/p\' "$list"); set -- "${names[@]}"; fi',
-    '  if [ "$DEV_USER" != root ]; then as=(runuser -u "$DEV_USER" --); fi',
-    '  mkdir -p "$STATE_DIR/procs"',
-    '  for name in "$@"; do',
-    '    cmd="$(sed -n "s/^$name: *//p" "$list" | head -n 1)"',
-    '    [ -n "$cmd" ] || die "$list has no process $name"',
-    '    pid="$STATE_DIR/procs/${dir##*/}-$name.pid"; log="$STATE_DIR/procs/${dir##*/}-$name.log"',
-    '    if [ -s "$pid" ] && kill -0 "$(cat "$pid")" 2>/dev/null; then log "$name: already running (its log is $STATE_DIR/procs/${dir##*/}-$name.log)"; continue; fi',
-    '    (umask 077; : > "$log")',
-    "    # shellcheck disable=SC2016",
-    '    spawn "$log" "${as[@]}" bash -c \'cd "$1" && set -a && . "$2" && set +a && exec bash -c "$3"\' up "$dir" "$file" "$cmd"',
-    '    echo "$!" > "$pid"',
-    '    printf \'==> %s: started (its log is %s)\\n\' "$name" "$log"',
-    "  done",
-    "}",
-    'if [ "$MODE" = run ] || [ "$MODE" = up ]; then',
-    ...(starts.length > 0
-      ? ["  {", ...starts.map((l) => `    ${l}`), "  } >&2"]
-      : []),
-    "  # The services are up: what runs from here on may take as long as it likes.",
-    "  release_lock",
-    '  case "$MODE:$IN_REPO" in',
-    ...model.repos.flatMap((r) =>
-      r.envFile === undefined
-        ? []
-        : [
-            `    ${q(`run:${r.name}`)}) in_repo ${q(r.path)} ${q(r.envFile)} "$@" ;;`,
-            `    ${q(`up:${r.name}`)}) up_repo ${q(r.path)} ${q(r.envFile)} ${q(r.procfile ?? "Procfile.dev")} "$@" ;;`,
-          ],
-    ),
-    `    *) die "no repository of that name has an env file (${model.repos.flatMap((r) => (r.envFile === undefined ? [] : [r.name])).join(", ")})" ;;`,
-    "  esac",
-    "  exit",
-    "fi",
-    "",
-  );
-
-  add(
-    "# ---- what is left for later and what failed: said at the end, and `hq status --brief` says it again ----",
-    "LATER=()",
-    "FAILED=()",
-    'later() { LATER+=("$1"); note "$1" left "$2"; log "$1: left for later, $2"; }',
-    "# Whether a repository can be set up now: cloned, and every secret its env file names set in this",
-    "# environment (read by name, never written anywhere else). Else it is left for later, and 1.",
-    "ready() { # name dir [secret-name ...]",
-    '  local name="$1" dir="$2"; shift 2',
-    '  if [ ! -d "$dir/.git" ]; then later "$name" "not cloned: add it to the session (or select every repository of the fleet), then run this script again"; return 1; fi',
-    "  local missing=() s",
-    '  for s in "$@"; do if [ -z "${!s:-}" ]; then missing+=("$s"); fi; done',
-    '  if [ "${#missing[@]}" -gt 0 ]; then later "$name" "these secrets are not set in this environment: ${missing[*]} (set them as the environment\'s own variables, never in a conversation, then run this script again)"; return 1; fi',
-    "}",
-    "",
-  );
-
-  // The prerequisites.
-  add(
-    "# ---- prerequisites ----",
-    "to_install=()",
-    'need() { if ! command -v "$1" >/dev/null 2>&1; then to_install+=("$2"); fi; }',
-    "need git git",
-    "need curl curl",
-    "need jq jq",
-    "need runuser util-linux",
-    "# ssh-keygen: the HQ's own tests mint host keys with it.",
-    "need ssh-keygen openssh-client",
-    "if [ ! -e /etc/ssl/certs/ca-certificates.crt ]; then to_install+=(ca-certificates); fi",
-  );
-  for (const p of model.apt) add(`need ${q(p)} ${q(p)}`);
-  if (model.postgres) {
-    add("need pg_lsclusters postgresql", "need psql postgresql-client");
-  }
-  add(
-    'if [ "${#to_install[@]}" -gt 0 ]; then',
-    '  command -v apt-get >/dev/null 2>&1 || die "this sandbox needs ${to_install[*]} and has no apt-get: install them, then run this again"',
-    "  export DEBIAN_FRONTEND=noninteractive",
-    "  apt-get update -qq",
-    '  apt-get install -y --no-install-recommends "${to_install[@]}"',
-    "fi",
-    "",
-  );
-
-  // Node and pnpm: the HQ's own command needs them on every fleet; the Features that install with
-  // pnpm also need the pnpm the base image pins, activated through corepack.
-  add(
-    "# ---- Node and pnpm: the HQ's own command (pnpm hq), and the Features that install with pnpm ----",
-    'command -v node >/dev/null 2>&1 || die "this script needs Node 18 or later (the HQ\'s own command runs on it) and this sandbox has none: install Node (corepack comes with it), then run this again"',
-    'if [ "$(node -p \'Number(process.versions.node.split(".")[0])\')" -lt 18 ]; then die "Node 18 or later is needed, this sandbox has $(node --version)"; fi',
-    "if ! command -v pnpm >/dev/null 2>&1; then",
-    '  command -v corepack >/dev/null 2>&1 || die "pnpm is needed and this sandbox has none, and no corepack (it comes with Node) to get it: install pnpm, then run this again"',
-    "  corepack enable --install-directory /usr/local/bin pnpm",
-    "fi",
-  );
-  if (model.node)
-    add(
-      `PNPM_VERSION=${q(model.pnpm)}`,
-      "# The Features install with the pnpm the base image pins (their flags are that version's), so a",
-      "# pnpm of another version is not used: the pinned one is activated through corepack.",
-      'have_pnpm="$(COREPACK_ENABLE_NETWORK=0 pnpm --version 2>/dev/null || true)"',
-      'if [ "$have_pnpm" != "$PNPM_VERSION" ]; then',
-      '  command -v corepack >/dev/null 2>&1 || die "pnpm $PNPM_VERSION is needed and this sandbox has ${have_pnpm:-none}, and no corepack (it comes with Node) to get it: install pnpm $PNPM_VERSION, then run this again"',
-      '  log "pnpm $PNPM_VERSION, through corepack"',
-      '  corepack prepare "pnpm@$PNPM_VERSION" --activate',
-      '  have_pnpm="$(COREPACK_ENABLE_NETWORK=0 pnpm --version 2>/dev/null || true)"',
-      '  [ "$have_pnpm" = "$PNPM_VERSION" ] || die "pnpm is ${have_pnpm:-not working} after corepack activated $PNPM_VERSION"',
-      "fi",
-    );
-  add("");
-
-  // Clone.
+/** The fleet's part: the repositories cloned next to the HQ, and the HQ's own command. */
+function addSiblings(
+  model: InPlaceModel,
+  add: (...lines: string[]) => void,
+): void {
   add("# ---- the repositories ----");
   add(
     "clone_repo() { # name path url ref",
@@ -381,6 +199,307 @@ export function renderSetupScript(model: InPlaceModel): string {
     "mark hq",
     "",
   );
+}
+
+/** The script. */
+export function renderSetupScript(model: InPlaceModel): string {
+  const L: string[] = [];
+  const add = (...lines: string[]): void => void L.push(...lines);
+
+  add(
+    "#!/usr/bin/env bash",
+    ...(model.alone ? ALONE_HEADER : HQ_HEADER),
+    ...model.limits.map((l) => `#   - ${l.replace(/\n/g, " ")}`),
+    "",
+    "set -euo pipefail",
+    "",
+    'STATE_DIR="${HQ_SANDBOX_STATE:-/var/lib/hq-sandbox}"',
+    'FEATURES_DIR=""',
+    "",
+    "log() { printf '==> %s\\n' \"$*\"; }",
+    'warn() { WARNINGS+=("$*"); printf \'warning: %s\\n\' "$*" >&2; }',
+    'die() { ERROR="$*"; printf \'error: %s\\n\' "$*" >&2; exit 1; }',
+    "# A value as a single-quoted shell word, for the env files (they are sourced).",
+    "sq() { printf \"'%s'\" \"${1//\\'/\\'\\\\\\'\\'}\"; }",
+    "",
+    'cleanup() { if [ -n "$FEATURES_DIR" ]; then rm -rf "$FEATURES_DIR"; fi; }',
+    "",
+  );
+  add(...recordFunctions());
+  add(
+    "# ---- who runs it, and where the HQ is ----",
+    'if [ "$(id -u)" != 0 ]; then',
+    '  if [ -r "$0" ] && command -v sudo >/dev/null 2>&1; then exec sudo -E bash "$0" "$@"; fi',
+    '  die "run this as root (a platform\'s setup script does), or with sudo"',
+    "fi",
+    'DEV_USER="${SUDO_USER:-root}"',
+    "as_dev() {",
+    '  if [ "$DEV_USER" = root ]; then "$@"; else runuser -u "$DEV_USER" -- "$@"; fi',
+    "}",
+    "MODE=full",
+    'IN_REPO=""',
+    'case "${1:-}" in',
+    "  --start) MODE=start; shift ;;",
+    "  --in)",
+    '    [ "$#" -ge 3 ] || die "say which repository and what to run: bash $0 --in <repository> <command>"',
+    '    MODE=run; IN_REPO="$2"; shift 2 ;;',
+    "  --up)",
+    '    [ "$#" -ge 2 ] || die "say which repository: bash $0 --up <repository> [process ...]"',
+    '    MODE=up; IN_REPO="$2"; shift 2 ;;',
+    "  --down)",
+    '    [ "$#" -ge 2 ] || die "say which repository: bash $0 --down <repository> [process ...]"',
+    '    MODE=down; IN_REPO="$2"; shift 2 ;;',
+    "esac",
+    "# With --in, --up and --down, every word that is left is theirs: the HQ is the folder this script is in.",
+    'case "$MODE" in run | up | down) HQ_ROOT="${HQ_ROOT:-}" ;; *) HQ_ROOT="${1:-${HQ_ROOT:-}}" ;; esac',
+    ...(model.alone
+      ? [
+          "# The repository is the folder above this script's own.",
+          'if [ -z "$HQ_ROOT" ]; then HQ_ROOT="$(dirname "$0")/.."; fi',
+        ]
+      : [
+          'if [ -z "$HQ_ROOT" ] && [ -f "$(dirname "$0")/factory.yml" ]; then HQ_ROOT="$(dirname "$0")/.."; fi',
+          'if [ -z "$HQ_ROOT" ] && [ -f "$PWD/.hq/factory.yml" ]; then HQ_ROOT="$PWD"; fi',
+          '[ -n "$HQ_ROOT" ] || die "say where the HQ folder is: bash $0 <folder holding .hq/factory.yml>, or set HQ_ROOT"',
+        ]),
+    '[ -d "$HQ_ROOT" ] || die "$HQ_ROOT is not a folder"',
+    'HQ_ROOT="$(cd "$HQ_ROOT" && pwd -P)"',
+    'repo_dir() { realpath -m "$HQ_ROOT/$1"; }',
+    "# A long-running program, apart from this script: its own session, its output in its own log.",
+    'spawn() { local out="$1"; shift; setsid nohup "$@" >> "$out" 2>&1 < /dev/null 9>&- & }',
+    'mkdir -p "$STATE_DIR"',
+    ...(model.alone
+      ? []
+      : [
+          'hq_cmd() { (cd "$HQ_ROOT" && as_dev env COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm "$@"); }',
+        ]),
+    "take_lock",
+    "start_record",
+    "",
+    "# A value only a repository's own services share (`env.minted`, and the secrets of the sandbox's own",
+    "# services): made at random once, kept (0600, in a 0700 folder) under the state folder, so a second run",
+    "# writes the same one and a purged state makes a new one.",
+    "minted_value() { # repo name",
+    '  local dir="$STATE_DIR/minted/$1" f="$STATE_DIR/minted/$1/$2"',
+    '  if [ ! -s "$f" ]; then',
+    '    install -d -m 0700 "$dir"',
+    "    (umask 077; head -c 24 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\\n' > \"$f.tmp\") && mv -f \"$f.tmp\" \"$f\"",
+    "  fi",
+    '  cat "$f"',
+    "}",
+    "",
+  );
+
+  const pg = model.postgres;
+  if (pg) add(...postgresFunctions(pg));
+  const services = model.redis !== undefined || model.s3 !== undefined;
+  if (services) add(...serviceFunctions(model));
+  const starts = [
+    ...(pg
+      ? ["if command -v pg_lsclusters >/dev/null 2>&1; then setup_postgres; fi"]
+      : []),
+    ...(services ? ["start_services"] : []),
+  ];
+  const withEnv = model.repos.flatMap((r) =>
+    r.envFile === undefined ? [] : [r.name],
+  );
+  add(
+    "# ---- --start: the services again, and nothing else ----",
+    'if [ "$MODE" = start ]; then',
+    ...starts.map((l) => `  ${l}`),
+    "  log 'services started'",
+    "  exit 0",
+    "fi",
+    "",
+    "# ---- what --up started: a pid file each, believed only while that very process runs ----",
+    "# A snapshot keeps the files and not the processes, so a pid can be another program's by now: the process",
+    "# carries its own name in its environment, and nothing else is taken for it or stopped.",
+    "proc_pid() { # id: prints the pid while the process runs",
+    '  local pid file="$STATE_DIR/procs/$1.pid"',
+    '  [ -s "$file" ] || return 1',
+    '  pid="$(cat "$file")"',
+    '  [ -r "/proc/$pid/environ" ] && tr \'\\0\' \'\\n\' < "/proc/$pid/environ" 2>/dev/null | grep -xF "HQ_SANDBOX_PROC=$1" >/dev/null || return 1',
+    "  printf '%s' \"$pid\"",
+    "}",
+    "running_procs() { # dir: the names of its processes that run",
+    "  local file id",
+    '  for file in "$STATE_DIR/procs/${1##*/}"-*.pid; do',
+    '    [ -e "$file" ] || continue',
+    '    id="$(basename "$file" .pid)"',
+    '    if proc_pid "$id" >/dev/null; then printf \'%s\\n\' "${id#"${1##*/}"-}"; fi',
+    "  done",
+    "}",
+    "down_repo() { # path [process ...]",
+    "  local dir name id pid names=()",
+    '  dir="$(repo_dir "$1")"; shift',
+    '  if [ "$#" = 0 ]; then mapfile -t names < <(running_procs "$dir"); set -- "${names[@]}"; fi',
+    '  if [ "$#" = 0 ]; then log "nothing that --up started is running"; return 0; fi',
+    '  for name in "$@"; do',
+    '    id="${dir##*/}-$name"',
+    '    if ! pid="$(proc_pid "$id")"; then log "$name: not running"; continue; fi',
+    "    # It leads its own process group (setsid): the whole group is asked to end, then made to.",
+    '    kill -TERM -- "-$pid" 2>/dev/null || true',
+    '    for _ in $(seq 1 50); do kill -0 -- "-$pid" 2>/dev/null || break; sleep 0.1; done',
+    '    kill -KILL -- "-$pid" 2>/dev/null || true',
+    '    rm -f "$STATE_DIR/procs/$id.pid"',
+    '    log "$name: stopped"',
+    "  done",
+    "}",
+    "# A test lane that reuses a running server would test the one --up started, on the environment's own database.",
+    "warn_of_procs() { # dir command ...",
+    '  local running; running="$(running_procs "$1" | paste -sd " " -)"; shift',
+    '  if [ -z "$running" ]; then return 0; fi',
+    '  case "$*" in *test* | *e2e* | *verify*) warn "$IN_REPO: --up has these running: $running. A test lane that starts its own server meets them (the same ports, the same database). To stop them: bash $0 --down $IN_REPO" ;; esac',
+    "}",
+    "# ---- --in: a repository's command with its env file, as a pod's shell has it ----",
+    "in_repo() { # path env-file command ...",
+    '  local dir; dir="$(repo_dir "$1")"',
+    '  local file="$dir/$2"; shift 2',
+    '  [ -f "$file" ] || die "$file is not written yet: run this script with no arguments first"',
+    '  warn_of_procs "$dir" "$@"',
+    "  # shellcheck disable=SC2016",
+    '  as_dev bash -c \'cd "$1" && set -a && . "$2" && set +a && shift 2 && exec "$@"\' in "$dir" "$file" "$@"',
+    "}",
+    "# ---- --up: a repository's long-running processes, as a pod's windows run them ----",
+    "up_repo() { # path env-file procfile [--but process] [process ...]",
+    "  local dir file list name cmd id pid log but=' ' names=() as=()",
+    '  dir="$(repo_dir "$1")"; file="$dir/$2"; list="$dir/$3"; shift 3',
+    '  while [ "${1:-}" = --but ]; do [ "$#" -ge 2 ] || die "--but names a process"; but="$but$2 "; shift 2; done',
+    '  [ -f "$file" ] || die "$file is not written yet: run this script with no arguments first"',
+    '  [ -f "$list" ] || die "$list is not there"',
+    '  if [ "$#" = 0 ]; then mapfile -t names < <(sed -n \'s/^\\([A-Za-z0-9_-]*\\):.*/\\1/p\' "$list"); set -- "${names[@]}"; fi',
+    '  if [ "$DEV_USER" != root ]; then as=(runuser -u "$DEV_USER" --); fi',
+    '  mkdir -p "$STATE_DIR/procs"',
+    '  for name in "$@"; do',
+    '    case "$but" in *" $name "*) printf \'==> %s: not started (name it to start it)\\n\' "$name"; continue ;; esac',
+    '    cmd="$(sed -n "s/^$name: *//p" "$list" | head -n 1)"',
+    '    [ -n "$cmd" ] || die "$list has no process $name"',
+    '    id="${dir##*/}-$name"; pid="$STATE_DIR/procs/$id.pid"; log="$STATE_DIR/procs/$id.log"',
+    '    if proc_pid "$id" >/dev/null; then printf \'==> %s: already running (its log is %s)\\n\' "$name" "$log"; continue; fi',
+    '    (umask 077; : > "$log")',
+    "    # shellcheck disable=SC2016",
+    '    spawn "$log" env "HQ_SANDBOX_PROC=$id" "${as[@]}" bash -c \'cd "$1" && set -a && . "$2" && set +a && exec bash -c "$3"\' up "$dir" "$file" "$cmd"',
+    '    echo "$!" > "$pid"',
+    '    printf \'==> %s: started (its log is %s)\\n\' "$name" "$log"',
+    "  done",
+    "}",
+    'if [ "$MODE" = down ]; then',
+    '  case "$IN_REPO" in',
+    ...model.repos.flatMap((r) =>
+      r.envFile === undefined
+        ? []
+        : [`    ${q(r.name)}) down_repo ${q(r.path)} "$@" ;;`],
+    ),
+    `    *) die "no repository of that name has an env file (${withEnv.join(", ")})" ;;`,
+    "  esac",
+    "  exit",
+    "fi",
+    'if [ "$MODE" = run ] || [ "$MODE" = up ]; then',
+    ...(starts.length > 0
+      ? ["  {", ...starts.map((l) => `    ${l}`), "  } >&2"]
+      : []),
+    "  # The services are up: what runs from here on may take as long as it likes.",
+    "  release_lock",
+    '  case "$MODE:$IN_REPO" in',
+    ...model.repos.flatMap((r) =>
+      r.envFile === undefined
+        ? []
+        : [
+            `    ${q(`run:${r.name}`)}) in_repo ${q(r.path)} ${q(r.envFile)} "$@" ;;`,
+            `    ${q(`up:${r.name}`)}) up_repo ${q(r.path)} ${q(r.envFile)} ${q(r.procfile ?? "Procfile.dev")} "$@" ;;`,
+          ],
+    ),
+    `    *) die "no repository of that name has an env file (${withEnv.join(", ")})" ;;`,
+    "  esac",
+    "  exit",
+    "fi",
+    "",
+  );
+
+  add(
+    model.alone
+      ? "# ---- what is left for later and what failed: said at the end ----"
+      : "# ---- what is left for later and what failed: said at the end, and `hq status --brief` says it again ----",
+    "LATER=()",
+    "FAILED=()",
+    'later() { LATER+=("$1"); note "$1" left "$2"; log "$1: left for later, $2"; }',
+    "# Whether a repository can be set up now: cloned, and every secret its env file names set in this",
+    "# environment (read by name, never written anywhere else). Else it is left for later, and 1.",
+    "ready() { # name dir [secret-name ...]",
+    '  local name="$1" dir="$2"; shift 2',
+    `  if [ ! -d "$dir/.git" ]; then later "$name" "${model.alone ? "this is not a git checkout" : "not cloned: add it to the session (or select every repository of the fleet), then run this script again"}"; return 1; fi`,
+    "  local missing=() s",
+    '  for s in "$@"; do if [ -z "${!s:-}" ]; then missing+=("$s"); fi; done',
+    '  if [ "${#missing[@]}" -gt 0 ]; then later "$name" "these secrets are not set in this environment: ${missing[*]} (set them as the environment\'s own variables, never in a conversation, then run this script again)"; return 1; fi',
+    "}",
+    "",
+  );
+
+  // The prerequisites.
+  add(
+    "# ---- prerequisites ----",
+    "to_install=()",
+    'need() { if ! command -v "$1" >/dev/null 2>&1; then to_install+=("$2"); fi; }',
+    "need git git",
+    "need curl curl",
+    "need jq jq",
+    "need runuser util-linux",
+    ...(model.alone
+      ? []
+      : [
+          "# ssh-keygen: the HQ's own tests mint host keys with it.",
+          "need ssh-keygen openssh-client",
+        ]),
+    "if [ ! -e /etc/ssl/certs/ca-certificates.crt ]; then to_install+=(ca-certificates); fi",
+  );
+  for (const p of model.apt) add(`need ${q(p)} ${q(p)}`);
+  if (model.postgres) {
+    add("need pg_lsclusters postgresql", "need psql postgresql-client");
+  }
+  add(
+    'if [ "${#to_install[@]}" -gt 0 ]; then',
+    '  command -v apt-get >/dev/null 2>&1 || die "this sandbox needs ${to_install[*]} and has no apt-get: install them, then run this again"',
+    "  export DEBIAN_FRONTEND=noninteractive",
+    "  apt-get update -qq",
+    '  apt-get install -y --no-install-recommends "${to_install[@]}"',
+    "fi",
+    "",
+  );
+
+  // Node and pnpm: the HQ's own command needs them on every fleet; the Features that install with
+  // pnpm also need the pnpm the base image pins, activated through corepack.
+  if (!model.alone)
+    add(
+      "# ---- Node and pnpm: the HQ's own command (pnpm hq), and the Features that install with pnpm ----",
+      'command -v node >/dev/null 2>&1 || die "this script needs Node 18 or later (the HQ\'s own command runs on it) and this sandbox has none: install Node (corepack comes with it), then run this again"',
+      'if [ "$(node -p \'Number(process.versions.node.split(".")[0])\')" -lt 18 ]; then die "Node 18 or later is needed, this sandbox has $(node --version)"; fi',
+      "if ! command -v pnpm >/dev/null 2>&1; then",
+      '  command -v corepack >/dev/null 2>&1 || die "pnpm is needed and this sandbox has none, and no corepack (it comes with Node) to get it: install pnpm, then run this again"',
+      "  corepack enable --install-directory /usr/local/bin pnpm",
+      "fi",
+    );
+  if (model.node)
+    add(
+      `PNPM_VERSION=${q(model.pnpm)}`,
+      "# The Features install with the pnpm the base image pins (their flags are that version's), so a",
+      "# pnpm of another version is not used: the pinned one is activated through corepack.",
+      'have_pnpm="$(COREPACK_ENABLE_NETWORK=0 pnpm --version 2>/dev/null || true)"',
+      'if [ "$have_pnpm" != "$PNPM_VERSION" ]; then',
+      '  command -v corepack >/dev/null 2>&1 || die "pnpm $PNPM_VERSION is needed and this sandbox has ${have_pnpm:-none}, and no corepack (it comes with Node) to get it: install pnpm $PNPM_VERSION, then run this again"',
+      '  log "pnpm $PNPM_VERSION, through corepack"',
+      '  corepack prepare "pnpm@$PNPM_VERSION" --activate',
+      '  have_pnpm="$(COREPACK_ENABLE_NETWORK=0 pnpm --version 2>/dev/null || true)"',
+      '  [ "$have_pnpm" = "$PNPM_VERSION" ] || die "pnpm is ${have_pnpm:-not working} after corepack activated $PNPM_VERSION"',
+      "fi",
+    );
+  add("");
+
+  // Clone.
+  if (model.alone)
+    model.repos.forEach((r, n) => {
+      add(`DIR_${n}="$(repo_dir ${q(r.path)})"`, "");
+    });
+  else addSiblings(model, add);
 
   // Features.
   if (model.steps.length > 0) {
@@ -438,6 +557,12 @@ export function renderSetupScript(model: InPlaceModel): string {
   add(
     "# ---- each repository's env file, then its hooks ----",
     "write_env() { # function file",
+    ...(model.alone
+      ? [
+          "  # A file a person wrote is theirs: it is used as it is.",
+          `  if [ -s "$2" ] && [ "$(head -n 1 "$2")" != ${q(ENV_HEADER)} ]; then log "$2 is not this script's: used as it is"; return 0; fi`,
+        ]
+      : []),
     '  local tmp; tmp="$(mktemp)"',
     '  "$1" > "$tmp" || { rm -f "$tmp"; return 1; }',
     '  if ! cmp -s "$tmp" "$2"; then',
@@ -490,24 +615,44 @@ export function renderSetupScript(model: InPlaceModel): string {
     'marker_of() { printf \'%s/hq-%s\' "$(as_dev git -C "$1" rev-parse --absolute-git-dir)" "$2"; }',
     "# A repository's dependencies, from its lockfile (a pod takes them from its image). A private git dependency",
     "# that names ssh is fetched over https, as the image build does.",
-    "install_deps() { # repo dir",
-    '  local dir="$2" sum marker n="${GIT_CONFIG_COUNT:-0}"',
-    '  if [ ! -f "$dir/pnpm-lock.yaml" ] || [ ! -f "$dir/package.json" ]; then return 0; fi',
-    "  # A link into an image that is not here is not an install.",
-    '  if [ -L "$dir/node_modules" ]; then',
-    '    if [ -e "$dir/node_modules" ]; then return 0; fi',
-    '    rm -f "$dir/node_modules"',
-    "  fi",
-    '  sum="$(cat "$dir/pnpm-lock.yaml" "$dir/package.json" | sha256sum | cut -c1-12)"',
-    '  marker="$(marker_of "$dir" "dependencies-$sum")"',
-    '  if [ -e "$marker" ] && [ -d "$dir/node_modules" ]; then return 0; fi',
-    '  log "$1: dependencies, from its lockfile"',
-    '  if ! (cd "$dir" && as_dev env COREPACK_ENABLE_DOWNLOAD_PROMPT=0 GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=$((n + 2)) \\',
+    "from_lockfile() { # dir command ...",
+    '  local dir="$1" n="${GIT_CONFIG_COUNT:-0}"; shift',
+    '  (cd "$dir" && as_dev env COREPACK_ENABLE_DOWNLOAD_PROMPT=0 GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=$((n + 2)) \\',
     '    "GIT_CONFIG_KEY_$n=url.https://github.com/.insteadOf" "GIT_CONFIG_VALUE_$n=git@github.com:" \\',
     '    "GIT_CONFIG_KEY_$((n + 1))=url.https://github.com/.insteadOf" "GIT_CONFIG_VALUE_$((n + 1))=ssh://git@github.com/" \\',
-    "    pnpm install --frozen-lockfile --config.confirmModulesPurge=false); then",
-    '    WHY="pnpm install --frozen-lockfile failed"; printf \'error: %s\\n\' "$1: $WHY" >&2; return 1',
+    '    "$@")',
+    "}",
+    "install_deps() { # repo dir",
+    '  local dir="$2" lock="" out=node_modules tool sum marker cmd=()',
+    "  for lock in pnpm-lock.yaml package-lock.json yarn.lock uv.lock ''; do",
+    '    if [ -n "$lock" ] && [ -f "$dir/$lock" ]; then break; fi',
+    "  done",
+    '  case "$lock" in',
+    "    pnpm-lock.yaml) cmd=(pnpm install --frozen-lockfile --config.confirmModulesPurge=false) ;;",
+    "    package-lock.json) cmd=(npm ci --no-audit --no-fund) ;;",
+    "    yarn.lock) cmd=(yarn install --immutable)",
+    "      if grep -q '^# yarn lockfile v1' \"$dir/yarn.lock\"; then cmd=(yarn install --frozen-lockfile); fi ;;",
+    "    uv.lock) cmd=(uv sync --frozen); out=.venv ;;",
+    "    *) return 0 ;;",
+    "  esac",
+    '  if [ "$out" = node_modules ] && [ ! -f "$dir/package.json" ]; then return 0; fi',
+    "  # A link into an image that is not here is not an install.",
+    '  if [ -L "$dir/$out" ]; then',
+    '    if [ -e "$dir/$out" ]; then return 0; fi',
+    '    rm -f "$dir/$out"',
     "  fi",
+    '  sum="$(cat "$dir/$lock" "$dir/package.json" 2>/dev/null | sha256sum | cut -c1-12)"',
+    '  marker="$(marker_of "$dir" "dependencies-$sum")"',
+    '  if [ -e "$marker" ] && [ -d "$dir/$out" ]; then return 0; fi',
+    '  tool="${cmd[0]}"',
+    '  if ! command -v "$tool" >/dev/null 2>&1; then',
+    '    case "$tool" in',
+    '      pnpm | yarn) if command -v corepack >/dev/null 2>&1; then corepack enable --install-directory /usr/local/bin "$tool"; fi ;;',
+    "    esac",
+    '    if ! command -v "$tool" >/dev/null 2>&1; then WHY="$lock needs $tool and this sandbox has none"; printf \'error: %s\\n\' "$1: $WHY" >&2; return 1; fi',
+    "  fi",
+    '  log "$1: dependencies, from its lockfile"',
+    '  if ! from_lockfile "$dir" "${cmd[@]}"; then WHY="${cmd[*]} failed"; printf \'error: %s\\n\' "$1: $WHY" >&2; return 1; fi',
     '  : > "$marker"',
     "}",
     "",
@@ -553,7 +698,7 @@ export function renderSetupScript(model: InPlaceModel): string {
     );
   });
   add(
-    'if [ "${#LATER[@]}" -gt 0 ]; then log "left for later: ${LATER[*]} (hq status --brief says what makes each)"; fi',
+    `if [ "\${#LATER[@]}" -gt 0 ]; then log "left for later: \${LATER[*]}${model.alone ? "" : " (hq status --brief says what makes each)"}"; fi`,
     'if [ "${#FAILED[@]}" -gt 0 ]; then die "not set up: ${FAILED[*]} (read the log above, then run this script again)"; fi',
     "log 'done'",
     "",
@@ -571,6 +716,9 @@ export function renderLimits(model: InPlaceModel): string[] {
 
 const SCRIPT_PATH = ".hq/sandbox-setup.sh";
 
+/** The same script for one repository on its own (`setup repo`). */
+export const STARTER_SCRIPT = ".devcontainer/sandbox-setup.sh";
+
 /**
  * The environment file Antigravity's remote agents read from the repository they start in:
  * the setup script before the session, and a terminal for each repository's processes.
@@ -586,7 +734,9 @@ export function antigravityEnvironment(
         .filter((r) => r.envFile !== undefined)
         .map((r) => ({
           name: r.name,
-          command: `bash ${script} --up ${r.name}`,
+          // The process of the default port is the app's own server. A test lane starts it itself and would take one
+          // that is up already for its own, so the agent starts it, by name, when it wants it.
+          command: `bash ${script} --up ${r.name}${r.server ? ` --but ${r.server}` : ""}`,
         })),
     },
     null,
@@ -654,7 +804,7 @@ export function platformGuidance(
         "  starting, hence `|| true`: what the script left for later, `hq status --brief` says again in the session.",
         "  A repository's credentials for other hosts (`egress.proxy.secrets`) are not variables: its env file holds a token and",
         "  Claude Code's own proxy swaps the real value in. Save each as the environment's network secret for its host",
-        "  (`hq status --brief` lists the host and the header; the agent asks for it with its credential form, never in the",
+        "  (`hq doctor` lists the host and the header; the agent asks for it with its credential form, never in the",
         "  conversation). A secret that has no host is the environment's own variable, set in the same place; this script reads it by name.",
         ...(needs && needs.secrets.length > 0
           ? [
@@ -693,7 +843,8 @@ export function platformGuidance(
     case "antigravity":
       return [
         `Antigravity remote agents: commit ${ANTIGRAVITY_FILE} beside the script (\`--platform antigravity --out ${ANTIGRAVITY_FILE}\` writes it).`,
-        `  It runs ${file} before the session and gives each repository's processes a terminal (\`--up\`).`,
+        `  It runs ${file} before the session and gives each repository's processes a terminal (\`--up\`), all but its server,`,
+        "  which a test lane starts itself: `--up <repository> <process>` starts it, `--down` stops it.",
         "  Add every repository of the fleet to the project (they are under one GitHub owner), and set the project's",
         "  setup script to the same line. No proxy swaps a token for a credential there either.",
         ...hostLines(needs, "Hosts its network access has to allow:"),

@@ -88,7 +88,7 @@ export function lockAdvice(
 ): string[] {
   if (reading.state === "FREE") return [];
   const config = at.config ?? "<orchestrator.config.ts>";
-  const command = `orchestrator infra unlock --config ${config} --stage ${at.stage} --yes`;
+  const command = `hq infra unlock --config ${config} --stage ${at.stage} --yes`;
   if (reading.state === "STALE")
     return [
       `the stage's state lock is STALE (held ${reading.ageMs !== undefined ? humanAge(reading.ageMs) : "too long"}, longer than the ${humanAge(LOCK_TIMEOUT_MS)} a run may take): the run that took it is gone.`,

@@ -115,6 +115,7 @@ describe("schemas/factory-fleet.v1.json", () => {
       "owner",
       "pod",
       "ref",
+      "skills",
       "url",
     ]);
     // `devcontainer`: a path (the default) OR `false` — a workspace entry.

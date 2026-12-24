@@ -8,7 +8,7 @@ import { OWNER_NAME, OWNER_URL, REPO, REPO_URL, formatCount, useRepoStats, type 
 
 // The clone command on one line with a copy button. On a narrow screen the line scrolls sideways
 // instead of breaking, so the command reads as one command; the button copies it either way.
-function CloneLine({ command }: { command: string }) {
+function CloneLine({ command, what = "clone" }: { command: string; what?: string }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
@@ -26,7 +26,7 @@ function CloneLine({ command }: { command: string }) {
   return (
     <div className="hq-clone">
       <code><span aria-hidden="true">$</span> {command}</code>
-      <button type="button" className="hq-clone-copy" onClick={copy} aria-label={copied ? "Copied" : "Copy the clone command"}>
+      <button type="button" className="hq-clone-copy" onClick={copy} aria-label={copied ? "Copied" : `Copy the ${what} command`}>
         {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
       </button>
       <span className="hq-sr" role="status">{copied ? "Copied" : ""}</span>
@@ -50,6 +50,7 @@ declare const __SITE_ORIGIN__: string;
 const setupPrompt = () =>
   `Set up HQ for my projects. Fetch ${new URL("/setup.md", __SITE_ORIGIN__ || window.location.href).href} and follow it step by step. Show me each command that creates, deletes or stores anything, and wait for my yes before you run it. Never ask me to paste a secret into this chat.`;
 const AGENT_SETUP_URL = `${REPO_URL}/blob/main/docs/agent-setup.md`;
+const GROWING_URL = `${REPO_URL}/blob/main/docs/growing.md`;
 const ISSUES_URL = `${REPO_URL}/issues`;
 const NEW_ISSUE_URL = `${REPO_URL}/issues/new`;
 const RELEASES_URL = `${REPO_URL}/releases`;
@@ -86,6 +87,14 @@ const HOSTS: { id: string; label: string; note: string; steps: Step[] }[] = [
       { comment: "open a shell in it", command: "pnpm hq container shell --host local --user you --repo ../app/.devcontainer/devcontainer.json" },
     ],
   },
+];
+
+/** The four steps a person grows through, with the names every page uses (docs/growing.md, `hq help`). */
+const PATH = [
+  { icon: BookOpen, title: "One repository", get: "Every cloud agent session of it starts set up: tools, database, environment and dependencies.", need: "a repository on GitHub.", command: "hq setup repo" },
+  { icon: Network, title: "Several repositories", get: "One session sees them all, with one set of rules, every skill and one check across them.", need: "your own copy of HQ, on GitHub.", command: "hq setup fleet" },
+  { icon: ShieldCheck, title: "Your own server", get: "A pod that stays up when the session ends. Open it from a phone, a browser or your editor.", need: "a server or a cloud account, and a domain.", command: "hq setup host" },
+  { icon: UserCheck, title: "Your team", get: "A pod for each person, and boards where people and agents share the work.", need: "the GitHub login of each person.", command: "hq team add" },
 ];
 
 const DEFAULTS = [
@@ -312,6 +321,7 @@ export default function HqRepo() {
       <header className="hq-top">
         <a className="hq-wordmark" href="#hq-main" aria-label="HQ, back to the top"><Wordmark /></a>
         <nav className="hq-nav" aria-label="On this page">
+          <a href="#path">Path</a>
           <a href="#inside">Inside</a>
           <a href="#start">Get started</a>
           <a href="#community">Community</a>
@@ -329,7 +339,7 @@ export default function HqRepo() {
             <p className="hq-eyebrow"><span>open source</span><span>Apache-2.0</span><span>made by {OWNER_NAME}</span></p>
             <h1>Your team's headquarters.</h1>
             <p className="hq-lede">
-              Dev environments on your own servers, with Claude Code, Codex and the Antigravity CLI in each one. Everyone uses their own agent subscriptions, and people and agents work together on shared boards.
+              Dev environments on your own servers, with Claude Code, Codex and the Antigravity CLI in each one. Everyone uses their own agent subscriptions, and people and agents work together on shared boards. Start alone, with one repository.
             </p>
             <div className="hq-actions">
               {starButton}
@@ -365,15 +375,37 @@ export default function HqRepo() {
           <Stats state={state} />
         </section>
 
+        <section className="hq-section hq-reveal" id="path">
+          <Heading n="01" kicker="path" title="Start with one repository. Grow when you need to.">
+            <p>Four steps, and each one is useful by itself. Every command shows what it would do before it does it, and <code>hq status</code> says where you are and what comes next.</p>
+          </Heading>
+          <CloneLine what="install" command={`curl -fsSL ${new URL("/install.sh", __SITE_ORIGIN__ || window.location.href).href} | sh`} />
+          <ol className="hq-cards hq-path">
+            {PATH.map(({ icon: Icon, title, get, need, command }, i) => (
+              <li key={title} className="hq-card">
+                <span className="hq-code" aria-hidden="true">STEP.{String(i + 1).padStart(2, "0")}</span>
+                <Icon aria-hidden="true" />
+                <h3>{title}</h3>
+                <p>{get}</p>
+                <p className="hq-need"><b>You need</b> {need}</p>
+                <code>{command}</code>
+              </li>
+            ))}
+          </ol>
+          <div className="hq-text-links">
+            <a className="hq-text-link" href={GROWING_URL} target="_blank" rel="noreferrer">Read the whole path <ArrowUpRight aria-hidden="true" /></a>
+          </div>
+        </section>
+
         <section className="hq-section hq-reveal" id="inside">
-          <Heading n="01" kicker="inside" title="A few files you own. Tools that do the rest.">
+          <Heading n="02" kicker="inside" title="A few files you own. Tools that do the rest.">
             <p>You edit four things. Everything else ships with each release. Click a folder to see what it does.</p>
           </Heading>
           <RepoMap />
         </section>
 
         <section className="hq-section hq-reveal hq-split" id="start">
-          <Heading n="02" kicker="setup" title="Five commands to your first pod.">
+          <Heading n="03" kicker="setup" title="Five commands to your first pod.">
             <p>
               Pick where the host runs: a server you own, or this machine to try it first. On a server, the first three only write files and
               list what is missing. <code>host up</code> creates the server's resources, and you run it yourself. The quickstart has every
@@ -390,14 +422,14 @@ export default function HqRepo() {
         </section>
 
         <section className="hq-section hq-reveal">
-          <Heading n="03" kicker="security" title="Locked down out of the box.">
+          <Heading n="04" kicker="security" title="Locked down out of the box.">
             <p>These are the defaults, not options to find. A pod whose network rule cannot be written does not start.</p>
           </Heading>
           <Cards code="SEC" items={DEFAULTS} />
         </section>
 
         <section className="hq-section hq-reveal hq-agents">
-          <Heading n="04" kicker="agents" title="Claude Code, Codex and Antigravity in every pod.">
+          <Heading n="05" kicker="agents" title="Claude Code, Codex and Antigravity in every pod.">
             <p>
               All three read the same <code>AGENTS.md</code> and the same skills, so it doesn't matter which one picks up a task.
               Each developer uses their own subscription for each one, with no API key and no shared credential. Each agent signs in once, from the app's chat or in the pod.
@@ -415,7 +447,7 @@ export default function HqRepo() {
         </section>
 
         <section className="hq-section hq-reveal hq-teams">
-          <Heading n="05" kicker="teams" title="Your whole team on one board.">
+          <Heading n="06" kicker="teams" title="Your whole team on one board.">
             <p>
               People and agents meet on boards served by your own gateway: channels, threads and tasks, with a live feed.
               Everyone you admit signs in with GitHub.
@@ -425,7 +457,7 @@ export default function HqRepo() {
         </section>
 
         <section className="hq-section hq-reveal hq-community" id="community">
-          <Heading n="06" kicker="community" title="What should HQ do next?">
+          <Heading n="07" kicker="community" title="What should HQ do next?">
             <p>
               Found a bug? Missing something? Built something cool with it? Open an issue. Every issue is read,
               and fixes land in the next release.
@@ -444,7 +476,7 @@ export default function HqRepo() {
         </section>
 
         <section className="hq-section hq-reveal hq-ships">
-          <Heading n="07" kicker="releases" title="Upgrading is one merge." />
+          <Heading n="08" kicker="releases" title="Upgrading is one merge." />
           <div className="hq-ship-grid">
             {SHIPS.map(({ icon: Icon, title, text }, i) => (
               <div key={title} className="hq-ship">

@@ -117,7 +117,7 @@ export interface Where {
 function setCommands(names: readonly string[], where: Where): string[] {
   return names.map(
     (n) =>
-      `  orchestrator infra secrets set ${n} --config ${where.config} --stage ${where.stage}`,
+      `  hq infra secrets set ${n} --config ${where.config} --stage ${where.stage}`,
   );
 }
 
@@ -145,7 +145,7 @@ export function renderMissing(
     const ensurable = missing.some((m) => m.generate);
     lines.push(
       `or let the orchestrator ${ensurable ? "generate what it can and " : ""}store what you give it in a private (0600) values file:`,
-      `  orchestrator infra secrets ensure --config ${where.config} --stage ${where.stage} [--values-file <file>]`,
+      `  hq infra secrets ensure --config ${where.config} --stage ${where.stage} [--values-file <file>]`,
     );
   }
   return lines.join("\n");

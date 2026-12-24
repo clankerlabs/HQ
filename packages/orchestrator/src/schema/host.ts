@@ -927,7 +927,7 @@ const Access = z
             : `one of ${ACCESS_PROVIDERS.join(", ")}`,
       })
       .describe(
-        "How other people reach the host and its pods. `tailscale`: the host and each pod join your tailnet as devices, and the engine reaches the host over it too. `none` (default): no network of its own; on `transport.provider: local` a pod is opened with `orchestrator container shell`, and on `transport.provider: ssh` the engine logs in on the host's public address and a pod is reached with the ssh line `container provision` prints.",
+        "How other people reach the host and its pods. `tailscale`: the host and each pod join your tailnet as devices, and the engine reaches the host over it too. `none` (default): no network of its own; on `transport.provider: local` a pod is opened with `hq container shell`, and on `transport.provider: ssh` the engine logs in on the host's public address and a pod is reached with the ssh line `container provision` prints.",
       ),
     tailscale: z
       .object({
@@ -946,10 +946,10 @@ const Access = z
           )
           .optional()
           .describe(
-            "The tag developers' pods join with. Default: `tag`, the host's own. With a tag of their own the tailnet policy can say people reach pods and nothing from the host or a pod reaches anyone (`orchestrator setup tailnet-policy` prints and checks it). A device keeps the tag it joined with until it joins again.",
+            "The tag developers' pods join with. Default: `tag`, the host's own. With a tag of their own the tailnet policy can say people reach pods and nothing from the host or a pod reaches anyone (`hq setup tailnet-policy` prints and checks it). A device keeps the tag it joined with until it joins again.",
           ),
         group: TailnetGroup.optional().describe(
-          "The tailnet group of this team's people, such as `group:acme-devs`. With several teams on one tailnet each names its own group and the policy lets that group reach that team's pods and no one else's (`orchestrator setup tailnet-policy --against`). Default: every member of the tailnet.",
+          "The tailnet group of this team's people, such as `group:acme-devs`. With several teams on one tailnet each names its own group and the policy lets that group reach that team's pods and no one else's (`hq setup tailnet-policy --against`). Default: every member of the tailnet.",
         ),
         registration: z
           .object({
@@ -1060,7 +1060,7 @@ const Secrets = z
           .min(1)
           .optional()
           .describe(
-            "The KMS key (id, ARN or alias) a secret `orchestrator secrets set` creates is encrypted with; default the service's own key.",
+            "The KMS key (id, ARN or alias) a secret `hq secrets set` creates is encrypted with; default the service's own key.",
           ),
       })
       .strict()
@@ -1400,7 +1400,7 @@ const HostResources = z
                 secretAccessKey: "secret:R2_SECRET_ACCESS_KEY",
               })
               .describe(
-                "The S3-API token pair for this bucket (an R2 API token is not a Pulumi resource; it is minted once in the dashboard and held in the secrets provider). Read by containers via `exports` and by `orchestrator resources destroy` to empty the bucket.",
+                "The S3-API token pair for this bucket (an R2 API token is not a Pulumi resource; it is minted once in the dashboard and held in the secrets provider). Read by containers via `exports` and by `hq resources destroy` to empty the bucket.",
               ),
           })
           .strict(),
@@ -1736,7 +1736,7 @@ const Gateway = z
       ),
     identity: GatewayIdentity.optional().describe(
       experimental(
-        "This gateway's name and signing key among other gateways (peers): it signs short-lived tokens that name it and the gateway they are for. The private key is a stored value of the host (`secret:gatewayIdentityKey`, minted with `orchestrator secrets rotate GATEWAY_IDENTITY_KEY --yes`), the same on every node of a cluster. Needed when `peers` is set.",
+        "This gateway's name and signing key among other gateways (peers): it signs short-lived tokens that name it and the gateway they are for. The private key is a stored value of the host (`secret:gatewayIdentityKey`, minted with `hq secrets rotate GATEWAY_IDENTITY_KEY --yes`), the same on every node of a cluster. Needed when `peers` is set.",
       ),
     ),
     peers: z
@@ -1822,7 +1822,7 @@ const Gateway = z
       .max(999_999_999)
       .optional()
       .describe(
-        "The broker epoch (default 0): a counter that ends every pod's broker capability when it is raised, without rotating the broker secret. gateway accepts only capabilities minted at its epoch, so raise it here, converge, and re-provision the pods (`orchestrator container provision`) to hand out new ones. Every provision also signs the capability an end date 90 days out, and gateway always checks an end date that is present, at every epoch: one that is wrong or past is refused. A capability with no end date (a pod provisioned by an older engine) is accepted unless `brokerRequireExpiry` is on, so a pod must be provisioned again within 90 days.",
+        "The broker epoch (default 0): a counter that ends every pod's broker capability when it is raised, without rotating the broker secret. gateway accepts only capabilities minted at its epoch, so raise it here, converge, and re-provision the pods (`hq container provision`) to hand out new ones. Every provision also signs the capability an end date 90 days out, and gateway always checks an end date that is present, at every epoch: one that is wrong or past is refused. A capability with no end date (a pod provisioned by an older engine) is accepted unless `brokerRequireExpiry` is on, so a pod must be provisioned again within 90 days.",
       ),
     brokerRequireExpiry: z
       .boolean()
@@ -2206,7 +2206,7 @@ export const HostSpecSchema = z
             )
             .optional()
             .describe(
-              "The registry namespace this host's images come from: the one your own image pipeline pushes to (`ghcr.io/acme`). `gateway.image` defaults to `<namespace>/factory-gateway` and `image.netImage` to `<namespace>/factory-base:<float>`. Absent: this replica's own namespace (`replica.json`), kept as the default for one release; `orchestrator doctor` warns while a host relies on it. `localhost/hq` (for a host on this machine: `transport.provider: local`, or a kind cluster made in it): the images are built on the machine with `hq host images` and never pulled.",
+              "The registry namespace this host's images come from: the one your own image pipeline pushes to (`ghcr.io/acme`). `gateway.image` defaults to `<namespace>/factory-gateway` and `image.netImage` to `<namespace>/factory-base:<float>`. Absent: this replica's own namespace (`replica.json`), kept as the default for one release; `hq doctor` warns while a host relies on it. `localhost/hq` (for a host on this machine: `transport.provider: local`, or a kind cluster made in it): the images are built on the machine with `hq host images` and never pulled.",
             ),
           netImage: z
             .string()

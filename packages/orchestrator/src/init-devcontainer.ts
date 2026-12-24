@@ -39,6 +39,10 @@ export interface InitDevcontainerOptions {
   ports?: readonly string[] | undefined;
   /** Add the container-local database. */
   postgres?: boolean | undefined;
+  /** The `services` block itself, where a caller knows more than `postgres` says. */
+  services?: Readonly<Record<string, unknown>> | undefined;
+  /** Write nothing: the text is in the result. */
+  dryRun?: boolean | undefined;
   /** The engine versions the file is written for; default: the running engine's major. */
   engine?: string | undefined;
 }
@@ -50,6 +54,8 @@ export interface InitDevcontainerResult {
   errors: string[];
   warnings: string[];
   next: string[];
+  /** The file's text (absent on a refusal). */
+  text?: string;
   /** The ports the file declares (absent on a refusal). */
   ports?: InitPort[];
 }
@@ -83,6 +89,16 @@ export function parsePort(arg: string): InitPort | string {
     ...(isPublic ? { public: true } : {}),
     ...(health !== undefined ? { health } : {}),
   };
+}
+
+/** A JSON object on one line, spaced as the template's own lines are: `{ "postgres": {} }`. */
+function jsonLine(value: unknown): string {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return JSON.stringify(value);
+  const entries = Object.entries(value).map(
+    ([k, v]) => `${JSON.stringify(k)}: ${jsonLine(v)}`,
+  );
+  return entries.length ? `{ ${entries.join(", ")} }` : "{}";
 }
 
 export function initDevcontainer(
@@ -155,6 +171,7 @@ export function initDevcontainer(
     return fail();
   }
 
+  const services = opts.services ?? (opts.postgres ? { postgres: {} } : {});
   const text = renderTemplate(
     fs.readFileSync(path.join(TEMPLATE_DIR, "devcontainer.json.tpl"), "utf8"),
     {
@@ -163,7 +180,7 @@ export function initDevcontainer(
       schemaUrl: schemaId("devcontainer-customizations.v1.json"),
       engineRange: engine,
       name,
-      postgres: opts.postgres ? "1" : undefined,
+      services: Object.keys(services).length ? jsonLine(services) : undefined,
       ...devcontainerPortValues(ports),
     },
   );
@@ -178,11 +195,14 @@ export function initDevcontainer(
     errors.push(...read.errors);
     return fail();
   }
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, text, { flag: "wx" });
+  if (opts.dryRun !== true) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text, { flag: "wx" });
+  }
   return {
     ok: true,
-    written: [DEVCONTAINER_FILE],
+    written: opts.dryRun === true ? [] : [DEVCONTAINER_FILE],
+    text,
     errors: [],
     warnings: read.warnings,
     next: nextSteps(ports, opts, name),
@@ -223,8 +243,8 @@ function nextSteps(
       "`--postgres` adds the container's own database, named `app`; to put its URL in an environment variable add `exports` under `customizations.orchestrator.services.postgres`",
     );
   next.push(
-    `check it: \`orchestrator validate ${path.join(opts.dir, DEVCONTAINER_FILE)} --host <host>\``,
-    `add the repository to the host owner's fleet file: \`orchestrator init fleet\` writes one, or add an entry to \`${FLEET_FILE}\``,
+    `check it: \`hq validate ${path.join(opts.dir, DEVCONTAINER_FILE)} --host <host>\``,
+    `add the repository to the host owner's fleet file: \`hq init fleet\` writes one, or add an entry to \`${FLEET_FILE}\``,
   );
   return next;
 }

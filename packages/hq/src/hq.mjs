@@ -33,6 +33,10 @@
 //   anywhere else   it runs the coordinator client it carries (dist/coordinator, copied in when the
 //                   package is packed), and an engine verb says where the engine is.
 //
+// The installer (apps/hqrepo/install.sh, `curl … | sh`) puts a whole release on the machine, engine included,
+// behind a command that sets HQ_INSTALLED=1. That hq is a launcher too: in an HQ this user trusts it hands
+// over, and anywhere else it runs the release it is part of.
+//
 // HQ_HANDOVER=0 keeps the launcher from handing over. A handover says so in one line on stderr.
 //
 // Four verbs are hq's own, because they are about both parts or about hq itself: `status` (the HQ,
@@ -42,7 +46,17 @@
 // coordinator's sign-ins, one exit code), `skills` (the siblings' skills linked into the HQ's skills
 // folder, src/skills.mjs) and `trust` / `untrust`. The first two ask the parts through their own commands.
 import { agentChecks, runRecord, scriptHasRun, stateLine } from "./agents.mjs";
-import { gapsOf, nextLines, SANDBOX_SCRIPT_FILE } from "./next.mjs";
+import { suggestion } from "./near.mjs";
+import {
+  gapsOf,
+  gatewayOf,
+  hasStarter,
+  nextLines,
+  SANDBOX_SCRIPT_FILE,
+  stepLines,
+  stepOf,
+  STEPS,
+} from "./next.mjs";
 import { platformOf } from "./platforms.mjs";
 import { hqRepoDir, syncLines, syncLinks } from "./skills.mjs";
 import { spawn, spawnSync } from "node:child_process";
@@ -83,6 +97,7 @@ export const ENGINE_VERBS = [
   "secrets",
   "state",
   "setup",
+  "team",
   "bootstrap",
   "infra",
   "init",
@@ -118,7 +133,7 @@ const NEVER_HANDED_OVER = [
 const CREATING_VERBS = ["init", "setup", "bootstrap"];
 
 const STATUS_USAGE =
-  "usage: hq status [--json]   hq status --brief\n  what is here: the HQ, the gateways this machine is signed in to, the pod it runs in (exit 0 whatever is absent)\n  --brief: what a session reads first: each checkout's branch and distance from the trunk, stray worktrees, what is amiss for the agent tools, and what is missing here\n";
+  "usage: hq status [--json]   hq status --brief\n  where you are (which of the four steps) and the one next thing to do; and what is here: the HQ, the gateways this machine is signed in to, the pod it runs in (exit 0 whatever is absent)\n  --brief: what a session reads first: each checkout's branch and distance from the trunk, stray worktrees, what is amiss for the agent tools, and what is missing here\n";
 const SKILLS_USAGE =
   "usage: hq skills sync [--json] [--dry-run]\n  link every sibling's skills into the HQ's skills folder as <repo>--<skill>, and remove the links whose skill is gone; exit 3 when a folder of that name is not a link\n";
 const TRUST_USAGE =
@@ -145,7 +160,8 @@ async function verbTable(env) {
   return file ? import(pathToFileURL(file).href) : null;
 }
 
-function usage(table) {
+/** Every verb, by the part that has it (`hq help --all`). */
+function allVerbs(table) {
   const rows = [];
   for (const group of table?.GROUPS ?? []) {
     if (group === "Other") continue;
@@ -179,11 +195,59 @@ function usage(table) {
   return `usage: hq <verb> [args]   (options go after the verb; hq <verb> --help for one)\n\n${lines.join("\n")}\n`;
 }
 
-async function usageError(message, env) {
-  process.stderr.write(
-    `error: ${printable(message)}\n\n${usage(await verbTable(env))}`,
-  );
+/** The verbs of most days, one line each. */
+const EVERY_DAY = [
+  ["hq status", "where you are, and the one next thing to do"],
+  ["hq doctor", "what is wrong here, and how to fix it"],
+  ["hq fleet list", "the repositories, and which are checked out"],
+  ["hq fleet clone", "fetch the ones that are not"],
+  ["hq team list", "who may hold a pod"],
+  ["hq login", "sign in to your team's gateway"],
+  ["hq board", "read and post on the team's board"],
+  ["hq pod status", "the pod you are in"],
+  ["hq worktree add <label>", "a second set of checkouts, for parallel work"],
+];
+
+/** The short help: the four steps with their commands, then the everyday verbs. Fits a small screen. */
+function usage(env) {
+  // A pod has no engine: the steps are taken from the HQ.
+  const steps = engineBin(env) || standalone(env) ? STEPS : [];
+  const rows = steps.map((s) => [s.command.split(" --repo")[0], s]);
+  const w = Math.max(...[...rows, ...EVERY_DAY].map(([c]) => c.length));
+  return [
+    "usage: hq <verb> [args]   (hq <verb> --help for one, hq help --all for every verb)",
+    ...(rows.length
+      ? [
+          "",
+          "Start with one repository, and go on when you need to. Each shows what it would do; add --write to do it.",
+          "The server's writes its own file, and creates nothing until you approve its preview.",
+          ...rows.map(
+            ([c, s], i) => `  ${c.padEnd(w)}  ${i + 1}. ${s.name}: ${s.gives}`,
+          ),
+          "  A pod is your repositories in containers. <login> is a GitHub login. <name> is what you have:",
+          "  docker, ssh, hetzner, aws, kubernetes or kind (hq profiles says what each needs).",
+        ]
+      : []),
+    "",
+    "Every day:",
+    ...EVERY_DAY.map(([c, says]) => `  ${c.padEnd(w)}  ${says}`),
+    "",
+  ].join("\n");
+}
+
+function usageError(message, env) {
+  process.stderr.write(`error: ${printable(message)}\n\n${usage(env)}`);
   return 2;
+}
+
+/** The verb a mistyped one is nearest to, as a line, or nothing. */
+async function didYouMean(verb, env) {
+  const near = suggestion(verb, [
+    ...HQ_VERBS,
+    ...ENGINE_VERBS,
+    ...((await verbTable(env))?.TOP_WORDS ?? []),
+  ]);
+  return near ? `did you mean \`hq ${near}\`?` : "";
 }
 
 function found(override, sibling) {
@@ -210,8 +274,9 @@ const engineBin = (env) =>
     path.join(PKG, "..", "orchestrator", "bin", "orchestrator.js"),
   );
 
-/** This package on its own (installed from the registry or a tarball): no program beside it. */
-const standalone = () =>
+/** An hq that a person installed: from the registry (no program beside it), or a release by the installer. */
+const standalone = (env) =>
+  env.HQ_INSTALLED === "1" ||
   !existsSync(path.join(PKG, "..", "coordinator", "bin", "coordinator.mjs"));
 
 /**
@@ -235,7 +300,7 @@ const shellWord = (p) =>
 function handover(env, verb, cwd = process.cwd()) {
   if (
     env.HQ_HANDOVER === "0" ||
-    !standalone() ||
+    !standalone(env) ||
     NEVER_HANDED_OVER.includes(verb)
   )
     return null;
@@ -327,11 +392,24 @@ function coordinator(env, args) {
 
 async function engine(env, verb, args) {
   const bin = engineBin(env);
-  if (bin) return run(bin, args);
-  if (!ENGINE_VERBS.includes(verb) && !ENGINE_PATHS.includes(verb))
-    return usageError(`unknown verb \`${verb}\``, env);
+  if (bin) {
+    const code = await run(bin, args);
+    // The engine refuses a word it does not know (exit 2); the nearest one is said after it.
+    if (code === 2 && !ENGINE_VERBS.includes(verb)) {
+      const near = await didYouMean(verb, env);
+      if (near) process.stderr.write(`${near}\n`);
+    }
+    return code;
+  }
+  if (!ENGINE_VERBS.includes(verb) && !ENGINE_PATHS.includes(verb)) {
+    const near = await didYouMean(verb, env);
+    return usageError(
+      `unknown verb \`${verb}\`${near ? `: ${near}` : ""}`,
+      env,
+    );
+  }
   process.stderr.write(
-    `error: the engine is not here; run \`pnpm hq ${verb}\` from your HQ (your copy of the HQ repository)\n`,
+    `error: the engine is not here; run \`pnpm hq ${verb}\` from your HQ (your copy of the HQ repository)${standalone(env) ? ", or install all of hq: curl -fsSL https://hqrepo.com/install.sh | sh" : ""}\n`,
   );
   return 2;
 }
@@ -523,20 +601,30 @@ function status(env, args) {
             command: "pnpm install (in the HQ folder)",
           },
         ]
-      : gapsOf(h.list, { record: runRecord(env) });
+      : !h.list && hasStarter(process.cwd())
+        ? []
+        : gapsOf(h.list, { record: runRecord(env) });
+  const step = podOnly
+    ? 0
+    : stepOf(h.list, { starter: hasStarter(process.cwd()) });
   if (json) {
     process.stdout.write(
-      `${JSON.stringify({ version: 1, hq: h.hq, gateways: g.gateways, pod: p.pod, next: gaps }, null, 2)}\n`,
+      `${JSON.stringify({ version: 1, step, hq: h.hq, gateways: g.gateways, pod: p.pod, next: gaps }, null, 2)}\n`,
     );
     return 0;
   }
-  const lines = [];
+  const lines = stepLines(step);
   if (h.hq)
     lines.push(
       `hq: ${h.hq.repository ?? "(no repository)"} at ${h.hq.root}, ${h.hq.repos} repositories` +
         (h.hq.layout?.root ? `, checkouts under ${h.hq.layout.root}` : ""),
     );
-  else lines.push(`hq: none (${h.note})`);
+  else
+    lines.push(
+      step === 1
+        ? "hq: none (one repository on its own needs none)"
+        : `hq: none (${h.note})`,
+    );
   if (g.gateways.length)
     for (const x of g.gateways)
       lines.push(`gateway: ${x.server} as ${x.login ?? "?"}, ${signIn(x)}`);
@@ -554,6 +642,7 @@ function status(env, args) {
   if (!podOnly)
     lines.push(
       ...nextLines(gaps, h.list, {
+        step,
         platform: platformOf(env, scriptHasRun(env)),
       }),
     );
@@ -571,7 +660,7 @@ function sandboxLines(list, env) {
   const lines = [];
   if (runRecord(env))
     lines.push(
-      `sandbox: bash .hq/${SANDBOX_SCRIPT_FILE} --start (services), --in <repository> <command> (with its env file), --up <repository> (its processes)`,
+      `sandbox: bash .hq/${SANDBOX_SCRIPT_FILE} --start (services), --in <repository> <command> (with its env file), --up|--down <repository> (its processes)`,
     );
   const root = hqRepoDir(list);
   const verify = root && path.join(root, "scripts", "verify.mjs");
@@ -589,11 +678,29 @@ function sandboxLines(list, env) {
 }
 
 /**
+ * In a sandbox nobody has signed in (a pod is, by itself): where this HQ has a gateway, the agent can offer the
+ * person to. It reads the saved sign-ins and asks no server.
+ */
+async function boardLines(list, env) {
+  if (platformOf(env, scriptHasRun(env)) === null || env.GATEWAY_TOKEN)
+    return [];
+  const bin = coordinatorBin(env);
+  const client = bin && path.join(path.dirname(bin), "..", "src", "client.mjs");
+  const server = gatewayOf(list);
+  if (!server || !client || !existsSync(client)) return [];
+  const { savedCredential } = await import(pathToFileURL(client).href);
+  if (savedCredential(server, env)) return [];
+  return [
+    `board: not signed in here. If the work needs the team's board, offer the person: pnpm hq login --server ${server} (a link and a code they approve on any device)`,
+  ];
+}
+
+/**
  * `hq status --brief`: what a session reads first (the SessionStart hook prints it). The HQ, then each
  * checkout's branch, distance from the trunk and changes, the findings of the agent checks that are
  * not ok, and what is missing here. No gateway is asked and nothing is fetched. Exit 0 whatever is found.
  */
-function statusBrief(env) {
+async function statusBrief(env) {
   const h = hqPart(env);
   const lines = [];
   if (!h.hq) {
@@ -617,14 +724,16 @@ function statusBrief(env) {
     if (r.present === false) lines.push(`${r.name}: not checked out`);
   const amiss = findings.filter((f) => f.level !== "ok");
   if (amiss.length)
-    for (const f of amiss) lines.push(`agents: ${f.level} ${f.message}`);
+    for (const f of amiss)
+      lines.push(`agents: ${f.level} ${f.brief ?? f.message}`);
   else lines.push("agents: every check ok (hq doctor lists them)");
   lines.push(
     ...nextLines(gapsOf(h.list, { record: runRecord(env) }), h.list, {
+      step: stepOf(h.list),
       platform: platformOf(env, scriptHasRun(env)),
     }),
   );
-  lines.push(...sandboxLines(h.list, env));
+  lines.push(...sandboxLines(h.list, env), ...(await boardLines(h.list, env)));
   process.stdout.write(`${lines.join("\n")}\n`);
   return 0;
 }
@@ -850,6 +959,10 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   if (verb === "trust") return trustVerb(env, rest);
   if (verb === "untrust") return untrustVerb(env, rest);
   const local = handover(env, verb);
+  if (local && !local.bin && engineBin(env) && local.why === "untrusted")
+    process.stderr.write(
+      `hq: the HQ at ${printable(local.root)} holds its own hq, which is used once you trust it (hq trust ${printable(shellWord(local.root))}); this is the installed ${VERSION}\n`,
+    );
   if (local?.bin) {
     // One line says which hq answers: the lines after it are the HQ's own.
     process.stderr.write(
@@ -890,7 +1003,9 @@ async function needsHqCopy(env, argv) {
 async function route(argv, env) {
   const [verb, ...rest] = argv;
   if (verb === undefined || verb === "-h" || verb === "--help") {
-    process.stdout.write(usage(await verbTable(env)));
+    process.stdout.write(
+      rest[0] === "--all" ? allVerbs(await verbTable(env)) : usage(env),
+    );
     return 0;
   }
   if (verb === "version" || verb === "--version") return version(env);
@@ -912,7 +1027,7 @@ async function route(argv, env) {
     }
     if (rest.length && table?.TOP_WORDS.includes(rest[0]))
       return coordinator(env, argv);
-    process.stdout.write(usage(table));
+    process.stdout.write(rest[0] === "--all" ? allVerbs(table) : usage(env));
     return 0;
   }
   if (verb.startsWith("-"))

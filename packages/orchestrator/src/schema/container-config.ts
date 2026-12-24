@@ -512,7 +512,7 @@ export const Resources = z
         z
           .object({
             name: Slug.describe(
-              "Bucket name. Host-stack resource, `{ protect: true }`; only `orchestrator resources destroy` deletes it.",
+              "Bucket name. Host-stack resource, `{ protect: true }`; only `hq resources destroy` deletes it.",
             ),
             exports: z
               .object({
@@ -871,7 +871,7 @@ const EgressSecret = z
       .boolean()
       .default(false)
       .describe(
-        "The real value is the POD OWNER's own: resolved from the host's secret store under `NAME__<LOGIN>` (the GitHub login upper-cased, every character outside A-Z0-9 as `_`; `orchestrator secrets set NAME --developer <login>`), never from the bare `NAME`. Absent from the store: an `env.optionalSecrets` name is dropped from the proxy, an `env.secrets` name refuses the provision.",
+        "The real value is the POD OWNER's own: resolved from the host's secret store under `NAME__<LOGIN>` (the GitHub login upper-cased, every character outside A-Z0-9 as `_`; `hq secrets set NAME --developer <login>`), never from the bare `NAME`. Absent from the store: an `env.optionalSecrets` name is dropped from the proxy, an `env.secrets` name refuses the provision.",
       ),
   })
   .strict();

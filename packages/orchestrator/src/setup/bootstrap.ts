@@ -33,6 +33,8 @@ export interface BootstrapDeps {
   /** Writes the host file / the fleet file from the caller's flags; absent when no flags were given. */
   initHost?: () => InitOutcome;
   initFleet?: () => InitOutcome;
+  /** The fleet file of an HQ that had no server names none: writes the line that names this one. */
+  nameHost?: () => string[];
   /** Reads the host file and the fleet file; every problem, one line each (empty: both are good). */
   validate: () => Promise<string[]>;
   /** The credentials the host reads and which of them the store holds (names only). */
@@ -216,6 +218,8 @@ export async function runBootstrap(
     return finish();
   }
 
+  report.written.push(...(deps.nameHost?.() ?? []));
+
   // 2. They parse.
   const invalid = await deps.validate();
   if (invalid.length) {
@@ -266,36 +270,36 @@ function nextSteps(r: BootstrapReport, host: string): string[] {
     case "planned":
       return has("report-files")
         ? [
-            `write the missing file(s): \`orchestrator init host --profile <profile> --id ${host} …\` and \`orchestrator init fleet --host ${host} --repo <owner/name> (--users <login> | --org <organisation>)\`, or pass those flags to \`orchestrator bootstrap --host ${host}\` and it writes them`,
+            `write the missing file(s): \`hq init host --profile <profile> --id ${host} …\` and \`hq init fleet --host ${host} --repo <owner/name> (--users <login> | --org <organisation>)\`, or pass those flags to \`hq setup host --host ${host}\` and it writes them`,
           ]
-        : ["fix what is listed, then run bootstrap again"];
+        : ["fix what is listed, then run it again"];
     case "awaiting_grants":
       return [
-        "a person gives the credentials listed (never in a chat): names and who acts are above; for a console credential put NAME=value lines in a private file and run `orchestrator secrets import --host " +
+        "a person gives the credentials listed (never in a chat): names and who acts are above; for a console credential put NAME=value lines in a private file and run `hq secrets import --host " +
           host +
           " --env-file <file>`",
-        `then run \`orchestrator bootstrap --host ${host}\` again`,
+        `then run \`hq setup host --host ${host}\` again`,
       ];
     case "ready":
-      return [`run \`orchestrator bootstrap --host ${host}\` again`];
+      return [`run \`hq setup host --host ${host}\` again`];
     case "previewed":
       return [
-        `read the preview, then approve exactly it: \`orchestrator bootstrap --host ${host} --approve ${r.digest ?? "<digest>"}\``,
+        `read the preview, then approve exactly it: \`hq setup host --host ${host} --approve ${r.digest ?? "<digest>"}\``,
       ];
     case "approved":
       return [
-        `the owner creates the host from their own run: \`orchestrator host up --host ${host}\` where the state token is held, or the \`host-up\` action of the host workflow`,
-        `run \`orchestrator bootstrap --host ${host}\` again to see it appear`,
+        `the owner creates the host from their own run: \`hq host up --host ${host}\` where the state token is held, or the \`host-up\` action of the host workflow`,
+        `run \`hq setup host --host ${host}\` again to see it appear`,
       ];
     case "up":
       return [
-        "the host exists; each developer's pod is made by `orchestrator container provision` (the `provision` action of the pod workflow)",
+        "the host exists; each developer's pod is made by `hq container provision` (the `provision` action of the pod workflow)",
       ];
   }
 }
 
 export function renderBootstrap(r: BootstrapReport): string {
-  const lines = [`bootstrap ${r.host}: ${r.state}`];
+  const lines = [`host ${r.host}: ${r.state}`];
   if (r.previous !== r.state)
     lines.push(`  (was ${r.previous ?? "not started"})`);
   for (const w of r.written) lines.push(`  wrote ${w}`);

@@ -101,6 +101,9 @@ Strict throughout: an unknown key is an error, not a silent no-op.
 
 ### `host` (one of `host` and `hosts`)
 
+An HQ with no server yet has neither: its sandboxes, clones and skills work, and a verb that needs a server says
+`hq setup host` makes one and adds the line.
+
 Where the fleet runs — a **host reference** as a path, a repository reference, or the
 [host spec](hosts.md) inline:
 
@@ -132,8 +135,8 @@ pod:
 repos: [...]
 ```
 
-- `hosts` is a map from a name to a host reference (the same forms as `host`). A fleet has `host` or `hosts`,
-  never both, and `hosts` needs `pod:`.
+- `hosts` is a map from a name to a host reference (the same forms as `host`). A fleet has `host` or `hosts`
+  (or neither, before it has a server), never both, and `hosts` needs `pod:`.
 - `place` is read from the top and the first rule that names a login wins. A rule with `users` holds those
   GitHub logins; a rule with `team: org/slug` holds the members of that GitHub team ([Placing people by GitHub
   team](#placing-people-by-github-team)); a rule with neither is the default, for everyone not named above, and
@@ -166,6 +169,7 @@ repos: [...]
 | `enabled`      | boolean                                       | `true`                                                   | `false` keeps the entry in the file but out of every read: not fetched, not converged. In a pod fleet its member leaves every pod like a removed one (storage kept), and it still **counts** for the ssh port table, so its port waits for it                                                                                                                                                                                                     |
 | `owner`        | team name (lowercase letters, digits, dashes) | —                                                        | The team that owns the repository. `hq plan` shows it next to the entry, and a host's `gateway.admit.owners` ([hosts](hosts.md)) admits by it. It grants nothing on its own                                                                                                                                                                                                                                                                       |
 | `agent`        | worker name                                   | `agents.default`                                         | The worker `fleet run` starts in this repository: a key of `agents.workers` (needs a top-level [`agents`](#agents-which-command-a-worker-is)). It changes nothing about the pod                                                                                                                                                                                                                                                                   |
+| `skills`       | `only: [<name>]` or `except: [<name>]`        | every skill                                              | Which of the repository's skills `hq skills sync` links into the HQ ([`skills`](#which-of-a-repositorys-skills-the-hq-links-skills)). It changes nothing about the pod                                                                                                                                                                                                                                                                            |
 | `pod.sshPort`  | 1–65535, not `22`                             | the port the pod already gave it, else the next free one | The member's ssh port on the pod's address (needs `pod:`). A port is given to a repository the first time the pod sees it and **kept**: inserting or reordering repos moves nobody, and a port a repository gave up is never handed to another. Pin it to choose the port yourself; two entries on one port are refused. A pod with no history starts from `2200` + the entry's place among container entries, and keeps those ports from then on |
 | `pod.start`    | `auto` \| `on-demand` \| `clone`              | `auto`                                                   | How the repository joins a pod (needs `pod:`). `auto`: its container is always part of the pod. `on-demand`: a clone at `/workspace/<name>` until someone selects it, which starts that one container and touches no other. `clone`: only a clone — its dev-container file is never read. Below, "Many repositories"                                                                                                                              |
 | `pod.sibling`  | boolean                                       | `true`                                                   | With `pod.siblings` on, this clone is mounted in every member at `/workspace/<name>`. `false` keeps this one clone inside its own member (which still sees the others)                                                                                                                                                                                                                                                                            |
@@ -967,6 +971,25 @@ sibling is always `../<name>` from the repository's root. Run them from the repo
 | `hq validate --siblings`     | The fleet check on what is on disk: each repository's dev-container file is read from its checkout, not from its ref                    |
 
 Options and exit codes: [the command line](cli.md#the-hq-and-its-siblings).
+
+### Which of a repository's skills the HQ links: `skills`
+
+`hq skills sync` links the skills of every repository into the HQ as `<repo>--<skill>`, so an agent that starts in the
+HQ sees them all. A repository with many of them, or with its own copy of a skill the HQ has, fills that list. An
+entry's `skills` keeps it short, one way or the other:
+
+```yaml
+repos:
+  - url: https://github.com/acme/shop
+    skills:
+      except: [setup, "scaffold-*"] # everything but these
+  - url: https://github.com/acme/docs
+    skills:
+      only: [publish] # these and no other; [] links none
+```
+
+A name is a skill's folder; `*` stands for any run of characters. It is a filter of links and nothing else: an agent
+that works in the repository itself reads every skill there. Without it, all are linked.
 
 ### Where the checkouts are: `workspace`
 

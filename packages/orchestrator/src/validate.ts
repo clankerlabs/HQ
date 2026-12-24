@@ -536,13 +536,21 @@ async function validateFleetParsed(
   const skipped = fleet.repos
     .filter((r) => !r.enabled)
     .map((r) => normaliseRepoUrl(r.url)!.slug);
-  if (opts.offline) {
+  // An HQ with no server yet: nothing to check the repositories against, and the file itself is sound.
+  const noHost =
+    fleet.host === undefined && fleet.hosts === undefined && !opts.hostSpec;
+  if (noHost)
+    warnings.push(
+      `${opts.label} names no server yet (\`hq setup host\` makes one): what a host has to allow is checked once it does`,
+    );
+  if (opts.offline || noHost) {
     // Offline: no GitHub call at all, so no repo is READ — the report lists
     // what WOULD be read and says so. The host still resolves when it is a
     // file or inline; a network form is skipped like the manifest path does.
-    warnings.push(
-      `${enabled.length} repo(s) not fetched (--offline): refs unresolved, dev-container files unread`,
-    );
+    if (opts.offline)
+      warnings.push(
+        `${enabled.length} repo(s) not fetched (--offline): refs unresolved, dev-container files unread`,
+      );
     if (fleet.discover?.length)
       warnings.push(
         `${fleet.discover.length} discover rule(s) not expanded (--offline): the repositories they list need GitHub`,
@@ -556,6 +564,8 @@ async function validateFleetParsed(
     if (opts.hostSpec) {
       host = opts.hostSpec.spec;
       hostSource = opts.hostSpec.source;
+    } else if (fleet.host === undefined) {
+      // Said above, or a fleet of several hosts read as one.
     } else if (typeof fleet.host !== "string") {
       host = fleet.host;
       hostSource = `${opts.label} (inline host)`;

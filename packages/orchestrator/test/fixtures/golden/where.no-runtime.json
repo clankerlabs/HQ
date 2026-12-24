@@ -74,6 +74,9 @@
     "marker": "github-actions",
     "evidence": "GITHUB_ACTIONS"
   },
+  "sandbox": {
+    "is": "no"
+  },
   "browser": {
     "status": "none",
     "why": "no display is set"

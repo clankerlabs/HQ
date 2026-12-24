@@ -191,8 +191,8 @@ describe("InfraDriver", () => {
     const { d } = driver(f.run);
     const err = await d.deploy().catch((e) => e);
     expect(err).toBeInstanceOf(InfraCommandError);
-    expect(String(err.message)).toContain("orchestrator secrets set Foo");
-    expect(String(err.message)).toContain("orchestrator infra deploy");
+    expect(String(err.message)).toContain("hq secrets set Foo");
+    expect(String(err.message)).toContain("hq infra deploy");
     expect(String(err.message)).not.toMatch(/\bsst\b/);
   });
 
@@ -200,7 +200,7 @@ describe("InfraDriver", () => {
     expect(
       presentLine("try sst diff, sst remove, sst refresh and sst unlock"),
     ).toBe(
-      "try orchestrator infra diff, orchestrator infra remove, orchestrator infra refresh and orchestrator infra unlock",
+      "try hq infra diff, hq infra remove, hq infra refresh and hq infra unlock",
     );
   });
 

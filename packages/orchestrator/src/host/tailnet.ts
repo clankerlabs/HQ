@@ -228,7 +228,7 @@ export async function openTailnetSession(
           await deps.forget(node);
         } catch (e) {
           deps.log(
-            `::warning::tailnet: could not delete device ${node} (${(e as Error).message}) — \`orchestrator host tailnet-cleanup --names ${node}\` removes it`,
+            `::warning::tailnet: could not delete device ${node} (${(e as Error).message}) — \`hq host tailnet-cleanup --names ${node}\` removes it`,
           );
         }
       }
@@ -253,7 +253,7 @@ export async function openTailnetSession(
         deps.log(`tailnet: device ${node} deleted`);
       } catch (e) {
         deps.log(
-          `::warning::tailnet: could not delete device ${node} (${(e as Error).message}) — \`orchestrator host tailnet-cleanup --names ${node}\` removes it`,
+          `::warning::tailnet: could not delete device ${node} (${(e as Error).message}) — \`hq host tailnet-cleanup --names ${node}\` removes it`,
         );
       }
     }

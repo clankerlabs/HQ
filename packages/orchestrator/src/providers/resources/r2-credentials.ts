@@ -115,6 +115,6 @@ export async function r2CredentialFromToken(
     }
   }
   throw new Error(
-    `${last instanceof Error ? last.message : String(last)}. Without the token's id no S3 access key id can be derived: check that \`cloudflareApiKey\` is a user API token (an account-owned one has no id of this shape), or set the pair by hand with \`orchestrator secrets set\`.`,
+    `${last instanceof Error ? last.message : String(last)}. Without the token's id no S3 access key id can be derived: check that \`cloudflareApiKey\` is a user API token (an account-owned one has no id of this shape), or set the pair by hand with \`hq secrets set\`.`,
   );
 }

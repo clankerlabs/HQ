@@ -42,6 +42,28 @@ function agentSetup(): Plugin {
 }
 
 /**
+ * The installer (`/install.sh`, `curl … | sh`): install.sh with the repository this site is about and the release it
+ * was built for written into it, so what it gets from GitHub is checked against a commit. Without a release (a local
+ * build) it looks the newest one up.
+ */
+function installer(): Plugin {
+  const values = { REPOSITORY: repository, RELEASE_TAG: process.env.HQREPO_RELEASE_TAG ?? "", RELEASE_COMMIT: process.env.HQREPO_RELEASE_COMMIT ?? "" };
+  return {
+    name: "installer",
+    generateBundle() {
+      let source = readFileSync(path.join(import.meta.dirname, "install.sh"), "utf8");
+      for (const [name, value] of Object.entries(values)) {
+        if (!/^[A-Za-z0-9_./-]*$/.test(value)) throw new Error(`${name} is not a plain word: ${value}`);
+        const line = new RegExp(`^${name}="[^"]*"$`, "m");
+        if (!line.test(source)) throw new Error(`install.sh has no line for ${name}`);
+        source = source.replace(line, `${name}="${value}"`);
+      }
+      this.emitFile({ type: "asset", fileName: "install.sh", source });
+    },
+  };
+}
+
+/**
  * What needs the page's own address: the canonical link and the preview card, and what a search engine reads
  * beyond the words (JSON-LD, a data block the page's CSP does not run; a robots file; a sitemap). Without an
  * address (a local build) the lines that carry one are dropped and none of the rest is written.
@@ -55,7 +77,7 @@ function siteAddress(): Plugin {
         "@context": "https://schema.org",
         "@type": "SoftwareSourceCode",
         name: "HQ",
-        description: "An open-source repository that sets up Claude Code, Codex and the Antigravity CLI for a team and runs every developer's environment on servers they own.",
+        description: "An open-source repository that sets up Claude Code, Codex and the Antigravity CLI for one repository or a whole team, and runs every developer's environment on servers they own.",
         url: siteUrl,
         codeRepository: `https://github.com/${repository}`,
         license: "https://www.apache.org/licenses/LICENSE-2.0",
@@ -74,13 +96,13 @@ function siteAddress(): Plugin {
 }
 
 /**
- * The three files whose bytes decide what a person is asked to trust (the runbook an agent fetches, the page
+ * The files whose bytes decide what a person is asked to trust (the runbook an agent fetches, the installer, the page
  * that seals secrets, the page that registers an App): `/release.json` names the release they belong to and their
  * sha256, so a deployment can be compared with the build, and the live domain with the deployment
  * (scripts/smoke.mjs). Written only when the release workflow says which release this build is
  * (HQREPO_RELEASE_TAG, and HQREPO_RELEASE_COMMIT: the commit of the PUBLIC copy at that tag); a local build writes none.
  */
-const RELEASE_FILES = ["setup.md", "seal/index.html", "app/index.html"] as const;
+const RELEASE_FILES = ["setup.md", "install.sh", "seal/index.html", "app/index.html"] as const;
 function releaseStamp(): Plugin {
   const tag = process.env.HQREPO_RELEASE_TAG ?? "";
   const commit = process.env.HQREPO_RELEASE_COMMIT ?? "";
@@ -105,6 +127,6 @@ function releaseStamp(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), siteAddress(), agentSetup(), releaseStamp()],
+  plugins: [react(), siteAddress(), agentSetup(), installer(), releaseStamp()],
   define: { __REPOSITORY__: JSON.stringify(repository), __OWNER_NAME__: JSON.stringify(ownerName), __SITE_ORIGIN__: JSON.stringify(siteUrl) },
 });

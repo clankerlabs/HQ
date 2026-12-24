@@ -1,7 +1,7 @@
 # Moving a host
 
 A host can start on the machine in front of you and later live on a
-server. This page says how `hq host move` does that, what it leaves behind, and how to move by hand.
+server. (An agent's cloud sandbox set up by a script is not a host: step 3 of [From one repository to your team](growing.md).) This page says how `hq host move` does that, what it leaves behind, and how to move by hand.
 
 ## `hq host move`
 

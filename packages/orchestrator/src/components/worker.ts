@@ -259,7 +259,7 @@ export class Worker extends pulumi.ComponentResource {
     const file = resolveRepoPath(args.module);
     if (!fs.existsSync(file))
       throw new Error(
-        `Worker \`${name}\`: the built module \`${args.module}\` does not exist (build it before \`orchestrator infra\`)`,
+        `Worker \`${name}\`: the built module \`${args.module}\` does not exist (build it before \`hq infra\`)`,
       );
     const crons = args.triggers?.crons ?? [];
     for (const c of crons)

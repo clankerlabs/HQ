@@ -333,7 +333,7 @@ export async function settleHostFirewall(
   } catch (e) {
     const failed = step(hostFirewall, observed.state, "confirm_failed");
     throw new HostFirewallError(
-      `host ${c.hostId}: the host firewall was loaded but a fresh connection could not confirm it (${(e as Error).message}); the rollback timer is still running and takes the table out ${HOST_FIREWALL_ROLLBACK_SECONDS / 60} minutes after the load, so the host opens itself again — fix the path in, then re-run \`orchestrator host converge\`${failed.ok ? "" : ` (${failed.reason})`}`,
+      `host ${c.hostId}: the host firewall was loaded but a fresh connection could not confirm it (${(e as Error).message}); the rollback timer is still running and takes the table out ${HOST_FIREWALL_ROLLBACK_SECONDS / 60} minutes after the load, so the host opens itself again — fix the path in, then re-run \`hq host converge\`${failed.ok ? "" : ` (${failed.reason})`}`,
     );
   }
   step(hostFirewall, observed.state, "confirm_ok");

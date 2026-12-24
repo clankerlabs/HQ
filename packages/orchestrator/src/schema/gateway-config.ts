@@ -327,7 +327,7 @@ export const GATEWAY_CONFIG: readonly GatewayConfigEntry[] = [
     defaultRef: "secret:gatewayAppId",
     why: "the id of the GitHub App gateway acts as: the repository gate and the pod broker's installation tokens",
     rotateAt:
-      "the GitHub App's settings page (Developer settings, GitHub Apps): the id belongs to the App and does not rotate; a different App is a different `orchestrator secrets set`",
+      "the GitHub App's settings page (Developer settings, GitHub Apps): the id belongs to the App and does not rotate; a different App is a different `hq secrets set`",
   },
   {
     env: "GATEWAY_GITHUB_CLIENT_ID",
@@ -341,7 +341,7 @@ export const GATEWAY_CONFIG: readonly GatewayConfigEntry[] = [
     describe:
       "The client id of a GitHub OAuth app with device flow enabled, for `coordinator login`. Not a secret (a device-flow client has none). The gateway's own pre-existing OAuth app is reused: enable Device Flow on its settings page.",
     rotateAt:
-      "the OAuth app's settings page (Developer settings): the client id belongs to the app; a different app is a different `orchestrator secrets set`",
+      "the OAuth app's settings page (Developer settings): the client id belongs to the app; a different app is a different `hq secrets set`",
   },
   {
     env: "GATEWAY_CLUSTER_BUCKET",
@@ -438,7 +438,7 @@ export const GATEWAY_CONFIG: readonly GatewayConfigEntry[] = [
     describe:
       "The client secret of the GitHub OAuth app whose client id is `githubClientIdFrom`: with it the browser app signs people in with GitHub's redirect (\"Continue with GitHub\"), the app's callback `https://<app origin>/auth/callback/github` registered on the OAuth app. The gateway's own pre-existing secret is reused. Unset = the redirect flow is off.",
     rotateAt:
-      "the OAuth app's settings page, Client secrets: generate a new secret, `orchestrator secrets set` it, converge, then delete the old one",
+      "the OAuth app's settings page, Client secrets: generate a new secret, `hq secrets set` it, converge, then delete the old one",
   },
   {
     env: "GATEWAY_GITHUB_APP_KEY",
@@ -450,7 +450,7 @@ export const GATEWAY_CONFIG: readonly GatewayConfigEntry[] = [
     defaultRef: "secret:gatewayAppPrivateKey",
     why: "the GitHub App's private key (PEM): it mints the short-lived installation tokens behind the repository gate and every credential the broker hands a pod",
     rotateAt:
-      "the GitHub App's settings page, Private keys: generate a new key, `orchestrator secrets set` it (the PEM on stdin), converge, then delete the old key",
+      "the GitHub App's settings page, Private keys: generate a new key, `hq secrets set` it (the PEM on stdin), converge, then delete the old key",
   },
   {
     env: "GATEWAY_BROKER_SECRET",
@@ -465,7 +465,7 @@ export const GATEWAY_CONFIG: readonly GatewayConfigEntry[] = [
       "The broker key: each pod's capability is an HMAC under a key derived from it, minted by the engine at provision and recomputed by gateway on every request. The SAME seeded secret the gateway signed capabilities with, so a pod provisioned before the switch keeps working.",
     mint: "hex32",
     rotateImpact:
-      "invalidates every pod's broker capability (git credentials and its gateway token) until each pod is re-provisioned (`orchestrator container provision`)",
+      "invalidates every pod's broker capability (git credentials and its gateway token) until each pod is re-provisioned (`hq container provision`)",
   },
   {
     env: "GATEWAY_BROKER_SECRET_PREVIOUS",
@@ -476,9 +476,9 @@ export const GATEWAY_CONFIG: readonly GatewayConfigEntry[] = [
     required: false,
     engineWritten: true,
     defaultRef: "secret:gatewayBridgeSecretPrevious",
-    why: "the broker secret before its last rotation, kept for the length of an overlap (`orchestrator secrets rotate GATEWAY_BROKER_SECRET --overlap`): gateway still VERIFIES pod cookies, hook URLs and broker capabilities signed under it, and signs nothing with it. Written and removed by that verb alone",
+    why: "the broker secret before its last rotation, kept for the length of an overlap (`hq secrets rotate GATEWAY_BROKER_SECRET --overlap`): gateway still VERIFIES pod cookies, hook URLs and broker capabilities signed under it, and signs nothing with it. Written and removed by that verb alone",
     describe:
-      "The broker secret before its last rotation, written by `orchestrator secrets rotate GATEWAY_BROKER_SECRET --overlap` and removed by `--finish`: gateway accepts what was signed under it (a pod's capability, a pod cookie, a hook URL) next to the current secret, and signs only with the current one. Never stored by hand. Unset or empty = no overlap.",
+      "The broker secret before its last rotation, written by `hq secrets rotate GATEWAY_BROKER_SECRET --overlap` and removed by `--finish`: gateway accepts what was signed under it (a pod's capability, a pod cookie, a hook URL) next to the current secret, and signs only with the current one. Never stored by hand. Unset or empty = no overlap.",
   },
   {
     env: "GATEWAY_CONNECT_KEY",
@@ -490,7 +490,7 @@ export const GATEWAY_CONFIG: readonly GatewayConfigEntry[] = [
     defaultRef: "secret:gatewayConnectKey",
     why: "the key the gateway encrypts every developer's CONNECTED credentials under (GATEWAY_CONNECT_SERVERS) — optional: unset, Connect is off and the host store's `NAME__<LOGIN>` is the only source",
     describe:
-      "The connect key: the gateway encrypts each developer's connected credentials (the `agents.http[].connect` servers) at rest under a key derived from it, so a copied volume holds nothing readable. Minted by `orchestrator secrets rotate GATEWAY_CONNECT_KEY --yes`. Unset = Connect is off.",
+      "The connect key: the gateway encrypts each developer's connected credentials (the `agents.http[].connect` servers) at rest under a key derived from it, so a copied volume holds nothing readable. Minted by `hq secrets rotate GATEWAY_CONNECT_KEY --yes`. Unset = Connect is off.",
     mint: "hex32",
     rotateImpact:
       "makes every stored connection unreadable: each developer connects again from the app, and the host store stands until they do",
@@ -505,7 +505,7 @@ export const GATEWAY_CONFIG: readonly GatewayConfigEntry[] = [
     defaultRef: "secret:gatewayEdgeSecret",
     why: "the secret the app's worker signs the visitor's address with on web sign-in (the gateway trusts that address only when the signature verifies), so one visitor cannot fill the sign-in limit for everyone — optional: unset, every web sign-in is counted under the address of the app's proxy",
     describe:
-      "The edge secret: the app's worker forwards the visitor's address with a signature under it, and the gateway counts the web sign-in limit per visitor only when the signature verifies. Give the SAME value to the app's Pages project as `GATEWAY_EDGE_SECRET`. Minted by `orchestrator secrets rotate GATEWAY_EDGE_SECRET --yes`. Unset = every web sign-in is counted under the address of the app's proxy.",
+      "The edge secret: the app's worker forwards the visitor's address with a signature under it, and the gateway counts the web sign-in limit per visitor only when the signature verifies. Give the SAME value to the app's Pages project as `GATEWAY_EDGE_SECRET`. Minted by `hq secrets rotate GATEWAY_EDGE_SECRET --yes`. Unset = every web sign-in is counted under the address of the app's proxy.",
     mint: "hex32",
     rotateImpact:
       "web sign-ins fall back to one shared limit until the app's Pages project holds the same new value",
@@ -524,7 +524,7 @@ export const GATEWAY_CONFIG: readonly GatewayConfigEntry[] = [
       "The cluster key every node of this gateway shares, 32 bytes or more. The same value on every host of the gateway, stored in each host's own store. Each gateway on a bucket has a key of its own.",
     mint: "hex32",
     rotateImpact:
-      "gives THIS host a key the other hosts of the cluster do not hold: its node cannot join them until each of them stores the same value (`orchestrator secrets set`, the value on stdin) and has restarted on it. For a cluster of several hosts make one value yourself (`openssl rand -hex 32`) and set it on every host before any converge",
+      "gives THIS host a key the other hosts of the cluster do not hold: its node cannot join them until each of them stores the same value (`hq secrets set`, the value on stdin) and has restarted on it. For a cluster of several hosts make one value yourself (`openssl rand -hex 32`) and set it on every host before any converge",
   },
   {
     env: "GATEWAY_IDENTITY_KEY",
@@ -537,7 +537,7 @@ export const GATEWAY_CONFIG: readonly GatewayConfigEntry[] = [
     defaultRef: "secret:gatewayIdentityKey",
     why: "the private key (Ed25519, PEM) this gateway signs its peer tokens with: the same value on every node of a cluster, never in a repository, an image or a backup of the data volume",
     describe:
-      "The gateway's identity key among other gateways: an Ed25519 private key (PKCS#8 PEM). Minted by `orchestrator secrets rotate GATEWAY_IDENTITY_KEY --yes`; its public half is what the peers pin in their `gateway.peers`. The same value on every host of a cluster, stored in each host's own store. Experimental.",
+      "The gateway's identity key among other gateways: an Ed25519 private key (PKCS#8 PEM). Minted by `hq secrets rotate GATEWAY_IDENTITY_KEY --yes`; its public half is what the peers pin in their `gateway.peers`. The same value on every host of a cluster, stored in each host's own store. Experimental.",
     mint: "ed25519",
     rotateImpact:
       "gives this gateway a new identity: every peer that pinned the old public key refuses it until that peer pins the new one (publish the new public half first; `key` takes two entries for the change). For a cluster of several hosts store ONE value on every host before any converge",
@@ -555,7 +555,7 @@ export const GATEWAY_CONFIG: readonly GatewayConfigEntry[] = [
     describe:
       "The access key id for the cluster's bucket (an S3-compatible store). Issued by the store; rotate it there.",
     rotateAt:
-      "the store's own console (the bucket's access keys): create a new key, `orchestrator secrets set` it, converge every host of the cluster, then delete the old key",
+      "the store's own console (the bucket's access keys): create a new key, `hq secrets set` it, converge every host of the cluster, then delete the old key",
   },
   {
     env: "GATEWAY_CLUSTER_SECRET_ACCESS_KEY",
@@ -570,7 +570,7 @@ export const GATEWAY_CONFIG: readonly GatewayConfigEntry[] = [
     describe:
       "The secret access key for the cluster's bucket. Issued by the store; rotate it there.",
     rotateAt:
-      "the store's own console (the bucket's access keys): create a new key, `orchestrator secrets set` it, converge every host of the cluster, then delete the old key",
+      "the store's own console (the bucket's access keys): create a new key, `hq secrets set` it, converge every host of the cluster, then delete the old key",
   },
 ];
 

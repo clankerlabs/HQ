@@ -167,6 +167,28 @@ test("the claims are the ones the docs make: agent subscriptions are the develop
   assert.match(copy, /When one host stops, the others keep serving/);
 });
 
+test("the path: four steps in order, each with what it gives, what it needs and one command, under the numbers", async () => {
+  const path = page.match(/const PATH = \[\n([\s\S]*?)\n\];/)?.[1];
+  assert.ok(path, "the page holds the steps in one list");
+  const steps = [...path.matchAll(/title: "([^"]+)", get: "([^"]+)", need: "([^"]+)", command: "([^"]+)"/g)].map(m => m.slice(1));
+  assert.deepEqual(steps.map(s => [s[0], s[3]]), [
+    ["One repository", "hq setup repo"],
+    ["Several repositories", "hq setup fleet"],
+    ["Your own server", "hq setup host"],
+    ["Your team", "hq team add"],
+  ]);
+  // The same names and commands as `hq help`, in the same order.
+  const { STEPS } = await import("../../../packages/hq/src/next.mjs");
+  assert.deepEqual(steps.map(s => s[0].toLowerCase()), STEPS.map(s => s.name));
+  for (const [i, s] of steps.entries()) assert.ok(STEPS[i].command.startsWith(s[3]), s[3]);
+  assert.ok(page.indexOf('id="path"') > page.indexOf('className="hq-band"') && page.indexOf('id="path"') < page.indexOf('id="inside"'));
+  assert.match(page, /<a href="#path">Path<\/a>/);
+  assert.match(page, /curl -fsSL \$\{new URL\("\/install\.sh", __SITE_ORIGIN__ \|\| window\.location\.href\)\.href\} \| sh/, "the installer is this site's own");
+  assert.match(page, /Start alone, with one repository\./);
+  // The sections are numbered in order.
+  assert.deepEqual([...page.matchAll(/<Heading n="(\d+)"/g)].map(m => Number(m[1])), [1, 2, 3, 4, 5, 6, 7, 8]);
+});
+
 test("telling your agent to set it up is a feature of HQ, named on this page", async () => {
   assert.match(page, /Set it up with your agent/);
   assert.match(page, /href=\{AGENT_SETUP_URL\}/);

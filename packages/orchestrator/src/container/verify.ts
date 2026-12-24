@@ -612,7 +612,7 @@ export function chooseRuntime(
     return "sysbox-runc";
   }
   log(
-    "::warning::features.innerDocker is on but the host has no sysbox-runc runtime — running under runc; the inner Docker daemon will not start (run `orchestrator host converge --sysbox` to install it)",
+    "::warning::features.innerDocker is on but the host has no sysbox-runc runtime — running under runc; the inner Docker daemon will not start (run `hq host converge --sysbox` to install it)",
   );
   return undefined;
 }

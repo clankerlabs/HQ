@@ -288,8 +288,8 @@ function gatewayTunnelMissing(
 ): string {
   const owner = spec.gateway?.cluster?.tunnelOwner;
   return owner && owner !== spec.id
-    ? `host ${spec.id}: the tunnel of the gateway ${spec.gateway!.host} (${name}) does not exist in Cloudflare account ${accountId}. Its owner is ${owner}: run \`orchestrator host up --host ${owner}\` first, then \`orchestrator host up --host ${spec.id}\`.`
-    : `host ${spec.id}: the tunnel of the gateway ${spec.gateway!.host} (${name}) was not found in Cloudflare account ${accountId} after the host was applied: run \`orchestrator host up --host ${spec.id}\` again.`;
+    ? `host ${spec.id}: the tunnel of the gateway ${spec.gateway!.host} (${name}) does not exist in Cloudflare account ${accountId}. Its owner is ${owner}: run \`hq host up --host ${owner}\` first, then \`hq host up --host ${spec.id}\`.`
+    : `host ${spec.id}: the tunnel of the gateway ${spec.gateway!.host} (${name}) was not found in Cloudflare account ${accountId} after the host was applied: run \`hq host up --host ${spec.id}\` again.`;
 }
 
 /** The plain Traefik compose with its one published port bound to the loopback. */

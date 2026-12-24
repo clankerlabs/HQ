@@ -11,7 +11,7 @@
       "description": "Fleet file format version. Must be `1`."
     },
     "host": {
-      "description": "The host this fleet runs on: a `host.ref` form (a `./` path is relative to the fleet file) or the host spec inline. Exactly one of `host` and `hosts`.",
+      "description": "The host this fleet runs on: a `host.ref` form (a `./` path is relative to the fleet file) or the host spec inline. One of `host` and `hosts`; neither while the HQ has no server yet (`hq setup host` adds the line).",
       "anyOf": [
         {
           "type": "string",
@@ -663,7 +663,7 @@
                     "tailscale",
                     "none"
                   ],
-                  "description": "How other people reach the host and its pods. `tailscale`: the host and each pod join your tailnet as devices, and the engine reaches the host over it too. `none` (default): no network of its own; on `transport.provider: local` a pod is opened with `orchestrator container shell`, and on `transport.provider: ssh` the engine logs in on the host's public address and a pod is reached with the ssh line `container provision` prints."
+                  "description": "How other people reach the host and its pods. `tailscale`: the host and each pod join your tailnet as devices, and the engine reaches the host over it too. `none` (default): no network of its own; on `transport.provider: local` a pod is opened with `hq container shell`, and on `transport.provider: ssh` the engine logs in on the host's public address and a pod is reached with the ssh line `container provision` prints."
                 },
                 "tailscale": {
                   "type": "object",
@@ -695,12 +695,12 @@
                       "additionalProperties": false
                     },
                     "podTag": {
-                      "description": "The tag developers' pods join with. Default: `tag`, the host's own. With a tag of their own the tailnet policy can say people reach pods and nothing from the host or a pod reaches anyone (`orchestrator setup tailnet-policy` prints and checks it). A device keeps the tag it joined with until it joins again.",
+                      "description": "The tag developers' pods join with. Default: `tag`, the host's own. With a tag of their own the tailnet policy can say people reach pods and nothing from the host or a pod reaches anyone (`hq setup tailnet-policy` prints and checks it). A device keeps the tag it joined with until it joins again.",
                       "type": "string",
                       "pattern": "^tag:[a-z0-9-]+$"
                     },
                     "group": {
-                      "description": "The tailnet group of this team's people, such as `group:acme-devs`. With several teams on one tailnet each names its own group and the policy lets that group reach that team's pods and no one else's (`orchestrator setup tailnet-policy --against`). Default: every member of the tailnet.",
+                      "description": "The tailnet group of this team's people, such as `group:acme-devs`. With several teams on one tailnet each names its own group and the policy lets that group reach that team's pods and no one else's (`hq setup tailnet-policy --against`). Default: every member of the tailnet.",
                       "type": "string",
                       "pattern": "^group:[a-z0-9-]+$"
                     },
@@ -775,7 +775,7 @@
                       "pattern": "^[A-Za-z0-9_+=.@-]+(\\/[A-Za-z0-9_+=.@-]+)*$"
                     },
                     "kmsKeyId": {
-                      "description": "The KMS key (id, ARN or alias) a secret `orchestrator secrets set` creates is encrypted with; default the service's own key.",
+                      "description": "The KMS key (id, ARN or alias) a secret `hq secrets set` creates is encrypted with; default the service's own key.",
                       "type": "string",
                       "minLength": 1
                     }
@@ -870,7 +870,7 @@
               "type": "object",
               "properties": {
                 "namespace": {
-                  "description": "The registry namespace this host's images come from: the one your own image pipeline pushes to (`ghcr.io/acme`). `gateway.image` defaults to `<namespace>/factory-gateway` and `image.netImage` to `<namespace>/factory-base:<float>`. Absent: this replica's own namespace (`replica.json`), kept as the default for one release; `orchestrator doctor` warns while a host relies on it. `localhost/hq` (for a host on this machine: `transport.provider: local`, or a kind cluster made in it): the images are built on the machine with `hq host images` and never pulled.",
+                  "description": "The registry namespace this host's images come from: the one your own image pipeline pushes to (`ghcr.io/acme`). `gateway.image` defaults to `<namespace>/factory-gateway` and `image.netImage` to `<namespace>/factory-base:<float>`. Absent: this replica's own namespace (`replica.json`), kept as the default for one release; `hq doctor` warns while a host relies on it. `localhost/hq` (for a host on this machine: `transport.provider: local`, or a kind cluster made in it): the images are built on the machine with `hq host images` and never pulled.",
                   "type": "string",
                   "pattern": "^[a-z0-9.-]+(:\\d+)?(\\/[a-z0-9._-]+)+$"
                 },
@@ -1142,7 +1142,7 @@
                   "type": "boolean"
                 },
                 "identity": {
-                  "description": "This gateway's name and signing key among other gateways (peers): it signs short-lived tokens that name it and the gateway they are for. The private key is a stored value of the host (`secret:gatewayIdentityKey`, minted with `orchestrator secrets rotate GATEWAY_IDENTITY_KEY --yes`), the same on every node of a cluster. Needed when `peers` is set. Experimental: built and tested under mocks only, not yet run on real infrastructure.",
+                  "description": "This gateway's name and signing key among other gateways (peers): it signs short-lived tokens that name it and the gateway they are for. The private key is a stored value of the host (`secret:gatewayIdentityKey`, minted with `hq secrets rotate GATEWAY_IDENTITY_KEY --yes`), the same on every node of a cluster. Needed when `peers` is set. Experimental: built and tested under mocks only, not yet run on real infrastructure.",
                   "type": "object",
                   "properties": {
                     "id": {
@@ -1152,7 +1152,7 @@
                     },
                     "keyFrom": {
                       "default": "secret:gatewayIdentityKey",
-                      "description": "The gateway's identity key among other gateways: an Ed25519 private key (PKCS#8 PEM). Minted by `orchestrator secrets rotate GATEWAY_IDENTITY_KEY --yes`; its public half is what the peers pin in their `gateway.peers`. The same value on every host of a cluster, stored in each host's own store. Experimental.",
+                      "description": "The gateway's identity key among other gateways: an Ed25519 private key (PKCS#8 PEM). Minted by `hq secrets rotate GATEWAY_IDENTITY_KEY --yes`; its public half is what the peers pin in their `gateway.peers`. The same value on every host of a cluster, stored in each host's own store. Experimental.",
                       "type": "string",
                       "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
                     }
@@ -1377,7 +1377,7 @@
                   "maximum": 365
                 },
                 "brokerEpoch": {
-                  "description": "The broker epoch (default 0): a counter that ends every pod's broker capability when it is raised, without rotating the broker secret. gateway accepts only capabilities minted at its epoch, so raise it here, converge, and re-provision the pods (`orchestrator container provision`) to hand out new ones. Every provision also signs the capability an end date 90 days out, and gateway always checks an end date that is present, at every epoch: one that is wrong or past is refused. A capability with no end date (a pod provisioned by an older engine) is accepted unless `brokerRequireExpiry` is on, so a pod must be provisioned again within 90 days.",
+                  "description": "The broker epoch (default 0): a counter that ends every pod's broker capability when it is raised, without rotating the broker secret. gateway accepts only capabilities minted at its epoch, so raise it here, converge, and re-provision the pods (`hq container provision`) to hand out new ones. Every provision also signs the capability an end date 90 days out, and gateway always checks an end date that is present, at every epoch: one that is wrong or past is refused. A capability with no end date (a pod provisioned by an older engine) is accepted unless `brokerRequireExpiry` is on, so a pod must be provisioned again within 90 days.",
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 999999999
@@ -1418,7 +1418,7 @@
                 },
                 "brokerSecretPreviousFrom": {
                   "default": "secret:gatewayBridgeSecretPrevious",
-                  "description": "The broker secret before its last rotation, written by `orchestrator secrets rotate GATEWAY_BROKER_SECRET --overlap` and removed by `--finish`: gateway accepts what was signed under it (a pod's capability, a pod cookie, a hook URL) next to the current secret, and signs only with the current one. Never stored by hand. Unset or empty = no overlap.",
+                  "description": "The broker secret before its last rotation, written by `hq secrets rotate GATEWAY_BROKER_SECRET --overlap` and removed by `--finish`: gateway accepts what was signed under it (a pod's capability, a pod cookie, a hook URL) next to the current secret, and signs only with the current one. Never stored by hand. Unset or empty = no overlap.",
                   "type": "string",
                   "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
                 },
@@ -1436,13 +1436,13 @@
                 },
                 "connectKeyFrom": {
                   "default": "secret:gatewayConnectKey",
-                  "description": "The connect key: the gateway encrypts each developer's connected credentials (the `agents.http[].connect` servers) at rest under a key derived from it, so a copied volume holds nothing readable. Minted by `orchestrator secrets rotate GATEWAY_CONNECT_KEY --yes`. Unset = Connect is off.",
+                  "description": "The connect key: the gateway encrypts each developer's connected credentials (the `agents.http[].connect` servers) at rest under a key derived from it, so a copied volume holds nothing readable. Minted by `hq secrets rotate GATEWAY_CONNECT_KEY --yes`. Unset = Connect is off.",
                   "type": "string",
                   "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
                 },
                 "edgeSecretFrom": {
                   "default": "secret:gatewayEdgeSecret",
-                  "description": "The edge secret: the app's worker forwards the visitor's address with a signature under it, and the gateway counts the web sign-in limit per visitor only when the signature verifies. Give the SAME value to the app's Pages project as `GATEWAY_EDGE_SECRET`. Minted by `orchestrator secrets rotate GATEWAY_EDGE_SECRET --yes`. Unset = every web sign-in is counted under the address of the app's proxy.",
+                  "description": "The edge secret: the app's worker forwards the visitor's address with a signature under it, and the gateway counts the web sign-in limit per visitor only when the signature verifies. Give the SAME value to the app's Pages project as `GATEWAY_EDGE_SECRET`. Minted by `hq secrets rotate GATEWAY_EDGE_SECRET --yes`. Unset = every web sign-in is counted under the address of the app's proxy.",
                   "type": "string",
                   "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
                 }
@@ -1505,7 +1505,7 @@
                           "accessKeyId": "secret:R2_ACCESS_KEY_ID",
                           "secretAccessKey": "secret:R2_SECRET_ACCESS_KEY"
                         },
-                        "description": "The S3-API token pair for this bucket (an R2 API token is not a Pulumi resource; it is minted once in the dashboard and held in the secrets provider). Read by containers via `exports` and by `orchestrator resources destroy` to empty the bucket.",
+                        "description": "The S3-API token pair for this bucket (an R2 API token is not a Pulumi resource; it is minted once in the dashboard and held in the secrets provider). Read by containers via `exports` and by `hq resources destroy` to empty the bucket.",
                         "type": "object",
                         "properties": {
                           "accessKeyId": {
@@ -2299,7 +2299,7 @@
                       "tailscale",
                       "none"
                     ],
-                    "description": "How other people reach the host and its pods. `tailscale`: the host and each pod join your tailnet as devices, and the engine reaches the host over it too. `none` (default): no network of its own; on `transport.provider: local` a pod is opened with `orchestrator container shell`, and on `transport.provider: ssh` the engine logs in on the host's public address and a pod is reached with the ssh line `container provision` prints."
+                    "description": "How other people reach the host and its pods. `tailscale`: the host and each pod join your tailnet as devices, and the engine reaches the host over it too. `none` (default): no network of its own; on `transport.provider: local` a pod is opened with `hq container shell`, and on `transport.provider: ssh` the engine logs in on the host's public address and a pod is reached with the ssh line `container provision` prints."
                   },
                   "tailscale": {
                     "type": "object",
@@ -2331,12 +2331,12 @@
                         "additionalProperties": false
                       },
                       "podTag": {
-                        "description": "The tag developers' pods join with. Default: `tag`, the host's own. With a tag of their own the tailnet policy can say people reach pods and nothing from the host or a pod reaches anyone (`orchestrator setup tailnet-policy` prints and checks it). A device keeps the tag it joined with until it joins again.",
+                        "description": "The tag developers' pods join with. Default: `tag`, the host's own. With a tag of their own the tailnet policy can say people reach pods and nothing from the host or a pod reaches anyone (`hq setup tailnet-policy` prints and checks it). A device keeps the tag it joined with until it joins again.",
                         "type": "string",
                         "pattern": "^tag:[a-z0-9-]+$"
                       },
                       "group": {
-                        "description": "The tailnet group of this team's people, such as `group:acme-devs`. With several teams on one tailnet each names its own group and the policy lets that group reach that team's pods and no one else's (`orchestrator setup tailnet-policy --against`). Default: every member of the tailnet.",
+                        "description": "The tailnet group of this team's people, such as `group:acme-devs`. With several teams on one tailnet each names its own group and the policy lets that group reach that team's pods and no one else's (`hq setup tailnet-policy --against`). Default: every member of the tailnet.",
                         "type": "string",
                         "pattern": "^group:[a-z0-9-]+$"
                       },
@@ -2411,7 +2411,7 @@
                         "pattern": "^[A-Za-z0-9_+=.@-]+(\\/[A-Za-z0-9_+=.@-]+)*$"
                       },
                       "kmsKeyId": {
-                        "description": "The KMS key (id, ARN or alias) a secret `orchestrator secrets set` creates is encrypted with; default the service's own key.",
+                        "description": "The KMS key (id, ARN or alias) a secret `hq secrets set` creates is encrypted with; default the service's own key.",
                         "type": "string",
                         "minLength": 1
                       }
@@ -2506,7 +2506,7 @@
                 "type": "object",
                 "properties": {
                   "namespace": {
-                    "description": "The registry namespace this host's images come from: the one your own image pipeline pushes to (`ghcr.io/acme`). `gateway.image` defaults to `<namespace>/factory-gateway` and `image.netImage` to `<namespace>/factory-base:<float>`. Absent: this replica's own namespace (`replica.json`), kept as the default for one release; `orchestrator doctor` warns while a host relies on it. `localhost/hq` (for a host on this machine: `transport.provider: local`, or a kind cluster made in it): the images are built on the machine with `hq host images` and never pulled.",
+                    "description": "The registry namespace this host's images come from: the one your own image pipeline pushes to (`ghcr.io/acme`). `gateway.image` defaults to `<namespace>/factory-gateway` and `image.netImage` to `<namespace>/factory-base:<float>`. Absent: this replica's own namespace (`replica.json`), kept as the default for one release; `hq doctor` warns while a host relies on it. `localhost/hq` (for a host on this machine: `transport.provider: local`, or a kind cluster made in it): the images are built on the machine with `hq host images` and never pulled.",
                     "type": "string",
                     "pattern": "^[a-z0-9.-]+(:\\d+)?(\\/[a-z0-9._-]+)+$"
                   },
@@ -2778,7 +2778,7 @@
                     "type": "boolean"
                   },
                   "identity": {
-                    "description": "This gateway's name and signing key among other gateways (peers): it signs short-lived tokens that name it and the gateway they are for. The private key is a stored value of the host (`secret:gatewayIdentityKey`, minted with `orchestrator secrets rotate GATEWAY_IDENTITY_KEY --yes`), the same on every node of a cluster. Needed when `peers` is set. Experimental: built and tested under mocks only, not yet run on real infrastructure.",
+                    "description": "This gateway's name and signing key among other gateways (peers): it signs short-lived tokens that name it and the gateway they are for. The private key is a stored value of the host (`secret:gatewayIdentityKey`, minted with `hq secrets rotate GATEWAY_IDENTITY_KEY --yes`), the same on every node of a cluster. Needed when `peers` is set. Experimental: built and tested under mocks only, not yet run on real infrastructure.",
                     "type": "object",
                     "properties": {
                       "id": {
@@ -2788,7 +2788,7 @@
                       },
                       "keyFrom": {
                         "default": "secret:gatewayIdentityKey",
-                        "description": "The gateway's identity key among other gateways: an Ed25519 private key (PKCS#8 PEM). Minted by `orchestrator secrets rotate GATEWAY_IDENTITY_KEY --yes`; its public half is what the peers pin in their `gateway.peers`. The same value on every host of a cluster, stored in each host's own store. Experimental.",
+                        "description": "The gateway's identity key among other gateways: an Ed25519 private key (PKCS#8 PEM). Minted by `hq secrets rotate GATEWAY_IDENTITY_KEY --yes`; its public half is what the peers pin in their `gateway.peers`. The same value on every host of a cluster, stored in each host's own store. Experimental.",
                         "type": "string",
                         "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
                       }
@@ -3013,7 +3013,7 @@
                     "maximum": 365
                   },
                   "brokerEpoch": {
-                    "description": "The broker epoch (default 0): a counter that ends every pod's broker capability when it is raised, without rotating the broker secret. gateway accepts only capabilities minted at its epoch, so raise it here, converge, and re-provision the pods (`orchestrator container provision`) to hand out new ones. Every provision also signs the capability an end date 90 days out, and gateway always checks an end date that is present, at every epoch: one that is wrong or past is refused. A capability with no end date (a pod provisioned by an older engine) is accepted unless `brokerRequireExpiry` is on, so a pod must be provisioned again within 90 days.",
+                    "description": "The broker epoch (default 0): a counter that ends every pod's broker capability when it is raised, without rotating the broker secret. gateway accepts only capabilities minted at its epoch, so raise it here, converge, and re-provision the pods (`hq container provision`) to hand out new ones. Every provision also signs the capability an end date 90 days out, and gateway always checks an end date that is present, at every epoch: one that is wrong or past is refused. A capability with no end date (a pod provisioned by an older engine) is accepted unless `brokerRequireExpiry` is on, so a pod must be provisioned again within 90 days.",
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 999999999
@@ -3054,7 +3054,7 @@
                   },
                   "brokerSecretPreviousFrom": {
                     "default": "secret:gatewayBridgeSecretPrevious",
-                    "description": "The broker secret before its last rotation, written by `orchestrator secrets rotate GATEWAY_BROKER_SECRET --overlap` and removed by `--finish`: gateway accepts what was signed under it (a pod's capability, a pod cookie, a hook URL) next to the current secret, and signs only with the current one. Never stored by hand. Unset or empty = no overlap.",
+                    "description": "The broker secret before its last rotation, written by `hq secrets rotate GATEWAY_BROKER_SECRET --overlap` and removed by `--finish`: gateway accepts what was signed under it (a pod's capability, a pod cookie, a hook URL) next to the current secret, and signs only with the current one. Never stored by hand. Unset or empty = no overlap.",
                     "type": "string",
                     "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
                   },
@@ -3072,13 +3072,13 @@
                   },
                   "connectKeyFrom": {
                     "default": "secret:gatewayConnectKey",
-                    "description": "The connect key: the gateway encrypts each developer's connected credentials (the `agents.http[].connect` servers) at rest under a key derived from it, so a copied volume holds nothing readable. Minted by `orchestrator secrets rotate GATEWAY_CONNECT_KEY --yes`. Unset = Connect is off.",
+                    "description": "The connect key: the gateway encrypts each developer's connected credentials (the `agents.http[].connect` servers) at rest under a key derived from it, so a copied volume holds nothing readable. Minted by `hq secrets rotate GATEWAY_CONNECT_KEY --yes`. Unset = Connect is off.",
                     "type": "string",
                     "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
                   },
                   "edgeSecretFrom": {
                     "default": "secret:gatewayEdgeSecret",
-                    "description": "The edge secret: the app's worker forwards the visitor's address with a signature under it, and the gateway counts the web sign-in limit per visitor only when the signature verifies. Give the SAME value to the app's Pages project as `GATEWAY_EDGE_SECRET`. Minted by `orchestrator secrets rotate GATEWAY_EDGE_SECRET --yes`. Unset = every web sign-in is counted under the address of the app's proxy.",
+                    "description": "The edge secret: the app's worker forwards the visitor's address with a signature under it, and the gateway counts the web sign-in limit per visitor only when the signature verifies. Give the SAME value to the app's Pages project as `GATEWAY_EDGE_SECRET`. Minted by `hq secrets rotate GATEWAY_EDGE_SECRET --yes`. Unset = every web sign-in is counted under the address of the app's proxy.",
                     "type": "string",
                     "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
                   }
@@ -3141,7 +3141,7 @@
                             "accessKeyId": "secret:R2_ACCESS_KEY_ID",
                             "secretAccessKey": "secret:R2_SECRET_ACCESS_KEY"
                           },
-                          "description": "The S3-API token pair for this bucket (an R2 API token is not a Pulumi resource; it is minted once in the dashboard and held in the secrets provider). Read by containers via `exports` and by `orchestrator resources destroy` to empty the bucket.",
+                          "description": "The S3-API token pair for this bucket (an R2 API token is not a Pulumi resource; it is minted once in the dashboard and held in the secrets provider). Read by containers via `exports` and by `hq resources destroy` to empty the bucket.",
                           "type": "object",
                           "properties": {
                             "accessKeyId": {
@@ -3540,7 +3540,7 @@
             "description": "Per-member pod settings (needs a top-level `pod:`)."
           },
           "owner": {
-            "description": "The team that owns this repository (a slug). `orchestrator plan` and `fleet status` group by it, and the host's `gateway.admit.owners` admits by it. Optional.",
+            "description": "The team that owns this repository (a slug). `hq plan` and `fleet status` group by it, and the host's `gateway.admit.owners` admits by it. Optional.",
             "type": "string",
             "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"
           },
@@ -3548,6 +3548,44 @@
             "description": "The worker `fleet run` starts in this repository: a key of `agents.workers`. Default: `agents.default`.",
             "type": "string",
             "pattern": "^[a-z0-9]([a-z0-9_-]{0,38}[a-z0-9])?$"
+          },
+          "skills": {
+            "description": "Which of this repository's skills an agent in the HQ sees (`hq skills sync` links them as `<repo>--<skill>`): `only` these names, or every one `except` these; a name may be a glob (`*`, `?`), and `only: []` links none. An agent that works in the repository itself sees them all. Default: every skill.",
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "only": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9*?]+(?:-[a-z0-9*?]+)*$"
+                    }
+                  }
+                },
+                "required": [
+                  "only"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "except": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9*?]+(?:-[a-z0-9*?]+)*$"
+                    }
+                  }
+                },
+                "required": [
+                  "except"
+                ],
+                "additionalProperties": false
+              }
+            ]
           }
         },
         "required": [
@@ -3832,7 +3870,7 @@
         "schedule": {
           "type": "string",
           "pattern": "^(\\*|[0-9]+(-[0-9]+)?)(\\/[0-9]+)?(,(\\*|[0-9]+(-[0-9]+)?)(\\/[0-9]+)?)*( (\\*|[0-9]+(-[0-9]+)?)(\\/[0-9]+)?(,(\\*|[0-9]+(-[0-9]+)?)(\\/[0-9]+)?)*){4}$",
-          "description": "When the sync workflow re-reads every repo at its ref and converges the host (`orchestrator fleet sync`). Optional; GitHub Actions `schedule:` syntax."
+          "description": "When the sync workflow re-reads every repo at its ref and converges the host (`hq fleet sync`). Optional; GitHub Actions `schedule:` syntax."
         },
         "offboard": {
           "description": "What `fleet sync` does about a pod whose owner is no longer allowed by any entry (left the organisation, removed from `users`). `close` (the default) stops every container of the pod the first run that sees it and on every run after, removing nothing, and says in the summary how long its owner has been unauthorised; being allowed again starts it on the next sync. `report` leaves the pod running and only says how long. `teardown` closes it and removes it after `offboardAfterDays` days (its volumes are kept unless a member opted out), so a person who left does not keep a machine running for good.",

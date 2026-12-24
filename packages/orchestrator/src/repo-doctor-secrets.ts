@@ -128,7 +128,7 @@ export function checkDeclaredSecrets(
     if (reads.literal.size)
       add(
         "warn",
-        `the environments read ${reads.literal.size} secret(s) (${[...reads.literal.keys()].join(", ")}) but ${CONFIG_FILE} has no \`secrets\` block: \`orchestrator infra secrets check\` and the deploy preflight cannot name what is missing`,
+        `the environments read ${reads.literal.size} secret(s) (${[...reads.literal.keys()].join(", ")}) but ${CONFIG_FILE} has no \`secrets\` block: \`hq infra secrets check\` and the deploy preflight cannot name what is missing`,
         [CONFIG_FILE],
       );
     return findings;

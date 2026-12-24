@@ -61,7 +61,7 @@ describe("orchestrator in the `.hq/` folder of a repository (network)", () => {
     expect(early.stderr).toMatch(
       /machine\.provider is existing, so the root key/,
     );
-    expect(early.stderr).toMatch(/orchestrator secrets set hostSshPrivateKey/);
+    expect(early.stderr).toMatch(/hq secrets set hostSshPrivateKey/);
     // The state a person fixes is an error line, not a stack.
     expect(early.stderr).not.toMatch(/\n\s+at /);
 

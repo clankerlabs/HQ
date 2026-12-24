@@ -22,6 +22,25 @@ developer containers (dev containers) on a server you own, with Claude Code, Cod
 every one. There is no hosted service and no account with anyone: it runs with your credentials, and what it
 stores stays in your accounts.
 
+## Start with one repository
+
+```sh
+curl -fsSL https://hqrepo.com/install.sh | sh     # git and Node.js 22.18 or newer; writes under ~/.local, asks for no password
+cd <your repository> && hq setup repo             # shows the files; --write writes them
+```
+
+Every cloud agent session of that repository then starts set up. When you need more, each step is one command, and
+`hq status` says which one you are on:
+
+| Step                    | You get                                               | You need                                  | Command          |
+| ----------------------- | ----------------------------------------------------- | ----------------------------------------- | ---------------- |
+| 1. One repository       | Every cloud agent session of it starts set up         | GitHub                                    | `hq setup repo`  |
+| 2. Several repositories | One session sees them all, with one set of rules      | GitHub                                    | `hq setup fleet` |
+| 3. Your own server      | A pod that stays up, opened from a phone or an editor | A server or a cloud account, and a domain | `hq setup host`  |
+| 4. Your team            | A pod for each person, and shared boards              | Each person's GitHub login                | `hq team add`    |
+
+The whole path: [From one repository to your team](docs/growing.md).
+
 ## Tell your agent to set it up
 
 Every step of setting up HQ is a command, so your coding agent can do all of it. Paste this into the agent you

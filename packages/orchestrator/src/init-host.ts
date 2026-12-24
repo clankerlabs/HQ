@@ -441,24 +441,24 @@ function nextSteps(
       "have AWS credentials in the environment (a role or a profile) for the account and region above",
     );
   next.push(
-    `see which credentials are still needed, where each comes from and who acts: \`orchestrator setup plan --host ${spec.id}\``,
+    `see which credentials are still needed, where each comes from and who acts: \`hq setup plan --host ${spec.id}\``,
   );
   if (spec.dns.provider === "manual")
     next.push(
       `create one wildcard record, \`*.${spec.dns.zones[0]}\`, pointing at the server (\`host up\` prints the exact record)`,
     );
   next.push(
-    `preview it: \`orchestrator plan host ${spec.id}\` (nothing is changed)`,
-    `create and configure it: \`orchestrator host up --host ${spec.id}\``,
+    `preview it: \`hq plan host ${spec.id}\` (nothing is changed)`,
+    `create and configure it: \`hq host up --host ${spec.id}\``,
     spec.gateway
-      ? "to give people containers on it, write the repositories' dev-container files and the fleet file (`orchestrator init devcontainer`, `orchestrator init fleet`), then `orchestrator host up --host " +
+      ? "to give people containers on it, write the repositories' dev-container files and the fleet file (`hq init devcontainer`, `hq init fleet`), then `hq host up --host " +
           spec.id +
           ` --fleet ${FLEET_FILE}\``
       : "to give people containers on it, add a `gateway:` block (re-run with `--gateway`, or the quickstart) and a fleet file",
   );
   if (defaultNamespace)
     next.push(
-      `set \`image.namespace\` in hosts/${spec.id}.yml to the registry namespace your own image pipeline pushes to (it names this replica's now, a default kept for one release; \`orchestrator doctor\` warns while it is unchanged)`,
+      `set \`image.namespace\` in hosts/${spec.id}.yml to the registry namespace your own image pipeline pushes to (it names this replica's now, a default kept for one release; \`hq doctor\` warns while it is unchanged)`,
     );
   return next;
 }
@@ -473,20 +473,20 @@ function machineSteps(spec: HostSpec): string[] {
   if (!spec.gateway) {
     const file = "../<repo>/.devcontainer/devcontainer.json";
     return [
-      `build the images on this machine (a few minutes, once per release): \`orchestrator host images --host ${id}\``,
-      `start the host: \`orchestrator host up --host ${id}\``,
-      `write the dev-container file of one public repository on the image the host builds (\`orchestrator init devcontainer --dir ../<repo> --image ${baseImageRef(spec.image?.namespace)}\`), with \`customizations.orchestrator.repo.url\` set to it; the container runs what its \`Procfile.dev\` lists, and the default port's health path must answer HTTP 200`,
-      `start the container: \`orchestrator container provision --host ${id} --user <your GitHub login> --repo ${file}\`, then \`orchestrator container shell\` with the same flags`,
+      `build the images on this machine (a few minutes, once per release): \`hq host images --host ${id}\``,
+      `start the host: \`hq host up --host ${id}\``,
+      `write the dev-container file of one public repository on the image the host builds (\`hq init devcontainer --dir ../<repo> --image ${baseImageRef(spec.image?.namespace)}\`), with \`customizations.orchestrator.repo.url\` set to it; the container runs what its \`Procfile.dev\` lists, and the default port's health path must answer HTTP 200`,
+      `start the container: \`hq container provision --host ${id} --user <your GitHub login> --repo ${file}\`, then \`hq container shell\` with the same flags`,
       "nobody signs in to this host: for the sign-in and a pod from a fleet file, write a host file with `--gateway`",
     ];
   }
   if (servesOnTailnet(spec)) return tailnetSteps(spec);
   return [
-    `see the two things still needed (the GitHub App and the broker secret): \`orchestrator setup plan --host ${id}\``,
-    `create the GitHub App: \`orchestrator setup github-app --host ${id}\` prints a link you open on any device (a phone will do), then \`--sealed\` takes the sealed code the page shows`,
-    `build the images on this machine (a few minutes, once per release): \`orchestrator host images --host ${id}\``,
-    `write the fleet file if there is none (\`orchestrator init fleet\`), then start the host: \`orchestrator host up --host ${id} --fleet ${FLEET_FILE}\``,
-    `start your pod: \`orchestrator container provision --host ${id} --user <your GitHub login> --repo ${FLEET_FILE}\`, then \`orchestrator container shell\` with the same flags`,
+    `see the two things still needed (the GitHub App and the broker secret): \`hq setup plan --host ${id}\``,
+    `create the GitHub App: \`hq setup github-app --host ${id}\` prints a link you open on any device (a phone will do), then \`--sealed\` takes the sealed code the page shows`,
+    `build the images on this machine (a few minutes, once per release): \`hq host images --host ${id}\``,
+    `write the fleet file if there is none (\`hq init fleet\`), then start the host: \`hq host up --host ${id} --fleet ${FLEET_FILE}\``,
+    `start your pod: \`hq container provision --host ${id} --user <your GitHub login> --repo ${FLEET_FILE}\`, then \`hq container shell\` with the same flags`,
     `open ${webOrigin(spec, "app.localhost")} and sign in with GitHub`,
   ];
 }
@@ -498,11 +498,11 @@ function tailnetSteps(spec: HostSpec): string[] {
   const host = spec.gateway!.host;
   return [
     `in the tailnet's settings (DNS), switch HTTPS certificates on once; \`host up\` checks it and says so`,
-    `in the tailnet's policy, let ${t.tag} be owned by the OAuth client and reached by the people who may sign in, then create the OAuth client (scopes \`auth_keys\` write, \`devices:core\` read) and store its id and secret: \`orchestrator setup plan --host ${id}\` lists the names and the command for each`,
-    `create the GitHub App: \`orchestrator setup github-app --host ${id}\` prints a link you open on any device (a phone will do), then \`--sealed\` takes the sealed code the page shows`,
-    `build the images on this machine (a few minutes, once per release): \`orchestrator host images --host ${id}\``,
-    `write the fleet file if there is none (\`orchestrator init fleet\`), then start the host: \`orchestrator host up --host ${id} --fleet ${FLEET_FILE}\``,
-    `start your pod: \`orchestrator container provision --host ${id} --user <your GitHub login> --repo ${FLEET_FILE}\``,
+    `in the tailnet's policy, let ${t.tag} be owned by the OAuth client and reached by the people who may sign in, then create the OAuth client (scopes \`auth_keys\` write, \`devices:core\` read) and store its id and secret: \`hq setup plan --host ${id}\` lists the names and the command for each`,
+    `create the GitHub App: \`hq setup github-app --host ${id}\` prints a link you open on any device (a phone will do), then \`--sealed\` takes the sealed code the page shows`,
+    `build the images on this machine (a few minutes, once per release): \`hq host images --host ${id}\``,
+    `write the fleet file if there is none (\`hq init fleet\`), then start the host: \`hq host up --host ${id} --fleet ${FLEET_FILE}\``,
+    `start your pod: \`hq container provision --host ${id} --user <your GitHub login> --repo ${FLEET_FILE}\``,
     `from a device on the tailnet open ${tailnetAppOrigin(host)} and sign in with GitHub; \`hq login --server https://${host}\` signs the command line in (nothing answers outside the tailnet)`,
   ];
 }
@@ -514,8 +514,8 @@ function clusterSteps(spec: HostSpec, defaultNamespace: boolean): string[] {
   const ns = `${id}-system`;
   const next = [
     `check that your kubeconfig reaches it with the context \`${spec.transport.kube?.context ?? "(the file's current one)"}\`, as a user that may create namespaces, cluster roles and resource definitions, workloads, Services, Secrets and claims, on nodes that enforce NetworkPolicy`,
-    `see which credentials are still needed, where each comes from and who acts: \`orchestrator setup plan --host ${id}\``,
-    `preview it: \`orchestrator plan host ${id}\` (it names every object the host will make in the cluster; nothing is changed)`,
+    `see which credentials are still needed, where each comes from and who acts: \`hq setup plan --host ${id}\``,
+    `preview it: \`hq plan host ${id}\` (it names every object the host will make in the cluster; nothing is changed)`,
   ];
   if (tls && !tls.certManager)
     next.push(
@@ -527,7 +527,7 @@ function clusterSteps(spec: HostSpec, defaultNamespace: boolean): string[] {
     );
   next.push(
     `create one wildcard record, \`*.${spec.dns.zones[0]}\`, at the front door's address (${spec.ingress.cluster?.loadBalancer ? "the load balancer's, once the cloud gives it one" : "what you put in front of it: a load balancer, a tunnel or a node's address"})`,
-    `create and configure it: \`orchestrator host up --host ${id}\``,
+    `create and configure it: \`hq host up --host ${id}\``,
   );
   if (defaultNamespace)
     next.push(
@@ -540,10 +540,10 @@ function clusterSteps(spec: HostSpec, defaultNamespace: boolean): string[] {
 function kindSteps(spec: HostSpec): string[] {
   const id = spec.id;
   return [
-    `preview it: \`orchestrator plan host ${id}\` (it lists the kind binary and the cluster, \`hq-${id}\`; nothing is changed)`,
-    `build the images on this machine (a few minutes, once per release): \`orchestrator host images --host ${id}\``,
-    `make the cluster and start the host: \`orchestrator host up --host ${id}\` (the kind binary is fetched and checked, then the cluster is made in Docker)`,
-    `remove it all, the cluster included: \`orchestrator host down --host ${id}\``,
+    `preview it: \`hq plan host ${id}\` (it lists the kind binary and the cluster, \`hq-${id}\`; nothing is changed)`,
+    `build the images on this machine (a few minutes, once per release): \`hq host images --host ${id}\``,
+    `make the cluster and start the host: \`hq host up --host ${id}\` (the kind binary is fetched and checked, then the cluster is made in Docker)`,
+    `remove it all, the cluster included: \`hq host down --host ${id}\``,
   ];
 }
 

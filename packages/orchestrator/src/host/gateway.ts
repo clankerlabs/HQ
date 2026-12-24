@@ -353,7 +353,7 @@ export const CLUSTER_KEY_MIN_BYTES = 32;
 function refuseShortClusterKey(spec: HostSpec, key: string): void {
   if (Buffer.byteLength(key) >= CLUSTER_KEY_MIN_BYTES) return;
   throw new Error(
-    `host ${spec.id}: the cluster key (\`gateway.cluster.keyFrom\`, stored as \`${clusterIdentity(spec)?.keyRef}\`) is ${Buffer.byteLength(key)} bytes and the gateway needs at least ${CLUSTER_KEY_MIN_BYTES} (it refuses to start otherwise): store a longer one on every host of the cluster, for example \`openssl rand -hex 32 | orchestrator secrets set ${clusterIdentity(spec)?.keyRef} --host hosts/${spec.id}.yml\``,
+    `host ${spec.id}: the cluster key (\`gateway.cluster.keyFrom\`, stored as \`${clusterIdentity(spec)?.keyRef}\`) is ${Buffer.byteLength(key)} bytes and the gateway needs at least ${CLUSTER_KEY_MIN_BYTES} (it refuses to start otherwise): store a longer one on every host of the cluster, for example \`openssl rand -hex 32 | hq secrets set ${clusterIdentity(spec)?.keyRef} --host hosts/${spec.id}.yml\``,
   );
 }
 

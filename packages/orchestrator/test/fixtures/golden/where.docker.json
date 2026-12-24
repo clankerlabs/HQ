@@ -81,6 +81,9 @@
     "survives": "yes",
     "marker": null
   },
+  "sandbox": {
+    "is": "no"
+  },
   "browser": {
     "status": "here",
     "why": "DISPLAY or WAYLAND_DISPLAY is set"

@@ -276,7 +276,7 @@ export async function repoDoctor(
     out.add(
       "repo",
       "skew",
-      `${dir} has neither ${DEVCONTAINER_FILE} nor ${INFRA_FILE}: run \`orchestrator init --dir ${opts.dir}\` to scaffold them`,
+      `${dir} has neither ${DEVCONTAINER_FILE} nor ${INFRA_FILE}: run \`hq init --dir ${opts.dir}\` to scaffold them`,
     );
     return out.report();
   }
@@ -554,7 +554,7 @@ export async function repoDoctor(
       out.add(
         "dependency",
         "skew",
-        `${where} pins ${d.pin.slice(0, 12)}, but the callers pin ${good[0]!.slice(0, 12)}: one repository runs one engine (\`orchestrator fleet bump --dir . --write\` moves both)`,
+        `${where} pins ${d.pin.slice(0, 12)}, but the callers pin ${good[0]!.slice(0, 12)}: one repository runs one engine (\`hq fleet bump --dir . --write\` moves both)`,
         [DEPENDENCY_FILE, ...new Set(allPins.map((p) => p.file))],
       );
     const locked =
@@ -994,7 +994,7 @@ async function checkFleetLayout(
     out.add(
       "layout",
       "warn",
-      `${e.label}: ${declared.error}, so its layout was not checked here (run \`orchestrator standard check\` in the repository)`,
+      `${e.label}: ${declared.error}, so its layout was not checked here (run \`hq standard check\` in the repository)`,
       files,
     );
     return;
@@ -1006,7 +1006,7 @@ async function checkFleetLayout(
       out.add(
         "layout",
         "warn",
-        `${e.label}: its file listing was cut short by the host, so its layout was not checked here (run \`orchestrator standard check\` in the repository)`,
+        `${e.label}: its file listing was cut short by the host, so its layout was not checked here (run \`hq standard check\` in the repository)`,
         files,
       );
       return;
@@ -1017,7 +1017,7 @@ async function checkFleetLayout(
       out.add(
         "layout",
         "warn",
-        `${e.label}: declares its standard's source as ${declared.source}, which this check cannot read through the host's API; the engine's own ${declared.profile} was used (run \`orchestrator standard check\` in the repository)`,
+        `${e.label}: declares its standard's source as ${declared.source}, which this check cannot read through the host's API; the engine's own ${declared.profile} was used (run \`hq standard check\` in the repository)`,
         files,
       );
     const standard = loadStandard(declared.profile);

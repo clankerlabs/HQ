@@ -21,6 +21,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ENGINE_PATHS, ENGINE_VERBS, HQ_VERBS, localHq } from "../src/hq.mjs";
+import { STEPS } from "../src/next.mjs";
 import { ownedBy } from "../src/trust.mjs";
 import { TOP_WORDS, VERBS } from "../../coordinator/src/verbs.mjs";
 
@@ -165,8 +166,49 @@ test("the exit code of the program comes back", () => {
   assert.equal(hq(["fleet", "list"], { FAKE_EXIT: "7" }).code, 7);
 });
 
-test("help lists every verb, with or without the word", () => {
+test("the short help: the four steps with their commands and the verbs of most days, on one small screen", () => {
   for (const args of [[], ["help"], ["--help"], ["-h"]]) {
+    const r = hq(args);
+    assert.equal(r.code, 0);
+    assert.match(r.out, /^usage: hq <verb>.*hq help --all for every verb/);
+    assert.ok(r.out.trimEnd().split("\n").length <= 25, "at most 25 lines");
+    const at = STEPS.map((s, i) => r.out.indexOf(`${i + 1}. ${s.name}`));
+    assert.ok(
+      at.every((x, i) => x > (at[i - 1] ?? 0)),
+      "the steps, in order",
+    );
+    // Every command it shows is one that exists.
+    for (const [, verb] of r.out.matchAll(/^ {2}hq ([a-z]+)/gm))
+      assert.ok(
+        [...TOP_WORDS, ...ENGINE_VERBS, ...HQ_VERBS].includes(verb),
+        verb,
+      );
+  }
+  // A pod has no engine: the steps are taken from the HQ.
+  assert.doesNotMatch(hq(["help"], inPod).out, /hq setup/);
+});
+
+test("a mistyped verb is told the nearest one, with an engine or without", () => {
+  const near = hq(["statsu"], { FAKE_EXIT: "2" });
+  assert.equal(near.code, 2);
+  assert.match(near.err, /^did you mean `hq status`\?$/m);
+  assert.match(hq(["flet", "list"], inPod).err, /did you mean `hq fleet`\?/);
+  assert.doesNotMatch(
+    hq(["frobnicate"], { FAKE_EXIT: "2" }).err,
+    /did you mean/,
+  );
+  // A verb that exists and fails is not a typing mistake.
+  assert.doesNotMatch(
+    hq(["infra", "drift"], { FAKE_EXIT: "2" }).err,
+    /did you mean/,
+  );
+});
+
+test("help --all lists every verb, with or without the word", () => {
+  for (const args of [
+    ["help", "--all"],
+    ["--help", "--all"],
+  ]) {
     const r = hq(args);
     assert.equal(r.code, 0);
     assert.match(r.out, /^usage: hq <verb>/);
@@ -278,6 +320,7 @@ test("`hq status --json` is one stable report: the HQ, the gateways, the pod", (
   assert.equal(r.code, 0, r.err);
   assert.deepEqual(JSON.parse(r.out), {
     version: 1,
+    step: 2,
     hq: {
       repository: "acme/hq",
       root: dir,
@@ -311,6 +354,7 @@ test("`hq status` says which part is absent, and exits 0", () => {
   assert.equal(j.code, 0, j.err);
   assert.deepEqual(JSON.parse(j.out), {
     version: 1,
+    step: 0,
     hq: null,
     gateways: [],
     pod: null,
@@ -320,7 +364,7 @@ test("`hq status` says which part is absent, and exits 0", () => {
         repo: null,
         why: "this folder is not an HQ yet: there is no `.hq/factory.yml` here or above",
         command:
-          "hq init fleet --host <id> --repo <owner/name> --users <login>   (hq init fleet --help; the `setup` skill walks it)",
+          "hq setup repo   (one repository), or hq setup fleet --repo <owner/name> --repo <owner/name> --users <login>   (several, in one HQ)",
       },
     ],
   });
@@ -332,7 +376,7 @@ test("`hq status` says which part is absent, and exits 0", () => {
       "gateways: none signed in (hq login)\n" +
       "pod: none (not in a pod)\n" +
       "next: this folder is not an HQ yet: there is no `.hq/factory.yml` here or above\n" +
-      "  run: hq init fleet --host <id> --repo <owner/name> --users <login>   (hq init fleet --help; the `setup` skill walks it)\n",
+      "  run: hq setup repo   (one repository), or hq setup fleet --repo <owner/name> --repo <owner/name> --users <login>   (several, in one HQ)\n",
   );
   // In a pod there is no engine; the pod's own status is the coordinator's.
   const pod = hq(["status"], {
@@ -543,6 +587,37 @@ test("in a sandbox the brief says how to run things there and which checks no sa
     assert.equal(r.code, 0, r.err);
     assert.match(r.out, /^sandbox: bash \.hq\/sandbox-setup\.sh --start /m);
     assert.match(r.out, /^left to CI: docker smokes; browser tests$/m);
+    // No gateway in a host spec, nothing to offer; with one, the sign-in is offered until it is saved.
+    assert.doesNotMatch(r.out, /^board:/m);
+    const hosts = path.join(dir, ".hq", "hosts");
+    mkdirSync(hosts, { recursive: true });
+    writeFileSync(
+      path.join(hosts, "dev.yml"),
+      "id: dev\nhost: not-this.example\ngateway:\n# a comment\n\n  host: api.example.com\n",
+    );
+    const real = path.join(path.dirname(HQ), "..", "..", "coordinator", "bin");
+    const config = path.join(state, "gateway");
+    const brief = (more = {}) =>
+      hq(["status", "--brief"], {
+        ...here,
+        HQ_COORDINATOR: path.join(real, "coordinator.mjs"),
+        GATEWAY_CONFIG_DIR: config,
+        GATEWAY_TOKEN: "",
+        HQ_SANDBOX_STATE: state,
+        ...more,
+      }).out;
+    const offer =
+      /^board: not signed in here.*hq login --server https:\/\/api\.example\.com /m;
+    assert.match(brief(), offer);
+    assert.doesNotMatch(brief({ GATEWAY_TOKEN: "x" }), offer);
+    mkdirSync(config);
+    writeFileSync(
+      path.join(config, "credentials.json"),
+      JSON.stringify({
+        servers: { "https://api.example.com": { token: "x" } },
+      }),
+    );
+    assert.doesNotMatch(brief(), offer);
   } finally {
     rmSync(state, { recursive: true, force: true });
     rmSync(scripts, { recursive: true, force: true });
@@ -707,6 +782,35 @@ test("a checkout's hq never hands over: the programs beside it are the ones it r
     env: { ...process.env, HQ_COORDINATOR: coordinator, HQ_POD: "0" },
   });
   assert.equal(r.stdout, `coordinator ${JSON.stringify(["board", "read"])}\n`);
+});
+
+test("a release the installer put here has every program and is still a launcher: a trusted HQ's own hq answers, an untrusted one's is never run", () => {
+  forgetTrust();
+  const release = (args, cwd) =>
+    spawnSync(process.execPath, [HQ, ...args], {
+      encoding: "utf8",
+      cwd,
+      env: Object.assign({}, process.env, {
+        HQ_POD: "0",
+        HOME: dir,
+        GATEWAY_CONFIG_DIR: config,
+        HQ_INSTALLED: "1",
+        HQ_COORDINATOR: coordinator,
+        HQ_ORCHESTRATOR: engine,
+      }),
+    });
+  const args = ["setup", "repo", "."];
+  const own = `orchestrator ${JSON.stringify(args)}\n`;
+  assert.equal(release(args, elsewhere).stdout, own);
+  const before = release(args, anHq);
+  assert.equal(before.stdout, own);
+  assert.match(before.stderr, /is used once you trust it \(hq trust /);
+  assert.equal(launcher(["trust", anHq], elsewhere).code, 0);
+  assert.equal(
+    release(args, anHq).stdout,
+    `its-own ${JSON.stringify(args)} 0\n`,
+  );
+  forgetTrust();
 });
 
 // ---- the handover is for a folder the user owns and has trusted --------------------------------

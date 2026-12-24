@@ -62,7 +62,7 @@ describe("the repository's one file", () => {
     const r = await repoDoctor({ dir, env: {} });
     expect(r.ok).toBe(false);
     expect(r.findings[0]!.message).toContain("orchestrator.config.ts");
-    expect(r.findings[0]!.message).toContain("orchestrator init");
+    expect(r.findings[0]!.message).toContain("hq init");
   });
 });
 

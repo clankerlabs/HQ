@@ -229,7 +229,7 @@ export function initRepo(opts: InitOptions): InitResult {
     !(PROFILES as readonly string[]).includes(opts.profile)
   )
     errors.push(
-      `--profile \`${opts.profile}\` is not one of ${PROFILES.join(", ")}, nor a standard this engine knows (\`orchestrator standard\`; \`--standards <dir>\` adds a set)`,
+      `--profile \`${opts.profile}\` is not one of ${PROFILES.join(", ")}, nor a standard this engine knows (\`hq standard\`; \`--standards <dir>\` adds a set)`,
     );
   if (
     opts.static === true &&
@@ -319,7 +319,7 @@ export function initRepo(opts: InitOptions): InitResult {
   // Only a config that declares a standard carries the engine pin (`standard.values.engineRef`).
   if (!opts.ref && opts.standardProfile !== undefined)
     next.push(
-      `pin the engine: set \`standard.values.engineRef\` in orchestrator.config.ts (it holds ${UNPINNED}) to the 40-character commit of the release you run, then run \`orchestrator standard sync --write\`; \`orchestrator doctor\` refuses the placeholder`,
+      `pin the engine: set \`standard.values.engineRef\` in orchestrator.config.ts (it holds ${UNPINNED}) to the 40-character commit of the release you run, then run \`hq standard sync --write\`; \`hq doctor\` refuses the placeholder`,
     );
   if (!opts.zone)
     next.push(
@@ -333,17 +333,17 @@ export function initRepo(opts: InitOptions): InitResult {
     );
   if (withWorker)
     next.push(
-      "store the Worker's secrets: put `zoneId=<your DNS zone's id>` in a private file (`chmod 600`) and run `orchestrator infra secrets ensure --config orchestrator.config.ts --stage staging --values-file <file>` (`sessionKey` is generated); `orchestrator infra secrets check` lists what a stage still lacks",
+      "store the Worker's secrets: put `zoneId=<your DNS zone's id>` in a private file (`chmod 600`) and run `hq infra secrets ensure --config orchestrator.config.ts --stage staging --values-file <file>` (`sessionKey` is generated); `hq infra secrets check` lists what a stage still lacks",
     );
   next.push(
     "replace `image` in .devcontainer/devcontainer.json with the image your own CI builds",
-    "run `orchestrator doctor --dir .` to check the files agree",
-    "run `orchestrator validate .devcontainer/devcontainer.json --host <host>` and `orchestrator infra diff --config orchestrator.config.ts --stage staging`",
+    "run `hq doctor --dir .` to check the files agree",
+    "run `hq validate .devcontainer/devcontainer.json --host <host>` and `hq infra diff --config orchestrator.config.ts --stage staging`",
     `add the repository to the host owner's fleet file (\`${FLEET_FILE}\`) to give it containers`,
   );
   if (opts.standardProfile === undefined)
     next.push(
-      "to run the stages' pipelines from GitHub Actions, have the repository declare a standard and render them: `orchestrator init --profile repo` in a new repository writes them with the rest, and an existing one follows docs/standard.md (`standard.values.deploy: true` renders the release and the stage workflows)",
+      "to run the stages' pipelines from GitHub Actions, have the repository declare a standard and render them: `hq init --profile repo` in a new repository writes them with the rest, and an existing one follows docs/standard.md (`standard.values.deploy: true` renders the release and the stage workflows)",
     );
   return {
     ok: true,

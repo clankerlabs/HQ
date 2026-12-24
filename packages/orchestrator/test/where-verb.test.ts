@@ -71,6 +71,7 @@ describe("the where verb", () => {
       "egress",
       "hosts",
       "home",
+      "sandbox",
       "browser",
       "recommendation",
     ]);
@@ -90,6 +91,27 @@ describe("the where verb", () => {
     expect(h.where.reached).toContain("cdn.playwright.dev");
     expect(h.where.reached.some((n) => n.startsWith("*."))).toBe(false);
     expect(new Set(h.where.reached).size).toBe(h.where.reached.length);
+  });
+
+  it("asks no host in a cloud sandbox, says what lists them, and asks a named host file's", async () => {
+    const env = { CLAUDE_CODE_REMOTE: "true" };
+    const quiet = harness({ env });
+    await inEmptyFolder(() => run(["where", "--json"], quiet.io));
+    const report = JSON.parse(quiet.out.join("\n")) as WhereReport;
+    expect(quiet.where.reached).toEqual([]);
+    expect(report.hosts).toMatchObject({
+      status: "skipped",
+      reason: expect.stringContaining("hq sandbox setup --platform"),
+    });
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "where-verb-sandbox-"));
+    try {
+      const r = initHost({ dir, profile: "docker", id: "mine" });
+      const asked = harness({ env });
+      await run(["where", "--host", path.join(dir, r.written[0]!)], asked.io);
+      expect(asked.where.reached.length).toBeGreaterThan(0);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("asks the hosts of the host file --host names", async () => {

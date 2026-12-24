@@ -68,7 +68,7 @@ export class MissingSecretsError extends Error {
   ) {
     super(
       `${missing.length} secret(s) are not set in ${where}:\n${missing.map((n) => `  ${n}`).join("\n")}\n\n` +
-        `Set each with \`orchestrator secrets set <NAME> --host <id>\` (docs/first-week.md).`,
+        `Set each with \`hq secrets set <NAME> --host <id>\` (docs/first-week.md).`,
     );
     this.name = "MissingSecretsError";
   }

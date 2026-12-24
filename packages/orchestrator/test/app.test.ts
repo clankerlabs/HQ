@@ -50,7 +50,7 @@ describe("stage protection and the run context", () => {
     expect(ctx.optionalSecret("missing")).toBeUndefined();
     expect(ctx.optionalSecret("empty")).toBeUndefined();
     expect(() => ctx.secret("missing")).toThrow(
-      /secret `missing` is not set for demo\/staging: orchestrator infra secrets set missing/,
+      /secret `missing` is not set for demo\/staging: hq infra secrets set missing/,
     );
     expect(() => ctx.secret("empty")).toThrow(/is not set/);
   });

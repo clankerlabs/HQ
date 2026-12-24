@@ -433,7 +433,7 @@ const Cron = z
   .string()
   .regex(CRON_PATTERN, "a five-field cron expression, e.g. `0 6 * * *`")
   .describe(
-    "When the sync workflow re-reads every repo at its ref and converges the host (`orchestrator fleet sync`). Optional; GitHub Actions `schedule:` syntax.",
+    "When the sync workflow re-reads every repo at its ref and converges the host (`hq fleet sync`). Optional; GitHub Actions `schedule:` syntax.",
   );
 
 function hostUnionError(iss: z.core.$ZodRawIssue): string | undefined {
@@ -617,6 +617,20 @@ export const LocalWorkspaceSchema = workspaceShape(
 
 export type FleetWorkspace = z.output<typeof WorkspaceSchema>;
 
+/** Which of a repository's skills the HQ links: names or globs, one way or the other, never both. */
+const SkillNames = z.array(
+  z
+    .string()
+    .regex(
+      /^[a-z0-9*?]+(?:-[a-z0-9*?]+)*$/,
+      "a skill's folder name, or a glob of names (`*`, `?`)",
+    ),
+);
+export const SkillFilterSchema = z.union([
+  z.object({ only: SkillNames }).strict(),
+  z.object({ except: SkillNames.min(1) }).strict(),
+]);
+
 const FleetRepoSchema = z
   .object({
     url: RepoUrl,
@@ -639,10 +653,13 @@ const FleetRepoSchema = z
       )
       .optional()
       .describe(
-        "The team that owns this repository (a slug). `orchestrator plan` and `fleet status` group by it, and the host's `gateway.admit.owners` admits by it. Optional.",
+        "The team that owns this repository (a slug). `hq plan` and `fleet status` group by it, and the host's `gateway.admit.owners` admits by it. Optional.",
       ),
     agent: WorkerName.optional().describe(
       "The worker `fleet run` starts in this repository: a key of `agents.workers`. Default: `agents.default`.",
+    ),
+    skills: SkillFilterSchema.optional().describe(
+      "Which of this repository's skills an agent in the HQ sees (`hq skills sync` links them as `<repo>--<skill>`): `only` these names, or every one `except` these; a name may be a glob (`*`, `?`), and `only: []` links none. An agent that works in the repository itself sees them all. Default: every skill.",
     ),
   })
   .strict();
@@ -954,7 +971,7 @@ export const FleetSchema = z
       .union([HostRef, HostSpecSchema], { error: hostUnionError })
       .optional()
       .describe(
-        "The host this fleet runs on: a `host.ref` form (a `./` path is relative to the fleet file) or the host spec inline. Exactly one of `host` and `hosts`.",
+        "The host this fleet runs on: a `host.ref` form (a `./` path is relative to the fleet file) or the host spec inline. One of `host` and `hosts`; neither while the HQ has no server yet (`hq setup host` adds the line).",
       ),
     hosts: z
       .record(
@@ -1205,12 +1222,6 @@ function placementRefinements(
       path: ["hosts"],
       message:
         "a fleet has `host` or `hosts`, not both (`host: X` is the same as one host and no `place`)",
-    });
-  if (f.host === undefined && !multi)
-    ctx.addIssue({
-      code: "custom",
-      path: ["host"],
-      message: "the fleet names no host: add `host` or `hosts`",
     });
   if (!multi) {
     if (f.place)

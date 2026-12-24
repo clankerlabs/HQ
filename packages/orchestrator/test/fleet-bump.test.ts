@@ -1291,7 +1291,7 @@ describe("the release a set renders its pipelines from", () => {
       ["orchestrator.config.ts", true],
     ]);
     expect(renderBump(plan, undefined)).toContain(
-      "then: orchestrator standard sync --write",
+      "then: hq standard sync --write",
     );
     expect(writes).toEqual([]);
   });

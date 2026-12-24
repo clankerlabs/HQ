@@ -137,7 +137,7 @@ export const HqCustomizationsSchema = z
       })
       .optional()
       .describe(
-        "The engine versions this file was written for, such as `>=1.25.0 <2.0.0`. An engine outside the range refuses to read the file, with the range named; `orchestrator doctor` checks it.",
+        "The engine versions this file was written for, such as `>=1.25.0 <2.0.0`. An engine outside the range refuses to read the file, with the range named; `hq doctor` checks it.",
       ),
     repo: z
       .object({
@@ -154,7 +154,7 @@ export const HqCustomizationsSchema = z
       .strict()
       .optional()
       .describe(
-        "The repo's own identity. The fleet file supplies `url`/`ref` at sync time; set this for a standalone `orchestrator validate` or when the URL's last segment is not the slug you want.",
+        "The repo's own identity. The fleet file supplies `url`/`ref` at sync time; set this for a standalone `hq validate` or when the URL's last segment is not the slug you want.",
       ),
     image: z
       .object({
@@ -261,7 +261,7 @@ export const CUSTOMIZATIONS_REFUSED: Readonly<Record<string, string>> = {
   access: `\`customizations.orchestrator.access\` is refused: \`access\` lives in the fleet \`${FLEET_FILE}\` — who may hold a container on a host is the host owner's decision, and a repo cannot grant itself a host`,
   version:
     "`customizations.orchestrator.version` is refused: the file's shape is the Dev Containers spec's, and this block's version is its `$schema`",
-  host: `\`customizations.orchestrator.host\` is refused: the host is named by the fleet \`${FLEET_FILE}\` (or \`orchestrator validate --host <id>\`), never by the repo`,
+  host: `\`customizations.orchestrator.host\` is refused: the host is named by the fleet \`${FLEET_FILE}\` (or \`hq validate --host <id>\`), never by the repo`,
   "env.static":
     "`customizations.orchestrator.env.static` is refused: literal values are the spec's `containerEnv`",
   "hooks.postClone":

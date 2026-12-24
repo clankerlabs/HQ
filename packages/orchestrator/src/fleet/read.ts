@@ -8,6 +8,7 @@ import {
   type HostRefResolvers,
   type ResolvedHost,
 } from "../hostref.js";
+import { ActionNeededError } from "../action-needed.js";
 import { formatIssues } from "../issues.js";
 import { hqAt } from "./hq.js";
 import { fleetOneHost, fleetView, isMultiHost } from "./placement.js";
@@ -209,11 +210,17 @@ export function parseFleetText(
   return { fleet: result.data, errors: [] };
 }
 
+/** What every verb that needs a server says of a fleet that has none. */
+export const noHostYet = (label: string): string =>
+  `${label} names no server yet: \`hq setup host --profile <name>\` makes one (\`hq profiles\` lists them)`;
+
 /** The host behind a fleet's `host:` — a ref resolved relative to the fleet file, or the inline spec (already validated by the schema). */
 export async function resolveFleetHost(
   fleet: Fleet,
   opts: { baseDir: string; label: string; resolvers?: HostRefResolvers },
 ): Promise<ResolvedHost> {
+  if (fleet.host === undefined && fleet.hosts === undefined)
+    throw new ActionNeededError(noHostYet(opts.label));
   if (fleet.host === undefined)
     throw new Error(
       `${opts.label} names several hosts (\`hosts\`): this verb is for one of them — pass --host <id> (docs/fleet.md, "Several hosts")`,
@@ -276,7 +283,7 @@ async function readFleetRepo(
     // local read is to check what is on disk before it is pushed.
     if (local.dir === null && !isWorkspaceEntry(repo))
       throw new Error(
-        `fleet repo \`${id.slug}\`: not checked out at ${local.label}: a local read takes each repository's files from the directory next to the fleet file (\`orchestrator fleet clone\` fetches the missing ones)`,
+        `fleet repo \`${id.slug}\`: not checked out at ${local.label}: a local read takes each repository's files from the directory next to the fleet file (\`hq fleet clone\` fetches the missing ones)`,
       );
     sha = local.sha;
   } else if (isSha(repo.ref)) {

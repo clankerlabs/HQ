@@ -246,9 +246,12 @@ describe("the bootstrap verb", () => {
   };
 
   it("needs a host, and the usage text names it", async () => {
-    const a = io();
+    // An HQ of its own with nothing in it: this repository's fleet names a host.
+    const a = { ...io(), env: { FACTORY_ROOT: home() } as NodeJS.ProcessEnv };
     expect(await run(["bootstrap"], a)).toBe(2);
-    expect(a.lines.join("\n")).toMatch(/bootstrap needs --host/);
+    expect(a.lines.join("\n")).toMatch(
+      /say what kind of server: --profile <name>/,
+    );
     const b = io();
     await run(["help"], b);
     expect(b.lines.join("\n")).toMatch(/^ {2}bootstrap --host <id>/m);

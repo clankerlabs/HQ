@@ -176,7 +176,7 @@ export function standardSync(opts: SyncOptions): SyncResult {
   const next: string[] = [];
   if (unpinned)
     next.push(
-      `pin the engine: set \`standard.values.engineRef\` in orchestrator.config.ts to the 40-character commit of the release you run, then run \`orchestrator standard sync --write\` again`,
+      `pin the engine: set \`standard.values.engineRef\` in orchestrator.config.ts to the 40-character commit of the release you run, then run \`hq standard sync --write\` again`,
     );
   if (hq) {
     const h = syncHq({ dir: hqDir!, set: hq, write: opts.write });
@@ -188,14 +188,14 @@ export function standardSync(opts: SyncOptions): SyncResult {
   if (kept.includes("package.json"))
     next.push(
       pm
-        ? `package.json already existed and was kept: set its \`packageManager\` to ${pm.name}@${pm.version} and list ${opts.standard.root.workspaces.join(" and ")} in ${pm.workspaceFile} (\`orchestrator standard check\` says what is missing)`
-        : `package.json already existed and was kept: make sure its \`workspaces\` lists ${opts.standard.root.workspaces.join(" and ")} (\`orchestrator standard check\` says which are missing)`,
+        ? `package.json already existed and was kept: set its \`packageManager\` to ${pm.name}@${pm.version} and list ${opts.standard.root.workspaces.join(" and ")} in ${pm.workspaceFile} (\`hq standard check\` says what is missing)`
+        : `package.json already existed and was kept: make sure its \`workspaces\` lists ${opts.standard.root.workspaces.join(" and ")} (\`hq standard check\` says which are missing)`,
     );
   if (pm)
     next.push(
       `run \`${pm.name} install\` and commit ${pm.lockfile} (the pipeline installs from it and nothing else)`,
     );
-  next.push("run `orchestrator standard check` to see what is left");
+  next.push("run `hq standard check` to see what is left");
   return {
     standard: { id: opts.standard.id, version: opts.standard.version },
     created,
@@ -370,7 +370,7 @@ export function renderAdopt(p: AdoptPlan): string {
   if (p.create.length)
     lines.push(
       "",
-      "Files to add (`orchestrator standard sync --write` creates them, never overwriting):",
+      "Files to add (`hq standard sync --write` creates them, never overwriting):",
       ...p.create.map((f) => `  ${f}`),
     );
   if (p.moves.length) {

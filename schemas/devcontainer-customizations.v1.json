@@ -10,11 +10,11 @@
       "type": "string"
     },
     "engine": {
-      "description": "The engine versions this file was written for, such as `>=1.25.0 <2.0.0`. An engine outside the range refuses to read the file, with the range named; `orchestrator doctor` checks it.",
+      "description": "The engine versions this file was written for, such as `>=1.25.0 <2.0.0`. An engine outside the range refuses to read the file, with the range named; `hq doctor` checks it.",
       "type": "string"
     },
     "repo": {
-      "description": "The repo's own identity. The fleet file supplies `url`/`ref` at sync time; set this for a standalone `orchestrator validate` or when the URL's last segment is not the slug you want.",
+      "description": "The repo's own identity. The fleet file supplies `url`/`ref` at sync time; set this for a standalone `hq validate` or when the URL's last segment is not the slug you want.",
       "type": "object",
       "properties": {
         "name": {
@@ -352,7 +352,7 @@
               "name": {
                 "type": "string",
                 "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
-                "description": "Bucket name. Host-stack resource, `{ protect: true }`; only `orchestrator resources destroy` deletes it."
+                "description": "Bucket name. Host-stack resource, `{ protect: true }`; only `hq resources destroy` deletes it."
               },
               "exports": {
                 "default": {},
@@ -872,7 +872,7 @@
                   },
                   "perDeveloper": {
                     "default": false,
-                    "description": "The real value is the POD OWNER's own: resolved from the host's secret store under `NAME__<LOGIN>` (the GitHub login upper-cased, every character outside A-Z0-9 as `_`; `orchestrator secrets set NAME --developer <login>`), never from the bare `NAME`. Absent from the store: an `env.optionalSecrets` name is dropped from the proxy, an `env.secrets` name refuses the provision.",
+                    "description": "The real value is the POD OWNER's own: resolved from the host's secret store under `NAME__<LOGIN>` (the GitHub login upper-cased, every character outside A-Z0-9 as `_`; `hq secrets set NAME --developer <login>`), never from the bare `NAME`. Absent from the store: an `env.optionalSecrets` name is dropped from the proxy, an `env.secrets` name refuses the provision.",
                     "type": "boolean"
                   }
                 },

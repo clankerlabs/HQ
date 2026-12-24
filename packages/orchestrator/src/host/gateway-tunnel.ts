@@ -61,11 +61,11 @@ export function replicasOf(owner: HostSpec, dir: string): HostSpec[] {
 export function ownerDownRefusal(owner: HostSpec, up: HostSpec[]): string {
   const ids = up.map((r) => r.id);
   return (
-    `orchestrator host down refuses: host ${owner.id} owns the tunnel of the gateway ${owner.gateway!.host}, ` +
+    `hq host down refuses: host ${owner.id} owns the tunnel of the gateway ${owner.gateway!.host}, ` +
     `and ${ids.length === 1 ? "this host still runs" : `these ${ids.length} hosts still run`} a client of it: ${ids.join(", ")}. ` +
     `Taking ${owner.id} down would delete the tunnel and the gateway's name under ${ids.length === 1 ? "it" : "them"}.\n` +
-    `Run\n${ids.map((id) => `  orchestrator host down --host ${id} --yes`).join("\n")}\n` +
-    `first, then \`orchestrator host down --host ${owner.id} --yes\` again.`
+    `Run\n${ids.map((id) => `  hq host down --host ${id} --yes`).join("\n")}\n` +
+    `first, then \`hq host down --host ${owner.id} --yes\` again.`
   );
 }
 
@@ -124,5 +124,5 @@ export function gatewayTunnelDoctorLine(spec: HostSpec): string | undefined {
   if (role === "owner")
     return `gateway ${spec.gateway.host}: this host owns the tunnel ${name} that the gateway's name points at, and runs a client of it beside its own; the other hosts of the gateway run a client of it too (\`gateway.cluster.tunnelOwner: ${spec.id}\`)`;
   const owner = spec.gateway.cluster!.tunnelOwner!;
-  return `gateway ${spec.gateway.host}: this host runs a client of the tunnel ${name}, which ${owner} owns and writes the gateway's DNS record for; bring ${owner} up first (\`orchestrator host up --host ${owner}\`)`;
+  return `gateway ${spec.gateway.host}: this host runs a client of the tunnel ${name}, which ${owner} owns and writes the gateway's DNS record for; bring ${owner} up first (\`hq host up --host ${owner}\`)`;
 }

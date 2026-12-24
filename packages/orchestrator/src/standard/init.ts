@@ -38,7 +38,7 @@ export function initStandard(
       written: [],
       existing: clash,
       errors: [
-        `refusing to overwrite: ${clash.join(", ")} already exist${clash.length === 1 ? "s" : ""} in ${dir}. Nothing was written; run \`orchestrator standard adopt\` to bring an existing tree to the standard.`,
+        `refusing to overwrite: ${clash.join(", ")} already exist${clash.length === 1 ? "s" : ""} in ${dir}. Nothing was written; run \`hq standard adopt\` to bring an existing tree to the standard.`,
       ],
       next: [],
       values: { name: "", zone: "", engineRange: "" },
@@ -73,9 +73,9 @@ export function initStandard(
     written: [...r.written, ...synced.created],
     next: [
       ...r.next,
-      `add a unit with ${kinds.map((k) => `\`orchestrator standard new ${k} <name>\``).join(" or ")}, then \`${standard.packageManager?.name ?? "pnpm"} install\``,
-      "run `orchestrator standard check --strict` (the rendered CI runs it too)",
-      "turn the other pipelines on when you need them, in `standard.values` of orchestrator.config.ts: `deploy: true` (the release and the stage workflows), `drift: true`, `previews: true`; then `orchestrator standard sync --write` (docs/standard.md)",
+      `add a unit with ${kinds.map((k) => `\`hq standard new ${k} <name>\``).join(" or ")}, then \`${standard.packageManager?.name ?? "pnpm"} install\``,
+      "run `hq standard check --strict` (the rendered CI runs it too)",
+      "turn the other pipelines on when you need them, in `standard.values` of orchestrator.config.ts: `deploy: true` (the release and the stage workflows), `drift: true`, `previews: true`; then `hq standard sync --write` (docs/standard.md)",
     ],
   };
 }

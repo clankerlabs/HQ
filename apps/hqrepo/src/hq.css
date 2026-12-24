@@ -211,6 +211,12 @@ a.hq-stat:hover .hq-stat-label { color: var(--accent); }
 .hq-card h3 { margin-top: 16px; font: 800 22px/1 var(--display); text-transform: uppercase; }
 .hq-card p, .hq-join-card p, .hq-ship p { margin-top: 10px; color: var(--muted); line-height: 1.6; }
 .hq-card p { font-size: 14px; }
+.hq-path { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 28px; padding: 0; list-style: none; }
+.hq-path .hq-card { display: flex; flex-direction: column; }
+.hq-path .hq-need { font-size: 13px; }
+.hq-page .hq-path code { width: fit-content; max-width: 100%; margin-top: auto; padding: 8px 10px; background: var(--term); color: var(--term-text); font: 12px var(--mono); }
+.hq-path .hq-need { margin-bottom: 18px; }
+#path .hq-text-links { margin-top: 24px; }
 
 .hq-belt { display: grid; gap: 10px; mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent); }
 .hq-belt-row { display: flex; gap: 10px; width: max-content; animation: hq-belt 48s linear infinite; }
@@ -251,7 +257,7 @@ a.hq-stat:hover .hq-stat-label { color: var(--accent); }
   .hq-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .hq-stat:nth-child(3) { border-right: 1px solid var(--line); }
   .hq-stat:nth-child(n + 4) { border-top: 1px solid var(--line); }
-  .hq-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hq-cards, .hq-path { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .hq-split, .repo-map { grid-template-columns: minmax(0, 1fr); }
   .repo-map-note { position: static; }
   .hq-ship-grid, .hq-join { grid-template-columns: 1fr; }
@@ -277,7 +283,7 @@ a.hq-stat:hover .hq-stat-label { color: var(--accent); }
   .hq-unit-hud.is-bottom span:last-child { display: none; }
   .hq-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .hq-stat { border-right: 1px solid var(--line); border-top: 1px solid var(--line); }
-  .hq-cards { grid-template-columns: 1fr; }
+  .hq-cards, .hq-path { grid-template-columns: 1fr; }
   .hq-actions .hq-button { width: 100%; justify-content: center; }
   .hq-clone { width: 100%; }
   .hq-clone code { padding: 10px 10px; font-size: clamp(9px, 2.6vw, 12px); letter-spacing: -.02em; }

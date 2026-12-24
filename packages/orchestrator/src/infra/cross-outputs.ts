@@ -69,7 +69,7 @@ export async function resolveCrossOutputs(
     const doc = docs.get(id);
     if (!doc)
       throw new Error(
-        `${where}, but ${id} has published no outputs in this state account: deploy ${id} first (\`orchestrator infra deploy --stage ${e.stage}\` in its repository)`,
+        `${where}, but ${id} has published no outputs in this state account: deploy ${id} first (\`hq infra deploy --stage ${e.stage}\` in its repository)`,
       );
     if (doc.accountId !== consumer.accountId)
       throw new Error(

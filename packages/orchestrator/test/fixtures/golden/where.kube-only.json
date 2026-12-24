@@ -37,6 +37,9 @@
     "survives": "yes",
     "marker": null
   },
+  "sandbox": {
+    "is": "no"
+  },
   "browser": {
     "status": "here",
     "why": "a darwin desktop"

@@ -6,7 +6,9 @@
 // ignored by git (`.agents/skills/*--*`); `hq skills sync` makes them, removes the ones whose skill is
 // gone (a dangling link, a sibling no longer checked out) and leaves everything else in the folder
 // alone. A folder of that name that is not a link is a clash: nothing is written over it, the command
-// says so and exits 3 (a person must act). Reads `fleet list --json`'s report and the disk, nothing else.
+// says so and exits 3 (a person must act). The fleet file may name which of a repository's skills are
+// linked (`repos[].skills`: `only` or `except`, names or globs): every description is read by every
+// session of the HQ, so a skill nobody uses from here is better left where it is. Reads `fleet list --json`'s report and the disk, nothing else.
 import {
   existsSync,
   lstatSync,
@@ -73,10 +75,24 @@ function repoSkillsDir(dir) {
   return null;
 }
 
+/** A glob of skill names as a test of a name; the fleet's schema allows letters, digits, `-`, `*` and `?` in one. */
+const matches = (glob, name) =>
+  new RegExp(`^${glob.replaceAll("*", ".*").replaceAll("?", ".")}$`).test(name);
+
+/** Whether the fleet file's filter for a repository (`{only}`, `{except}` or none) lets a skill through. */
+export function skillWanted(filter, name) {
+  if (Array.isArray(filter?.only))
+    return filter.only.some((g) => matches(g, name));
+  if (Array.isArray(filter?.except))
+    return !filter.except.some((g) => matches(g, name));
+  return true;
+}
+
 /**
  * Every skill of every sibling that is checked out: `[{ repo, name, link, target }]`, `link` the name of
  * the link to make and `target` the skill folder. Only a folder of the sibling's own (not a link, so a
- * sibling's own generated links are not linked again) that holds a SKILL.md, named as a skill is.
+ * sibling's own generated links are not linked again) that holds a SKILL.md, named as a skill is, and that
+ * the fleet file's filter lets through.
  */
 export function siblingSkills(list) {
   const out = [];
@@ -89,6 +105,7 @@ export function siblingSkills(list) {
       a.name < b.name ? -1 : 1,
     )) {
       if (!e.isDirectory() || !WORD.test(e.name)) continue;
+      if (!skillWanted(r.skills, e.name)) continue;
       if (!existsSync(path.join(dir, e.name, "SKILL.md"))) continue;
       out.push({
         repo: r.name,

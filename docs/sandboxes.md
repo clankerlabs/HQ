@@ -7,9 +7,11 @@ built from (the fleet, each repository's dev-container file) into **one script**
 sandbox's setup script.
 
 Choosing between this and a cloud you control: [where it runs, and who does the steps](agent-setup.md#start-here-where-it-runs-and-who-does-the-steps).
+Starting with one repository, and going to a server later: [From one repository to your team](growing.md).
 
-`hq where` says whether a place is one of these: it starts a container to learn whether containers run, and
-recommends `hq sandbox setup` where none does and the system has apt ([`where`](cli.md#where)).
+`hq where` says whether a place is one of these. In an agent's cloud sandbox it recommends the script even when a
+container runs there, since the machine ends with the session; anywhere else it recommends the script where no container
+runs and the system has apt ([`where`](cli.md#where)).
 
 ```sh
 hq sandbox setup > .hq/sandbox-setup.sh        # the script on stdout, what it does not do on stderr
@@ -45,8 +47,7 @@ It is one idempotent bash script, in this order:
    the secrets not set; a value is never printed), and the next repository is taken. For one that is ready it writes
    the env file (mode 0600: the plain entries, the secrets, the optional ones the sandbox holds, a made value for
    each `env.minted` name, a token for each credential of another host, the database exports; rewritten only when
-   its content changed; see "Secrets in a sandbox"), installs its dependencies from the lockfile (`pnpm install
---frozen-lockfile`, where it has a `pnpm-lock.yaml`; again only when the lockfile changes), runs its `postClone`
+   its content changed; see "Secrets in a sandbox"), installs its dependencies from its lockfile (pnpm, npm, yarn or uv; again only when the lockfile changes), runs its `postClone`
    hooks once and its `provision` hooks on every run, in the repository, with the env file sourced. A `postClone` hook
    that leaves a link leading nowhere (to a folder only the pod image has) fails. A fatal hook that fails ends that repository's setup; one declared
    `fatal: false` warns.
@@ -61,14 +62,28 @@ that is done leaves a marker file named for it (and, for a Feature, for the hash
 `/var/lib/hq-sandbox` (`HQ_SANDBOX_STATE` moves it), and a second run skips it: it changes nothing. The same fleet
 renders to the same script, byte for byte.
 
-Every full run keeps a record under that folder: `last.json` (the outcome, each repository's state, the warnings and
-the seconds each step took) and a log of its output in `runs/`. `hq status --brief` and `hq doctor` read the record: a
-run that failed is the next thing to fix and makes the doctor exit 1, and a run slower than the five minutes Claude
-Code on the web caches a setup script within is a warning there.
+Every full run keeps a record under that folder, written again after each step: `last.json` (the outcome, the digest of
+the script that ran, each repository's state, the warnings and the seconds each step took) and a log of its output in
+`runs/`. `hq status --brief` and `hq doctor` read the record: a run still going says which steps are behind it, one that
+stopped before its end or whose script has changed since says so, a run that failed is the next thing to fix and makes
+the doctor exit 1, and a run slower than the five minutes Claude Code on the web caches a setup script within is a
+warning there.
 
 Run it as root (a platform's setup script is), or with `sudo`; with `sudo` the clones, the env files and the hooks belong to
 the user who ran it. The HQ folder is the folder the script is in (`.hq/sandbox-setup.sh` of the HQ), unless the
 script's first argument or `HQ_ROOT` names another.
+
+## One repository on its own
+
+A person with one repository needs no HQ for this. `hq setup repo --write`, run in the repository, renders the same script as
+`.devcontainer/sandbox-setup.sh` from that repository's dev-container file, and adds the hook that runs it. The differences:
+
+- The folder it sets up is the one it is in. It clones nothing and installs no `hq`.
+- An env file a person wrote is used as it is and never written over.
+- A Feature the engine does not ship is left out, and the head of the script names it.
+
+`--start`, `--in`, `--up` and `--down` are the same. When a second repository joins, `hq setup fleet` makes the HQ and its script
+([From one repository to your team](growing.md)).
 
 ## Running things in the sandbox
 
@@ -78,10 +93,22 @@ The script also runs what it set up, so nobody has to read or copy an env file:
 bash .hq/sandbox-setup.sh --start                            # the database and the services again, and nothing else
 bash .hq/sandbox-setup.sh --in <repository> <command>        # a command there, with its env file
 bash .hq/sandbox-setup.sh --up <repository> [process ...]    # its Procfile's processes (all, or the named)
+bash .hq/sandbox-setup.sh --up <repository> --but <process>  # all of them but one, which a terminal of its own runs
+bash .hq/sandbox-setup.sh --down <repository> [process ...]  # stop them (all, or the named)
 ```
+
+`--up` run twice starts nothing twice, and `--down` stops only what `--up` started. A test lane that starts its own
+server needs the port `--up` holds: `--in` warns when the command it runs is one (`test`, `e2e`, `verify`) and the
+repository's processes are up, with the `--down` line to run first.
 
 A sandbox restored from a snapshot holds the files and none of the processes. In Claude Code on the web the HQ's
 SessionStart hook runs `--start` for you; elsewhere run it first (`--in` and `--up` start the services themselves).
+
+The snapshot can also be older than the script: Claude Code on the web makes it again only when the environment's setup
+line changes, and that line never does. So the hook runs the whole script when it has not run here, when its last run
+stopped before its end, or when its text has changed since. It holds the session's start for at most 45 seconds
+(`HQ_SANDBOX_WAIT`, in the environment, says another number) and then lets the run go on beside the session. A run of the
+same text that failed is not repeated: the brief says what failed.
 
 ## Where the script goes
 
@@ -95,7 +122,7 @@ refused request at a time.
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Claude Code on the web | The environment's setup script: `bash */.hq/sandbox-setup.sh \|\| true`. It runs as root, in the folder the selected repositories are cloned into, before the session; a setup script that fails stops the session, hence `\|\| true` |
 | Codex cloud            | The environment's Install script `bash ./.hq/sandbox-setup.sh` and Start skill `bash ./.hq/sandbox-setup.sh --start` (on the legacy flow, the setup and maintenance scripts are the install line)                                     |
-| Antigravity            | A committed environment file (`hq sandbox setup --platform antigravity --out .agents/environment.json`): the script as `install`, a terminal per repository running `--up`                                                            |
+| Antigravity            | A committed environment file (`hq sandbox setup --platform antigravity --out .agents/environment.json`): the script as `install`, a terminal per repository for its server, the rest with `--up`                                      |
 | A GitHub workflow      | A step after the checkout: `sudo -E bash ./.hq/sandbox-setup.sh "$GITHUB_WORKSPACE"`, the secrets in the step's `env:`                                                                                                                |
 
 What differs between the cloud sandboxes:
@@ -131,7 +158,8 @@ it (`../<name>`), the layout of a pod; where it cannot, the folder it starts in 
    In Codex cloud, make the HQ the environment's repository; its setup script runs in the HQ's checkout.
 
 2. **Commit the script** the HQ's fleet renders to: `hq sandbox setup --out .hq/sandbox-setup.sh`, run again when the
-   fleet or a repository's dev-container file changes (`hq doctor` says when it is stale).
+   fleet or a repository's dev-container file changes (`hq doctor` says when it is stale). A committed change reaches a
+   sandbox that has already been set up at its next session, through the SessionStart hook above.
 3. **Give the environment this one line** as its setup script (in Claude Code on the web the agent proposes the change
    with the environment tool its session has, and the owner approves it; in Codex cloud the person pastes it into the
    environment's settings, as no API reaches it). The platform runs it in the folder it clones the
@@ -182,9 +210,14 @@ sandbox does not hold is never made up.
 **The value behind a token** is the platform's to hold. In Claude Code on the web it is the environment's network
 secret for the host: saved once, with the header the file names, through the credential form the agent opens
 (`request_credential`), and added to the request by the platform's proxy whatever the program sent in the header.
-`hq status --brief` lists the hosts and headers of each repository, because no file or variable of the sandbox can say
-whether the platform has them. Codex cloud and a GitHub runner have no such proxy: the token stays a token, and a
+`hq status --brief` names what is the platform's to hold in one line and `hq doctor` lists each host with its header,
+because no file or variable of the sandbox can say whether the platform has them. Codex cloud and a GitHub runner have no such proxy: the token stays a token, and a
 request that needs the value is refused by the host.
+
+**The team's board** needs a sign-in, which a sandbox does not have. When the HQ's host has a gateway, the brief offers
+it: `hq login --server <gateway>` prints a link and a code the person approves on any device. The token it leaves is the
+person's, so what the agent then does on the board is done in their name, and it ends with the sandbox. An agent
+that should have a name of its own gets a token of its own (`hq token create --name <name>`, run by the person).
 
 ## What it does not do
 

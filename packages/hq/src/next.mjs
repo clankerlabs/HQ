@@ -14,7 +14,11 @@
 // leaves, never from a stored flag: a host spec (`.hq/hosts/*.yml`: it runs on a cloud or a machine) or a
 // committed sandbox script (`.hq/sandbox-setup.sh`: it runs in a sandbox). With neither, the person has not
 // said where, and the last line tells the agent to ask (the `setup` skill's first section).
-import { existsSync, readdirSync } from "node:fs";
+//
+// Around the ladder are the four STEPS a person grows through (docs/growing.md): one repository, several, a
+// server of their own, a team. `stepOf` reads which one this folder is on from its files alone, and
+// `stepUp` is the one line that offers the next.
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 /** One gap: {id, repo, why, command}. */
@@ -32,7 +36,7 @@ export function gapsOf(list, { record } = {}) {
         "no-hq",
         null,
         "this folder is not an HQ yet: there is no `.hq/factory.yml` here or above",
-        "hq init fleet --host <id> --repo <owner/name> --users <login>   (hq init fleet --help; the `setup` skill walks it)",
+        "hq setup repo   (one repository), or hq setup fleet --repo <owner/name> --repo <owner/name> --users <login>   (several, in one HQ)",
       ),
     ];
   }
@@ -128,20 +132,105 @@ export function runsWhere(list) {
 
 const WHERE_LINES = {
   host: [],
-  sandbox: [
-    '  to run it on a cloud you control as well, ask the person: the `setup` skill ("Where") walks it',
-  ],
+  sandbox: [],
   none: [
     "ask: this HQ does not run anywhere yet (no host spec, no sandbox script). Unless the person came with a task, ask where",
     '  (here, in this environment, or on GitHub in a cloud they control) and who does the steps: the `setup` skill ("Where") has the question',
   ],
 };
 
+/** The starter script's place in a repository (`hq setup repo`). */
+const STARTER = [".devcontainer", SANDBOX_SCRIPT_FILE];
+
+/** Whether `from` is in a repository that `hq setup repo` set up. */
+export function hasStarter(from) {
+  for (let dir = path.resolve(from); ; dir = path.dirname(dir)) {
+    if (existsSync(path.join(dir, ...STARTER))) return true;
+    if (existsSync(path.join(dir, ".git")) || dir === path.dirname(dir))
+      return false;
+  }
+}
+
+/** The four steps, by the names every page uses: what each gives, what it needs, and its one command. */
+export const STEPS = [
+  {
+    name: "one repository",
+    gives: "every cloud agent session of it starts set up",
+    needs: "GitHub",
+    command: "hq setup repo",
+  },
+  {
+    name: "several repositories",
+    gives: "one session sees them all, with one set of rules",
+    needs: "GitHub",
+    command: "hq setup fleet --repo <owner/name> --repo <owner/name>",
+  },
+  {
+    name: "your own server",
+    gives: "a pod that stays up, opened from a phone or an editor",
+    needs: "a server or a cloud account, and a domain",
+    command: "hq setup host --profile <name>",
+  },
+  {
+    name: "your team",
+    gives: "a pod for each person, and shared boards",
+    needs: "each person's GitHub login",
+    command: "hq team add <login>",
+  },
+];
+
 /**
- * The one line (or two) `hq status` ends with, then, if no answer is on disk yet, the question to ask.
- * `platform` is the cloud sandbox this session is in (`platforms.mjs`), or null.
+ * The step this folder is on, 0 (none yet) to 4, from its files: the starter script, the fleet file, a host
+ * spec, and a gateway with more than one person admitted (an organisation, or two logins).
  */
-export function nextLines(gaps, list, { platform = null } = {}) {
+export function stepOf(list, { starter = false } = {}) {
+  if (!list?.hq) return starter ? 1 : 0;
+  if (!hasHost(list)) return 2;
+  const { orgs = [], users = [] } = list.team ?? {};
+  return gatewayOf(list) && (orgs.length > 0 || users.length > 1) ? 4 : 3;
+}
+
+/** The first line about the step, and nothing where there is none yet. */
+export const stepLines = (step) =>
+  step === 0
+    ? []
+    : [`step: ${step} of ${STEPS.length}, ${STEPS[step - 1].name}`];
+
+/** The step after this one, offered once: what it gives, what it needs, and the command. */
+export function stepUp(step) {
+  const next = STEPS[step];
+  return next && step > 0
+    ? [
+        `then, when you need it: ${next.name}: ${next.gives} (needs ${next.needs}): ${next.command}`,
+      ]
+    : [];
+}
+
+/** The gateway a host spec of this HQ runs (`gateway.host`), as the URL to sign in to, or null. */
+export function gatewayOf(list) {
+  const dir = path.join(list.hq.root, "hosts");
+  if (!existsSync(dir)) return null;
+  for (const file of readdirSync(dir).sort()) {
+    if (!/\.ya?ml$/.test(file)) continue;
+    const text = readFileSync(path.join(dir, file), "utf8");
+    // The block is indented lines, comments and blanks; its first `host:` is the public name.
+    const block =
+      /^gateway:[^\S\n]*(?:#.*)?\n((?:[^\S\n]+.*\n|#.*\n|\n)*)/m.exec(
+        `${text}\n`,
+      )?.[1];
+    const host = /^\s+host:\s*["']?([A-Za-z0-9.-]+)["']?\s*(?:#.*)?$/m.exec(
+      block ?? "",
+    )?.[1];
+    if (host) return `https://${host}`;
+  }
+  return null;
+}
+
+/**
+ * The one line (or two) `hq status` ends with, then the step up, and, if no answer is on disk yet, the
+ * question to ask. `platform` is the cloud sandbox this session is in (`platforms.mjs`), or null.
+ */
+export function nextLines(gaps, list, { platform = null, step = 0 } = {}) {
   const runs = runsWhere(list);
   // With no HQ at all, the gap line already sends the agent to the `setup` skill.
   const where = list ? WHERE_LINES[runs] : [];
@@ -163,6 +252,6 @@ export function nextLines(gaps, list, { platform = null } = {}) {
   }
   return [
     "next: nothing is missing here; `hq doctor` checks the rest",
-    ...where,
+    ...(where.length ? where : stepUp(step)),
   ];
 }

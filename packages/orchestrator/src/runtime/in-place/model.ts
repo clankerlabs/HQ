@@ -76,6 +76,8 @@ export interface InPlaceRepo {
   postgresExports: [string, string][];
   /** `services.procfile`: the file of its long-running processes (a pod's windows). */
   procfile?: string;
+  /** The name of its default port, where it has one: by convention the process that serves the app. */
+  server?: string;
   /** `env.computed`, where the fleet grants it: each script, the names it must print, and the sandbox's own variables it may see. */
   computed: { script: string; exports: string[]; pass: string[] }[];
   /** `services.redis` and `services.s3` exports that are the same text in every sandbox: env name → value. */
@@ -136,6 +138,8 @@ export interface EmbeddedFile {
 }
 
 export interface InPlaceModel {
+  /** One repository on its own (`setup repo`): there is no HQ, and the script sets up the folder it is in. */
+  alone: boolean;
   repos: InPlaceRepo[];
   /** In install order. */
   steps: InPlaceFeatureStep[];
@@ -161,7 +165,15 @@ const STANDING_LIMITS: readonly string[] = [
   "nothing keeps it current: a service started here lives as long as the sandbox does, and no repository is synced after the script ends",
 ];
 
+/** The same for one repository on its own. */
+const ALONE_LIMITS: readonly string[] = [
+  "no egress proxy of ours: the platform's own network rules apply",
+  "it is for a sandbox: everything runs as the user who runs the script, and services are installed on the machine itself",
+];
+
 export interface BuildInPlaceInput {
+  /** One repository on its own, with no HQ; and what of its file a sandbox does not do, for the script's head. */
+  alone?: { notDone: readonly string[] };
   /** The folder of the HQ repository (the one holding `.hq/`): every repository's path is relative to it. */
   hqRoot: string;
   /** The checkouts to set up (the fleet's, without the HQ's own). */
@@ -473,6 +485,7 @@ export function buildInPlaceModel(input: BuildInPlaceInput): InPlaceModel {
       egressAllow: m.egress?.proxy?.enabled ? m.egress.proxy.allow : [],
       postgresExports: Object.entries(m.services.postgres?.exports ?? {}),
       procfile: m.services.procfile,
+      server: m.ports.find((p) => p.default)?.name,
       computed,
       ...services,
       hooks: {
@@ -556,7 +569,8 @@ export function buildInPlaceModel(input: BuildInPlaceInput): InPlaceModel {
   if (pnpm === undefined)
     throw new Error("images/base/Dockerfile pins no `ARG PNPM_VERSION=x.y.z`");
   const limits = [
-    ...STANDING_LIMITS,
+    ...(input.alone ? ALONE_LIMITS : STANDING_LIMITS),
+    ...(input.alone?.notDone ?? []),
     ...skipped.map(
       (s) =>
         `${s.feature} is not installed (${s.why}); asked by ${s.usedBy.join(", ")}`,
@@ -564,6 +578,7 @@ export function buildInPlaceModel(input: BuildInPlaceInput): InPlaceModel {
     ...repos.flatMap((r) => r.notDone),
   ];
   return {
+    alone: input.alone !== undefined,
     repos,
     steps,
     skipped,

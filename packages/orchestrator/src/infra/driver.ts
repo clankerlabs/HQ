@@ -61,14 +61,14 @@ export interface ExportedState {
 }
 
 const REWORD: [RegExp, string][] = [
-  [/\bsst secret set\b/g, "orchestrator secrets set"],
-  [/\bsst secret list\b/g, "orchestrator secrets list"],
-  [/\bsst secret\b/g, "orchestrator secrets"],
-  [/\bsst deploy\b/g, "orchestrator infra deploy"],
-  [/\bsst diff\b/g, "orchestrator infra diff"],
-  [/\bsst remove\b/g, "orchestrator infra remove"],
-  [/\bsst unlock\b/g, "orchestrator infra unlock"],
-  [/\bsst refresh\b/g, "orchestrator infra refresh"],
+  [/\bsst secret set\b/g, "hq secrets set"],
+  [/\bsst secret list\b/g, "hq secrets list"],
+  [/\bsst secret\b/g, "hq secrets"],
+  [/\bsst deploy\b/g, "hq infra deploy"],
+  [/\bsst diff\b/g, "hq infra diff"],
+  [/\bsst remove\b/g, "hq infra remove"],
+  [/\bsst unlock\b/g, "hq infra unlock"],
+  [/\bsst refresh\b/g, "hq infra refresh"],
 ];
 
 /**

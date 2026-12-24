@@ -7,8 +7,10 @@
 // of the script's last run (`<state>/last.json`: what failed, what it warned, how long it took) and what
 // it left for later: each repository's secrets against the environment, its env file on the disk.
 //
-// A finding is `{ level, message }`: `ok`, `warn` (a person may want to act) or `fail` (a rule of the
-// HQ is broken, and `hq doctor` exits 1).
+// A finding is `{ level, message, brief? }`: `ok`, `warn` (a person may want to act) or `fail` (a rule of the
+// HQ is broken, and `hq doctor` exits 1). `brief` is the same finding in one short line, for the session's
+// first words (often read on a phone); the doctor prints the whole message.
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -39,8 +41,25 @@ export function runRecord(env = process.env) {
 export const scriptHasRun = (env = process.env) =>
   existsSync(sandboxState(env));
 
+/** Whether the process that wrote a `running` record is still there. */
+function runAlive(record) {
+  if (!Number.isInteger(record.pid)) return false;
+  try {
+    process.kill(record.pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+}
+
+/** The steps a run has behind it, as words. */
+const stepsDone = (record) => {
+  const done = Object.keys(record.steps ?? {});
+  return done.length ? `done: ${done.join(", ")}` : "at its first step";
+};
+
 /** What the last run says of itself: that it failed or did not finish, what it warned, that it is slow. */
-function recordFindings(record, env) {
+function recordFindings(record, env, script) {
   if (!record) return [];
   const out = [];
   const add = (level, message) => out.push({ level, message });
@@ -52,8 +71,19 @@ function recordFindings(record, env) {
   else if (record.status === "running")
     add(
       "warn",
-      `sandbox: a run of ${SANDBOX_SCRIPT} has not finished (still running, or stopped before its end); its log is ${record.log}`,
+      runAlive(record)
+        ? `sandbox: being set up now (${stepsDone(record)}); --in and --up wait for it; its log is ${record.log}`
+        : `sandbox: the last run of ${SANDBOX_SCRIPT} stopped before its end (${stepsDone(record)}): bash ${SANDBOX_SCRIPT}; its log is ${record.log}`,
     );
+  // A snapshot holds what the script of its day made: the script the checkout carries now may do more.
+  if (record.status !== "running" && record.script && script !== null) {
+    const now = createHash("sha256").update(script).digest("hex");
+    if (now !== record.script)
+      add(
+        "warn",
+        `sandbox: ${SANDBOX_SCRIPT} has changed since it last ran here: bash ${SANDBOX_SCRIPT}`,
+      );
+  }
   for (const w of record.warnings ?? [])
     add("warn", `sandbox: the last run warned: ${w}`);
   const window = platformOf(env, true)?.setupWindowSeconds;
@@ -195,7 +225,11 @@ function sandboxFindings(list, env) {
       },
     ];
   const record = runRecord(env);
-  const out = recordFindings(record, env);
+  const out = recordFindings(
+    record,
+    env,
+    read(path.join(list.hq.root, SANDBOX_SCRIPT_FILE)),
+  );
   const failed = new Map(
     (record?.repos ?? [])
       .filter((r) => r.state === "failed")
@@ -221,6 +255,7 @@ function sandboxFindings(list, env) {
       out.push({
         level: "warn",
         message: `${r.name}: left for later, these secrets are not set in this environment: ${missing.join(", ")} (set them as the environment's own variables, never in a conversation, then bash ${SANDBOX_SCRIPT})`,
+        brief: `${r.name}: left for later until the environment has ${missing.join(", ")} (set there, never in chat; then bash ${SANDBOX_SCRIPT})`,
       });
     else if (!existsSync(path.join(r.dir, r.env.file)))
       out.push({
@@ -238,6 +273,7 @@ function sandboxFindings(list, env) {
       out.push({
         level: "warn",
         message: `${r.name}: the values behind ${r.env.swapped.map((s) => `${s.name} (${s.hosts.join(", ")}${s.headers.length ? `, header ${s.headers.join(", ")}` : ""})`).join("; ")} are held by the platform's proxy, not here: save each as the environment's network secret for its host (in Claude Code on the web, the credential form), never in a conversation`,
+        brief: `${r.name}: ${r.env.swapped.map((s) => s.name).join(", ")} ${r.env.swapped.length === 1 ? "is" : "are"} the platform's to hold; hq doctor names the hosts`,
       });
   }
   return out;
@@ -401,7 +437,7 @@ export function agentChecks(list, { render, env = process.env } = {}) {
         "fail",
         `sandbox: ${SANDBOX_SCRIPT} is stale: hq sandbox setup --out ${SANDBOX_SCRIPT}`,
       );
-    for (const f of sandboxFindings(list, env)) add(f.level, f.message);
+    findings.push(...sandboxFindings(list, env));
   }
   // A platform's own file (Antigravity's environment file) is rendered from the same fleet: a
   // committed one that differs from a fresh render is stale. A render that failed is said above.

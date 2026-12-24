@@ -562,7 +562,7 @@ export function makeContext(
       const v = secrets[name];
       if (v === undefined || v === "")
         throw new Error(
-          `secret \`${name}\` is not set for ${def.name}/${stage}: orchestrator infra secrets set ${name} --config <orchestrator.config.ts> --stage ${stage}`,
+          `secret \`${name}\` is not set for ${def.name}/${stage}: hq infra secrets set ${name} --config <orchestrator.config.ts> --stage ${stage}`,
         );
       return v;
     },
@@ -581,7 +581,7 @@ export function makeContext(
       const v = outputs[k];
       if (v === undefined)
         throw new Error(
-          `${where}, which the engine did not resolve (it runs the stage through \`orchestrator infra\`)`,
+          `${where}, which the engine did not resolve (it runs the stage through \`hq infra\`)`,
         );
       return v;
     },

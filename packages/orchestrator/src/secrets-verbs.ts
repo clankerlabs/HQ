@@ -294,11 +294,11 @@ export async function secretsRotateVerb(ctx: VerbContext): Promise<number> {
       `rotated ${r.env} (${r.name}) with an overlap; the new value and the old one (kept as the previous key) are in the secrets provider and were not printed\n`,
     );
     io.out(
-      `effect: pod cookies, hook URLs and pod capabilities signed under the old value are still accepted; new ones are signed under the new value. Provision the pods again (\`orchestrator container provision\`) to hand them new capabilities\n`,
+      `effect: pod cookies, hook URLs and pod capabilities signed under the old value are still accepted; new ones are signed under the new value. Provision the pods again (\`hq container provision\`) to hand them new capabilities\n`,
     );
     io.out(`publish it: ${r.converge}\n`);
     io.out(
-      `then, once every pod holds a new capability and the audit lines \`broker-key\` have stopped: orchestrator secrets rotate ${r.env} --host ${id} --finish, and converge again\n`,
+      `then, once every pod holds a new capability and the audit lines \`broker-key\` have stopped: hq secrets rotate ${r.env} --host ${id} --finish, and converge again\n`,
     );
     return 0;
   }

@@ -47,7 +47,7 @@ describe("orchestrator init host", () => {
     expect(hostProviderKeys(spec)).toEqual([]);
     const next = r.next.join("\n");
     // The credentials are the plan's (`setup plan`): the file names no secret itself.
-    expect(next).toContain("orchestrator setup plan --host box");
+    expect(next).toContain("hq setup plan --host box");
     expect(next).not.toContain("secrets set");
     expect(next).toContain("`*.dev.acme.example`");
     expect(next).not.toMatch(/REPLICATOR_STATE_TOKEN|AWS/);
@@ -125,7 +125,7 @@ describe("orchestrator init host", () => {
     expect(spec.access.provider).toBe("tailscale");
     const next = r.next.join("\n");
     expect(next).toContain("REPLICATOR_STATE_TOKEN");
-    expect(next).toContain("orchestrator setup plan --host ref");
+    expect(next).toContain("hq setup plan --host ref");
     expect(next).not.toContain("secrets set");
     expect(next).not.toContain("secrets import");
   });
@@ -264,13 +264,13 @@ describe("orchestrator init host", () => {
       fs.readFileSync(path.join(dir, "hosts", "local.yml"), "utf8"),
     ).not.toMatch(/^gateway:/m);
     expect(r.next).toEqual([
-      expect.stringContaining("`orchestrator host images --host local`"),
-      expect.stringContaining("`orchestrator host up --host local`"),
+      expect.stringContaining("`hq host images --host local`"),
+      expect.stringContaining("`hq host up --host local`"),
       expect.stringMatching(
-        /orchestrator init devcontainer --dir \.\.\/<repo> --image localhost\/hq\/factory-base:3.*repo\.url.*Procfile\.dev.*HTTP 200/,
+        /hq init devcontainer --dir \.\.\/<repo> --image localhost\/hq\/factory-base:3.*repo\.url.*Procfile\.dev.*HTTP 200/,
       ),
       expect.stringContaining(
-        "`orchestrator container provision --host local --user <your GitHub login> --repo ../<repo>/.devcontainer/devcontainer.json`",
+        "`hq container provision --host local --user <your GitHub login> --repo ../<repo>/.devcontainer/devcontainer.json`",
       ),
       expect.stringContaining("--gateway"),
     ]);
@@ -287,8 +287,8 @@ describe("orchestrator init host", () => {
     });
     expect(signed.spec!.gateway?.host).toBe("gateway.localhost");
     const signedSteps = signed.next.join("\n");
-    expect(signedSteps).toContain("orchestrator setup github-app --host local");
-    expect(signedSteps).toContain("orchestrator host images --host local");
+    expect(signedSteps).toContain("hq setup github-app --host local");
+    expect(signedSteps).toContain("hq host images --host local");
     expect(signedSteps).toContain("open http://app.localhost");
 
     const ported = initHost({
@@ -448,7 +448,7 @@ describe("orchestrator init host", () => {
       ),
     ).toBe(0);
     expect(out.join("\n")).toContain("wrote hosts/box.yml");
-    expect(out.join("\n")).toContain("orchestrator plan host box");
+    expect(out.join("\n")).toContain("hq plan host box");
     expect(
       await run(["init", "host", "--profile", "aws", "--dir", dir], io),
     ).toBe(1);
@@ -624,7 +624,7 @@ describe("init host --gateway", () => {
       gateway: true,
     });
     const next = r.next.join("\n");
-    expect(next).toContain("orchestrator setup plan --host h1");
+    expect(next).toContain("hq setup plan --host h1");
     for (const name of [
       "gatewayAppId",
       "gatewayAppPrivateKey",

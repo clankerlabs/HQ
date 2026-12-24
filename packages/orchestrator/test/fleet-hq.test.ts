@@ -218,6 +218,23 @@ describe("the `agents:` block (schema/fleet.ts, schema/safe.ts)", () => {
     expect("agent" in r.repos[0]!).toBe(false);
   });
 
+  it("takes a filter of an entry's skills, one way or the other, names or globs", () => {
+    const of = (filter: string) => base("", `    skills: ${filter}\n`);
+    for (const [text, skills] of [
+      ['{ only: [deploy, "feature-*"] }', { only: ["deploy", "feature-*"] }],
+      ["{ only: [] }", { only: [] }],
+      ['{ except: ["scaffold-*"] }', { except: ["scaffold-*"] }],
+    ] as const)
+      expect(FleetSchema.parse(of(text)).repos[0]!.skills).toEqual(skills);
+    for (const bad of [
+      "{ only: [a], except: [b] }",
+      "{ except: [] }",
+      "{ only: [../a] }",
+      "[a]",
+    ])
+      expect(FleetSchema.safeParse(of(bad)).success).toBe(false);
+  });
+
   it("accepts workers as argument lists, a default, an entry's own worker, and defaults `rules`", () => {
     const r = FleetSchema.parse(
       base(
@@ -421,7 +438,7 @@ maybe("fleet list", () => {
       expect(r.err.split("\n")).toHaveLength(1);
       expect(r.err).toContain("no `factory.yml` at ");
       expect(r.err).toContain("the `setup` skill (`.agents/skills/setup`)");
-      expect(r.err).toContain("`pnpm orchestrator init fleet --help`");
+      expect(r.err).toContain("`pnpm hq init fleet --help`");
     }
   });
 
@@ -576,7 +593,7 @@ maybe("fleet list", () => {
     expect(text.code).toBe(0);
     expect(text.out).toContain("hq    container (hq)  main  ..");
     expect(text.out).toContain(
-      "2 not checked out (web, docs): `orchestrator fleet clone` fetches them",
+      "2 not checked out (web, docs): `hq fleet clone` fetches them",
     );
   });
 
@@ -589,7 +606,7 @@ maybe("fleet list", () => {
     const bad = await cli("fleet", "list", "--fleet", file, "--verbose");
     expect(bad.code).toBe(2);
     expect(bad.err).toContain("fleet list takes no --verbose");
-    expect(bad.err).toContain("usage: orchestrator fleet list");
+    expect(bad.err).toContain("usage: hq fleet list");
   });
 });
 
@@ -808,7 +825,7 @@ maybe("fleet exec", () => {
       script,
     );
     expect(text.out).toContain(
-      "not checked out: web (../../web); `orchestrator fleet clone` fetches it",
+      "not checked out: web (../../web); `hq fleet clone` fetches it",
     );
   });
 
@@ -840,7 +857,7 @@ maybe("fleet exec", () => {
     expect(allowed.code).toBe(0);
     expect(allowed.out).toContain("web   ../../web  not checked out");
     expect(allowed.out).toContain(
-      "not checked out: web (../../web); `orchestrator fleet clone` fetches it",
+      "not checked out: web (../../web); `hq fleet clone` fetches it",
     );
     const failing = path.join(tmp, "fail.js");
     fs.writeFileSync(failing, "process.exit(3)");
@@ -884,7 +901,7 @@ maybe("fleet exec", () => {
         argv.slice(4).join(" "),
         2,
       ]);
-      expect(bad.err).toContain("usage: orchestrator fleet exec");
+      expect(bad.err).toContain("usage: hq fleet exec");
     }
   });
 });
@@ -1078,7 +1095,7 @@ maybe("fleet run", () => {
     ).toContain("cannot run `no-such-worker-here`");
     const text = await cli("fleet", "run", "--fleet", gone, "--task", task);
     expect(text.out).toContain(
-      "not checked out: web (../../web); `orchestrator fleet clone` fetches it",
+      "not checked out: web (../../web); `hq fleet clone` fetches it",
     );
   });
 
@@ -1162,7 +1179,7 @@ maybe("fleet run", () => {
     );
     expect(r.code).toBe(1);
     expect(r.out).toContain("web (not checked out)");
-    expect(r.out).toContain("`orchestrator fleet clone` fetches it");
+    expect(r.out).toContain("`hq fleet clone` fetches it");
   });
 
   it("no `agents:` block: ONE line that says what to add, exit 2", async () => {
@@ -1295,7 +1312,7 @@ maybe("validate --siblings", () => {
     expect(r.code).toBe(1);
     const report = JSON.parse(r.out) as { errors: string[] };
     expect(report.errors).toEqual([
-      "fleet repo `acme/web`: not checked out at ../../web: a local read takes each repository's files from the directory next to the fleet file (`orchestrator fleet clone` fetches the missing ones)",
+      "fleet repo `acme/web`: not checked out at ../../web: a local read takes each repository's files from the directory next to the fleet file (`hq fleet clone` fetches the missing ones)",
     ]);
   });
 

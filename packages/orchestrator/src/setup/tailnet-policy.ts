@@ -86,7 +86,7 @@ export function tailnetPolicyWarnings(spec: HostSpec): string[] {
   const ts = spec.access.tailscale;
   if (!usesPrivateNetwork(spec) || !ts || ts.podTag) return [];
   return [
-    `host ${spec.id}: access.tailscale.podTag is not set, so pods join the tailnet with the host's own tag (${ts.tag}) and no tailnet policy can keep the host from opening connections to people's devices; \`orchestrator setup tailnet-policy --host ${spec.id} --check\` cannot pass. Set podTag to a tag of its own (for example \`tag:dev-pod\`) and follow "The tailnet policy" in docs/hosts.md`,
+    `host ${spec.id}: access.tailscale.podTag is not set, so pods join the tailnet with the host's own tag (${ts.tag}) and no tailnet policy can keep the host from opening connections to people's devices; \`hq setup tailnet-policy --host ${spec.id} --check\` cannot pass. Set podTag to a tag of its own (for example \`tag:dev-pod\`) and follow "The tailnet policy" in docs/hosts.md`,
   ];
 }
 

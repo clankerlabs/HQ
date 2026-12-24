@@ -90,28 +90,33 @@
     "marker": "claude-code-cloud",
     "evidence": "CLAUDE_CODE_REMOTE"
   },
+  "sandbox": {
+    "is": "yes",
+    "evidence": "CLAUDE_CODE_REMOTE",
+    "setUp": false
+  },
   "browser": {
     "status": "none",
     "why": "claude-code-cloud is a sandbox with no screen of its own"
   },
   "recommendation": {
-    "place": "docker",
-    "profile": "docker",
-    "why": "Docker 29.10.0 with compose 2.40.3 started a container (busybox:1.37)",
+    "place": "in-place",
+    "profile": null,
+    "why": "this is a cloud sandbox (CLAUDE_CODE_REMOTE); ubuntu 24.04 has apt: the sandbox itself can be the environment, with no isolation between repositories",
     "next": [
-      "`hq init host --profile docker --state ephemeral` writes .hq/hosts/local.yml",
-      "`hq doctor --host local` checks this machine against it"
+      "`hq sandbox setup --out .hq/sandbox-setup.sh` renders the sandbox's setup script (the platform runs it)"
     ],
     "notes": [
       "the network is reached through http://127.0.0.1:34127 (HTTPS_PROXY): it is on this machine's loopback, so a container reaches it as host.docker.internal, with the CA file /root/.ccr/ca-bundle.crt (SSL_CERT_FILE); builds and pods are given both",
       "1 of 2 hosts of `local` do not answer (cdn.playwright.dev): `hq egress hosts --host local` (once `hq init host --profile docker` has written that host) prints the list for an allowlist",
+      "Docker answers here too: a `docker` host can be tried in this sandbox (`hq init host --profile docker --state ephemeral`), and it ends with the sandbox",
       "the home folder does not survive here (claude-code-cloud): a host's state is `ephemeral` here (it ends with the run: `--state ephemeral`), and what is not pushed is lost with the sandbox",
       "no browser here, since claude-code-cloud is a sandbox with no screen of its own: the GitHub App's link opens on any other device, and its sealed code comes back here"
     ],
     "options": [
       {
         "place": "docker",
-        "status": "recommended",
+        "status": "fits",
         "reason": "Docker 29.10.0 with compose 2.40.3 started a container (busybox:1.37)"
       },
       {
@@ -126,7 +131,7 @@
       },
       {
         "place": "in-place",
-        "status": "fits",
+        "status": "recommended",
         "reason": "ubuntu 24.04 has apt: the sandbox itself can be the environment, with no isolation between repositories"
       }
     ]

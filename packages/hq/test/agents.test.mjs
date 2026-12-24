@@ -2,7 +2,8 @@
 // each is broken once and seen to fail (or warn), against real git repositories in a temporary folder.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   mkdirSync,
   mkdtempSync,
@@ -21,6 +22,8 @@ import {
 } from "../src/agents.mjs";
 
 const base = realpathSync(mkdtempSync(path.join(tmpdir(), "hq-agents-")));
+// No run of the setup script: this machine may hold the record of its own HQ's.
+const NO_RUN = { HQ_SANDBOX_STATE: path.join(base, "no-run") };
 process.on("exit", () => rmSync(base, { recursive: true, force: true }));
 const ENV = {
   ...process.env,
@@ -141,7 +144,7 @@ const fails = (r) =>
 
 test("a whole HQ passes every check, and each checkout is at the trunk", () => {
   const f = wholeHq("whole");
-  const r = agentChecks(f.list, { render: f.render, env: {} });
+  const r = agentChecks(f.list, { render: f.render, env: NO_RUN });
   assert.deepEqual(levels(r), []);
   assert.deepEqual(
     r.findings.map((x) => x.message.split(":")[0]),
@@ -158,7 +161,8 @@ test("a whole HQ passes every check, and each checkout is at the trunk", () => {
 
 test("each rule broken once fails", () => {
   const f = wholeHq("broken");
-  const check = () => fails(agentChecks(f.list, { render: f.render, env: {} }));
+  const check = () =>
+    fails(agentChecks(f.list, { render: f.render, env: NO_RUN }));
   // CLAUDE.md that does not import AGENTS.md.
   write(f.hq.dir, "CLAUDE.md", "# Other rules\n");
   assert.match(check().join("\n"), /CLAUDE\.md does not import AGENTS\.md/);
@@ -231,7 +235,7 @@ test("each rule broken once fails", () => {
   );
   const notRendered = agentChecks(f.list, {
     render: () => ({ error: "api is not checked out" }),
-    env: {},
+    env: NO_RUN,
   });
   assert.deepEqual(fails(notRendered), []);
   assert.match(
@@ -239,7 +243,7 @@ test("each rule broken once fails", () => {
     /warn sandbox: .*not checked against a fresh render: api is not checked out/,
   );
   assert.deepEqual(
-    fails(agentChecks(f.list, { env: {} })),
+    fails(agentChecks(f.list, { env: NO_RUN })),
     [],
     "without a render the script is not judged",
   );
@@ -250,7 +254,7 @@ test("the absence of a tool's file is a warning, and no rules file at all fails"
   rmSync(path.join(f.hq.dir, ".gemini"), { recursive: true });
   rmSync(path.join(f.hq.dir, ".claude", "settings.json"));
   rmSync(path.join(f.hq.dir, ".claude", "skills"));
-  const r = agentChecks(f.list, { render: f.render, env: {} });
+  const r = agentChecks(f.list, { render: f.render, env: NO_RUN });
   assert.deepEqual(fails(r), []);
   assert.match(levels(r).join("\n"), /warn rules: no \.gemini\/settings\.json/);
   assert.match(levels(r).join("\n"), /warn hooks: no \.claude\/settings\.json/);
@@ -260,12 +264,12 @@ test("the absence of a tool's file is a warning, and no rules file at all fails"
   );
   rmSync(path.join(f.hq.dir, "CLAUDE.md"));
   assert.match(
-    agentChecks(f.list, { env: {} }).findings[0].message,
+    agentChecks(f.list, { env: NO_RUN }).findings[0].message,
     /^rules: AGENTS\.md \(no CLAUDE\.md/,
   );
   rmSync(path.join(f.hq.dir, "AGENTS.md"));
   assert.match(
-    fails(agentChecks(f.list, { env: {} })).join("\n"),
+    fails(agentChecks(f.list, { env: NO_RUN })).join("\n"),
     /no AGENTS\.md and no CLAUDE\.md/,
   );
 });
@@ -294,7 +298,7 @@ test("a checkout behind its trunk, and a worktree made by hand, are warnings wit
     "-b",
     "agent/fix",
   );
-  const r = agentChecks(f.list, { render: f.render, env: {} });
+  const r = agentChecks(f.list, { render: f.render, env: NO_RUN });
   assert.deepEqual(fails(r), []);
   const warns = levels(r);
   assert.match(
@@ -397,6 +401,14 @@ test("reads back what the sandbox script left: nothing on a laptop, that it has 
     "ok api: env file .env.local written",
     "warn api: the values behind HOST_KEY (api.example.com, header x-api-key); OTHER_KEY (a.example.com, b.example.com) are held by the platform's proxy, not here: save each as the environment's network secret for its host (in Claude Code on the web, the credential form), never in a conversation",
   ]);
+  // The session's first words carry it in one line that names no host: the doctor does.
+  const brief = agentChecks(f.list, {
+    env: { HQ_SANDBOX_STATE: state },
+  }).findings.find((x) => x.brief)?.brief;
+  assert.equal(
+    brief,
+    "api: HOST_KEY, OTHER_KEY are the platform's to hold; hq doctor names the hosts",
+  );
   // The HQ is not set up by the script, so it is not read back; a repository without an env file has nothing to.
   f.list.repos[1].env = {
     file: ".env.local",
@@ -455,8 +467,20 @@ test("reads the record of the script's last run: what failed fails the doctor, a
     "fail sandbox: the last run of .hq/sandbox-setup.sh failed (2026-01-02T03:04:05Z): not set up: api; its log is /state/runs/a.log",
     "fail api: its setup failed in the last run: the hook 'migrate' failed (fix it, then bash .hq/sandbox-setup.sh)",
   ]);
-  record({ status: "running" });
-  assert.match(said()[0], /^warn sandbox: a run of .* has not finished/);
+  // A run that goes on (this process) is told from one that stopped before its end.
+  record({ status: "running", pid: process.pid, steps: { hq: 9 } });
+  assert.match(said()[0], /^warn sandbox: being set up now \(done: hq\); /);
+  const ended = spawnSync(process.execPath, ["-e", ""]).pid;
+  for (const pid of [ended, undefined]) {
+    record({ status: "running", pid, steps: {} });
+    assert.match(said()[0], /^warn sandbox: the last run of .* stopped before/);
+  }
+  // The script a snapshot ran, against the one the checkout holds.
+  const sum = (text) => createHash("sha256").update(text).digest("hex");
+  record({ script: sum("#!/bin/bash\necho rendered\n") });
+  assert.deepEqual(said(), ["ok api: env file .env.local written"]);
+  record({ script: sum("an older script") });
+  assert.match(said()[0], /^warn sandbox: .* has changed since it last ran/);
   record({ warnings: ["the store was not started"], seconds: 400 });
   assert.deepEqual(said(), [
     "warn sandbox: the last run warned: the store was not started",
@@ -478,7 +502,7 @@ test("a shallow HQ is a warning with the command that deepens it", () => {
   const list = { ...f.list, hq: { root: path.join(dir, ".hq") }, repos: [] };
   mkdirSync(path.join(dir, ".hq"), { recursive: true });
   assert.ok(
-    agentChecks(list, { env: {} }).findings.some(
+    agentChecks(list, { env: NO_RUN }).findings.some(
       (x) =>
         x.level === "warn" &&
         /the HQ is shallow: .*git fetch --unshallow --tags/.test(x.message),
@@ -491,7 +515,7 @@ test("a platform's own file that differs from a fresh render is stale", () => {
   const adapter = ".agents/environment.json";
   const render = () => ({ ...f.render(), adapters: { [adapter]: "{}\n" } });
   const said = () =>
-    agentChecks(f.list, { render, env: {} })
+    agentChecks(f.list, { render, env: NO_RUN })
       .findings.filter((x) => x.message.includes(adapter))
       .map((x) => x.level);
   // None committed: nothing to say.

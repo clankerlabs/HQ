@@ -214,7 +214,7 @@ describe("the verb", () => {
     expect(code).toBe(1);
     expect(text).toContain("Credentials for host h1");
     expect(text).toContain("One approval in your browser");
-    expect(text).toContain("orchestrator setup github-app --host h1");
+    expect(text).toContain("hq setup github-app --host h1");
     expect(text).toContain("cloudflareApiKey");
     expect(text).toContain("permissions:");
     expect(text).toContain("already stored: hetznerToken");

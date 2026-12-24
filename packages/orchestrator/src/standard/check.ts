@@ -224,7 +224,7 @@ export function checkStandard(opts: StandardCheckOptions): StandardReport {
         "managed-file",
         m.path,
         `${m.path} is not the engine's copy (${m.why})`,
-        "run `orchestrator standard sync --write`, which refreshes it, and commit the result",
+        "run `hq standard sync --write`, which refreshes it, and commit the result",
       );
   }
 
@@ -258,14 +258,14 @@ export function checkStandard(opts: StandardCheckOptions): StandardReport {
           "dev-tools",
           "package.json",
           `the root defines no \`${t.script}\` script, which runs ${t.name}`,
-          `add a \`${t.script}\` script to the root package.json (\`orchestrator standard sync\` shows the standard's root file)`,
+          `add a \`${t.script}\` script to the root package.json (\`hq standard sync\` shows the standard's root file)`,
         );
       if (t.config && !has(t.config))
         add(
           "dev-tools",
           t.config,
           `${t.config} is missing: it configures ${t.name}`,
-          "run `orchestrator standard sync --write`, which creates it, and commit the result",
+          "run `hq standard sync --write`, which creates it, and commit the result",
         );
     }
   }
@@ -560,7 +560,7 @@ export function checkStandard(opts: StandardCheckOptions): StandardReport {
               "rendered-file",
               entry.path,
               `${entry.path} is missing (${entry.why})`,
-              "run `orchestrator standard sync --write`, which renders it, and commit the result",
+              "run `hq standard sync --write`, which renders it, and commit the result",
             );
           continue;
         }
@@ -581,7 +581,7 @@ export function checkStandard(opts: StandardCheckOptions): StandardReport {
             "rendered-file",
             entry.path,
             `${entry.path} is not the render of the ${std.id} standard (${entry.why}); ${firstDifference(want.text, have)}`,
-            "run `orchestrator standard sync --write` to render it again, or list the path under `standard.own` with a reason",
+            "run `hq standard sync --write` to render it again, or list the path under `standard.own` with a reason",
           );
       }
     }

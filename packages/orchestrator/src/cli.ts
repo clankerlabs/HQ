@@ -31,12 +31,12 @@ function usageText(): string {
   const seen = new Set<string>();
   for (const spec of Object.values(VERBS))
     for (const block of spec.usage) seen.add(block);
-  return `usage: orchestrator <verb> [args]\n\n${[...seen].join("\n")}\n\n${USAGE_FOOTER}\n`;
+  return `usage: hq <verb> [args]\n\n${[...seen].join("\n")}\n\n${USAGE_FOOTER}\n`;
 }
 
 /** One verb's usage, as a usage error or `<verb> --help` prints it. */
 function verbUsage(spec: VerbSpec): string {
-  return `usage: orchestrator ${spec.usage.join("\n").replace(/^ +/, "")}`;
+  return `usage: hq ${spec.usage.join("\n").replace(/^ +/, "")}`;
 }
 
 /** The verbs of a group (`setup` → `setup github-app`, `setup plan`, …). */
@@ -143,7 +143,14 @@ export async function run(argv: string[], io: Io): Promise<number> {
     const groupError = group === undefined ? undefined : GROUP_ERRORS[group];
     if (groupError !== undefined) io.err(`error: ${groupError}`);
     else io.err(`orchestrator: unknown verb \`${words.join(" ")}\`\n`);
-    io.err(group === undefined ? usageText() : groupUsage(group));
+    // The whole list is hundreds of lines: a wrong word gets the way to it, not the list.
+    io.err(
+      group === undefined
+        ? words.length === 0
+          ? usageText()
+          : "usage: hq <verb> [args]   (hq help lists the common verbs, hq help --all every one)"
+        : groupUsage(group),
+    );
     return 2;
   }
 

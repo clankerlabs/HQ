@@ -6,17 +6,18 @@ egress: proxy http://127.0.0.1:34127 (HTTPS_PROXY), on this machine's loopback, 
   hosts of `local` (the host `hq init host --profile docker` writes): 1 of 2 answer
     cdn.playwright.dev: the proxy refused it (HTTP 403)
 home folder: does not survive (claude-code-cloud: CLAUDE_CODE_REMOTE)
+sandbox: yes (CLAUDE_CODE_REMOTE), and no setup script has run here
 browser: none here: claude-code-cloud is a sandbox with no screen of its own
 
-recommended: docker, profile docker (Docker 29.10.0 with compose 2.40.3 started a container (busybox:1.37))
-  1. `hq init host --profile docker --state ephemeral` writes .hq/hosts/local.yml
-  2. `hq doctor --host local` checks this machine against it
+recommended: in-place (this is a cloud sandbox (CLAUDE_CODE_REMOTE); ubuntu 24.04 has apt: the sandbox itself can be the environment, with no isolation between repositories)
+  1. `hq sandbox setup --out .hq/sandbox-setup.sh` renders the sandbox's setup script (the platform runs it)
 to know:
   - the network is reached through http://127.0.0.1:34127 (HTTPS_PROXY): it is on this machine's loopback, so a container reaches it as host.docker.internal, with the CA file /root/.ccr/ca-bundle.crt (SSL_CERT_FILE); builds and pods are given both
   - 1 of 2 hosts of `local` do not answer (cdn.playwright.dev): `hq egress hosts --host local` (once `hq init host --profile docker` has written that host) prints the list for an allowlist
+  - Docker answers here too: a `docker` host can be tried in this sandbox (`hq init host --profile docker --state ephemeral`), and it ends with the sandbox
   - the home folder does not survive here (claude-code-cloud): a host's state is `ephemeral` here (it ends with the run: `--state ephemeral`), and what is not pushed is lost with the sandbox
   - no browser here, since claude-code-cloud is a sandbox with no screen of its own: the GitHub App's link opens on any other device, and its sealed code comes back here
 the other places:
+  docker: fits, Docker 29.10.0 with compose 2.40.3 started a container (busybox:1.37)
   kind: not-here, a kind node's kubelet runs only on cgroup v2, and Docker here is on cgroup v1
   kubernetes: not-here, no kubeconfig: /root/.kube/config does not exist
-  in-place: fits, ubuntu 24.04 has apt: the sandbox itself can be the environment, with no isolation between repositories

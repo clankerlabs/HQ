@@ -257,7 +257,7 @@ async function skewReport(
     add(
       "fleet",
       "warn",
-      `no \`${name}\` ${opts.file === name ? "here" : `at ${opts.file}`}: this is not an HQ yet. Use the \`setup\` skill (\`.agents/skills/setup\`) or run \`pnpm orchestrator init fleet --help\` to make one`,
+      `no \`${name}\` ${opts.file === name ? "here" : `at ${opts.file}`}: this is not an HQ yet. Use the \`setup\` skill (\`.agents/skills/setup\`) or run \`pnpm hq init fleet --help\` to make one`,
     );
     return { report: { findings, ok: true } };
   }
@@ -304,7 +304,7 @@ async function skewReport(
     add(
       "image",
       "warn",
-      `image: a fleet's dev-container files are read online; run \`orchestrator validate ${opts.file}\` for each repo's image`,
+      `image: a fleet's dev-container files are read online; run \`hq validate ${opts.file}\` for each repo's image`,
     );
   }
   // The base image this engine's images are named from: the host's own namespace when it names one.

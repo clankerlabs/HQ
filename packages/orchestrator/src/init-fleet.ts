@@ -54,6 +54,10 @@ export interface InitFleetOptions {
   users?: readonly string[] | undefined;
   /** A GitHub organisation whose members may hold a pod. */
   org?: string | undefined;
+  /** Several repositories and no server yet: the file names no host (`setup host` adds the line). */
+  noHost?: boolean | undefined;
+  /** Write nothing: the text is in the result. */
+  dryRun?: boolean | undefined;
 }
 
 export interface InitFleetResult {
@@ -62,6 +66,8 @@ export interface InitFleetResult {
   written: string[];
   errors: string[];
   next: string[];
+  /** The file's text (absent on a refusal). */
+  text?: string;
   /** What the file parses to (absent on a refusal). */
   fleet?: Fleet;
 }
@@ -114,7 +120,7 @@ export function initFleet(opts: InitFleetOptions): InitFleetResult {
   });
 
   const host = opts.host ?? "";
-  if (!HOST_ID.test(host))
+  if (opts.noHost !== true && !HOST_ID.test(host))
     errors.push(
       "--host is required: the id of the host spec `hosts/<id>.yml` (lowercase letters, digits and dashes, at most 32, starting with a letter)",
     );
@@ -193,7 +199,7 @@ export function initFleet(opts: InitFleetOptions): InitFleetResult {
     {
       docsUrl: REPLICA.docsUrl,
       schemaUrl: schemaId(FLEET_SCHEMA_FILE),
-      host: `./hosts/${host}.yml`,
+      host: opts.noHost === true ? undefined : `./hosts/${host}.yml`,
       default: defaultUrl!,
       repos: entries
         .map((e) =>
@@ -220,6 +226,15 @@ export function initFleet(opts: InitFleetOptions): InitFleetResult {
     }
     return fail();
   }
+  if (opts.dryRun === true)
+    return {
+      ok: true,
+      written: [],
+      errors: [],
+      next: [],
+      text,
+      fleet: parsed.data,
+    };
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(file, text, { flag: "wx" });
   // The folder is now the HQ (it holds the fleet file): it also gets the rules file, the
@@ -256,7 +271,7 @@ export function initFleet(opts: InitFleetOptions): InitFleetResult {
  * holds the workflow folder GitHub reads, so the pipeline is that repository's.
  */
 function imagesStep(): string {
-  return "build the HQ's own images before the first host: add the `images.yml` workflow to the repository that holds this HQ (`orchestrator standard sync` renders it for a repository that declares `standard.values.images: true`) and run it once";
+  return "build the HQ's own images before the first host: add the `images.yml` workflow to the repository that holds this HQ (`hq standard sync` renders it for a repository that declares `standard.values.images: true`) and run it once";
 }
 
 /** The folder the engine's checkout has beside the HQ's repository: the last segment of its repository. */
@@ -309,15 +324,15 @@ function nextSteps(
   const next: string[] = [];
   const containers = entries.filter((e) => !e.workspace);
   next.push(
-    `give each repository that gets a container a dev-container file, committed at the ref its entry names: \`orchestrator init devcontainer --dir <checkout>\` in ${containers.map((e) => `\`${e.slug}\``).join(", ")} (a fleet entry whose file is missing is refused)`,
+    `give each repository that gets a container a dev-container file, committed at the ref its entry names: \`hq init devcontainer --dir <checkout>\` in ${containers.map((e) => `\`${e.slug}\``).join(", ")} (a fleet entry whose file is missing is refused)`,
   );
   const specFile = path.join(dir, "hosts", `${host}.yml`);
   if (!fs.existsSync(specFile))
     next.push(
-      `create the host spec the file names, \`${path.join(dirArg, "hosts", `${host}.yml`)}\`: \`orchestrator init host --profile ssh|hetzner|aws --id ${host} --zone <dns zone> --dir ${dirArg}\``,
+      `create the host spec the file names, \`${path.join(dirArg, "hosts", `${host}.yml`)}\`: \`hq init host --profile ssh|hetzner|aws --id ${host} --zone <dns zone> --dir ${dirArg}\``,
     );
   next.push(
-    `check it: \`orchestrator validate ${path.join(dirArg, FLEET_FILE)}\` (add \`--offline\` when there is no network: it then reads no repository)`,
+    `check it: \`hq validate ${path.join(dirArg, FLEET_FILE)}\` (add \`--offline\` when there is no network: it then reads no repository)`,
   );
   // The host's workflow sits in the repository that holds the HQ (the folder above `.hq`).
   if (

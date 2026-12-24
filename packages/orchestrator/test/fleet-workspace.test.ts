@@ -148,6 +148,12 @@ const GOLDEN_DEFAULT = `{
     ]
   },
   "agents": null,
+  "team": {
+    "orgs": [
+      "acme"
+    ],
+    "users": []
+  },
   "repos": [
     {
       "name": "hq",
@@ -219,7 +225,7 @@ hq    container (hq)  main  ..         yes          AGENTS.md             -
 api   container       main  ../../api  yes          AGENTS.md, CLAUDE.md  -
 web   container       main  ../../web  no           -                     -
 old   disabled        main  ../../old  no           -                     -
-1 not checked out (web): \`orchestrator fleet clone\` fetches them`;
+1 not checked out (web): \`hq fleet clone\` fetches them`;
 
 maybe("a default HQ (no `workspace:` anywhere) is exactly what it was", () => {
   beforeEach(() => {

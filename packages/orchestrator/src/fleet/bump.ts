@@ -637,7 +637,7 @@ function prBody(plan: BumpPlan, files: FileBump[]): string {
       ),
       ...(f.render
         ? [
-            `- \`${f.file}\` moved \`standard.values.engineRef\`: run \`orchestrator standard sync --write\` with this release on this branch and commit what it renders, so the rendered pipelines follow the new templates`,
+            `- \`${f.file}\` moved \`standard.values.engineRef\`: run \`hq standard sync --write\` with this release on this branch and commit what it renders, so the rendered pipelines follow the new templates`,
           ]
         : []),
       ...(f.lockfile
@@ -647,7 +647,7 @@ function prBody(plan: BumpPlan, files: FileBump[]): string {
         : []),
     ]),
     "",
-    "Opened by `orchestrator fleet bump`. Review the diff, let the repository's own checks run, then merge.",
+    "Opened by `hq fleet bump`. Review the diff, let the repository's own checks run, then merge.",
   ];
   return lines.join("\n");
 }
@@ -681,7 +681,7 @@ export function renderBump(
             );
           if (f.render)
             lines.push(
-              "    then: orchestrator standard sync --write (renders the pipelines again), and commit it with the pin",
+              "    then: hq standard sync --write (renders the pipelines again), and commit it with the pin",
             );
           if (f.lockfile)
             lines.push(

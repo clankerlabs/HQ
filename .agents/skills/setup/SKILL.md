@@ -15,17 +15,17 @@ The checklist. Each step is explained in [docs/agent-setup.md](../../../docs/age
    sealed text back (it starts with `v1.` and is not a secret). Say which names are missing, never what they hold.
 2. Nothing is created in a cloud until the person has approved the preview (step 8). Every
    approval comes before `host up`.
-3. Ask once, all at once (step 1). Stop on a refusal: it names its fix, so apply it or ask; never work
-   around it or edit a generated file.
+3. Ask once, all at once (step 1). Stop on a refusal and apply the fix it names; never edit a generated file.
 4. Put the new files on a branch and say which. Commit nothing to a default branch.
+5. Begin a message about a step with `step <n> of 11: <what it is>`; end it with the one thing you need from the person.
+6. One repository, no server: `hq setup repo`, and stop there. Several: `pnpm hq setup fleet`. A server: below. A teammate: `pnpm hq team add <login>`. `pnpm hq status` says the step and the next one ([docs/growing.md](../../../docs/growing.md)).
 
 ## One resumable command
 
-`pnpm hq bootstrap --host <host id>` does steps 2, 3, 7 and the preview of step 8 in order and
-remembers where it stopped (`.orchestrator/bootstrap/<host id>.json`). Give it the flags of `init host`
-and `init fleet` once; run it again after each thing a person does. It stops at the credentials only a
-person can give (names and who acts, never a value), then at the preview's digest: the person's yes is
-`--approve <digest>` for exactly that preview. The host itself is made by the owner's own run (step 9).
+`pnpm hq setup host --profile <name> --host <host id>` does steps 2, 3, 7 and the preview of step 8 in order, and remembers
+where (`.orchestrator/bootstrap/<host id>.json`). Give it the flags of `init host` and `init fleet` once; run it again after
+each thing a person does. It stops at the credentials a person gives (names, never a value), then at the preview's digest:
+the person's yes is `--approve <digest>` for exactly that preview. The host itself is made by the owner's own run (step 9).
 When a board is set up (`docs/board.md`), post the missing names as ONE task for the owner and stop.
 
 ## With only a phone, or in a sandbox that is thrown away
@@ -84,7 +84,7 @@ Ask first, in one message, unless the request already says (wording:
 this environment or on GitHub in a cloud they control, and **who does the steps**: you, they by hand, a Claude on their computer, or the
 Claude app on a phone. Then:
 
-- **Here**: `pnpm hq where --json` (changes nothing; [`where`](../../../docs/cli.md#where)), read `recommendation`: `docker` is the
+- **Here**: `pnpm --silent hq where --json` (changes nothing; [`where`](../../../docs/cli.md#where)), read `recommendation`: `docker` is the
   `docker` profile of step 2; `in-place` is `pnpm hq sandbox setup` and [docs/sandboxes.md](../../../docs/sandboxes.md), none of the
   steps below (`--platform <name>` lists the hosts and secrets to set on the environment first); `none` means a server, and step 1
   asks for it. Tell the person what `notes` says: the proxy and CA, hosts to allow (`pnpm hq egress hosts --host <host id>`), a lost home.
@@ -104,7 +104,7 @@ Claude app on a phone. Then:
    pnpm hq init host --profile hetzner --id <host id> --zone <zone> --account <account id> --gateway
    ```
 
-   Then do what the command prints (`pnpm hq profiles --json` lists every profile) and check that this
+   Then do what the command prints (`pnpm --silent hq profiles --json` lists every profile) and check that this
    machine and the accounts can carry it: `pnpm hq doctor --host <host id>` (exit `1` while a required
    line fails). For each `missing` or `failed` line say what it says, with its fix; never guess a cause.
 

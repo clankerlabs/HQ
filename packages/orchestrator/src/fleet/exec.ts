@@ -108,7 +108,7 @@ export function missingNote(
   const missing = rows.filter((r) => r.status === "missing");
   return missing.length
     ? [
-        `not checked out: ${missing.map((r) => `${r.name} (${r.path})`).join(", ")}; \`orchestrator fleet clone\` fetches ${missing.length === 1 ? "it" : "them"}`,
+        `not checked out: ${missing.map((r) => `${r.name} (${r.path})`).join(", ")}; \`hq fleet clone\` fetches ${missing.length === 1 ? "it" : "them"}`,
       ]
     : [];
 }

@@ -108,7 +108,7 @@ export function renderSetupPlan(r: SetupPlanReport): string {
   if (todo.some((x) => x.method === "console"))
     lines.push(
       "",
-      `Put the values you create in a private file (\`umask 077\`, NAME=value lines), then \`orchestrator secrets import --host ${r.host} --env-file <file> --dry-run\` and again without \`--dry-run\`. Never paste a value into a chat.`,
+      `Put the values you create in a private file (\`umask 077\`, NAME=value lines), then \`hq secrets import --host ${r.host} --env-file <file> --dry-run\` and again without \`--dry-run\`. Never paste a value into a chat.`,
       phoneRoute(r.host),
     );
   return lines.join("\n");

@@ -2,23 +2,23 @@
 // The checks a published hqrepo.com must pass.
 //
 //   smokeUrl      one address serves this page's own shell (and, with `expect`, the release it was built for).
-//   readRelease   one address serves /release.json, and the three files it names have exactly the sha256 it
-//                 states: the runbook an agent fetches (/setup.md), the page that seals secrets (/seal/) and the
-//                 page that registers an App (/app/). A title match proves nothing about those bytes.
+//   readRelease   one address serves /release.json, and the files it names have exactly the sha256 it states: the
+//                 runbook an agent fetches (/setup.md), the installer (/install.sh), the page that seals secrets
+//                 (/seal/) and the page that registers an App (/app/). A title match proves nothing about those bytes.
 //   smokeRelease  the immutable deployment and the production domain serve THE SAME release, byte for byte.
 //                 A domain that serves anything else (a stale deployment, another project, a changed edge rule)
 //                 FAILS the publish: it is not a warning, because the domain is what people and agents use.
 //
 // The release is the build's own stamp (apps/hqrepo/vite.config.ts writes /release.json: the tag, the commit of
-// the public copy at the tag, and the sha256 of the three files).
+// the public copy at the tag, and the sha256 of those files).
 //
 //   node apps/hqrepo/scripts/smoke.mjs <https url> [--domain <https url>] [--tag <vX.Y.Z>] [--commit <sha>]
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** The files /release.json names, in this order. vite.config.ts writes the same three. */
-export const RELEASE_FILES = ["setup.md", "seal/index.html", "app/index.html"];
+/** The files /release.json names, in this order. vite.config.ts writes the same ones. */
+export const RELEASE_FILES = ["setup.md", "install.sh", "seal/index.html", "app/index.html"];
 
 const TAG = /^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 const COMMIT = /^[0-9a-f]{40}$/;

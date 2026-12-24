@@ -245,7 +245,7 @@ describe("the host spec the profile writes", () => {
     expect(own.join("\n")).toContain(
       `kubeconfig reaches it with the context \`${CONTEXT}\``,
     );
-    expect(own.join("\n")).toContain("`orchestrator plan host eks`");
+    expect(own.join("\n")).toContain("`hq plan host eks`");
     expect(own.join("\n")).toContain(
       "kubectl -n eks-system create secret tls hq-tls",
     );

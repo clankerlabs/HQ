@@ -42,7 +42,7 @@ async function secretsSchemaVerb(
   const loaded = declaredSecrets(await loadDefinition(a.config), a.config);
   if (loaded.kind === "none") {
     io.err(
-      `error: ${path.basename(a.config)} declares no secrets: add a \`secrets\` block to orchestrator.app (docs/configuration.md), or scaffold a repository with \`orchestrator init\``,
+      `error: ${path.basename(a.config)} declares no secrets: add a \`secrets\` block to orchestrator.app (docs/configuration.md), or scaffold a repository with \`hq init\``,
     );
     return 1;
   }

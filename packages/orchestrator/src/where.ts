@@ -26,7 +26,8 @@ import type { ProfileId } from "./profiles.js";
  * What it recommends is one of the places of the portability matrix: `docker` (Docker on this machine,
  * the `docker` profile), `kind` (a kind cluster HQ makes here), `kubernetes` (a cluster from the kubeconfig),
  * `in-place` (no container runtime: the sandbox is the environment, `hq sandbox setup`). Each is stated with
- * whether this release builds it; only a place that fits AND is built is recommended.
+ * whether this release builds it; only a place that fits AND is built is recommended. In a cloud sandbox that is
+ * `in-place` first (`sandboxOf`), so the answer is the same before and after the setup script starts Docker there.
  */
 
 /** A program of this machine, and everything else the probe reads, as one seam. */
@@ -189,6 +190,16 @@ type Recommendation =
       options: Option[];
     };
 
+/**
+ * Whether this place is a cloud sandbox whose environment is the setup script's: the platform says so (a home
+ * folder that does not survive), or the script has run here (its record is on the disk, whatever the platform).
+ * It does not change while a session runs, where a daemon the script starts does: so it decides the place.
+ */
+export type SandboxFact =
+  | { is: "no" }
+  /** `evidence`: the platform's variable or the record's path. `setUp`: the setup script has run here. */
+  | { is: "yes"; evidence: string; setUp: boolean };
+
 export interface WhereReport {
   machine: MachineFact;
   engines: EngineFact[];
@@ -196,6 +207,7 @@ export interface WhereReport {
   egress: EgressFact;
   hosts: HostsFact;
   home: HomeFact;
+  sandbox: SandboxFact;
   browser: BrowserFact;
   recommendation: Recommendation;
 }
@@ -653,6 +665,25 @@ export function homeOf(env: NodeJS.ProcessEnv): HomeFact {
   return { survives: "yes", marker: null };
 }
 
+/** The folder the sandbox's setup script keeps its record in (`HQ_SANDBOX_STATE` moves it). */
+const SANDBOX_STATE = "/var/lib/hq-sandbox";
+
+/** Is this a cloud sandbox? The platform's own marker first, else the record the setup script leaves. */
+export function sandboxOf(
+  p: Pick<WhereProbes, "env" | "readText">,
+): SandboxFact {
+  const home = homeOf(p.env);
+  const record = path.join(
+    p.env.HQ_SANDBOX_STATE || SANDBOX_STATE,
+    "last.json",
+  );
+  const setUp = p.readText(record) !== undefined;
+  // A CI runner's marker says how long the machine lives, not that a script set it up: Docker there is the job's own.
+  if (home.marker === "claude-code-cloud")
+    return { is: "yes", evidence: home.evidence, setUp };
+  return setUp ? { is: "yes", evidence: record, setUp } : { is: "no" };
+}
+
 /** Can a person's browser open an address of this machine? A desktop session, and no sandbox or remote shell. */
 function browserFact(p: WhereProbes, home: HomeFact): BrowserFact {
   if (home.marker !== null && home.survives === "no")
@@ -802,7 +833,12 @@ function recommend(f: Omit<WhereReport, "recommendation">): Recommendation {
   );
 
   const notes = notesOf(f, docker);
-  const pick = (["docker", "kubernetes", "in-place"] as const)
+  // In a sandbox the environment is the setup script's, whether or not its daemon is up at the moment of asking.
+  const order: readonly Exclude<Place, "kind">[] =
+    f.sandbox.is === "yes"
+      ? ["in-place", "docker", "kubernetes"]
+      : ["docker", "kubernetes", "in-place"];
+  const pick = order
     .map((place) => options.find((o) => o.place === place)!)
     .find((o) => o.status === "fits");
   if (!pick) {
@@ -835,10 +871,19 @@ function recommend(f: Omit<WhereReport, "recommendation">): Recommendation {
       return {
         place: "in-place",
         profile: null,
-        why: `${pick.reason}; no container engine here runs containers`,
-        next: [
-          "`hq sandbox setup --out .hq/sandbox-setup.sh` renders the sandbox's setup script (the platform runs it)",
-        ],
+        why:
+          f.sandbox.is === "yes"
+            ? `this is a cloud sandbox (${f.sandbox.evidence}); ${pick.reason}`
+            : `${pick.reason}; no container engine here runs containers`,
+        next:
+          f.sandbox.is === "yes" && f.sandbox.setUp
+            ? [
+                "`hq status --brief` says what the setup script left for later here",
+                "`bash .hq/sandbox-setup.sh --in <repository> <command>` runs a command there, with its env file",
+              ]
+            : [
+                "`hq sandbox setup --out .hq/sandbox-setup.sh` renders the sandbox's setup script (the platform runs it)",
+              ],
         notes,
         options,
       };
@@ -889,6 +934,10 @@ function notesOf(
       );
     }
   }
+  if (f.sandbox.is === "yes" && docker && answering(docker))
+    notes.push(
+      `Docker answers here too: a \`docker\` host can be tried in this sandbox (\`hq init host --profile docker --state ephemeral\`), and it ends with the sandbox`,
+    );
   if (f.home.survives === "no")
     notes.push(
       `the home folder does not survive here (${f.home.marker}): a host's state is \`ephemeral\` here (it ends with the run: \`--state ephemeral\`), and what is not pushed is lost with the sandbox`,
@@ -968,6 +1017,7 @@ export async function gatherWhere(input: WhereInput): Promise<WhereReport> {
     egress: checked,
     hosts,
     home,
+    sandbox: sandboxOf(p),
     browser: browserFact(p, home),
   };
   return { ...facts, recommendation: recommend(facts) };
@@ -1060,6 +1110,10 @@ export function renderWhere(r: WhereReport): string {
           : `unknown (${r.home.marker}: ${r.home.evidence})`
     }`,
   );
+  if (r.sandbox.is === "yes")
+    out.push(
+      `sandbox: yes (${r.sandbox.evidence}), ${r.sandbox.setUp ? "and its setup script has run" : "and no setup script has run here"}`,
+    );
   out.push(
     `browser: ${r.browser.status === "here" ? "can open this machine's addresses" : "none here"}: ${r.browser.why}`,
   );

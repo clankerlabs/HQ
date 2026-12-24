@@ -1289,7 +1289,7 @@ async function readHostManifest(
     return JSON.parse(text) as ResolvedManifest;
   } catch {
     throw new Error(
-      `${project}: ${p} is not a resolved manifest; tear it down by hand (\`orchestrator container teardown --user ${"<login>"}\`)`,
+      `${project}: ${p} is not a resolved manifest; tear it down by hand (\`hq container teardown --user ${"<login>"}\`)`,
     );
   }
 }

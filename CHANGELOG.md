@@ -5,6 +5,10 @@ What stays the same between releases, and how a removal is announced, is in
 [docs/stability.md](docs/stability.md). To take a release into a copy you run, see
 [UPGRADING.md](UPGRADING.md).
 
+## v3.6.0 (2026-12-24)
+
+Maintenance and fixes.
+
 ## v3.5.0 (2026-12-23)
 
 Maintenance and fixes.

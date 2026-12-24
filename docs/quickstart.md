@@ -213,7 +213,7 @@ and the pods start no connection themselves; `hq validate` warns while pods shar
 [The tailnet policy](hosts.md#the-tailnet-policy) in Host specs has the steps.
 
 To go from nothing to a host in one resumable run, use
-[`hq bootstrap --host <id>`](cli.md#bootstrap): it writes the missing host and fleet files from
+[`hq setup host --host <id>`](cli.md#setup-host): it writes the missing host and fleet files from
 the same flags, checks them, lists the credentials a person must still give (names only), previews the
 host with a digest and waits for `--approve <digest>` of exactly that preview. It remembers only the
 state and the digest, in `.orchestrator/bootstrap/<id>.json`, and never creates the host: your own run

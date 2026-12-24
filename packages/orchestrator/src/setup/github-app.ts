@@ -400,7 +400,7 @@ function nextSteps(spec: HostSpec, app: StoredApp): string[] {
   return [
     `Install the App on the repositories a developer container may push to (and every repository of the fleet): ${app.installUrl}`,
     `Optional, for \`coordinator login\` in a terminal: on the App's settings page tick "Enable Device Flow" (${app.settingsUrl}). Signing in from the app in a browser needs nothing more.`,
-    `Apply it to the host: orchestrator host converge --host ${spec.id}`,
+    `Apply it to the host: hq host converge --host ${spec.id}`,
   ];
 }
 
@@ -442,7 +442,7 @@ export async function checkInstallations(
   const key = secrets[names.privateKey];
   if (!appId || !key)
     throw new Error(
-      `the App is not stored yet: ${names.appId} and ${names.privateKey} are missing — run \`orchestrator setup github-app --host ${spec.id}\` first`,
+      `the App is not stored yet: ${names.appId} and ${names.privateKey} are missing — run \`hq setup github-app --host ${spec.id}\` first`,
     );
   const jwt = appJwt(appId, key, Math.floor(now() / 1000));
   const call = (path: string) =>

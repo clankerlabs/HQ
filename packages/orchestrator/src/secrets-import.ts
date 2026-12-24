@@ -188,7 +188,7 @@ export function renderImport(r: ImportResult, hostId: string): string {
     lines.push(`kept ${s} (already stored; --overwrite replaces it)`);
   for (const s of r.missing)
     lines.push(
-      `missing ${s}: not in the file and not stored (\`orchestrator secrets set ${s} --host ${hostId}\`)`,
+      `missing ${s}: not in the file and not stored (\`hq secrets set ${s} --host ${hostId}\`)`,
     );
   if (r.unused.length)
     lines.push(

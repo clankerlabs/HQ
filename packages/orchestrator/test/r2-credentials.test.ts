@@ -121,9 +121,7 @@ describe("deriving the pair from this deployment's token", () => {
     ]);
     await expect(
       r2CredentialFromToken({ apiToken: "cf-token", fetch: fetch as never }),
-    ).rejects.toThrow(
-      /9109: Unauthorized.*user API token.*orchestrator secrets set/s,
-    );
+    ).rejects.toThrow(/9109: Unauthorized.*user API token.*hq secrets set/s);
   });
 
   it("turns a non-JSON body into a named failure carrying the status", async () => {

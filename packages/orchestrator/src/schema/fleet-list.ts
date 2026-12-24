@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SkillFilterSchema } from "./fleet.js";
 
 /**
  * What `orchestrator fleet list --json` prints: the one contract a tool outside the engine
@@ -39,6 +40,8 @@ const FleetListRowSchema = z
     rules: z.array(z.string()),
     /** The worker `fleet run` starts there; `null` without an `agents:` block. */
     agent: z.string().nullable(),
+    /** Which of its skills the HQ links (`repos[].skills`); absent when the entry does not say, which is all of them. */
+    skills: SkillFilterSchema.optional(),
     /**
      * The env file its dev-container file names (`customizations.orchestrator.env.file`) and what a sandbox does
      * about its secrets: `secrets` are read from the environment by name, `minted` are made once by the setup
@@ -100,6 +103,10 @@ export const FleetListSchema = z
       })
       .strict()
       .nullable(),
+    /** Who the file admits to a pod: GitHub organisations by name, and the logins it lists. */
+    team: z
+      .object({ orgs: z.array(z.string()), users: z.array(z.string()) })
+      .strict(),
     repos: z.array(FleetListRowSchema),
     /** `discover` rules the file carries: their repositories are not listed here (listing them needs GitHub). */
     discover: z.number().int().min(0),

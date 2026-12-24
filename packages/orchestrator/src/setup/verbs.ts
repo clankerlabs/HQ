@@ -200,15 +200,51 @@ export async function setupGithubAppVerb(ctx: VerbContext): Promise<number> {
   return 0;
 }
 
-/** `bootstrap`: one resumable run from nothing to a host (setup/bootstrap.ts). */
+/** The host a run without `--host` is about: the one the fleet names, else the usual id for the profile. */
+function hostToSetUp(
+  fleetFile: string,
+  profile: string | undefined,
+): string | undefined {
+  const named = fs.existsSync(fleetFile)
+    ? parseFleetText(fs.readFileSync(fleetFile, "utf8"), fleetFile).fleet?.host
+    : undefined;
+  if (typeof named === "string" && named.startsWith("./hosts/"))
+    return path.basename(named, ".yml");
+  if (profile === undefined) return undefined;
+  return profile === "docker" || profile === "kind" ? "local" : "dev-host";
+}
+
+/** A fleet file that names no server gets `host:`, after its `version:` line; every other byte stays. */
+function nameFleetHost(fleetFile: string, id: string): string[] {
+  const text = fs.readFileSync(fleetFile, "utf8");
+  const { fleet } = parseFleetText(text, fleetFile);
+  if (!fleet || fleet.host !== undefined || fleet.hosts !== undefined)
+    return [];
+  const out = text.replace(
+    /^version:.*$/m,
+    (line) => `${line}\nhost: ./hosts/${id}.yml`,
+  );
+  if (!parseFleetText(out, fleetFile).fleet?.host)
+    throw new BootstrapError(
+      `${fleetFile} names no server and could not be edited: add \`host: ./hosts/${id}.yml\` to it`,
+    );
+  fs.writeFileSync(`${fleetFile}.setup.tmp`, out);
+  fs.renameSync(`${fleetFile}.setup.tmp`, fleetFile);
+  return [`${FLEET_FILE}: host: ./hosts/${id}.yml`];
+}
+
+/** `setup host` and `bootstrap`: one resumable run from nothing to a host (setup/bootstrap.ts). */
 export async function bootstrapVerb(ctx: VerbContext): Promise<number> {
   const { flags, io } = ctx;
-  const id = flagString(flags, "host");
+  const deps = engineDeps(io);
+  const id =
+    flagString(flags, "host") ??
+    flagString(flags, "id") ??
+    hostToSetUp(fleetFileIn(deps.root), flagString(flags, "profile"));
   if (!id)
     throw new UsageError(
-      "bootstrap needs --host <id> [--approve <digest>] [--json] (and the init host / init fleet flags when the files are not written yet)",
+      "say what kind of server: --profile <name> (`hq profiles` lists them), or --host <id> to go on with one that has a file",
     );
-  const deps = engineDeps(io);
   const hostFlags = flagString(flags, "profile")
     ? await withAccountFromToken(
         hostInitOptions(flags, deps.root, io.env),
@@ -243,6 +279,7 @@ export async function bootstrapVerb(ctx: VerbContext): Promise<number> {
           }
         : {}),
       approve: flagString(flags, "approve"),
+      nameHost: () => nameFleetHost(fleetFileIn(deps.root), id),
       validate: async () => {
         const errors: string[] = [];
         let spec: HostSpec | undefined;

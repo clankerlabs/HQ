@@ -359,7 +359,7 @@ maybe("repo new --write", () => {
       (l, i, all) => !lines(before).includes(l) || all.indexOf(l) !== i,
     );
     expect(added.join("\n")).toContain(
-      "# my-service: started by `orchestrator repo new`",
+      "# my-service: started by `hq repo new`",
     );
     // Remove the inserted block and the original is back, byte for byte.
     const start = after.indexOf("  # my-service: started by");
@@ -518,7 +518,7 @@ describe("repo new: the fleet entry's place", () => {
     await repoNew("my-service", "--write");
     expect(readFleet()).toBe(
       "version: 1\nhost: ./hosts/acme-hel1.yml\nrepos:\n  - url: https://github.com/acme/api\n    ref: main\n    access:\n      github:\n        org: acme\n" +
-        "  # my-service: started by `orchestrator repo new`. It grants nothing yet (no `allow`):\n" +
+        "  # my-service: started by `hq repo new`. It grants nothing yet (no `allow`):\n" +
         "  # add one only for what its dev-container file may ask of the host.\n" +
         "  - url: https://github.com/acme/my-service\n    ref: main\n    access:\n      github:\n        org: acme\n",
     );

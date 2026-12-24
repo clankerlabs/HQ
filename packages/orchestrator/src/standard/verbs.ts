@@ -81,7 +81,7 @@ export const standardNewVerb = (ctx: VerbContext): Promise<number> =>
     const name = ctx.args[1];
     if (!kind || !name) {
       io.err(
-        `error: standard new needs a kind and a name: \`orchestrator standard new ${c.standard.units.map((u) => u.kind).join("|")} <name> [--dir <repo>]\``,
+        `error: standard new needs a kind and a name: \`hq standard new ${c.standard.units.map((u) => u.kind).join("|")} <name> [--dir <repo>]\``,
       );
       return 2;
     }
@@ -101,7 +101,7 @@ export const standardNewVerb = (ctx: VerbContext): Promise<number> =>
       [
         `wrote ${written.length} file(s):`,
         ...written.map((f) => `  ${f}`),
-        `next: run \`pnpm install\` so the workspace links it, then \`orchestrator standard check\``,
+        `next: run \`pnpm install\` so the workspace links it, then \`hq standard check\``,
       ].join("\n"),
     );
     return 0;

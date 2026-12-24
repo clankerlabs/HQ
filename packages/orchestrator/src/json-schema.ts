@@ -85,7 +85,7 @@ function fleetListJsonSchemaText(): string {
       $id: FLEET_LIST_SCHEMA_ID,
       title: `${FLEET_FILE} (fleet list --json)`,
       description:
-        "The output of `orchestrator fleet list --json`: the HQ, where its checkouts are, and each repository. Generated from packages/orchestrator/src/schema/fleet-list.ts — do not edit; run `pnpm run schema:generate` in packages/orchestrator.",
+        "The output of `hq fleet list --json`: the HQ, where its checkouts are, and each repository. Generated from packages/orchestrator/src/schema/fleet-list.ts — do not edit; run `pnpm run schema:generate` in packages/orchestrator.",
     }),
   );
 }

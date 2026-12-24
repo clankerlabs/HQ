@@ -12,6 +12,7 @@ import {
   s3ServerScript,
 } from "../../pod/build.js";
 import type { InPlaceModel } from "./model.js";
+import { servicePins } from "./pins.js";
 
 /**
  * The parts of the setup script that are the same shape on every fleet (`render.ts` places them): the
@@ -47,12 +48,14 @@ export function recordFunctions(): string[] {
     "}",
     "json_list() { local IFS=,; printf '%s' \"$*\"; }",
     'note() { REPOS+=("{\\"name\\":$(json_str "$1"),\\"state\\":\\"$2\\",\\"why\\":$(json_str "$3")}"); }',
-    'mark() { TIMES+=("$(json_str "$1"):$((SECONDS - LAST_MARK))"); LAST_MARK=$SECONDS; }',
+    'SCRIPT_SUM=""',
+    "# A step has ended: the record says so while the run goes on, so a session that waits can tell how far it is.",
+    'mark() { TIMES+=("$(json_str "$1"):$((SECONDS - LAST_MARK))"); LAST_MARK=$SECONDS; record running; }',
     "record() { # running | ok | failed",
     "  local warnings=() w",
     '  for w in "${WARNINGS[@]}"; do warnings+=("$(json_str "$w")"); done',
-    '  printf \'{"version":1,"status":"%s","error":%s,"started":"%s","updated":"%s","seconds":%s,"steps":{%s},"log":%s,"repos":[%s],"warnings":[%s]}\\n\' \\',
-    '    "$1" "$(json_str "$ERROR")" "$STARTED" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$SECONDS" "$(json_list "${TIMES[@]}")" \\',
+    '  printf \'{"version":1,"status":"%s","script":"%s","pid":%s,"error":%s,"started":"%s","updated":"%s","seconds":%s,"steps":{%s},"log":%s,"repos":[%s],"warnings":[%s]}\\n\' \\',
+    '    "$1" "$SCRIPT_SUM" "$$" "$(json_str "$ERROR")" "$STARTED" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$SECONDS" "$(json_list "${TIMES[@]}")" \\',
     '    "$(json_str "$RUN_LOG")" "$(json_list "${REPOS[@]}")" "$(json_list "${warnings[@]}")" > "$STATE_DIR/last.json.tmp"',
     '  chmod 0644 "$STATE_DIR/last.json.tmp"',
     '  mv -f "$STATE_DIR/last.json.tmp" "$STATE_DIR/last.json"',
@@ -88,6 +91,8 @@ export function recordFunctions(): string[] {
     "  trap on_exit EXIT",
     '  if [ "$MODE" != full ]; then return 0; fi',
     '  mkdir -p "$STATE_DIR/runs"',
+    "  # Which text of this script ran: a session compares it with the file, and runs it again when it changed.",
+    '  if [ -f "$0" ] && [ -r "$0" ]; then SCRIPT_SUM="$(sha256sum < "$0" | cut -c1-64)"; fi',
     '  STARTED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"',
     "  # The newest ten logs are kept.",
     "  find \"$STATE_DIR/runs\" -name '*.log' | sort -r | tail -n +10 | xargs -r rm -f --",
@@ -229,13 +234,19 @@ export function serviceFunctions(model: InPlaceModel): string[] {
     '  log "docker: no daemon here ($SERVICES_DIR/dockerd.log)"',
     "  return 1",
     "}",
-    "# The images and the release are the pod's, asked of the engine when needed: one place pins them.",
+    model.alone
+      ? "# The images and the release are the pod's, as the engine that rendered this pins them."
+      : "# The images and the release are the pod's, asked of the engine when needed: one place pins them.",
     "read_pins() {",
-    "  local pins",
-    // Emptied first: a failed ask must leave nothing unset. The release is read only by `native_s3`.
-    `  HQ_REDIS_IMAGE='' HQ_REDIS_REST_IMAGE='' HQ_S3_IMAGE=''${model.s3 ? " S3_VERSION='' S3_SUM_x86_64='' S3_SUM_arm64=''" : ""}`,
-    '  if pins="$(hq_cmd --silent hq sandbox setup --pins)"; then eval "$pins"',
-    "  else warn 'the engine did not say which images the services run (pnpm hq sandbox setup --pins)'; fi",
+    ...(model.alone
+      ? servicePins().map(([name, value]) => `  ${name}=${q(value)}`)
+      : [
+          "  local pins",
+          // Emptied first: a failed ask must leave nothing unset. The release is read only by `native_s3`.
+          `  HQ_REDIS_IMAGE='' HQ_REDIS_REST_IMAGE='' HQ_S3_IMAGE=''${model.s3 ? " S3_VERSION='' S3_SUM_x86_64='' S3_SUM_arm64=''" : ""}`,
+          '  if pins="$(hq_cmd --silent hq sandbox setup --pins)"; then eval "$pins"',
+          "  else warn 'the engine did not say which images the services run (pnpm hq sandbox setup --pins)'; fi",
+        ]),
     "}",
     "compose_up() { # service ...",
     '  [ -n "$HQ_REDIS_IMAGE" ] && docker compose version >/dev/null 2>&1 || return 1',

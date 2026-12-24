@@ -52,9 +52,9 @@ describe("classifyLock", () => {
   });
 
   it("recognises the error after the driver reworded the binary's command", () => {
-    expect(
-      classifyLock("run `orchestrator infra unlock` to clear it", NOW).state,
-    ).toBe("HELD");
+    expect(classifyLock("run `hq infra unlock` to clear it", NOW).state).toBe(
+      "HELD",
+    );
   });
 });
 
@@ -67,7 +67,7 @@ describe("lockAdvice", () => {
     expect(lines).toContain("STALE");
     expect(lines).toContain("2h");
     expect(lines).toContain(
-      "orchestrator infra unlock --config orchestrator.config.ts --stage staging --yes",
+      "hq infra unlock --config orchestrator.config.ts --stage staging --yes",
     );
   });
 
@@ -78,7 +78,7 @@ describe("lockAdvice", () => {
     }).join("\n");
     expect(lines).toMatch(/HELD/);
     expect(lines).toMatch(/no run is active/);
-    expect(lines).toContain("orchestrator infra unlock");
+    expect(lines).toContain("hq infra unlock");
   });
 
   it("a free state has no advice, and the binary's name never appears", () => {
@@ -132,7 +132,7 @@ describe("the driver", () => {
     const text = (err as Error).message;
     expect(text).toContain("STALE");
     expect(text).toContain(
-      "orchestrator infra unlock --config orchestrator.config.ts --stage staging --yes",
+      "hq infra unlock --config orchestrator.config.ts --stage staging --yes",
     );
     expect(text).not.toMatch(/\bsst\b/);
   });

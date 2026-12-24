@@ -46,7 +46,7 @@ export function phoneRoute(host: string): string {
 }
 
 const GENERIC =
-  "a credential the host spec names: create it where its vendor issues them, then `orchestrator secrets set <name> --host <id>`";
+  "a credential the host spec names: create it where its vendor issues them, then `hq secrets set <name> --host <id>`";
 
 /** Every classification, keyed by stored name. Later rows never override earlier ones. */
 function credentialRows(spec: HostSpec): Map<string, Credential> {
@@ -74,12 +74,12 @@ function credentialRows(spec: HostSpec): Map<string, Credential> {
     put(keys[0], {
       method: "ssh-keypair",
       what: "the private key the engine logs in to your server with",
-      how: `\`ssh-keygen -t ed25519 -N "" -f orchestrator-key\`, then \`orchestrator secrets set ${priv} --host ${id} < orchestrator-key\``,
+      how: `\`ssh-keygen -t ed25519 -N "" -f orchestrator-key\`, then \`hq secrets set ${priv} --host ${id} < orchestrator-key\``,
     });
     put(keys[1], {
       method: "ssh-keypair",
       what: "the public half of that key",
-      how: `add \`orchestrator-key.pub\` to \`authorized_keys\` of \`${machineProvider(spec).sshUser(spec)}\` on the server, then \`orchestrator secrets set ${pub} --host ${id} < orchestrator-key.pub\`; delete both key files afterwards`,
+      how: `add \`orchestrator-key.pub\` to \`authorized_keys\` of \`${machineProvider(spec).sshUser(spec)}\` on the server, then \`hq secrets set ${pub} --host ${id} < orchestrator-key.pub\`; delete both key files afterwards`,
     });
   }
 
@@ -88,7 +88,7 @@ function credentialRows(spec: HostSpec): Map<string, Credential> {
     const viaApp = (what: string): Omit<Credential, "name"> => ({
       method: "github-app",
       what,
-      how: `\`orchestrator setup github-app --host ${id} [--org <organisation>]\`: prints a link you open on any device and approve, then \`--sealed\` with the sealed code the page shows stores it (from CI: the host workflow's \`setup-github-app\` with \`app_purpose\` signin)`,
+      how: `\`hq setup github-app --host ${id} [--org <organisation>]\`: prints a link you open on any device and approve, then \`--sealed\` with the sealed code the page shows stores it (from CI: the host workflow's \`setup-github-app\` with \`app_purpose\` signin)`,
     });
     put(spec.gateway.appFrom.appId, viaApp("the id of the host's GitHub App"));
     put(
@@ -108,33 +108,33 @@ function credentialRows(spec: HostSpec): Map<string, Credential> {
     put(spec.gateway.brokerSecretFrom, {
       method: "engine",
       what: "the key every pod's capability is signed with",
-      how: `\`orchestrator secrets rotate GATEWAY_BROKER_SECRET --host ${id} --yes\` mints it; nothing is printed`,
+      how: `\`hq secrets rotate GATEWAY_BROKER_SECRET --host ${id} --yes\` mints it; nothing is printed`,
     });
     // Written by the engine alone, and only during an overlap: the setup plan never lists it (setup/plan.ts).
     if (!spec.gateway.remote)
       put(spec.gateway.brokerSecretPreviousFrom, {
         method: "engine",
         what: "the broker key before its last rotation, kept while an overlap is open (optional)",
-        how: `\`orchestrator secrets rotate GATEWAY_BROKER_SECRET --host ${id} --overlap\` writes it and \`--finish\` removes it; never stored by hand`,
+        how: `\`hq secrets rotate GATEWAY_BROKER_SECRET --host ${id} --overlap\` writes it and \`--finish\` removes it; never stored by hand`,
       });
     if (!spec.gateway.remote)
       put(spec.gateway.connectKeyFrom, {
         method: "engine",
         what: "the key connected credentials are encrypted under (optional)",
-        how: `\`orchestrator secrets rotate GATEWAY_CONNECT_KEY --host ${id} --yes\` mints it; leave it out and Connect stays off`,
+        how: `\`hq secrets rotate GATEWAY_CONNECT_KEY --host ${id} --yes\` mints it; leave it out and Connect stays off`,
       });
     if (!spec.gateway.remote)
       put(spec.gateway.edgeSecretFrom, {
         method: "engine",
         what: "the secret the app's worker signs the visitor's address with on web sign-in (optional)",
-        how: `\`orchestrator secrets rotate GATEWAY_EDGE_SECRET --host ${id} --yes\` mints it; give the same value to the app's Pages project as GATEWAY_EDGE_SECRET; leave it out and every web sign-in shares one limit`,
+        how: `\`hq secrets rotate GATEWAY_EDGE_SECRET --host ${id} --yes\` mints it; give the same value to the app's Pages project as GATEWAY_EDGE_SECRET; leave it out and every web sign-in shares one limit`,
       });
   }
 
   put(spec.image?.pull?.tokenFrom, {
     method: "console",
     what: "a registry read token: the host pulls the engine's private images with it",
-    how: "create a GitHub token in the account that was given access, then store it from a private file (`orchestrator secrets import`)",
+    how: "create a GitHub token in the account that was given access, then store it from a private file (`hq secrets import`)",
     scope: "`read:packages`",
   });
 

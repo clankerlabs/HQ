@@ -12,7 +12,18 @@ import {
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { gapsOf, hasHost, nextLines, runsWhere } from "../src/next.mjs";
+import {
+  gapsOf,
+  hasHost,
+  hasStarter,
+  nextLines,
+  runsWhere,
+  stepLines,
+  stepOf,
+  STEPS,
+  stepUp,
+} from "../src/next.mjs";
+import { suggestion } from "../src/near.mjs";
 import { platformOf } from "../src/platforms.mjs";
 
 const base = mkdtempSync(path.join(tmpdir(), "hq-next-"));
@@ -48,7 +59,7 @@ test("no HQ: the first step makes one", () => {
     g.map((x) => x.id),
     ["no-hq"],
   );
-  assert.match(g[0].command, /^hq init fleet /);
+  assert.match(g[0].command, /^hq setup repo .* hq setup fleet --repo /);
 });
 
 test("a repository of the fleet that is not checked out is the first gap, with one command", () => {
@@ -109,9 +120,9 @@ test("a repository that has everything leaves no gap, and the last line says wha
   mkdirSync(path.join(base, "hq", ".hq"), { recursive: true });
   writeFileSync(path.join(base, "hq", ".hq", "sandbox-setup.sh"), "");
   assert.equal(runsWhere(l), "sandbox");
-  const here = nextLines([], l);
+  const here = nextLines([], l, { step: 2 });
   assert.equal(here.length, 2);
-  assert.match(here[1], /on a cloud you control as well/);
+  assert.match(here[1], /your own server: .*: hq setup host --profile <name>$/);
   // A host spec is an answer too: nothing more is said.
   mkdirSync(path.join(base, "hq", ".hq", "hosts"), { recursive: true });
   writeFileSync(path.join(base, "hq", ".hq", "hosts", "h.yml"), "");
@@ -179,4 +190,58 @@ test("only platforms.mjs names a platform's variable: the brief and the doctor r
         /\bCLAUDE_CODE_\w+|\bCODEX_\w+/,
         file,
       );
+});
+
+/** An HQ folder with the host files given, admitting the team given. */
+function hqWith(name, hosts, team) {
+  const root = path.join(base, name, ".hq");
+  mkdirSync(path.join(root, "hosts"), { recursive: true });
+  for (const [f, text] of Object.entries(hosts))
+    writeFileSync(path.join(root, "hosts", f), text);
+  return { hq: { root }, repos: [], team };
+}
+
+test("the step a folder is on is read from its files: none, one repository, an HQ, a server, a team", () => {
+  const GATEWAY = "id: h\ngateway:\n  host: hq.example.com\n";
+  const one = { orgs: [], users: ["ada"] };
+  const two = { orgs: [], users: ["ada", "ben"] };
+  assert.equal(stepOf(null), 0);
+  assert.equal(stepOf(null, { starter: true }), 1);
+  assert.equal(stepOf(hqWith("s2", {}, one)), 2);
+  assert.equal(stepOf(hqWith("s3", { "h.yml": "id: h\n" }, two)), 3);
+  assert.equal(stepOf(hqWith("s3g", { "h.yml": GATEWAY }, one)), 3);
+  assert.equal(stepOf(hqWith("s4", { "h.yml": GATEWAY }, two)), 4);
+  assert.equal(
+    stepOf(hqWith("s4o", { "h.yml": GATEWAY }, { orgs: ["acme"], users: [] })),
+    4,
+  );
+  // An HQ of an older engine says nothing of the team.
+  assert.equal(stepOf(hqWith("old", { "h.yml": GATEWAY }, undefined)), 3);
+
+  assert.deepEqual(stepLines(0), []);
+  assert.deepEqual(stepLines(2), ["step: 2 of 4, several repositories"]);
+  // The next step is offered with what it gives, what it needs and its command; the last has none.
+  assert.deepEqual(stepUp(0), []);
+  for (const step of [1, 2, 3]) {
+    const [line] = stepUp(step);
+    for (const part of ["name", "gives", "needs", "command"])
+      assert.ok(line.includes(STEPS[step][part]), `${step}: ${part}`);
+  }
+  assert.deepEqual(stepUp(4), []);
+});
+
+test("the starter is found from inside its repository, and not from outside", () => {
+  const dir = repo("starter", [".git/HEAD", ".devcontainer/sandbox-setup.sh"]);
+  mkdirSync(path.join(dir, "src", "deep"), { recursive: true });
+  assert.equal(hasStarter(path.join(dir, "src", "deep")), true);
+  assert.equal(hasStarter(repo("plain", [".git/HEAD"])), false);
+});
+
+test("the nearest verb: one change for a short word, two for a longer one, else none", () => {
+  const known = ["status", "fleet", "team", "ci"];
+  assert.equal(suggestion("statsu", known), "status");
+  assert.equal(suggestion("fleets", known), "fleet");
+  assert.equal(suggestion("tema", known), "team");
+  assert.equal(suggestion("status", known), null);
+  assert.equal(suggestion("frobnicate", known), null);
 });

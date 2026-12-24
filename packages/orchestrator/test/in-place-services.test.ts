@@ -39,6 +39,7 @@ const model = (over: Partial<InPlaceModel> = {}): InPlaceModel => ({
   pnpm: "1.0.0",
   files: [],
   limits: [],
+  alone: false,
   redis: { usedBy: ["app"], restShim: fs.readFileSync(SHIM, "utf8") },
   s3: { usedBy: ["app"], buckets: ["app-storage"] },
   ...over,

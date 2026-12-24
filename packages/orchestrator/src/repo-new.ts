@@ -237,11 +237,17 @@ interface Splice {
  * (the same people may hold a pod on the new repository; they can narrow it in the file).
  * Everything else in the file is byte for byte what it was.
  */
-function spliceEntry(
+export function spliceEntry(
   text: string,
   fleet: Fleet,
   hqSlug: string | null,
-  entry: { url: string; name: string },
+  entry: {
+    url: string;
+    name: string;
+    ref?: string | undefined;
+    /** The comment lines above it. */
+    comment: readonly string[];
+  },
 ): Splice | string {
   const doc = yaml.parseDocument(text);
   const repos = doc.get("repos", true);
@@ -292,10 +298,9 @@ function spliceEntry(
   const spaced = /\n[ \t]*\n(?:[ \t]*#[^\n]*\n)*[ \t]*- /.test(text);
 
   const lines = [
-    `${dash}# ${entry.name}: started by \`orchestrator repo new\`. It grants nothing yet (no \`allow\`):`,
-    `${dash}# add one only for what its dev-container file may ask of the host.`,
+    ...entry.comment.map((l) => `${dash}# ${l}`),
     `${dash}- url: ${entry.url}`,
-    `${keys}ref: ${DEFAULT_REF}`,
+    `${keys}ref: ${entry.ref ? yaml.stringify(entry.ref).trim() : DEFAULT_REF}`,
     `${keys}${accessText}`,
   ];
   const entryText = lines.join("\n");
@@ -451,7 +456,14 @@ export function repoNew(o: RepoNewOptions): RepoNewResult {
       { ...base, files },
     );
 
-  const spliced = spliceEntry(text, fleet, hq.entry, { url, name });
+  const spliced = spliceEntry(text, fleet, hq.entry, {
+    url,
+    name,
+    comment: [
+      `${name}: started by \`hq repo new\`. It grants nothing yet (no \`allow\`):`,
+      "add one only for what its dev-container file may ask of the host.",
+    ],
+  });
   if (typeof spliced === "string")
     return fail("refused", name, [spliced], { ...base, files });
   // Never write a file the engine would then refuse, or one that changed anything else.
@@ -531,16 +543,16 @@ function nextSteps(o: {
       "read the files and the entry above, then run the same command again with --write",
     );
   next.push(
-    `install in the new folder: \`(cd ${o.dir} && ${o.packageManager} install)\`; it writes the lockfile \`orchestrator standard check\` wants committed`,
+    `install in the new folder: \`(cd ${o.dir} && ${o.packageManager} install)\`; it writes the lockfile \`hq standard check\` wants committed`,
   );
   if (!o.pinned)
     next.push(
-      `pin the engine: set \`standard.values.engineRef\` in ${o.dir}/orchestrator.config.ts (it holds ${UNPINNED}) to the 40-character commit of the release you run and run \`orchestrator standard sync --write --dir ${o.dir}\`, or write the folder with --ref <sha>`,
+      `pin the engine: set \`standard.values.engineRef\` in ${o.dir}/orchestrator.config.ts (it holds ${UNPINNED}) to the 40-character commit of the release you run and run \`hq standard sync --write --dir ${o.dir}\`, or write the folder with --ref <sha>`,
     );
   next.push(
     `replace the placeholder zone, account and image in ${o.dir}/orchestrator.config.ts and ${o.dir}/.devcontainer/devcontainer.json`,
     `make the first commit: \`git -C ${o.dir} init -b main\`, \`git -C ${o.dir} add .\`, \`git -C ${o.dir} commit -m "chore: start the repository"\``,
-    `check the folder and the fleet: \`orchestrator standard check --strict --dir ${o.dir}\`, \`orchestrator doctor --dir ${o.dir}\`, \`orchestrator validate ${o.fleetArg} --siblings\` (it reads only a folder that is a git checkout, so run it after the first commit)`,
+    `check the folder and the fleet: \`hq standard check --strict --dir ${o.dir}\`, \`hq doctor --dir ${o.dir}\`, \`hq validate ${o.fleetArg} --siblings\` (it reads only a folder that is a git checkout, so run it after the first commit)`,
     `create the empty repository ${repo} on the code host (no README, no licence), then \`git -C ${o.dir} remote add origin https://github.com/${repo}.git\` and \`git -C ${o.dir} push -u origin main\``,
     `commit the new entry in the HQ's ${path.basename(o.fleetArg)} by its own rules; the entry grants nothing until you add an \`allow\` block (docs/fleet.md)`,
   );

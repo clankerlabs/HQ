@@ -74,7 +74,7 @@ export class HostKeyError extends Error {
     super(
       `ssh ${address}: the host key does not match the one recorded for host \`${alias}\`${
         recorded ? ` (${hostKeyFingerprint(recorded)})` : ""
-      }. Either this is not your host (a machine in the middle, or an address another machine now holds) or the host was rebuilt. Nothing was sent. If you rebuilt it on purpose, check the new key on the host (\`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub\`) and record it with \`orchestrator host trust --host ${alias} [--fingerprint SHA256:…]\`.`,
+      }. Either this is not your host (a machine in the middle, or an address another machine now holds) or the host was rebuilt. Nothing was sent. If you rebuilt it on purpose, check the new key on the host (\`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub\`) and record it with \`hq host trust --host ${alias} [--fingerprint SHA256:…]\`.`,
     );
     this.name = "HostKeyError";
   }

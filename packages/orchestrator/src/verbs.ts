@@ -33,21 +33,22 @@ export interface VerbSpec {
 
 /** Error lines for a group named without one of its verbs (`setup`, `ci`); a group not here is an unknown verb. */
 export const GROUP_ERRORS: Readonly<Record<string, string>> = {
+  team: "team takes one of: `hq team list`, `hq team add <login>` or `hq team remove <login>`",
   setup:
-    "setup takes one of: `orchestrator setup github-app --host <id> [--org <organisation>]`, `orchestrator setup app link|accept --host <id> --purpose <purpose> --repository <owner/name>`, `orchestrator setup plan --host <id> [--json]` or `orchestrator setup tailnet-policy --host <id> [--ports <a-b>] [--check]` (several teams: `orchestrator setup tailnet-policy <fleet file> --against <other fleet file>`)",
+    "setup takes one of: `hq setup repo`, `hq setup fleet --repo <owner/name>`, `hq setup host --profile <name> --host <id>`, `hq setup github-app --host <id> [--org <organisation>]`, `hq setup app link|accept --host <id> --purpose <purpose> --repository <owner/name>`, `hq setup plan --host <id> [--json]` or `hq setup tailnet-policy --host <id> [--ports <a-b>] [--check]` (several teams: `hq setup tailnet-policy <fleet file> --against <other fleet file>`)",
   "setup app":
     "setup app needs `link` or `accept` (sealed code on stdin), --host <id>, --purpose <purpose> and --repository <owner/name> [--org <organisation>] [--name <app name>] [--page <https url>]",
   state:
-    "state takes one of: `orchestrator state key --out <file>`, `orchestrator state export --host <id> --recipient <age1…> --out <file>`, `orchestrator state import --host <id> --in <file> --identity <file>` or `orchestrator state move --host <id> --to <backend>`",
-  ci: "ci takes one verb: `orchestrator ci audit` (see `orchestrator help`)",
+    "state takes one of: `hq state key --out <file>`, `hq state export --host <id> --recipient <age1…> --out <file>`, `hq state import --host <id> --in <file> --identity <file>` or `hq state move --host <id> --to <backend>`",
+  ci: "ci takes one verb: `hq ci audit` (see `hq help`)",
   egress:
-    "egress takes one verb: `orchestrator egress hosts --host <id>` (see `orchestrator help`)",
+    "egress takes one verb: `hq egress hosts --host <id>` (see `hq help`)",
   sandbox:
-    "sandbox takes one of: `orchestrator sandbox setup [--fleet <file>] [--platform claude-code|codex|antigravity|github-actions] [--out <file>]` or `orchestrator sandbox pointers --dir <folder>` (see `orchestrator help`)",
+    "sandbox takes one of: `hq sandbox setup [--fleet <file>] [--platform claude-code|codex|antigravity|github-actions] [--out <file>]` or `hq sandbox pointers --dir <folder>` (see `hq help`)",
   features:
-    "features takes one of: `orchestrator features list [--json]` or `orchestrator features build --devcontainer <file> --host <id> [--tag <ref>] [--from <image>]` (see `orchestrator help`)",
+    "features takes one of: `hq features list [--json]` or `hq features build --devcontainer <file> --host <id> [--tag <ref>] [--from <image>]` (see `hq help`)",
   standard:
-    "standard takes one verb: `orchestrator standard check|sync|new|adopt` (see `orchestrator help`)",
+    "standard takes one verb: `hq standard check|sync|new|adopt` (see `hq help`)",
   "secrets inbox": "secrets inbox needs open --host <id> or accept --host <id>",
   "infra secrets":
     "infra secrets set <NAME> --config … --stage … (value on stdin)",
@@ -291,6 +292,29 @@ const APP_LINK = `  setup app link --host <id> --purpose <purpose> --repository 
                                                    release holds contents write, metadata read (docs/github-apps.md)`;
 const APP_ACCEPT = `  setup app accept --host <id> --purpose <purpose> --repository <owner/name> [...]   the sealed code on stdin: exchange it, store <purpose>AppId and <purpose>AppPrivateKey, verify`;
 const GHAPP_CHECK = `  setup github-app --host <id> --check [--fleet <${FLEET_FILE}>]   is the stored App installed on every repository the fleet lists (exit 1 if not)`;
+const SETUP_REPO = `  setup repo [<folder>] [--name <name>] [--port <label>=<number>[:public][:<health path>] …] [--write] [--json]
+                                                   one repository, no server: every cloud agent session of it starts set
+                                                   up. Reads what it needs from its own files, and writes its dev-container
+                                                   file (when it has none), the setup script made from it, the hook that runs
+                                                   it and, where needed, a line of .gitignore. Shows the files; --write
+                                                   writes them`;
+const SETUP_FLEET = `  setup fleet --repo <owner/name>[@<ref>] [--repo …] (--users <login,login,…> | --org <organisation>)
+              [--workspace <owner/name>[@<ref>] …] [--default <owner/name>] [--dir <HQ folder, default .hq>] [--write] [--json]
+                                                   several repositories in one HQ: writes the fleet file (or adds the
+                                                   repositories it does not list), clones what is missing next to the HQ,
+                                                   links their skills and renders the sandbox script for all of them. Shows
+                                                   the file; --write does it. Run again, it goes on from what is there`;
+const SETUP_HOST = `  setup host --profile <name> --host <id> [--approve <digest>] [--json] [init host flags]
+                                                   your own server, one resumable run: writes the host file, lists the
+                                                   credentials a person must give (names only), and shows the plan with a
+                                                   digest; --approve <digest> says yes to exactly that plan. The same run as
+                                                   hq bootstrap; hq profiles lists the names`;
+const TEAM = `  team list [--fleet ${FLEET_FILE}] [--json]            who may hold a pod, as the fleet file says it
+  team add <login> [--write] [--json]              let a GitHub login hold a pod: adds it to every list of logins in the
+                                                   fleet file and says what to run and what to send them; shows the change,
+                                                   --write writes it. Where the file admits an organisation, its members
+                                                   are the team and nothing has to change
+  team remove <login> [--write] [--json]           take a login off those lists, and say what becomes of the pod`;
 const BOOTSTRAP = `  bootstrap --host <id> [--approve <digest>] [--json] [init host and init fleet flags]
                                                    one resumable run from nothing to a host: writes the missing host and
                                                    fleet files from the flags you give, checks them, lists the credentials a
@@ -540,6 +564,14 @@ const INIT_FLEET_OPTIONS = {
   default: str,
   users: strs,
   org: str,
+} as const;
+
+/** `bootstrap` and `setup host`: the flags of both init verbs. */
+const BOOTSTRAP_OPTIONS = {
+  ...INIT_HOST_OPTIONS,
+  ...INIT_FLEET_OPTIONS,
+  json: bool,
+  approve: str,
 } as const;
 
 const CONTAINER_OPTIONS = {
@@ -1164,15 +1196,58 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
       (require("./setup/verbs.js") as typeof import("./setup/verbs.js"))
         .setupAppAcceptVerb,
   },
+  "setup repo": {
+    summary: "one repository ready in every cloud agent session",
+    usage: [SETUP_REPO],
+    options: { name: str, port: strs, write: bool, ...JSON_FLAG },
+    load: async () =>
+      (require("./setup/repo.js") as typeof import("./setup/repo.js"))
+        .setupRepoVerb,
+  },
+  "setup fleet": {
+    summary: "several repositories in one HQ",
+    usage: [SETUP_FLEET],
+    options: { ...INIT_FLEET_OPTIONS, write: bool, ...JSON_FLAG },
+    load: async () =>
+      (require("./setup/fleet.js") as typeof import("./setup/fleet.js"))
+        .setupFleetVerb,
+  },
+  "setup host": {
+    summary: "your own server, one resumable run",
+    usage: [SETUP_HOST],
+    options: BOOTSTRAP_OPTIONS,
+    load: async () =>
+      (require("./setup/verbs.js") as typeof import("./setup/verbs.js"))
+        .bootstrapVerb,
+  },
+  "team list": {
+    summary: "who may hold a pod",
+    usage: [TEAM],
+    options: { fleet: str, ...JSON_FLAG },
+    load: async () =>
+      (require("./fleet/team.js") as typeof import("./fleet/team.js"))
+        .teamListVerb,
+  },
+  "team add": {
+    summary: "let a GitHub login hold a pod",
+    usage: [TEAM],
+    options: { fleet: str, write: bool, ...JSON_FLAG },
+    load: async () =>
+      (require("./fleet/team.js") as typeof import("./fleet/team.js"))
+        .teamAddVerb,
+  },
+  "team remove": {
+    summary: "take a login out of the fleet file",
+    usage: [TEAM],
+    options: { fleet: str, write: bool, ...JSON_FLAG },
+    load: async () =>
+      (require("./fleet/team.js") as typeof import("./fleet/team.js"))
+        .teamRemoveVerb,
+  },
   bootstrap: {
     summary: "one resumable run from nothing to a host",
     usage: [BOOTSTRAP],
-    options: {
-      ...INIT_HOST_OPTIONS,
-      ...INIT_FLEET_OPTIONS,
-      ...JSON_FLAG,
-      approve: str,
-    },
+    options: BOOTSTRAP_OPTIONS,
     load: async () =>
       (require("./setup/verbs.js") as typeof import("./setup/verbs.js"))
         .bootstrapVerb,

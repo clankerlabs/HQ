@@ -26,7 +26,7 @@ What hq does, in every one of them:
 Three commands show that it works wherever it is. Run them from the root of your HQ:
 
 ```sh
-pnpm hq fleet list --json          # the repositories and where their checkouts are
+pnpm --silent hq fleet list --json          # the repositories and where their checkouts are
 pnpm hq fleet status --offline     # the same, with what the fleet file says about each
 pnpm hq standard check --strict    # 0 to fix: the rules file and the skills are in place
 ```

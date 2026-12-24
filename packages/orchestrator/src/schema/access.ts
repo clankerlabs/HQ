@@ -28,7 +28,7 @@ export const TailnetGroup = z
     "a Tailscale policy group such as `group:acme-devs` (`group:`, then lowercase letters, digits and dashes)",
   )
   .describe(
-    "The tailnet policy group that holds this team's people, for example `group:acme-devs`. With several teams on one tailnet, `orchestrator setup tailnet-policy` lets this group reach this team's pods and no other team's. Who is in the group is set in your tailnet's identity-provider mapping: a policy names tailnet users and groups, not GitHub logins.",
+    "The tailnet policy group that holds this team's people, for example `group:acme-devs`. With several teams on one tailnet, `hq setup tailnet-policy` lets this group reach this team's pods and no other team's. Who is in the group is set in your tailnet's identity-provider mapping: a policy names tailnet users and groups, not GitHub logins.",
   );
 
 const AccessGithub = z

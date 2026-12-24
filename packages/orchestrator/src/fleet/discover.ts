@@ -433,6 +433,6 @@ export function unreachableJoinErrors(
     .filter((d) => d.status === "unreachable" && d.autoJoin === "join")
     .map(
       (d) =>
-        `${renderDiscoveryLine(d)} — repositories it brought in cannot be confirmed, so this run stops rather than drop them; retry once the listing answers (\`orchestrator fleet sync\` keeps them meanwhile)`,
+        `${renderDiscoveryLine(d)} — repositories it brought in cannot be confirmed, so this run stops rather than drop them; retry once the listing answers (\`hq fleet sync\` keeps them meanwhile)`,
     );
 }

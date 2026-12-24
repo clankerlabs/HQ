@@ -22,6 +22,7 @@ import { parseFleetText } from "./read.js";
 import { readDevcontainer } from "../devcontainer/read.js";
 import { credentialsOf } from "../runtime/in-place/credentials.js";
 import type { FleetList, FleetListRow } from "../schema/fleet-list.js";
+import { teamOf } from "./team.js";
 
 /**
  * `orchestrator fleet list`: the repositories of the fleet file as the HQ
@@ -58,7 +59,7 @@ export type HqFleetLoad =
 function noFleetMessage(given: string): string {
   const name = path.basename(given);
   const where = given === name ? "here" : `at ${given}`;
-  return `no \`${name}\` ${where}: this is not an HQ yet. Use the \`setup\` skill (\`.agents/skills/setup\`) or run \`pnpm orchestrator init fleet --help\` to make one`;
+  return `no \`${name}\` ${where}: this is not an HQ yet. Use the \`setup\` skill (\`.agents/skills/setup\`) or run \`pnpm hq init fleet --help\` to make one`;
 }
 
 export function loadHqFleet(
@@ -108,6 +109,7 @@ export function loadHqFleet(
         ? RULES_FILES.filter((f) => fs.existsSync(path.join(dir, f)))
         : [],
       agent: fleet.agents ? (repo.agent ?? fleet.agents.default) : null,
+      ...(repo.skills ? { skills: repo.skills } : {}),
       env: present
         ? envOf(dir, { name: memberName(repo.url), url: id.url })
         : null,
@@ -163,6 +165,7 @@ export function fleetList(loaded: HqFleet): FleetList {
           rules: fleet.agents.rules,
         }
       : null,
+    team: teamOf(fleet),
     repos: loaded.rows,
     discover: fleet.discover?.length ?? 0,
   };
@@ -200,12 +203,12 @@ export function renderFleetList(list: FleetList): string {
   const missing = list.repos.filter((r) => !r.present && r.kind !== "disabled");
   if (missing.length)
     notes.push(
-      `${missing.length} not checked out (${missing.map((r) => r.name).join(", ")}): \`orchestrator fleet clone\` fetches them`,
+      `${missing.length} not checked out (${missing.map((r) => r.name).join(", ")}): \`hq fleet clone\` fetches them`,
     );
   if (!list.hq.entry) notes.push("the HQ is not one of the fleet's entries");
   if (list.discover)
     notes.push(
-      `${list.discover} discover rule(s) not expanded here (listing them needs GitHub): \`orchestrator fleet status\` shows them`,
+      `${list.discover} discover rule(s) not expanded here (listing them needs GitHub): \`hq fleet status\` shows them`,
     );
   return [table, ...notes].join("\n");
 }

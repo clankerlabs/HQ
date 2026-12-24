@@ -17,6 +17,12 @@
   Content-Type: text/markdown; charset=utf-8
   Cache-Control: no-cache
 
+# The installer (`curl … | sh`): text, never a page.
+/install.sh
+  ! Cache-Control
+  Content-Type: text/plain; charset=utf-8
+  Cache-Control: no-cache
+
 # Hashed by the build: a new build never reuses a URL.
 /assets/*
   ! Cache-Control

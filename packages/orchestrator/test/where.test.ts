@@ -152,14 +152,15 @@ describe("the four places, as golden reports", () => {
     }
   });
 
-  it("recommends Docker and names the proxy, where a proxy and a CA are set", async () => {
+  it("recommends the sandbox's setup in a cloud sandbox whose Docker answers, and names the proxy and Docker", async () => {
     const r = await gather(places[3]![1], places[3]![2]);
-    expect(r.recommendation.place).toBe("docker");
+    expect(r.recommendation.place).toBe("in-place");
     const said = [r.recommendation.why, ...r.recommendation.notes].join("\n");
     expect(said).toContain("http://127.0.0.1:34127");
     expect(said).toContain("HTTPS_PROXY");
     expect(said).toContain("/root/.ccr/ca-bundle.crt");
     expect(said).toContain("host.docker.internal");
+    expect(said).toContain("--profile docker --state ephemeral");
   });
 
   it("recommends the sandbox's own setup where there is no runtime, and Docker nowhere", async () => {
@@ -673,9 +674,67 @@ describe("the home folder and a browser", () => {
     const world: FakeWorld = { script: DOCKER_RUNS };
     expect((await placeOf(world)).next[0]).not.toContain("--state ephemeral");
     expect(
-      (await placeOf({ ...world, env: { CLAUDE_CODE_REMOTE: "true" } }))
-        .next[0],
+      (
+        await placeOf({
+          ...world,
+          env: { GITHUB_ACTIONS: "true", RUNNER_ENVIRONMENT: "github-hosted" },
+        })
+      ).next[0],
     ).toContain("--state ephemeral");
+  });
+});
+
+describe("a cloud sandbox", () => {
+  const RECORD = "/var/lib/hq-sandbox/last.json";
+  const files = { "/etc/os-release": UBUNTU };
+
+  it.each([
+    ["the platform's marker", { env: { CLAUDE_CODE_REMOTE: "true" } }, {}],
+    ["the setup script's record", {}, { [RECORD]: "{}" }],
+    [
+      "the record in the folder HQ_SANDBOX_STATE names",
+      { env: { HQ_SANDBOX_STATE: "/state" } },
+      { "/state/last.json": "{}" },
+    ],
+  ] as [string, FakeWorld, Record<string, string>][])(
+    "is told by %s, and gets one answer whether or not a daemon is up",
+    async (_name, world, more) => {
+      const w = { ...world, files: { ...files, ...more } };
+      const before = await gather({ ...w, script: {} });
+      const after = await gather({ ...w, script: DOCKER_RUNS });
+      expect(before.sandbox.is).toBe("yes");
+      for (const r of [before, after])
+        expect(r.recommendation.place).toBe("in-place");
+      expect(after.recommendation.why).toBe(before.recommendation.why);
+      expect(after.recommendation.next).toEqual(before.recommendation.next);
+    },
+  );
+
+  it("sends a session where the script has run to the script, not to a new render", async () => {
+    const next = (await placeOf({ files: { ...files, [RECORD]: "{}" } })).next;
+    expect(next.join("\n")).toContain("--in <repository> <command>");
+    expect(next.join("\n")).not.toContain("--out");
+  });
+
+  it("is not a CI runner or a machine with neither, where Docker stays first", async () => {
+    const places: Record<string, string>[] = [
+      {},
+      { CI: "true" },
+      { GITHUB_ACTIONS: "true" },
+    ];
+    for (const env of places) {
+      const r = await gather({ env, files, script: DOCKER_RUNS });
+      expect(r.sandbox).toEqual({ is: "no" });
+      expect(r.recommendation.place).toBe("docker");
+    }
+  });
+
+  it("falls to Docker where the sandbox has no apt", async () => {
+    const r = await gather({
+      env: { CLAUDE_CODE_REMOTE: "true" },
+      script: DOCKER_RUNS,
+    });
+    expect(r.recommendation.place).toBe("docker");
   });
 });
 

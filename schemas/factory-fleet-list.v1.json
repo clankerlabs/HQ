@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/clankerlabs/HQ/main/schema/factory-fleet-list.v1.json",
   "title": "factory.yml (fleet list --json)",
-  "description": "The output of `orchestrator fleet list --json`: the HQ, where its checkouts are, and each repository. Generated from packages/orchestrator/src/schema/fleet-list.ts — do not edit; run `pnpm run schema:generate` in packages/orchestrator.",
+  "description": "The output of `hq fleet list --json`: the HQ, where its checkouts are, and each repository. Generated from packages/orchestrator/src/schema/fleet-list.ts — do not edit; run `pnpm run schema:generate` in packages/orchestrator.",
   "type": "object",
   "properties": {
     "version": {
@@ -99,6 +99,28 @@
         }
       ]
     },
+    "team": {
+      "type": "object",
+      "properties": {
+        "orgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "users": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "orgs",
+        "users"
+      ],
+      "additionalProperties": false
+    },
     "repos": {
       "type": "array",
       "items": {
@@ -146,6 +168,43 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "skills": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "only": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9*?]+(?:-[a-z0-9*?]+)*$"
+                    }
+                  }
+                },
+                "required": [
+                  "only"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "except": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9*?]+(?:-[a-z0-9*?]+)*$"
+                    }
+                  }
+                },
+                "required": [
+                  "except"
+                ],
+                "additionalProperties": false
+              }
             ]
           },
           "env": {
@@ -240,6 +299,7 @@
     "hq",
     "layout",
     "agents",
+    "team",
     "repos",
     "discover"
   ],

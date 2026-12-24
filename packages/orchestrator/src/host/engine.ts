@@ -55,6 +55,7 @@ import {
 } from "./gateway.js";
 import { coordinationRepo, type Fleet } from "../schema/fleet.js";
 import { ActionNeededError } from "../action-needed.js";
+import { noHostYet } from "../fleet/read.js";
 import { engineRoot, factoryRoot, readHostFiles } from "./files.js";
 import { hostDownMachine } from "./down.machine.js";
 import { phase } from "./phase.js";
@@ -884,8 +885,8 @@ export interface HostVerbOptions {
 /**
  * The host id a fleet's `host` names: the id of an inline spec, or the file name of a `host.ref`
  * (`./hosts/<id>.yml`, `repo:<owner>/<repo>@<ref>:hosts/<id>.yml`: `hosts/<id>.yml` is where
- * `--host <id>` reads). Absent for a fleet that carries no host (a partial fleet a library caller
- * hands in), which cannot be checked.
+ * `--host <id>` reads). Absent for a fleet that names no server yet, which
+ * `gatewayReposFor` refuses.
  */
 function fleetHostId(host: Fleet["host"] | undefined): string | undefined {
   if (host === undefined) return undefined;
@@ -913,7 +914,10 @@ function gatewayReposFor(spec: HostSpec, opts: HostVerbOptions) {
     throw new Error(
       `the fleet given runs on host \`${named}\`, but this converge is for host \`${spec.id}\`: gateway admission is derived from the fleet of the host being converged (its own ${FLEET_FILE}), never from another manifest — pass that host's fleet with --fleet`,
     );
-  return gatewayRepos(opts.fleet, spec.gateway?.admit);
+  const repos = gatewayRepos(opts.fleet, spec.gateway?.admit);
+  if (opts.fleet.host === undefined && opts.fleet.hosts === undefined)
+    throw new ActionNeededError(noHostYet(FLEET_FILE));
+  return repos;
 }
 
 function hostSshTarget(
@@ -996,7 +1000,7 @@ async function hostKeyPolicy(
       } catch (e) {
         if (opts.strictRecord) throw e;
         deps.log(
-          `warning: the host key ${fp} could not be recorded (${(e as Error).message}) — this run is pinned to it, the next one will trust on first use again; set ${HOST_KEY_SECRET} to \`${line}\` with \`orchestrator secrets set\``,
+          `warning: the host key ${fp} could not be recorded (${(e as Error).message}) — this run is pinned to it, the next one will trust on first use again; set ${HOST_KEY_SECRET} to \`${line}\` with \`hq secrets set\``,
         );
         return;
       }
@@ -1022,7 +1026,7 @@ async function recordedHostKey(
   const p = parseHostKeyLine(recorded);
   if (!p || p.alias !== spec.id)
     throw new Error(
-      `host ${spec.id}: the stored ${HOST_KEY_SECRET} in ${provider.describe()} is not a \`${spec.id} ssh-ed25519 <key>\` line — fix it, or record the host's key again with \`orchestrator host trust --host ${spec.id}\``,
+      `host ${spec.id}: the stored ${HOST_KEY_SECRET} in ${provider.describe()} is not a \`${spec.id} ssh-ed25519 <key>\` line — fix it, or record the host's key again with \`hq host trust --host ${spec.id}\``,
     );
   return recorded;
 }
@@ -1542,7 +1546,7 @@ async function reportGatewayRecord(
     );
   else
     deps.log(
-      `::warning::gateway ${spec.gateway!.host}: ${record ? `the name points at ${record.content}, not at the shared tunnel ${target.content}` : "the name has no DNS record yet"}${owner ? `; \`orchestrator host up --host ${owner}\` writes it` : ""}`,
+      `::warning::gateway ${spec.gateway!.host}: ${record ? `the name points at ${record.content}, not at the shared tunnel ${target.content}` : "the name has no DNS record yet"}${owner ? `; \`hq host up --host ${owner}\` writes it` : ""}`,
     );
 }
 
@@ -1596,11 +1600,11 @@ export async function ensureHostKeypair(
   }
   if (missing.length !== 2)
     throw new ActionNeededError(
-      `host ${spec.id}: ${missing[0]} is not set in ${provider.describe()} but its other half is — half a keypair is refused (a minted replacement would not open the host). Set both with \`orchestrator secrets set\`, or unset both to have \`orchestrator host up\` mint a fresh pair.`,
+      `host ${spec.id}: ${missing[0]} is not set in ${provider.describe()} but its other half is — half a keypair is refused (a minted replacement would not open the host). Set both with \`hq secrets set\`, or unset both to have \`hq host up\` mint a fresh pair.`,
     );
   if (!machineProvider(spec).createsServer)
     throw new ActionNeededError(
-      `host ${spec.id}: machine.provider is ${spec.machine.provider}, so the root key is the one already on your machine — store both halves in ${provider.describe()} first, then run the verb again: \`orchestrator secrets set ${priv} --host <host spec> < private-key-file\` and \`orchestrator secrets set ${pub} --host <host spec> < public-key-file\` (the engine mints keys only for hosts it creates)`,
+      `host ${spec.id}: machine.provider is ${spec.machine.provider}, so the root key is the one already on your machine — store both halves in ${provider.describe()} first, then run the verb again: \`hq secrets set ${priv} --host <host spec> < private-key-file\` and \`hq secrets set ${pub} --host <host spec> < public-key-file\` (the engine mints keys only for hosts it creates)`,
     );
   if (!provider.set)
     throw new Error(
@@ -2197,15 +2201,12 @@ export async function hostPlan(
 class ProtectedResourcesError extends Error {
   constructor(spec: HostSpec, names: string[]) {
     super(
-      `orchestrator host down refuses: host ${spec.id} still provides ${names.length} protected resource(s) [${names.join(", ")}].\n` +
+      `hq host down refuses: host ${spec.id} still provides ${names.length} protected resource(s) [${names.join(", ")}].\n` +
         `Data-bearing backends are never destroyed by a host teardown. Run\n` +
         names
-          .map(
-            (n) =>
-              `  orchestrator resources destroy --host ${spec.id} --name ${n}`,
-          )
+          .map((n) => `  hq resources destroy --host ${spec.id} --name ${n}`)
           .join("\n") +
-        `\nfor each, then \`orchestrator host down\` again.`,
+        `\nfor each, then \`hq host down\` again.`,
     );
     this.name = "ProtectedResourcesError";
   }
@@ -2600,7 +2601,7 @@ export async function secretsRotate(
     );
   }
   const source = opts.source ?? "secrets rotate";
-  const converge = `orchestrator host converge --host ${spec.id} --fleet <${FLEET_FILE}>`;
+  const converge = `hq host converge --host ${spec.id} --fleet <${FLEET_FILE}>`;
   if (row.env !== BROKER_SECRET_ENV) {
     if (opts.overlap || opts.finish)
       throw new Error(

@@ -18,6 +18,7 @@ import {
   LINK,
   planLinks,
   siblingSkills,
+  skillWanted,
   skillsDirOf,
   syncLines,
   syncLinks,
@@ -194,4 +195,37 @@ test("an HQ without a skills folder links nothing and says so", () => {
   assert.deepEqual(syncLines(r), [
     "skills: the HQ has no skills folder (.agents/skills), so nothing is linked",
   ]);
+});
+
+test("the fleet file says which of a repository's skills are linked: only these, or all but these, names or globs", () => {
+  assert.ok(skillWanted(null, "deploy"));
+  assert.ok(skillWanted(undefined, "deploy"));
+  assert.ok(!skillWanted({ only: [] }, "deploy"));
+  assert.ok(skillWanted({ only: ["feature-*"] }, "feature-billing"));
+  assert.ok(!skillWanted({ only: ["feature-*"] }, "a-feature-billing"));
+  assert.ok(!skillWanted({ except: ["dep?oy"] }, "deploy"));
+  const f = fleet("filter");
+  syncLinks(f.list);
+  const links = () =>
+    planLinks(f.list)
+      .keep.map((k) => k.link)
+      .sort();
+  assert.deepEqual(links(), [
+    "api--deploy",
+    "api--feature-billing",
+    "lib--release",
+  ]);
+  // A skill the filter newly leaves out loses its link; the skill itself is not touched.
+  f.list.repos[0].skills = { except: ["feature-*"] };
+  const r = syncLinks(f.list);
+  assert.deepEqual(
+    r.remove.map((x) => x.link),
+    ["api--feature-billing"],
+  );
+  assert.deepEqual(links(), ["api--deploy", "lib--release"]);
+  assert.ok(
+    lstatSync(
+      path.join(f.root, "api", ".claude", "skills", "feature-billing"),
+    ).isDirectory(),
+  );
 });

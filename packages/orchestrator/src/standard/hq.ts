@@ -219,7 +219,7 @@ export function checkHq(opts: HqOptions): StandardFinding[] {
     });
   const at = (rel: string) => path.join(dir, rel);
   const sync =
-    "run `orchestrator standard sync --write`, which creates it, and commit the result";
+    "run `hq standard sync --write`, which creates it, and commit the result";
   const { mode, workspace } = hqFacts(dir);
   const nested = nestedRootNotIgnored(dir, workspace);
   const gitignoreFinding = (): void => {
@@ -337,7 +337,7 @@ export function checkHq(opts: HqOptions): StandardFinding[] {
     add(
       group,
       `${group} is not the engine's copy (${files.join(", ")}): a default skill is the same in every HQ`,
-      "run `orchestrator standard sync --write`, which refreshes it, and commit the result; a local need goes in a skill of its own, never in an edit of a default one",
+      "run `hq standard sync --write`, which refreshes it, and commit the result; a local need goes in a skill of its own, never in an edit of a default one",
     );
 
   // `pointer`: the host repository's rules file names this HQ's, so an agent started anywhere in

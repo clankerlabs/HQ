@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from "@jest/globals";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -14,6 +15,7 @@ import {
 } from "../src/runtime/in-place/features.js";
 import { buildInPlaceModel } from "../src/runtime/in-place/model.js";
 import {
+  antigravityEnvironment,
   platformGuidance,
   renderSetupScript,
   SANDBOX_PLATFORMS,
@@ -541,7 +543,11 @@ maybe("the setup script", () => {
     expect(s).toContain('corepack prepare "pnpm@$PNPM_VERSION" --activate');
     // A pnpm of another version is not used: the Features' flags are the pinned one's.
     expect(s).toContain('[ "$have_pnpm" != "$PNPM_VERSION" ]');
-    expect(s).not.toMatch(/\bnpm\b|\bnpx\b/);
+    // npm runs once, for a repository whose own lockfile is npm's; it never installs a tool.
+    expect(s.match(/^.*\bnpm\b.*$/gm)).toEqual([
+      expect.stringContaining("package-lock.json) cmd=(npm ci "),
+    ]);
+    expect(s).not.toMatch(/\bnpx\b/);
   });
 
   it("leaves out Node, Postgres and the Features' folders when the fleet asks for none", () => {
@@ -798,6 +804,175 @@ maybe("the credentials of a repository", () => {
   });
 });
 
+describe("a repository's processes in a sandbox", () => {
+  /** The script's own functions, run on a repository of two processes with no service and no root. */
+  function processes() {
+    setup();
+    const script = renderSetupScript(model());
+    const fn = (name: string) => {
+      const text = new RegExp(`^${name}\\(\\) \\{.*?^\\}$`, "ms").exec(
+        script,
+      )?.[0];
+      if (!text) throw new Error(`no function ${name}`);
+      return text;
+    };
+    const line = (start: string) =>
+      script.split("\n").find((l) => l.startsWith(start))!;
+    const app = path.join(tmp, "app");
+    const state = path.join(tmp, "state");
+    fs.writeFileSync(path.join(app, ".env.local"), "GREETING='hello'\n");
+    fs.writeFileSync(
+      path.join(app, "Procfile.dev"),
+      'web: exec sleep 60\nworker: echo "$GREETING"; sleep 60 & wait\n',
+    );
+    const head = [
+      "set -euo pipefail",
+      `STATE_DIR=${state}; HQ_ROOT=${hq}; DEV_USER=root; IN_REPO=app; WARNINGS=(); ERROR=""`,
+      ...["log()", "warn()", "die()", "repo_dir()", "spawn()"].map(line),
+      ...[
+        "proc_pid",
+        "running_procs",
+        "down_repo",
+        "warn_of_procs",
+        "up_repo",
+      ].map(fn),
+    ].join("\n");
+    const call = (body: string) => {
+      const r = spawnSync("bash", ["-c", `${head}\n${body}`], {
+        encoding: "utf8",
+        timeout: 20_000,
+      });
+      return { code: r.status, out: r.stdout, err: r.stderr };
+    };
+    const up = (...a: string[]) =>
+      call(`up_repo ../app .env.local Procfile.dev ${a.join(" ")}`);
+    const down = (...a: string[]) => call(`down_repo ../app ${a.join(" ")}`);
+    const pid = (name: string) =>
+      Number(
+        fs.readFileSync(path.join(state, "procs", `app-${name}.pid`), "utf8"),
+      );
+    return { call, up, down, pid, state };
+  }
+  // The pid is checked in /proc, as on every sandbox the script runs in.
+  const onLinux = process.platform === "linux" ? it : it.skip;
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  onLinux("starts them all, all but one or the named, and stops them", () => {
+    const p = processes();
+    try {
+      expect(p.up("--but", "web").out).toMatch(
+        /web: not started[^]*worker: started/,
+      );
+      expect(p.up().out).toMatch(/web: started[^]*worker: already running/);
+      const [web, worker] = [p.pid("web"), p.pid("worker")];
+      expect(alive(web) && alive(worker)).toBe(true);
+      expect(p.up("nothing").err).toContain("has no process nothing");
+      expect(p.up("--but").err).toContain("--but names a process");
+      expect(p.down("web").out).toContain("web: stopped");
+      expect(alive(web)).toBe(false);
+      expect(p.down().out).toBe("==> worker: stopped\n");
+      expect(alive(worker)).toBe(false);
+      expect(p.down().out).toContain("nothing that --up started is running");
+    } finally {
+      p.down();
+    }
+  });
+
+  onLinux(
+    "takes no other program for one of them: a pid from before a snapshot is neither running nor stopped",
+    () => {
+      const p = processes();
+      fs.mkdirSync(path.join(p.state, "procs"), { recursive: true });
+      fs.writeFileSync(
+        path.join(p.state, "procs", "app-web.pid"),
+        `${process.pid}\n`,
+      );
+      expect(p.down("web").out).toContain("web: not running");
+      expect(alive(process.pid)).toBe(true);
+      try {
+        expect(p.up("web").out).toContain("web: started");
+      } finally {
+        p.down();
+      }
+    },
+  );
+
+  onLinux(
+    "warns before a test lane when some are up, and before nothing else",
+    () => {
+      const p = processes();
+      const say = (command: string) =>
+        p.call(`warn_of_procs "$(repo_dir ../app)" ${command}`);
+      expect(say("pnpm run test:e2e").err).toBe("");
+      try {
+        p.up("web");
+        expect(say("pnpm run test:e2e").err).toMatch(
+          /^warning: app: --up has these running: web\. .*--down app$/m,
+        );
+        expect(say("psql").err).toBe("");
+      } finally {
+        p.down();
+      }
+    },
+  );
+
+  it("leaves the server to the agent in Antigravity's terminal, and has a name for a repository with no default port", () => {
+    setup();
+    const { terminals } = JSON.parse(antigravityEnvironment(model())) as {
+      terminals: { name: string; command: string }[];
+    };
+    const m = model();
+    for (const t of terminals) {
+      const server = m.repos.find((r) => r.name === t.name)?.server;
+      expect(t.command).toBe(
+        `bash .hq/sandbox-setup.sh --up ${t.name}${server ? ` --but ${server}` : ""}`,
+      );
+    }
+    expect(terminals.some((t) => t.command.includes("--but"))).toBe(true);
+  });
+});
+
+describe("the record of a run", () => {
+  it("says which text of the script ran, by whom, and how far it is while it runs", () => {
+    setup();
+    const script = renderSetupScript(model());
+    const state = path.join(tmp, "state");
+    fs.mkdirSync(state);
+    const file = path.join(tmp, "run.sh");
+    const from = script.indexOf("REPOS=()");
+    const to = script.indexOf("# One run at a time");
+    fs.writeFileSync(
+      file,
+      [
+        "set -euo pipefail",
+        `STATE_DIR=${state}; STARTED=now`,
+        script.slice(from, to),
+        /^ {2}if .*SCRIPT_SUM=.*$/m.exec(script)![0],
+        "mark one; mark two",
+      ].join("\n"),
+    );
+    const r = spawnSync("bash", [file], { encoding: "utf8" });
+    expect(r.stderr).toBe("");
+    const record = JSON.parse(
+      fs.readFileSync(path.join(state, "last.json"), "utf8"),
+    ) as Record<string, unknown>;
+    expect(record).toMatchObject({
+      version: 1,
+      status: "running",
+      pid: r.pid,
+      script: createHash("sha256").update(fs.readFileSync(file)).digest("hex"),
+    });
+    expect(Object.keys(record.steps as object)).toEqual(["one", "two"]);
+  });
+});
+
 describe("where the script goes on each platform", () => {
   it("is told for Claude Code, Codex and GitHub Actions, in words", () => {
     expect([...SANDBOX_PLATFORMS]).toEqual([
@@ -931,7 +1106,7 @@ maybe("`sandbox setup`", () => {
     expect(file.install).toBe("bash .hq/sandbox-setup.sh");
     expect(file.terminals).toContainEqual({
       name: "app",
-      command: "bash .hq/sandbox-setup.sh --up app",
+      command: "bash .hq/sandbox-setup.sh --up app --but web",
     });
     expect(j.adapters[".agents/environment.json"]).toBe(
       fs.readFileSync(adapter, "utf8"),

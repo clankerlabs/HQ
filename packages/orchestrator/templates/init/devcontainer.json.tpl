@@ -10,7 +10,7 @@
       "$schema": "%%schemaUrl%%",
       "engine": "%%engineRange%%",
       "repo": { "name": "%%name%%" },
-%%?postgres%%      "services": { "postgres": {} },
+%%?services%%      "services": %%services%%,
       "ports": %%ports%%
     }
   }

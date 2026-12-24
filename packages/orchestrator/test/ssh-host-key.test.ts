@@ -190,7 +190,7 @@ describe("the ssh runner's host key handling", () => {
       "echo secrets",
     );
     await expect(p).rejects.toBeInstanceOf(HostKeyError);
-    await expect(p).rejects.toThrow(/orchestrator host trust --host dev-host/);
+    await expect(p).rejects.toThrow(/hq host trust --host dev-host/);
     await expect(p).rejects.toThrow(/SHA256:/);
   });
 

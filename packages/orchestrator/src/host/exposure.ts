@@ -98,7 +98,7 @@ export async function reconcileExposure(
     log(`::error::${message}`);
     throw new ExposureError(message, state);
   };
-  const way = `fix the tailnet path${input.tag ? ` (the ACL must let ${input.tag} reach itself on 22)` : ""} and run \`orchestrator host up --host ${hostId}\` to close it`;
+  const way = `fix the tailnet path${input.tag ? ` (the ACL must let ${input.tag} reach itself on 22)` : ""} and run \`hq host up --host ${hostId}\` to close it`;
 
   // 1. Look. A just-applied closing spec gives the cloud its first probe here too.
   const open = (await answers()) || input.knownOpen === true;
@@ -123,7 +123,7 @@ export async function reconcileExposure(
   // 2. Open and the host is reachable: the committed spec closes it.
   if (!input.close) {
     log(
-      `::warning::TCP/22 on ${serverIp} still answers from the internet — the firewall has not been closed; run \`orchestrator host converge --host ${hostId}\` (it closes it when the host is reachable over the tailnet)`,
+      `::warning::TCP/22 on ${serverIp} still answers from the internet — the firewall has not been closed; run \`hq host converge --host ${hostId}\` (it closes it when the host is reachable over the tailnet)`,
     );
     return { state, applied: false };
   }
@@ -153,6 +153,6 @@ export async function reconcileExposure(
   }
   fire("close_failed");
   return fail(
-    `${verb}: TCP/22 on ${serverIp} still answers from the internet after the committed firewall was applied (${probes} probes over ${Math.round(waits.slice(0, probes - 1).reduce((a, b) => a + b, 0) / 1000)} s); check the firewall in the cloud console and run \`orchestrator host up --host ${hostId}\` again`,
+    `${verb}: TCP/22 on ${serverIp} still answers from the internet after the committed firewall was applied (${probes} probes over ${Math.round(waits.slice(0, probes - 1).reduce((a, b) => a + b, 0) / 1000)} s); check the firewall in the cloud console and run \`hq host up --host ${hostId}\` again`,
   );
 }

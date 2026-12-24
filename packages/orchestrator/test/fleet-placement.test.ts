@@ -71,15 +71,14 @@ describe("the shape of `hosts` and `place`", () => {
     expect(fleetHostNames(fleet(MULTI))).toEqual(["eu", "us"]);
   });
 
-  it("`host` and `hosts` together, neither, `hosts` without `place`, and `place` without `hosts` are refused", () => {
+  it("`host` and `hosts` together, `hosts` without `place`, and `place` without `hosts` are refused", () => {
     expect(
       issues(
         MULTI.replace("hosts:\n", "host: ./hosts/acme-hel1.yml\nhosts:\n"),
       ),
     ).toContain("not both");
-    expect(issues(MULTI.replace(/hosts:[\s\S]*?pod:/, "pod:"))).toContain(
-      "names no host",
-    );
+    // Neither is an HQ that has no server yet (`setup fleet` writes one).
+    expect(issues(MULTI.replace(/hosts:[\s\S]*?pod:/, "pod:"))).toBe("");
     expect(issues(MULTI.replace(/place:[\s\S]*?pod:/, "pod:"))).toContain(
       "needs `place`",
     );

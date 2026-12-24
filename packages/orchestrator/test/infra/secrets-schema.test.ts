@@ -198,10 +198,10 @@ describe("infra secrets check", () => {
     expect(t).toContain("sessionKey");
     expect(t).toContain("zoneId");
     expect(t).toContain(
-      `orchestrator infra secrets set sessionKey --config ${h.cfg} --stage staging`,
+      `hq infra secrets set sessionKey --config ${h.cfg} --stage staging`,
     );
     expect(t).toContain(
-      `orchestrator infra secrets set zoneId --config ${h.cfg} --stage staging`,
+      `hq infra secrets set zoneId --config ${h.cfg} --stage staging`,
     );
     expect(t).toContain("infra secrets ensure");
     expect(store.sets).toEqual([]);
@@ -308,9 +308,7 @@ describe("infra secrets ensure", () => {
       encodeSecretName("sessionKey"),
     ]);
     expect(h.text()).toContain("1 required secret is not set");
-    expect(h.text()).toContain(
-      `orchestrator infra secrets set zoneId --config ${h.cfg}`,
-    );
+    expect(h.text()).toContain(`hq infra secrets set zoneId --config ${h.cfg}`);
   });
 
   it("refuses a values file others can read and sets nothing", async () => {
@@ -388,10 +386,10 @@ describe("the preflight of infra diff and infra deploy", () => {
       expect(await h.verb(verb)).toBe(1);
       expect(h.text()).toContain("2 required secrets are not set");
       expect(h.text()).toContain(
-        `orchestrator infra secrets set sessionKey --config ${h.cfg} --stage staging`,
+        `hq infra secrets set sessionKey --config ${h.cfg} --stage staging`,
       );
       expect(h.text()).toContain(
-        `orchestrator infra secrets set zoneId --config ${h.cfg} --stage staging`,
+        `hq infra secrets set zoneId --config ${h.cfg} --stage staging`,
       );
     }
     expect(calls).not.toContain("diff");

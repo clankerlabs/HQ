@@ -169,7 +169,7 @@
   "values": {
     "engineRef": {
       "type": "commit",
-      "why": "the engine commit the pipelines check out and run; moved by `orchestrator fleet bump`"
+      "why": "the engine commit the pipelines check out and run; moved by `hq fleet bump`"
     },
     "engineSelf": {
       "type": "boolean",

@@ -3,8 +3,10 @@ import { createHash } from "node:crypto";
 import { assertGateRedirect } from "./static-smoke-redirect.mjs";
 
 const [kind, base] = process.argv.slice(2);
-if (!["site", "app"].includes(kind) || !base)
-  throw Error("Choose site|app and an explicit deployment URL");
+// `hosted-app`: the app at a name the HOST serves (`gateway.app.serve: host`), from the gateway image of the release it
+// runs. Everything `app` asks, but its bundle is that release's and not the one this commit built.
+if (!["site", "app", "hosted-app"].includes(kind) || !base)
+  throw Error("Choose site|app|hosted-app and an explicit deployment URL");
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const request = async (route, status, mime) => {
   const response = await fetch(new URL(route, base), {
@@ -43,8 +45,11 @@ for (let attempt = 0; attempt < 6; attempt++) {
         throw Error("Live manifest differs from the checked artifact");
     } else {
       const login = await (await request("/login", 200, "text/html")).text();
-      const expected = await readFile("apps/client/dist/index.html", "utf8");
-      const entry = expected.match(
+      const built = kind === "app";
+      const page = built
+        ? await readFile("apps/client/dist/index.html", "utf8")
+        : login;
+      const entry = page.match(
         /(?:src|href)=["'](\/assets\/[^"']+\.js)["']/,
       )?.[1];
       if (!entry || !login.includes(entry))
@@ -52,7 +57,10 @@ for (let attempt = 0; attempt < 6; attempt++) {
       const bytes = Buffer.from(
         await (await request(entry, 200, "javascript")).arrayBuffer(),
       );
-      if (hash(bytes) !== hash(await readFile(`apps/client/dist${entry}`)))
+      if (
+        built &&
+        hash(bytes) !== hash(await readFile(`apps/client/dist${entry}`))
+      )
         throw Error("Live app bundle differs from checked bytes");
       for (const [route, location] of [
         ["/", "/login"],

@@ -26,9 +26,9 @@ over several modest hosts by GitHub team, keep one sign-in and one set of boards
 ## Check it
 
 ```sh
-pnpm hq validate examples/teams/large-org-hosts/.hq/factory.yml --offline
+hq validate examples/teams/large-org-hosts/.hq/factory.yml --offline
 for h in eu-1 eu-2 us-1 us-2; do
-  pnpm hq plan host examples/teams/large-org-hosts/.hq/hosts/acme-$h.yml --pods 20 --fleet examples/teams/large-org-hosts/.hq/factory.yml
+  hq plan host examples/teams/large-org-hosts/.hq/hosts/acme-$h.yml --pods 20 --fleet examples/teams/large-org-hosts/.hq/factory.yml
 done
 ```
 
@@ -40,12 +40,12 @@ the files use. `plan host` says whether 20 pods of this fleet's shape are admitt
 Bring up a host that owns the gateway's tunnel first, then the other gateway host, then the `us` hosts:
 
 ```sh
-pnpm hq setup github-app --host examples/teams/large-org-hosts/.hq/hosts/acme-eu-1.yml --org acme
-pnpm hq setup github-app --host examples/teams/large-org-hosts/.hq/hosts/acme-eu-1.yml --sealed < sealed.txt
+hq setup github-app --host examples/teams/large-org-hosts/.hq/hosts/acme-eu-1.yml --org acme
+hq setup github-app --host examples/teams/large-org-hosts/.hq/hosts/acme-eu-1.yml --sealed < sealed.txt
 for h in eu-1 eu-2 us-1 us-2; do
-  pnpm hq host up --host examples/teams/large-org-hosts/.hq/hosts/acme-$h.yml --fleet examples/teams/large-org-hosts/.hq/factory.yml
+  hq host up --host examples/teams/large-org-hosts/.hq/hosts/acme-$h.yml --fleet examples/teams/large-org-hosts/.hq/factory.yml
 done
-pnpm hq container provision --host examples/teams/large-org-hosts/.hq/hosts/acme-eu-1.yml --user alice \
+hq container provision --host examples/teams/large-org-hosts/.hq/hosts/acme-eu-1.yml --user alice \
   --repo examples/teams/large-org-hosts/.hq/factory.yml
 ```
 

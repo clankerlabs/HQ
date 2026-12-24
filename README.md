@@ -4,9 +4,9 @@
 
 <h1 align="center">HQ by Clanker Labs</h1>
 
-<p align="center"><b>Your team's headquarters.</b></p>
+<p align="center"><b>Your agents' headquarters.</b></p>
 
-<p align="center">Your team, your agents, your servers. Open source, Apache-2.0.</p>
+<p align="center">Your agents, your team, your servers. Open source, Apache-2.0.</p>
 
 <p align="center">
   <a href="docs/quickstart.md">Quickstart</a> ·
@@ -136,7 +136,8 @@ corepack enable
 pnpm install --frozen-lockfile
 ```
 
-The command is `pnpm hq <verb>` in a copy of this repository; the docs write `hq` for it.
+The docs write `hq`, the command the installer leaves on your machine. Where it is not installed, `pnpm hq <verb>` in a
+copy of this repository is the same command.
 
 On a machine with no copy at hand, the released command is on npm as `@clankerlabs/hq`:
 
@@ -150,13 +151,13 @@ over to your HQ's own copy, so what your team changed is what runs and nothing h
 
 ## Get started
 
-1. **Start a host.** `pnpm hq init host --profile <docker|ssh|hetzner|aws>` writes `.hq/hosts/<id>.yml` for what you
-   hand HQ: Docker on this machine, a server you have, or a server HQ creates in your account
+1. **Start a host.** `hq setup host --profile <docker|ssh|hetzner|aws>` writes `.hq/hosts/<id>.yml` for what you
+   hand HQ, says what is missing and shows the plan: Docker on this machine, a server you have, or a server HQ creates in your account
    ([docs/hosts.md](docs/hosts.md)).
 2. **Build your images.** Your HQ builds the two images a host runs in your own account, with its `Images`
    workflow, into your own registry, private by default
    ([docs/quickstart.md](docs/quickstart.md#build-your-images-first)). Run it once before the first host. A host
-   on this machine builds them there instead, with `pnpm hq host images`.
+   on this machine builds them there instead, with `hq host images`.
 3. **Describe your repositories** in `.hq/factory.yml` ([docs/fleet.md](docs/fleet.md)), and each repository's
    environment in `.devcontainer/devcontainer.json` ([docs/devcontainer.md](docs/devcontainer.md)).
 4. **Bring the host up and open your first pod**: [docs/quickstart.md](docs/quickstart.md) walks it through

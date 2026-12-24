@@ -1,8 +1,8 @@
-# Written by `orchestrator init host --profile docker`.
+# Written by `hq init host --profile docker`.
 #
 # The machine you run hq on is the host: no server, no DNS zone, no ssh key
 # and no registry. The engine checks Docker and installs nothing, builds the
-# images here (`orchestrator host images`), and serves every name on this
+# images here (`hq host images`), and serves every name on this
 # machine's loopback only, under `localhost` (`http://<pod>.localhost`).
 # Nobody else can reach it; that is stage B (a tailnet), and moving to a
 # server later is a second host spec.
@@ -42,7 +42,7 @@ ingress:
 %%?tailnet%%  provider: tailnet
 %%?tailnet%%  tailnet:
 %%?tailnet%%    domain: %%tailnetDomain%%
-%%?tailnet%%    # The tailnet's policy must let the OAuth client mint keys for this tag (`orchestrator setup plan`).
+%%?tailnet%%    # The tailnet's policy must let the OAuth client mint keys for this tag (`hq setup plan`).
 %%?tailnet%%    tag: tag:dev-env
 
 dns:
@@ -52,7 +52,7 @@ dns:
 
 access:
   # Nobody else reaches it: you are at the machine, and
-  # `orchestrator container shell` opens a pod.
+  # `hq container shell` opens a pod.
   provider: none
 
 secrets:
@@ -71,7 +71,7 @@ state:
     app: %%app%%
 %%?gateway%%
 %%?gateway%%# The sign-in and the pods' coordination server. The GitHub App it acts as is
-%%?gateway%%# created by `orchestrator setup github-app`; it is what gives a pod git access.
+%%?gateway%%# created by `hq setup github-app`; it is what gives a pod git access.
 %%?gateway%%gateway:
 %%?gateway%%  host: %%gatewayHost%%
 %%?gateway%%  imageTag: %%gatewayTag%%
@@ -81,7 +81,7 @@ state:
 %%?gateway%%    serve: host
 
 image:
-  # Built on this machine by `orchestrator host images`, never pulled:
+  # Built on this machine by `hq host images`, never pulled:
   # Docker reads `localhost/` as a registry that is this machine.
   namespace: localhost/hq
   # Where the build pulls its pinned base image from. Docker Hub unless you

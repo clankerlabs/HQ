@@ -31,9 +31,9 @@ own gateway. One person (here, Alice) is in both teams, and the two teams share 
 name, and compares every name each one writes:
 
 ```sh
-pnpm hq validate examples/teams/two-teams-two-gateways/acme/.hq/factory.yml --offline
-pnpm hq validate examples/teams/two-teams-two-gateways/beta/.hq/factory.yml --offline
-pnpm hq validate examples/teams/two-teams-two-gateways/acme/.hq/factory.yml \
+hq validate examples/teams/two-teams-two-gateways/acme/.hq/factory.yml --offline
+hq validate examples/teams/two-teams-two-gateways/beta/.hq/factory.yml --offline
+hq validate examples/teams/two-teams-two-gateways/acme/.hq/factory.yml \
   --against examples/teams/two-teams-two-gateways/beta/.hq/factory.yml
 ```
 
@@ -41,7 +41,7 @@ The last one prints `no collisions between 2 fleet files` and exits `0`. Run it 
 again whenever a team changes a name. Then print the one tailnet policy fragment for both teams:
 
 ```sh
-pnpm hq setup tailnet-policy examples/teams/two-teams-two-gateways/acme/.hq/factory.yml \
+hq setup tailnet-policy examples/teams/two-teams-two-gateways/acme/.hq/factory.yml \
   --against examples/teams/two-teams-two-gateways/beta/.hq/factory.yml
 ```
 
@@ -55,9 +55,9 @@ Each team runs the same steps from its own repository, with its own stored secre
 
 ```sh
 openssl rand -hex 32 > key.txt
-pnpm hq secrets set acmeClusterKey --host examples/teams/two-teams-two-gateways/acme/.hq/hosts/acme-hel1.yml < key.txt
+hq secrets set acmeClusterKey --host examples/teams/two-teams-two-gateways/acme/.hq/hosts/acme-hel1.yml < key.txt
 rm key.txt
-pnpm hq host up --host examples/teams/two-teams-two-gateways/acme/.hq/hosts/acme-hel1.yml \
+hq host up --host examples/teams/two-teams-two-gateways/acme/.hq/hosts/acme-hel1.yml \
   --fleet examples/teams/two-teams-two-gateways/acme/.hq/factory.yml
 ```
 
@@ -87,10 +87,10 @@ waits on her in both. A gateway can be added to an app only when that gateway's 
 **On the command line.**
 
 ```sh
-pnpm hq login
-pnpm hq login --server https://api.beta.example.dev
-pnpm hq whoami --all
-pnpm hq board list --all
+hq login
+hq login --server https://api.beta.example.dev
+hq whoami --all
+hq board list --all
 ```
 
 A board is named by where it is: `ops` is the default server's, `ops@https://api.beta.example.dev` is the other
@@ -99,7 +99,7 @@ gateway's. A token set with `GATEWAY_TOKEN` or `--token` belongs to the default 
 ### The guests
 
 Ada and Grace (`ada-from-beta`, `grace-from-beta`) sign in to the `acme` gateway with GitHub and see the board `shared`
-and nothing else. To remove one, take the login out of the list and run `pnpm hq host converge`; the person's next request is refused with
+and nothing else. To remove one, take the login out of the list and run `hq host converge`; the person's next request is refused with
 `guest_removed`. Only whoever sets up the gateway writes the list.
 
 ## The keys that matter

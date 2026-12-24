@@ -418,7 +418,7 @@ release you pin carries it ([Host spec](hosts.md), "The web app on the host").
 If you publish a copy of your repository to another repository (a replica,
 [Declaring replicas](environments.md#declaring-replicas)), that copy can publish the app from its own release,
 so there is nothing to run by hand. Declare the app's two values and the account that holds the
-copy's state in the replica's `values`, then run `orchestrator standard sync --write`:
+copy's state in the replica's `values`, then run `hq standard sync --write`:
 
 ```ts
 replicas: [

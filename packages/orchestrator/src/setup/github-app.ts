@@ -12,7 +12,7 @@ import {
 } from "../host/app-setup.machine.js";
 
 /**
- * `orchestrator setup github-app`: create the ONE GitHub App a host's gateway
+ * `hq setup github-app`: create the ONE GitHub App a host's gateway
  * acts as, from the host spec, with one approval in a browser on ANY device.
  *
  * GitHub's manifest flow: a page posts a JSON manifest to the owner's
@@ -40,7 +40,7 @@ import {
  *
  * What stays a person's: approving the App (it is created in THEIR account),
  * installing it on the repositories a pod may push to, and the one tick GitHub
- * has no manifest key for (the device flow, for `coordinator login` in a terminal).
+ * has no manifest key for (the device flow, for `hq login` in a terminal).
  */
 
 /** GitHub's limit on an App's name. */
@@ -399,7 +399,7 @@ export async function storeApp(
 function nextSteps(spec: HostSpec, app: StoredApp): string[] {
   return [
     `Install the App on the repositories a developer container may push to (and every repository of the fleet): ${app.installUrl}`,
-    `Optional, for \`coordinator login\` in a terminal: on the App's settings page tick "Enable Device Flow" (${app.settingsUrl}). Signing in from the app in a browser needs nothing more.`,
+    `Optional, for \`hq login\` in a terminal: on the App's settings page tick "Enable Device Flow" (${app.settingsUrl}). Signing in from the app in a browser needs nothing more.`,
     `Apply it to the host: hq host converge --host ${spec.id}`,
   ];
 }

@@ -2,7 +2,7 @@ name: Images
 
 # THE HQ'S OWN IMAGES: the developer-container image `factory-base` and the
 # gateway image `factory-gateway` are built here, from the engine at ONE pinned commit
-# (`standard.values.engineRef`, moved by `orchestrator fleet bump`), and pushed to this repository's own
+# (`standard.values.engineRef`, moved by `hq fleet bump`), and pushed to this repository's own
 # registry namespace. They are private unless the package's own settings say otherwise. A team puts its own
 # tools into the images it builds, so nothing is pulled from a registry that belongs to someone else.
 # It runs on a push that changes the environment file (where the pin lives) and by hand, from the default

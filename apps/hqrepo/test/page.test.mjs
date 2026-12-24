@@ -139,8 +139,9 @@ test("the claims are the ones the docs make: agent subscriptions are the develop
   assert.doesNotMatch(copy, /no open ports|only answers on your private network/i);
   assert.match(copy, /opens only the ports its spec names/);
   // The setup: the sign-in service is added, the missing credentials are listed, the host is created by the person.
-  assert.match(page, /init host --profile ssh[^"]* --gateway"/);
-  assert.match(page, /pnpm hq setup plan --host dev/);
+  assert.match(page, /"hq setup host --profile ssh[^"]* --gateway [^"]*"/, "a server starts with the command of step 3");
+  assert.match(page, /"hq setup host --host dev --approve <digest>"/);
+  assert.doesNotMatch(page, /pnpm hq/, "the command is what the installer leaves: hq");
   assert.match(copy, /Five commands to your first pod/);
   // Two hosts, five commands each: a server you own first, this machine as the experimental alternative.
   const hosts = [...page.matchAll(/id: "([a-z-]+)",\s*label: "([^"]+)",\s*note: "([^"]+)",\s*steps: \[([\s\S]*?)\n {4}\],/g)];
@@ -159,7 +160,7 @@ test("the claims are the ones the docs make: agent subscriptions are the develop
   const quickstart = await readFile(new URL("../../../docs/quickstart.md", import.meta.url), "utf8");
   const block = quickstart.split("### On this machine")[1]?.match(/```sh\n([\s\S]*?)```/)?.[1];
   assert.ok(block, "the quickstart has the commands for this machine");
-  const commands = [...machineSteps.matchAll(/command: "([^"]+)"/g)].map(m => m[1].replace(/^pnpm /, "").replace("--user you", "--user <your login>").replace("../app/", "../<repo>/"));
+  const commands = [...machineSteps.matchAll(/command: "([^"]+)"/g)].map(m => m[1].replace("--user you", "--user <your login>").replace("../app/", "../<repo>/"));
   assert.deepEqual(commands, block.trim().split("\n"), "the page's commands for this machine are the quickstart's");
   // The team side: boards, an agent's owner answers, a cluster keeps serving.
   assert.match(copy, /Your whole team on one board/);
@@ -182,7 +183,10 @@ test("the path: four steps in order, each with what it gives, what it needs and 
   assert.deepEqual(steps.map(s => s[0].toLowerCase()), STEPS.map(s => s.name));
   for (const [i, s] of steps.entries()) assert.ok(STEPS[i].command.startsWith(s[3]), s[3]);
   assert.ok(page.indexOf('id="path"') > page.indexOf('className="hq-band"') && page.indexOf('id="path"') < page.indexOf('id="inside"'));
-  assert.match(page, /<a href="#path">Path<\/a>/);
+  // One way in: every "Get started" leads to the installer and the four steps, and nothing offers a clone beside it.
+  assert.match(page, /<a href="#path">Get started<\/a>/);
+  assert.match(page, /hq-button-ghost" href="#path"/);
+  assert.doesNotMatch(page, /git clone|Clone it/);
   assert.match(page, /curl -fsSL \$\{new URL\("\/install\.sh", __SITE_ORIGIN__ \|\| window\.location\.href\)\.href\} \| sh/, "the installer is this site's own");
   assert.match(page, /Start alone, with one repository\./);
   // The sections are numbered in order.
@@ -205,6 +209,11 @@ test("the head is built for search: HQ in capitals, one description, a preview c
   const title = html.match(/<title>([^<]+)<\/title>/)[1];
   assert.match(title, /^HQ \| /, "the title starts with HQ in capitals");
   assert.ok(title.length <= 60, `the title is ${title.length} characters, 60 at most`);
+  // One line says what HQ is: on the page, without JavaScript and in the preview card's text.
+  assert.match(page, /<h1>Your agents' headquarters\.<\/h1>/);
+  assert.match(html, /<h1>HQ: your agents' headquarters<\/h1>/);
+  assert.match(html, /og:image:alt" content="HQ: your agents' headquarters/);
+  assert.match(html, /Your agents, your team, your servers\. Open source, Apache-2\.0\./);
   const description = html.match(/<meta name="description" content="([^"]+)"/)[1];
   assert.ok(description.length >= 110 && description.length <= 165, `the description is ${description.length} characters`);
   assert.match(description, /^HQ /);

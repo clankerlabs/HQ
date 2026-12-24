@@ -174,7 +174,7 @@ Store each team's cluster key once, under its own name, in its own host's store 
 
 ```sh
 openssl rand -hex 32 > key.txt
-pnpm hq secrets set acmeClusterKey --host acme/.hq/hosts/acme.yml < key.txt
+hq secrets set acmeClusterKey --host acme/.hq/hosts/acme.yml < key.txt
 rm key.txt
 ```
 
@@ -222,7 +222,7 @@ other's pods. [Several teams on one tailnet](hosts.md#several-teams-on-one-tailn
 ([Quickstart](quickstart.md)): the host first, then each person's pod.
 
 ```sh
-pnpm hq host up --host acme-hel1
+hq host up --host acme-hel1
 ```
 
 ## One person in two teams

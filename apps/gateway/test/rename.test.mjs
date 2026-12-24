@@ -60,7 +60,7 @@ test("every message that tells a person to run a command says coordinator", () =
   const files = ["lib/serve.mjs", "bin/gateway-server.mjs", "src/index.js", "src/auth.js", "src/boards.js", "src/frontends.js"].map((f) => path.join(projectRoot, f));
   for (const f of ["bin/coordinator.mjs", "src/client.mjs", "src/agent.mjs", "src/board-cli.mjs", "src/mcp.mjs"]) files.push(path.join(COORDINATOR_ROOT, f));
   for (const f of files) assert.doesNotMatch(readFileSync(f, "utf8"), COMMAND, f);
-  assert.match(readFileSync(path.join(projectRoot, "src", "auth.js"), "utf8"), /sign in with `coordinator login`/);
+  assert.match(readFileSync(path.join(projectRoot, "src", "auth.js"), "utf8"), /sign in with `hq login`/);
   const r = coordinator(["pod", "add", "only"]);
   assert.equal(r.status, 2);
   assert.match(r.stderr, /usage: hq pod add/);

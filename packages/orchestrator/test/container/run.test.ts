@@ -542,6 +542,10 @@ describe("the verb", () => {
 });
 
 /** A process is gone when it does not exist or is a zombie nobody has reaped yet. */
+/** The pid file is there with its whole line: the shell makes the file before it writes to it. */
+const written = (file: string) =>
+  fs.existsSync(file) && fs.readFileSync(file, "utf8").endsWith("\n");
+
 function alive(pid: number): boolean {
   try {
     const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
@@ -617,7 +621,7 @@ describe("a run that is stopped, or leaves something behind", () => {
       script("20261218T000000Z-0001", waiting("/workspace/cmd.pid")),
     );
     const pidFile = path.join(root, "workspace", "cmd.pid");
-    await until("the command", () => fs.existsSync(pidFile));
+    await until("the command", () => written(pidFile));
     const pid = Number(fs.readFileSync(pidFile, "utf8"));
     expect(alive(pid)).toBe(true);
     const runs = path.join(root, "workspace", ".runs");
@@ -673,7 +677,7 @@ describe("a run that is stopped, or leaves something behind", () => {
       script("20261218T000000Z-0003", waiting("/workspace/cmd.pid")),
     );
     const pidFile = path.join(root, "workspace", "cmd.pid");
-    await until("the command", () => fs.existsSync(pidFile));
+    await until("the command", () => written(pidFile));
     const pid = Number(fs.readFileSync(pidFile, "utf8"));
     h.child.kill("SIGKILL");
     await h.exited;
@@ -748,7 +752,7 @@ describe("a run that is stopped, or leaves something behind", () => {
         undefined,
         ctl.signal,
       );
-      await until("the command", () => fs.existsSync(pidFile));
+      await until("the command", () => written(pidFile));
       const pid = Number(fs.readFileSync(pidFile, "utf8"));
       ctl.abort();
       const r = await ran;

@@ -2,9 +2,9 @@
  * The environments of acme-app: a static site and the edge Worker behind it,
  * declared once and run by the orchestrator.
  *
- *   orchestrator infra secrets ensure --config orchestrator.config.ts --stage staging --values-file <file>
- *   orchestrator infra diff           --config orchestrator.config.ts --stage staging
- *   orchestrator infra deploy         --config orchestrator.config.ts --stage staging
+ *   hq infra secrets ensure --config orchestrator.config.ts --stage staging --values-file <file>
+ *   hq infra diff           --config orchestrator.config.ts --stage staging
+ *   hq infra deploy         --config orchestrator.config.ts --stage staging
  *
  * A stage is an environment. `production` is protected by default. The site's
  * CONTENT is published by the `static` block below (`run` only creates the

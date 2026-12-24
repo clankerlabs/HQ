@@ -6,9 +6,10 @@ import RepoMap from "./RepoMap";
 import { DELAY_MS, WAITING, nextTyping, position, type Typing, type TypingEvent } from "./setup-typing.machine";
 import { OWNER_NAME, OWNER_URL, REPO, REPO_URL, formatCount, useRepoStats, type StatsState } from "./useRepoStats";
 
-// The clone command on one line with a copy button. On a narrow screen the line scrolls sideways
+// The install command, the one way in, on one line with a copy button. On a narrow screen the line scrolls sideways
 // instead of breaking, so the command reads as one command; the button copies it either way.
-function CloneLine({ command, what = "clone" }: { command: string; what?: string }) {
+function InstallLine() {
+  const command = `curl -fsSL ${new URL("/install.sh", __SITE_ORIGIN__ || window.location.href).href} | sh`;
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
@@ -24,9 +25,9 @@ function CloneLine({ command, what = "clone" }: { command: string; what?: string
     }
   };
   return (
-    <div className="hq-clone">
+    <div className="hq-install">
       <code><span aria-hidden="true">$</span> {command}</code>
-      <button type="button" className="hq-clone-copy" onClick={copy} aria-label={copied ? "Copied" : `Copy the ${what} command`}>
+      <button type="button" className="hq-install-copy" onClick={copy} aria-label={copied ? "Copied" : "Copy the install command"}>
         {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
       </button>
       <span className="hq-sr" role="status">{copied ? "Copied" : ""}</span>
@@ -68,11 +69,11 @@ const HOSTS: { id: string; label: string; note: string; steps: Step[] }[] = [
     label: "A server you own",
     note: "A server you own, a DNS zone and the sign-in. Before host up, your HQ builds its two images once in your own registry.",
     steps: [
-      { comment: "describe a machine you own", command: "pnpm hq init host --profile ssh --id dev --zone example.com --address 203.0.113.7 --email you@example.com --gateway" },
-      { comment: "list your repositories and who works on them", command: "pnpm hq init fleet --host dev --repo you/app --users you" },
-      { comment: "see every credential still missing, by name", command: "pnpm hq setup plan --host dev" },
-      { comment: "bring the host up", command: "pnpm hq host up --host dev --fleet .hq/factory.yml" },
-      { comment: "your pod: every repository, one name, ready for your agent", command: "pnpm hq container provision --host dev --user you --repo .hq/factory.yml" },
+      { comment: "describe a machine you own, your repositories and who works on them", command: "hq setup host --profile ssh --host dev --zone example.com --address 203.0.113.7 --email you@example.com --gateway --repo you/app --users you" },
+      { comment: "go on: every credential still missing, by name, then the plan", command: "hq setup host --host dev" },
+      { comment: "say yes to exactly the plan you read", command: "hq setup host --host dev --approve <digest>" },
+      { comment: "bring the host up", command: "hq host up --host dev --fleet .hq/factory.yml" },
+      { comment: "your pod: every repository, one name, ready for your agent", command: "hq container provision --host dev --user you --repo .hq/factory.yml" },
     ],
   },
   {
@@ -80,11 +81,11 @@ const HOSTS: { id: string; label: string; note: string; steps: Step[] }[] = [
     label: "This machine",
     note: "Experimental. No server, no zone and no token. On Linux with Docker Engine, the machine builds its image itself and answers only on localhost, for you alone. What has run is one container of a public repository, with no sign-in.",
     steps: [
-      { comment: "describe the machine you are at", command: "pnpm hq init host --profile docker" },
-      { comment: "build the base image here, with no registry", command: "pnpm hq host images --host local" },
-      { comment: "bring the host up on localhost", command: "pnpm hq host up --host local" },
-      { comment: "a container of one public repository", command: "pnpm hq container provision --host local --user you --repo ../app/.devcontainer/devcontainer.json" },
-      { comment: "open a shell in it", command: "pnpm hq container shell --host local --user you --repo ../app/.devcontainer/devcontainer.json" },
+      { comment: "describe the machine you are at", command: "hq init host --profile docker" },
+      { comment: "build the base image here, with no registry", command: "hq host images --host local" },
+      { comment: "bring the host up on localhost", command: "hq host up --host local" },
+      { comment: "a container of one public repository", command: "hq container provision --host local --user you --repo ../app/.devcontainer/devcontainer.json" },
+      { comment: "open a shell in it", command: "hq container shell --host local --user you --repo ../app/.devcontainer/devcontainer.json" },
     ],
   },
 ];
@@ -321,9 +322,9 @@ export default function HqRepo() {
       <header className="hq-top">
         <a className="hq-wordmark" href="#hq-main" aria-label="HQ, back to the top"><Wordmark /></a>
         <nav className="hq-nav" aria-label="On this page">
-          <a href="#path">Path</a>
+          <a href="#path">Get started</a>
           <a href="#inside">Inside</a>
-          <a href="#start">Get started</a>
+          <a href="#start">Your server</a>
           <a href="#community">Community</a>
         </nav>
         <a className="hq-button hq-button-small" href={REPO_URL} target="_blank" rel="noreferrer">
@@ -337,17 +338,17 @@ export default function HqRepo() {
           <div className="hq-hero-inner">
             <div className="hq-hero-copy">
             <p className="hq-eyebrow"><span>open source</span><span>Apache-2.0</span><span>made by {OWNER_NAME}</span></p>
-            <h1>Your team's headquarters.</h1>
+            <h1>Your agents' headquarters.</h1>
             <p className="hq-lede">
               Dev environments on your own servers, with Claude Code, Codex and the Antigravity CLI in each one. Everyone uses their own agent subscriptions, and people and agents work together on shared boards. Start alone, with one repository.
             </p>
             <div className="hq-actions">
               {starButton}
-              <a className="hq-button hq-button-ghost" href="#start">
+              <a className="hq-button hq-button-ghost" href="#path">
                 <BookOpen aria-hidden="true" /> Get started
               </a>
             </div>
-            <CloneLine command={`git clone https://github.com/${REPO}.git`} />
+            <InstallLine />
             </div>
             <div className="hq-unit" aria-hidden="true">
               {/* The stage draws the mark here, with no frame; the flat mark stands in without WebGL. */}
@@ -376,10 +377,10 @@ export default function HqRepo() {
         </section>
 
         <section className="hq-section hq-reveal" id="path">
-          <Heading n="01" kicker="path" title="Start with one repository. Grow when you need to.">
-            <p>Four steps, and each one is useful by itself. Every command shows what it would do before it does it, and <code>hq status</code> says where you are and what comes next.</p>
+          <Heading n="01" kicker="get started" title="Start with one repository. Grow when you need to.">
+            <p>Install <code>hq</code> with one line. Then there are four steps, and each one is useful by itself. Every command shows what it would do before it does it, and <code>hq status</code> says where you are and what comes next.</p>
           </Heading>
-          <CloneLine what="install" command={`curl -fsSL ${new URL("/install.sh", __SITE_ORIGIN__ || window.location.href).href} | sh`} />
+          <InstallLine />
           <ol className="hq-cards hq-path">
             {PATH.map(({ icon: Icon, title, get, need, command }, i) => (
               <li key={title} className="hq-card">
@@ -405,10 +406,10 @@ export default function HqRepo() {
         </section>
 
         <section className="hq-section hq-reveal hq-split" id="start">
-          <Heading n="03" kicker="setup" title="Five commands to your first pod.">
+          <Heading n="03" kicker="your server" title="Five commands to your first pod.">
             <p>
-              Pick where the host runs: a server you own, or this machine to try it first. On a server, the first three only write files and
-              list what is missing. <code>host up</code> creates the server's resources, and you run it yourself. The quickstart has every
+              This is step 3 in detail. Pick where the host runs: a server you own, or this machine to try it first. On a server, the first three only write files,
+              list what is missing and take your yes to the plan. <code>host up</code> creates the server's resources, and you run it yourself. The quickstart has every
               step. Or hand it to your agent: the <code>setup</code> skill runs the same steps and asks before it creates anything.
             </p>
             <p className="hq-prompt-label">Or tell your agent to set it up. Paste this into the agent you already use, in the folder where your projects are cloned:</p>
@@ -493,7 +494,8 @@ export default function HqRepo() {
           <div className="hq-outro-copy">
             <p className="hq-kicker"><b>08</b>your turn</p>
             <h2>Go build your HQ.</h2>
-            <p>Clone it, point it at a server you own or try it on this machine, and give your agents a home.</p>
+            <p>Install it, set up one repository, and give your agents a home. A server and a team can come later.</p>
+            <InstallLine />
             <div className="hq-actions">
               {starButton}
               <a className="hq-button hq-button-ghost" href={QUICKSTART_URL} target="_blank" rel="noreferrer">

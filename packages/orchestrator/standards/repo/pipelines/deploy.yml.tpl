@@ -6,7 +6,7 @@ name: Deploy
 # smoked. A dispatch on another branch is a preview: the same build and publish under the
 # branch's alias, no infrastructure. Nothing is published until ci.yml has passed for the same
 # commit. The steps are the engine's composite actions, run from a checkout of the engine at ONE
-# pinned commit (`standard.values.engineRef`, moved by `orchestrator fleet bump`).
+# pinned commit (`standard.values.engineRef`, moved by `hq fleet bump`).
 
 on:
   push:

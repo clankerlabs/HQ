@@ -18,7 +18,7 @@ function validateProject(project, environment) {
   if (!projectFromOutput(project) || Object.keys(project).join() !== "fromOutput" || !OUTPUT_KEY.test(project.fromOutput || "")) throw new Error(`Invalid ${environment} project: a Pages project name, or { "fromOutput": "<output key>" }`);
 }
 
-/** Read a stage's outputs file (the one `orchestrator infra deploy --outputs-out` writes): a JSON object of plain values. */
+/** Read a stage's outputs file (the one `hq infra deploy --outputs-out` writes): a JSON object of plain values. */
 export function parseOutputs(text, label = "outputs file") {
   let outputs;
   try { outputs = JSON.parse(text); } catch { throw new Error(`The ${label} is not JSON`); }
@@ -30,7 +30,7 @@ function resolveProject(project, outputs, { key, publishing }) {
   if (!projectFromOutput(project)) return project;
   if (!outputs) {
     // Offline validation and sealing check shape only; the upload cannot name a project it has not resolved.
-    if (publishing) throw new Error(`Target ${key} names its project from a stage output: pass the outputs file (--outputs <file>, written by \`orchestrator infra deploy --outputs-out\`)`);
+    if (publishing) throw new Error(`Target ${key} names its project from a stage output: pass the outputs file (--outputs <file>, written by \`hq infra deploy --outputs-out\`)`);
     return undefined;
   }
   const value = outputs[project.fromOutput];

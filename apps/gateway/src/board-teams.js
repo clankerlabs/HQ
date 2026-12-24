@@ -60,7 +60,7 @@ async function teamDecision(env, board, login) {
 export async function teamRefusal(env, board, login) {
   // A board tied to a team is for the people in it: nobody is not one of them. (Discovery routes that read no token
   // are answered on an open board only.)
-  if (!login) return teamsOfBoard(env, board).length ? refuse(401, "unauthorized", `the board ${board} is for a team: sign in with \`coordinator login\`, or use a token from \`coordinator token\``) : null;
+  if (!login) return teamsOfBoard(env, board).length ? refuse(401, "unauthorized", `the board ${board} is for a team: sign in with \`hq login\`, or use a token from \`hq token create\``) : null;
   const d = await teamDecision(env, board, login);
   if (d.ok) return null;
   if (d.unavailable)

@@ -6,7 +6,7 @@ name: Previews
 # the dispatch input): until then a run only lists. A stage the preview pattern does not make is
 # never touched. A dispatch from the default branch only: this workflow RUNS orchestrator.config.ts
 # with the state token. The steps are the engine's composite action `previews`, run from a checkout
-# of the engine at ONE pinned commit (`standard.values.engineRef`, moved by `orchestrator fleet bump`).
+# of the engine at ONE pinned commit (`standard.values.engineRef`, moved by `hq fleet bump`).
 
 on:
 %%?previewsCron%%  schedule:

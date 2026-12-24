@@ -1,7 +1,7 @@
-# Written by `orchestrator init host --profile kind`.
+# Written by `hq init host --profile kind`.
 #
 # A kind cluster on the machine you run hq on is the host: no server, no DNS
-# zone, no ssh key and no registry. `orchestrator host up` makes the cluster
+# zone, no ssh key and no registry. `hq host up` makes the cluster
 # (`hq-%%id%%`) in this machine's Docker when none exists, with the kind
 # release and node image this engine pins, and keeps its kubeconfig in the
 # host's folder (your own `~/.kube/config` is left alone). Pods are the same
@@ -51,7 +51,7 @@ state:
     app: %%app%%
 
 %%?gateway%%# The sign-in and the pods' coordination server, a workload of the cluster. The
-%%?gateway%%# GitHub App it acts as is created by `orchestrator setup github-app`; it is
+%%?gateway%%# GitHub App it acts as is created by `hq setup github-app`; it is
 %%?gateway%%# what gives a pod git access.
 %%?gateway%%gateway:
 %%?gateway%%  host: gateway.localhost
@@ -61,5 +61,5 @@ state:
 %%?gateway%%    serve: host
 
 image:
-  # Built on this machine by `orchestrator host images`, never pulled.
+  # Built on this machine by `hq host images`, never pulled.
   namespace: localhost/hq

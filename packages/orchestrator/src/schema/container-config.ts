@@ -735,7 +735,7 @@ export const Agents = z
           .boolean()
           .default(true)
           .describe(
-            "Under `coordination:`, this container's agents answer in the app's chat (one `chat` tmux window per coding agent, each running `coordinator agent run`). `false` leaves them out.",
+            "Under `coordination:`, this container's agents answer in the app's chat (one `chat` tmux window per coding agent, each running `hq agent run`). `false` leaves them out.",
           ),
         harnesses: z
           .array(z.enum(CHAT_HARNESSES))

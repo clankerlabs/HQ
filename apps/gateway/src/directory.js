@@ -57,7 +57,7 @@ async function personOf(request, env, url, { person = false } = {}) {
     if (e instanceof AuthError) return { refusal: refuse(e.status, e.code, e.message) };
     throw e;
   }
-  if (!caller) return { refusal: refuse(401, "unauthorized", "sign in with `coordinator login`, or use a token from `coordinator token`") };
+  if (!caller) return { refusal: refuse(401, "unauthorized", "sign in with `hq login`, or use a token from `hq token create`") };
   if (caller.frontend || caller.guest) return { refusal: refuse(403, "guest_scope", "a guest's token and a frontend's session do not reach the directory") };
   if (person && caller.label) return { refusal: refuse(403, "person_only", "this is a person's call, not an agent's token's") };
   return { caller };

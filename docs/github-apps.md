@@ -118,7 +118,7 @@ The message names the permission and the access that is short, for example `work
 The workflow that uses the App reads these two values with the state token and has no repository secret of
 its own. `hq setup app` stores them in the host's store. A workflow in a repository with its own stage reads them
 from that stage's store, so store the two values there too when the workflow runs from that repository
-(`orchestrator infra secrets set <name> --config orchestrator.config.ts --stage <stage>`, the value on stdin).
+(`hq infra secrets set <name> --config orchestrator.config.ts --stage <stage>`, the value on stdin).
 
 Beside the two values, `hq setup app` keeps one record per App, `<purpose>AppIntent` (`replicatorAppIntent`,
 `releaseAppIntent`; `signinAppIntent` for the host's own sign-in App). It holds no secret: the App's id, slug and

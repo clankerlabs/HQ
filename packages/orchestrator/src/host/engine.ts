@@ -45,6 +45,7 @@ import {
   type ExecIdentity,
   type ExecMachine,
 } from "../providers/machine/exec.js";
+import { publishAppRecord, removeAppRecord } from "./app-record.js";
 import { assertNoDnsDeletions, type Step } from "./dns-gate.js";
 import {
   gatewayConnectServers,
@@ -164,7 +165,6 @@ import {
 import { sharedMasker } from "../providers/secrets/mask.js";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import {
-  appHostname,
   gatewayFieldValue,
   gatewayRefEntries,
   gatewayRefEntriesFor,
@@ -1414,11 +1414,6 @@ async function convergeOver(
     deps.log(
       `app: this host serves the web app at ${podGateDefaults(spec).appOrigin}, on its tailnet device (${spec.gateway!.host}): there is no record to write`,
     );
-  else if (hostServesApp(spec))
-    // The one thing about the app the engine does not do: its name's record.
-    deps.log(
-      `app: this host serves the web app at ${podGateDefaults(spec).appOrigin} — ${appHostname(spec)} must resolve to this host the way ${spec.gateway!.host} does; the engine writes no record for the app's name (a wildcard record for the zone covers it)`,
-    );
   const gateway = gatewayValues
     ? {
         gatewayEnv: gatewayValues,
@@ -1464,6 +1459,16 @@ async function convergeOver(
   ]);
   const converged = await deps.ssh.run(sshTarget, script, {
     log: sharedMasker.wrapLog(deps.log),
+  });
+  // The converge stops when the app does not answer, so its name moves only to one that does.
+  await publishAppRecord({
+    spec,
+    secrets,
+    fetch: deps.fetch,
+    log: deps.log,
+    target:
+      gatewayTunnel?.dnsTarget ??
+      ingressProvider(spec).dnsTarget(target.tunnelId, target.serverIp),
   });
   // The host's own firewall, if the converge loaded one: it stands only once a
   // FRESH connection has reached the host with it in force (host-firewall.ts).
@@ -2325,6 +2330,14 @@ export async function hostDown(
     try {
       run.fire("destroy");
       const removed = await opened.stack.destroy({ previewOnly: false });
+      // The web app's name is a tagged record and not a resource of the stack: it goes with the host.
+      if (hostServesApp(spec))
+        await removeAppRecord({
+          spec,
+          secrets: opened.secrets,
+          fetch: deps.fetch,
+          log: deps.log,
+        });
       run.fire("release");
       await releaseMachines(spec, deps, opened.secrets, machines);
       // The timer of an ephemeral host ends with the host.

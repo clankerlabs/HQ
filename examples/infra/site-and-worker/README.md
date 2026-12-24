@@ -5,6 +5,6 @@ The config's `static` block publishes the site; `worker/index.mjs` is the Worker
 The config's `secrets` block declares what the Worker reads.
 
 ```sh
-orchestrator infra secrets check --config orchestrator.config.ts --stage staging
-orchestrator infra diff --config orchestrator.config.ts --stage staging
+hq infra secrets check --config orchestrator.config.ts --stage staging
+hq infra diff --config orchestrator.config.ts --stage staging
 ```

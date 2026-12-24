@@ -66,9 +66,9 @@ follow the `setup` skill, or run the steps yourself.
 list. Run the verbs from its root:
 
 ```sh
-pnpm hq init fleet --host <id> --repo <owner/name> --users <login,login,...>
-pnpm hq standard sync --write
-pnpm hq standard check --strict
+hq init fleet --host <id> --repo <owner/name> --users <login,login,...>
+hq standard sync --write
+hq standard check --strict
 ```
 
 `init fleet` writes `.hq/factory.yml` and the HQ's files in one go and never overwrites a file that
@@ -121,8 +121,8 @@ at all.
 
 `hq` is the public starter and engine, a repository on GitHub. It holds the engine, the pod images and these docs, and a release of
 it is one commit with its tag. The start is a copy of `hq` that you keep as your own
-repository, cloned next to your projects: it runs `pnpm hq` from its own folder. Where the engine is a
-separate checkout of `hq` (the [setup prompt](agent-setup.md) does this), every `pnpm hq` command in these docs is
+repository, cloned next to your projects: `hq` runs its own engine from its folder. Where the engine is a
+separate checkout of `hq` (the [setup prompt](agent-setup.md) does this), every `hq` command in these docs is
 `node <checkout>/packages/hq/bin/hq.mjs`.
 
 ## This is your repository now
@@ -150,12 +150,12 @@ the scope, and a config file imports it by that name.
 
 | Command                           | What it does                                                                                                   |
 | --------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `pnpm hq fleet list`              | The repositories of the fleet, where each one is, whether it is checked out, which agent it uses               |
-| `pnpm hq fleet clone`             | Clones the missing repositories with your own git access, next to the repository by default; keeps what exists |
-| `pnpm hq fleet exec -- <command>` | Runs one command in every repository, a few at a time, and reports each result                                 |
-| `pnpm hq fleet run --task <file>` | Starts one agent in each repository with the same rules and task; `--dry-run` shows exactly what would run     |
-| `pnpm hq validate --siblings`     | Checks the fleet against the repositories as they are on disk: the check for a change across them              |
-| `pnpm hq repo new <name>`         | Starts a new repository that has every feature from its first commit and adds it to the fleet                  |
+| `hq fleet list`                   | The repositories of the fleet, where each one is, whether it is checked out, which agent it uses               |
+| `hq fleet clone`                  | Clones the missing repositories with your own git access, next to the repository by default; keeps what exists |
+| `hq fleet exec -- <command>`      | Runs one command in every repository, a few at a time, and reports each result                                 |
+| `hq fleet run --task <file>`      | Starts one agent in each repository with the same rules and task; `--dry-run` shows exactly what would run     |
+| `hq validate --siblings`          | Checks the fleet against the repositories as they are on disk: the check for a change across them              |
+| `hq repo new <name>`              | Starts a new repository that has every feature from its first commit and adds it to the fleet                  |
 
 Every command works from the files and the disk alone. None of them needs a network, an
 account or a running pod, except `fleet clone`, which needs your git access.

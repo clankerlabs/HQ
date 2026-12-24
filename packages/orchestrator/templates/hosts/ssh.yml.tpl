@@ -1,4 +1,4 @@
-# Written by `orchestrator init host --profile ssh`.
+# Written by `hq init host --profile ssh`.
 #
 # A server you already run, on any cloud or none: the engine logs in over ssh
 # and configures it. Nothing here names a vendor or needs a vendor's token.
@@ -65,7 +65,7 @@ state:
     app: %%app%%
 %%?gateway%%
 %%?gateway%%# The sign-in and the pods' coordination server, run on this host. The
-%%?gateway%%# GitHub App it acts as is created by `orchestrator setup github-app`.
+%%?gateway%%# GitHub App it acts as is created by `hq setup github-app`.
 %%?gateway%%gateway:
 %%?gateway%%  host: api.%%zone%%
 %%?gateway%%  imageTag: %%gatewayTag%%

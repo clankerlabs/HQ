@@ -18,7 +18,7 @@ name: npm
 # published that way from its first version, and then this job holds no state token at all. (Only the
 # value `publishTokenApp` brings one in, to read a first publish's token from the store: leave it unset once
 # the package exists.) The steps are the engine's composite actions, run from a checkout of the engine at ONE
-# pinned commit (`standard.values.engineRef`, moved by `orchestrator fleet bump`).
+# pinned commit (`standard.values.engineRef`, moved by `hq fleet bump`).
 
 on:
   workflow_dispatch:

@@ -1,4 +1,4 @@
-# Written by `orchestrator init host --profile hetzner`.
+# Written by `hq init host --profile hetzner`.
 #
 # The reference host: a Hetzner server with NO public port, web traffic
 # through an outbound Cloudflare tunnel, DNS in Cloudflare, ssh over a
@@ -57,7 +57,7 @@ state:
     app: %%app%%
 %%?gateway%%
 %%?gateway%%# The sign-in and the pods' coordination server, run on this host. The
-%%?gateway%%# GitHub App it acts as is created by `orchestrator setup github-app`.
+%%?gateway%%# GitHub App it acts as is created by `hq setup github-app`.
 %%?gateway%%gateway:
 %%?gateway%%  host: api.%%zone%%
 %%?gateway%%  imageTag: %%gatewayTag%%

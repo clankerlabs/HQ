@@ -298,7 +298,7 @@ export async function frontendSessionRoutes(env, request, url) {
     if (e instanceof AuthError) return refuse(e.status, e.code, e.message);
     throw e;
   }
-  if (!caller) return refuse(401, "unauthorized", "sign in with `coordinator login`");
+  if (!caller) return refuse(401, "unauthorized", "sign in with `hq login`");
   if (frontendToken(request) || caller.frontend) return refuse(403, "frontend_token", "a frontend's token manages nothing");
   if (caller.label || !LOGIN_RE.test(caller.login)) return refuse(403, "person_only", "a person lists and ends their own sign-ins, not an agent's token");
   return personSessions(env, request, { board: null, tail: m[1] ?? "", caller });
@@ -361,7 +361,7 @@ export async function boardRoutes(env, request, url) {
   if (path === "/b") {
     if (caller?.frontend) return refuse(403, "frontend_token", "a frontend's token is for its own board");
     if (request.method !== "GET" && request.method !== "POST") return refuse(405, "method_not_allowed", "GET lists the boards, POST {name} makes one");
-    if (!caller) return refuse(401, "unauthorized", "sign in with `coordinator login`, or use a token from `coordinator token`");
+    if (!caller) return refuse(401, "unauthorized", "sign in with `hq login`, or use a token from `hq token create`");
     // A guest lists the boards they are a guest of and makes none (`authenticate` has decided it; asked again here
     // so that this file never serves a guest on a decision it did not read).
     if (caller.guest) {

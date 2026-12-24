@@ -435,7 +435,7 @@ What you do once, and what `host up` does:
    among them, stops and says this.
 2. In the tailnet's policy, let the OAuth client own `tailnet.tag` and let the
    people who may sign in reach it. Store the client's id and secret
-   (`orchestrator setup plan --host <id>` lists the names).
+   (`hq setup plan --host <id>` lists the names).
 3. `host up` asks the tailnet for its devices through the client. If no device
    named `<host id>-gateway` exists, it mints one single-use, tagged key, hands
    it to the sidecar in a private file (never a command line) and the device
@@ -769,9 +769,9 @@ credential, but it needs the root key of your VM, because the engine mints keys 
 it creates. Store both halves first, then plan:
 
 ```bash
-pnpm hq secrets set hostSshPrivateKey --host .hq/hosts/<your-id>.yml < ~/.ssh/id_ed25519
-pnpm hq secrets set hostSshPublicKey  --host .hq/hosts/<your-id>.yml < ~/.ssh/id_ed25519.pub
-pnpm hq plan host <your-id>
+hq secrets set hostSshPrivateKey --host .hq/hosts/<your-id>.yml < ~/.ssh/id_ed25519
+hq secrets set hostSshPublicKey  --host .hq/hosts/<your-id>.yml < ~/.ssh/id_ed25519.pub
+hq plan host <your-id>
 ```
 
 Run before the keys are stored, `plan host` stops with a line that names them.
@@ -942,14 +942,20 @@ gateway:
   the same entry points, and a certificate obtained the same way where the host
   issues its own. The sign-in rules are the app's own and are the same either
   way: the session is a cookie no script can read.
-- The app's name must resolve to the host the way `gateway.host` does. The
-  engine writes no record for it; one wildcard record for the zone covers both.
+- With `dns.provider: cloudflare` the converge points `app.<zone>` at the host,
+  once the app has answered there and not before. A record you made by hand is
+  taken over, and the log says what it pointed at; a record another tool tagged
+  is left alone, with a warning ([DNS ownership](dns-ownership.md)). With every
+  other DNS provider the engine writes no record for it, and one wildcard
+  record for the zone covers both names.
 - `imageTag` must name a release that carries the app. A converge on an older
   one fails saying so, and routes nothing.
 - No container may claim `app.<zone>` on such a host, and `gateway.host` must
   be a different name.
 
-Switching back to `external` removes the route on the next converge.
+Switching back to `external` removes the route on the next converge, and the
+record the converge wrote. Point `app.<zone>` at the place that serves the app
+again: nobody can sign in while it points nowhere.
 
 #### Team boards
 
@@ -1071,8 +1077,8 @@ What each host of a cluster needs:
 
   ```bash
   openssl rand -hex 32 > key.txt
-  pnpm hq secrets set gatewayClusterKey --host .hq/hosts/acme-hel1.yml < key.txt
-  pnpm hq secrets set gatewayClusterKey --host .hq/hosts/acme-nbg1.yml < key.txt
+  hq secrets set gatewayClusterKey --host .hq/hosts/acme-hel1.yml < key.txt
+  hq secrets set gatewayClusterKey --host .hq/hosts/acme-nbg1.yml < key.txt
   rm key.txt
   ```
 
@@ -1149,8 +1155,8 @@ To add a second host, give it the same `gateway` block with the same `tunnelOwne
 host that `tunnelOwner` names up first, then the other hosts:
 
 ```bash
-pnpm hq host up --host acme-hel1
-pnpm hq host up --host acme-nbg1
+hq host up --host acme-hel1
+hq host up --host acme-nbg1
 ```
 
 The host that `tunnelOwner` names creates the tunnel and the gateway's DNS record. The other hosts declare no record: they start a
@@ -1786,7 +1792,7 @@ There is one way in:
    starts it for you). The run summary lists each credential the host still needs from a vendor's
    console, with the permissions to give it, and shows one **seal link**. To ask for chosen names
    instead, put them in `secret_name`, separated by commas. From a terminal:
-   `pnpm hq secrets inbox open --host <id> --missing`, or `--name <NAME>[,<NAME>…]`. A name the host
+   `hq secrets inbox open --host <id> --missing`, or `--name <NAME>[,<NAME>…]`. A name the host
    does not read is refused here, before a key is stored.
 2. **Seal and copy.** Tap the link. It opens the project's seal page, `/seal`, with the key and the names
    in the fragment (`/seal#k=<key>&n=<name>,<name>`, which a browser never sends anywhere): one field for
@@ -1796,7 +1802,7 @@ There is one way in:
 3. **Stored.** The agent runs the workflow with action `secrets-inbox-accept` and the sealed text as
    `sealed`. It opens the text, checks every name, stores the values all together or not at all, and prints
    `stored <NAME> (<n> bytes)` for each, never a value. With no agent, paste the text into the `sealed`
-   field of the workflow yourself. From a terminal, `pnpm hq secrets inbox accept --host <id>` reads the
+   field of the workflow yourself. From a terminal, `hq secrets inbox accept --host <id>` reads the
    text from standard input.
 
 The sealed text is ciphertext: it opens only with the key kept in the host's own store, so it is safe in a
@@ -1854,8 +1860,8 @@ value in a chat. [Set it up with your agent](agent-setup.md#with-only-a-phone) h
 For the host's own App the second run stores its id, key and sign-in client under the names the host spec
 reads and gives the install link: install the App on every repository a pod may push to, then run
 `host-converge` once the host exists. An App that is already stored is left alone, so a second link is
-never made by mistake. From a terminal the two halves are `pnpm hq setup github-app --host <id>` and
-`pnpm hq setup github-app --host <id> --sealed < sealed.txt`, the same two steps on a laptop, a server or an
+never made by mistake. From a terminal the two halves are `hq setup github-app --host <id>` and
+`hq setup github-app --host <id> --sealed < sealed.txt`, the same two steps on a laptop, a server or an
 agent's sandbox.
 
 ## Set up a GitHub App from a phone
@@ -1869,7 +1875,7 @@ installing it on the one repository.
 1. Run the host workflow with action `setup-github-app`, `app_purpose` set to
    `replicator` or `release`, and `app_repository` set to the one `owner/name`.
    The run summary shows one link. (From a terminal:
-   `pnpm hq setup app link --host <id> --purpose <purpose> --repository <owner/name>`.)
+   `hq setup app link --host <id> --purpose <purpose> --repository <owner/name>`.)
 2. Open the link. The page lists what the App will ask for (the purpose's permissions
    on that repository, each with its access: `replicator` asks for Contents, Workflows and Actions at read and
    write and Metadata at read only, `release` for Contents at read and write and Metadata at read only; no
@@ -1899,7 +1905,7 @@ store.
 The same link can be a board task. An agent that finds a release App missing (the
 `replicas` job of a release is skipped with a notice naming the two stored
 names) runs `setup app link` and files ONE task for the owner with the link as its
-text: `pnpm hq board task create <channel> @link.txt --to <owner>`. When the task is
+text: `hq board task create <channel> @link.txt --to <owner>`. When the task is
 done it runs `setup app link` again, which verifies. This is a convention and is not
 built into the engine: the board client already has the verb, the engine does not
 depend on the client, and the link holds no secret (the manifest and the inbox's

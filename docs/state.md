@@ -36,14 +36,14 @@ as one file only the receiver can open:
 
 ```bash
 # On the new machine: a key of its own. The identity stays here; the recipient is printed.
-pnpm hq state key --out ~/.config/hq/state.key
+hq state key --out ~/.config/hq/state.key
 
 # On the old machine: the state and the secrets, sealed to that recipient.
-pnpm hq state export --host <id> --recipient age1… --out <id>.state.age
+hq state export --host <id> --recipient age1… --out <id>.state.age
 
 # Back on the new machine, with the same host spec:
-pnpm hq state import --host <id> --in <id>.state.age --identity ~/.config/hq/state.key
-pnpm hq host diagnostics --host <id>
+hq state import --host <id> --in <id>.state.age --identity ~/.config/hq/state.key
+hq host diagnostics --host <id>
 ```
 
 The file is sealed with [age](https://age-encryption.org/v1) to X25519 recipients: without one
@@ -69,8 +69,8 @@ never a value. The file still opens with the identity afterwards, so remove it o
 `state move` is the two in one step, from the backend the spec names to another, without a file:
 
 ```bash
-pnpm hq state move --host <id> --to r2 --account <32 hex digits>
-pnpm hq state move --host <id> --to file
+hq state move --host <id> --to r2 --account <32 hex digits>
+hq state move --host <id> --to file
 ```
 
 It checks the rewritten `state` block first and refuses one the spec would not accept, before

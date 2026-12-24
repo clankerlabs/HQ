@@ -332,7 +332,7 @@ async function probeRepos(
     if (res.status === 204) continue;
     if (res.status === 404)
       throw new Error(
-        `${login} has not signed in to gateway at ${origin} yet; run \`coordinator login --server ${origin}\` once, then provision`,
+        `${login} has not signed in to gateway at ${origin} yet; run \`hq login --server ${origin}\` once, then provision`,
       );
     if (res.status === 403)
       throw new Error(

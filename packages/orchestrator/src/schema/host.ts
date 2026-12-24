@@ -1370,8 +1370,8 @@ export function isExistingUpstash(
  * one caller repo's file knows about would be planned for deletion the first
  * time the owner ran `up` without it.
  *
- * `protect: true` and NO delete hook: `orchestrator host down` refuses
- * while these exist; `orchestrator resources destroy --host H --name N` is the
+ * `protect: true` and NO delete hook: `hq host down` refuses
+ * while these exist; `hq resources destroy --host H --name N` is the
  * only path that empties and deletes one.
  */
 const HostResources = z
@@ -1834,7 +1834,7 @@ const Gateway = z
       .boolean()
       .optional()
       .describe(
-        "Whether the gateway runs GitHub's device flow for a client that cannot (default true: the CLI's `coordinator login` uses it). The two endpoints are open to anyone who can reach the gateway and hand out a code issued under your sign-in app, so a host nobody signs in to from a CLI sets this to false. Admission is checked after GitHub approves either way.",
+        "Whether the gateway runs GitHub's device flow for a client that cannot (default true: the CLI's `hq login` uses it). The two endpoints are open to anyone who can reach the gateway and hand out a code issued under your sign-in app, so a host nobody signs in to from a CLI sets this to false. Admission is checked after GitHub approves either way.",
       ),
     appFrom: z
       .object({

@@ -577,7 +577,7 @@ async function admit(env, gh, githubToken) {
 async function requireOwnClientToken(gh, githubToken) {
   if (!gh.clientId || !gh.clientSecret) return;
   if (typeof githubToken !== "string" || githubToken.length < 4) throw new AuthError(400, "bad_request", "github_token is required");
-  const foreign = () => new AuthError(403, "github_token_foreign", "that GitHub token was not issued to this server's sign-in app; sign in with `coordinator login` (the device flow)");
+  const foreign = () => new AuthError(403, "github_token_foreign", "that GitHub token was not issued to this server's sign-in app; sign in with `hq login` (the device flow)");
   let res;
   try {
     res = await fetch(`${gh.api}/applications/${encodeURIComponent(gh.clientId)}/token`, {
@@ -1893,7 +1893,7 @@ export async function authRoutes(env, request, url) {
     if (path === "/auth/pod/callback" && m === "GET") return podCallback(env, request, url);
     if (path === "/auth/pod/logout" && m === "GET") return podLogout(env, request, url);
     const p = await authenticate(env, request, url);
-    if (!p) return fail(401, "unauthorized", "sign in with `coordinator login`");
+    if (!p) return fail(401, "unauthorized", "sign in with `hq login`");
     if (path === "/auth/whoami" && m === "GET") return json(p.guest ? await guestWhoami(env, p) : p);
     // The pod gate's ticket, for the signed-in app: single-use, 60 s, bound
     // to this host and this person. The person's own token only: an agent's

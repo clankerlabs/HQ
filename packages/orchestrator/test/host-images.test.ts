@@ -225,7 +225,7 @@ describe("hq host images", () => {
       (m) => m[1]!,
     );
     const init = commands[0]!;
-    expect(init).toMatch(/^pnpm hq init host /);
+    expect(init).toMatch(/^hq init host /);
     // Run that command as written, then ask the engine what `host images` builds for the spec it wrote.
     const repo = fs.mkdtempSync(path.join(os.tmpdir(), "hqrepo-tab-"));
     const io: Io = {
@@ -233,11 +233,11 @@ describe("hq host images", () => {
       err: () => {},
       env: { FACTORY_ROOT: repo } as NodeJS.ProcessEnv,
     };
-    expect(await run(init.replace(/^pnpm hq /, "").split(" "), io)).toBe(0);
+    expect(await run(init.replace(/^hq /, "").split(" "), io)).toBe(0);
     // `--profile docker` without `--id` writes the host `local`.
     const id = init.match(/--id (\S+)/)?.[1] ?? "local";
     const n = machineImages(loadHostSpec(id, path.join(repo, ".hq"))).length;
-    expect(commands).toContain(`pnpm hq host images --host ${id}`);
+    expect(commands).toContain(`hq host images --host ${id}`);
     const words = [
       note!,
       ...[...steps!.matchAll(/comment: "([^"]+)"/g)].map((m) => m[1]!),

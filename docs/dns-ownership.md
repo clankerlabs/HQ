@@ -38,6 +38,9 @@ the thing that holds the credential.
 | the coordination server's hostname (`gateway.host`, optional) | `host-up`            | part of the host's state, protected     | a preview that would delete it fails closed                       |
 | pod hostnames (`dev-alice.<zone>`, `web-dev-alice.<zone>`, …) | `provision` / `sync` | tagged writes, one per name, idempotent | only a record carrying THIS host's tag is ever changed or removed |
 
+The name of the web app (`app.<zone>`) is written the same way by `host-converge` on a host that serves the
+app itself (`gateway.app.serve: host`), after the app has answered there. It goes when the setting or the host does.
+
 Pod records are deliberately not part of the host's state: many engineers
 provisioning in parallel would otherwise queue on one host, and each
 provision would be a change to the entire host. So the ownership check

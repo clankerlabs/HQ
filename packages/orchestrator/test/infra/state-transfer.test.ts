@@ -262,7 +262,7 @@ describe("state move", () => {
     expect(r.secretNames!.length).toBe(1);
     const text = fs.readFileSync(p.file, "utf8");
     expect(text).toContain("backend: ephemeral");
-    expect(text).toContain("# Written by `orchestrator init host");
+    expect(text).toContain("# Written by `hq init host");
     const moved = HostSpecSchema.parse(yaml.parse(text));
     expect(moved.state.orchestrator?.backend).toBe("ephemeral");
     expect(

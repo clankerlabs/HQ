@@ -1,4 +1,4 @@
-# Written by `orchestrator init host --profile kubernetes`.
+# Written by `hq init host --profile kubernetes`.
 #
 # A cluster you already have, on any cloud or none (EKS, GKE, AKS, k3s on a
 # server, a kind cluster of your own): the engine reaches its API with the
@@ -14,7 +14,7 @@
 #     would run it);
 #   - a user that may create namespaces, cluster roles and resource
 #     definitions, Deployments, StatefulSets, Services, Secrets, claims and
-#     Gateway API routes: `orchestrator plan host %%id%%` lists every one;
+#     Gateway API routes: `hq plan host %%id%%` lists every one;
 #   - nodes that enforce NetworkPolicy (a pod's namespace starts with
 #     default-deny), and a StorageClass that gives the claims a volume;
 #   - one wildcard record `*.%%zone%%` at your DNS host, pointing at the front
@@ -63,7 +63,7 @@ dns:
 
 access:
   # Nobody else reaches the pods over a network of the host's; a pod is
-  # opened with `orchestrator container shell`, through the cluster's API.
+  # opened with `hq container shell`, through the cluster's API.
   provider: none
 
 secrets:
@@ -83,7 +83,7 @@ state:
     app: %%app%%
 %%?gateway%%
 %%?gateway%%# The sign-in and the pods' coordination server, a workload of the cluster. The
-%%?gateway%%# GitHub App it acts as is created by `orchestrator setup github-app`.
+%%?gateway%%# GitHub App it acts as is created by `hq setup github-app`.
 %%?gateway%%gateway:
 %%?gateway%%  host: api.%%zone%%
 %%?gateway%%  imageTag: %%gatewayTag%%

@@ -1387,7 +1387,7 @@
                   "type": "boolean"
                 },
                 "deviceFlow": {
-                  "description": "Whether the gateway runs GitHub's device flow for a client that cannot (default true: the CLI's `coordinator login` uses it). The two endpoints are open to anyone who can reach the gateway and hand out a code issued under your sign-in app, so a host nobody signs in to from a CLI sets this to false. Admission is checked after GitHub approves either way.",
+                  "description": "Whether the gateway runs GitHub's device flow for a client that cannot (default true: the CLI's `hq login` uses it). The two endpoints are open to anyone who can reach the gateway and hand out a code issued under your sign-in app, so a host nobody signs in to from a CLI sets this to false. Admission is checked after GitHub approves either way.",
                   "type": "boolean"
                 },
                 "appFrom": {
@@ -1424,7 +1424,7 @@
                 },
                 "githubClientIdFrom": {
                   "default": "secret:gatewayGithubClientId",
-                  "description": "The client id of a GitHub OAuth app with device flow enabled, for `coordinator login`. Not a secret (a device-flow client has none). The gateway's own pre-existing OAuth app is reused: enable Device Flow on its settings page.",
+                  "description": "The client id of a GitHub OAuth app with device flow enabled, for `hq login`. Not a secret (a device-flow client has none). The gateway's own pre-existing OAuth app is reused: enable Device Flow on its settings page.",
                   "type": "string",
                   "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
                 },
@@ -3023,7 +3023,7 @@
                     "type": "boolean"
                   },
                   "deviceFlow": {
-                    "description": "Whether the gateway runs GitHub's device flow for a client that cannot (default true: the CLI's `coordinator login` uses it). The two endpoints are open to anyone who can reach the gateway and hand out a code issued under your sign-in app, so a host nobody signs in to from a CLI sets this to false. Admission is checked after GitHub approves either way.",
+                    "description": "Whether the gateway runs GitHub's device flow for a client that cannot (default true: the CLI's `hq login` uses it). The two endpoints are open to anyone who can reach the gateway and hand out a code issued under your sign-in app, so a host nobody signs in to from a CLI sets this to false. Admission is checked after GitHub approves either way.",
                     "type": "boolean"
                   },
                   "appFrom": {
@@ -3060,7 +3060,7 @@
                   },
                   "githubClientIdFrom": {
                     "default": "secret:gatewayGithubClientId",
-                    "description": "The client id of a GitHub OAuth app with device flow enabled, for `coordinator login`. Not a secret (a device-flow client has none). The gateway's own pre-existing OAuth app is reused: enable Device Flow on its settings page.",
+                    "description": "The client id of a GitHub OAuth app with device flow enabled, for `hq login`. Not a secret (a device-flow client has none). The gateway's own pre-existing OAuth app is reused: enable Device Flow on its settings page.",
                     "type": "string",
                     "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
                   },

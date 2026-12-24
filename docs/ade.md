@@ -130,7 +130,7 @@ For an agent you start in your own terminal, one command makes one, in the same 
 name as the pod's:
 
 ```bash
-pnpm hq worktree add task-a   # <root>/.worktrees/task-a/<repo>, branch agent/task-a
+hq worktree add task-a   # <root>/.worktrees/task-a/<repo>, branch agent/task-a
 ```
 
 `hq worktree list` shows them, and `hq worktree remove task-a` takes one away once it holds nothing the trunk

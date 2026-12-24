@@ -1,12 +1,12 @@
 /**
  * This repository's own environment file: it declares the layout standard the repository follows and
- * no stage with resources. `orchestrator standard check --strict` holds the tree to it, and the
+ * no stage with resources. `hq standard check --strict` holds the tree to it, and the
  * repository's `ci.yml` is rendered from the standard's template, so a change to the pipeline is a
- * change of a value here, then `orchestrator standard sync --write` (docs/standard.md).
+ * change of a value here, then `hq standard sync --write` (docs/standard.md).
  *
  * This repository IS the engine, so its pipelines run the engine from the commit they run on
  * (`engineSelf`) and there is no older pin to keep. A repository of your own pins a release instead:
- * `engineRef`, moved by `orchestrator fleet bump`.
+ * `engineRef`, moved by `hq fleet bump`.
  *
  * A stage of your own goes in `stages` and `run` (docs/environments.md): they describe what a
  * repository deploys, and this one deploys nothing. To publish the landing page (apps/hqrepo) or the web

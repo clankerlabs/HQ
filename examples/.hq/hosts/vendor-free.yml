@@ -12,9 +12,9 @@
 #   - the root keypair, stored with `hq secrets set` under the two names
 #     below (a VM you run is not given a key by the engine). Store both first, then
 #     plan:
-#       pnpm hq secrets set hostSshPrivateKey --host .hq/hosts/<your-id>.yml < ~/.ssh/id_ed25519
-#       pnpm hq secrets set hostSshPublicKey  --host .hq/hosts/<your-id>.yml < ~/.ssh/id_ed25519.pub
-#       pnpm hq plan host <your-id>
+#       hq secrets set hostSshPrivateKey --host .hq/hosts/<your-id>.yml < ~/.ssh/id_ed25519
+#       hq secrets set hostSshPublicKey  --host .hq/hosts/<your-id>.yml < ~/.ssh/id_ed25519.pub
+#       hq plan host <your-id>
 #
 # The state lives in the data folder of the user who runs the verbs
 # (`$XDG_DATA_HOME/hq/state`, else in the `share` folder of `~/.local`): back it up, and

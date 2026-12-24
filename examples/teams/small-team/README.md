@@ -24,8 +24,8 @@ boards, and you do not want to think about more than one server.
 Nothing is fetched and nothing is changed:
 
 ```sh
-pnpm hq validate examples/teams/small-team/.hq/factory.yml --offline
-pnpm hq plan host examples/teams/small-team/.hq/hosts/acme-dev.yml
+hq validate examples/teams/small-team/.hq/factory.yml --offline
+hq plan host examples/teams/small-team/.hq/hosts/acme-dev.yml
 ```
 
 Once your own repositories exist, leave `--offline` out and the command reads each one at its ref.
@@ -35,11 +35,11 @@ Once your own repositories exist, leave `--offline` out and the command reads ea
 Copy the folder, change `acme` to your organisation and the zone and the account ids to yours, then:
 
 ```sh
-pnpm hq setup plan --host examples/teams/small-team/.hq/hosts/acme-dev.yml
-pnpm hq setup github-app --host examples/teams/small-team/.hq/hosts/acme-dev.yml --org acme
-pnpm hq setup github-app --host examples/teams/small-team/.hq/hosts/acme-dev.yml --sealed < sealed.txt
-pnpm hq host up --host examples/teams/small-team/.hq/hosts/acme-dev.yml --fleet examples/teams/small-team/.hq/factory.yml
-pnpm hq container provision --host examples/teams/small-team/.hq/hosts/acme-dev.yml --user alice \
+hq setup plan --host examples/teams/small-team/.hq/hosts/acme-dev.yml
+hq setup github-app --host examples/teams/small-team/.hq/hosts/acme-dev.yml --org acme
+hq setup github-app --host examples/teams/small-team/.hq/hosts/acme-dev.yml --sealed < sealed.txt
+hq host up --host examples/teams/small-team/.hq/hosts/acme-dev.yml --fleet examples/teams/small-team/.hq/factory.yml
+hq container provision --host examples/teams/small-team/.hq/hosts/acme-dev.yml --user alice \
   --repo examples/teams/small-team/.hq/factory.yml
 ```
 
@@ -47,7 +47,7 @@ pnpm hq container provision --host examples/teams/small-team/.hq/hosts/acme-dev.
 the sealed code the page shows as `sealed.txt`. The `--sealed` run stores the App's credentials; `host up` needs them.
 
 `setup plan` lists each credential the host still needs by name. Every credential in the host spec is a
-`secret:NAME` in the host's own store (`pnpm hq secrets set NAME --host <host spec>`); no value is ever in a file.
+`secret:NAME` in the host's own store (`hq secrets set NAME --host <host spec>`); no value is ever in a file.
 [The quickstart](../../../docs/quickstart.md) is the same path in full.
 
 ## The keys that matter

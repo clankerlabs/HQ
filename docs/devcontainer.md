@@ -148,7 +148,7 @@ image, `factory-base`, is that base plus every Feature below, one layer each.
 | `claude-code`     | Claude Code and its Agent Client Protocol adapter, at exact versions (options `version`, `acpVersion`)           |               |
 | `codex`           | Codex and its adapter, at exact versions (options `version`, `acpVersion`)                                       |               |
 | `antigravity`     | The Antigravity CLI, from the pin file, its SHA-512 checked                                                      |               |
-| `board-cli`       | `vb`, the board CLI `coordinator board` hands its verbs to, at the version the gateway runs                      |               |
+| `board-cli`       | `vb`, the board CLI `hq board` hands its verbs to, at the version the gateway runs                      |               |
 | `tsx`, `local-ci` | `tsx` and `run-local-ci`, at exact versions                                                                      |               |
 | `preview-browser` | The headless browser behind the pod's preview MCP server: Playwright's MCP server and its Chromium               |               |
 | `tailscale`       | The tailnet client from its stable repository, the key checked against its fingerprint; stops below `minVersion` |               |

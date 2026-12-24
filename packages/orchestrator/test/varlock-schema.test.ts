@@ -14,9 +14,7 @@ describe("secrets schema (a varlock .env.schema of the host's credential names)"
     const text = renderVarlockSchema(spec());
     expect(text).toContain("@defaultSensitive=true");
     for (const name of hostSecretNames(spec()))
-      expect(text).toContain(
-        `orchestrator secrets set ${name} --host ${spec().id}`,
-      );
+      expect(text).toContain(`hq secrets set ${name} --host ${spec().id}`);
     expect(text).toMatch(/^CLOUDFLARE_API_TOKEN=$/m);
     // A name, never a value: every assignment is empty.
     expect(text.split("\n").filter((l) => /^[A-Z0-9_]+=/.test(l))).not.toEqual(

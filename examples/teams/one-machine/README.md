@@ -35,8 +35,8 @@ to one gateway, with no cloud account, no server to rent and no zone. If the com
 Nothing is fetched and nothing is changed:
 
 ```sh
-pnpm hq validate examples/teams/one-machine/.hq/factory.yml --offline
-pnpm hq plan host examples/teams/one-machine/.hq/hosts/one-machine.yml --pods 4 \
+hq validate examples/teams/one-machine/.hq/factory.yml --offline
+hq plan host examples/teams/one-machine/.hq/hosts/one-machine.yml --pods 4 \
   --fleet examples/teams/one-machine/.hq/factory.yml
 ```
 
@@ -49,15 +49,15 @@ Copy the folder, change `acme` to your organisation, `tail0000.ts.net` to your t
 under `machine.capacity` to the share of your computer the pods may use. Then, on the computer:
 
 ```sh
-# or write a host like this one for your tailnet: pnpm hq init host --profile docker --id one-machine --gateway --tailnet <your tailnet>.ts.net
-pnpm hq setup plan --host examples/teams/one-machine/.hq/hosts/one-machine.yml
-pnpm hq setup github-app --host examples/teams/one-machine/.hq/hosts/one-machine.yml --org acme
-pnpm hq host images --host examples/teams/one-machine/.hq/hosts/one-machine.yml
-pnpm hq host up --host examples/teams/one-machine/.hq/hosts/one-machine.yml \
+# or write a host like this one for your tailnet: hq init host --profile docker --id one-machine --gateway --tailnet <your tailnet>.ts.net
+hq setup plan --host examples/teams/one-machine/.hq/hosts/one-machine.yml
+hq setup github-app --host examples/teams/one-machine/.hq/hosts/one-machine.yml --org acme
+hq host images --host examples/teams/one-machine/.hq/hosts/one-machine.yml
+hq host up --host examples/teams/one-machine/.hq/hosts/one-machine.yml \
   --fleet examples/teams/one-machine/.hq/factory.yml
-pnpm hq container provision --host examples/teams/one-machine/.hq/hosts/one-machine.yml --user alice \
+hq container provision --host examples/teams/one-machine/.hq/hosts/one-machine.yml --user alice \
   --repo examples/teams/one-machine/.hq/factory.yml
-pnpm hq container provision --host examples/teams/one-machine/.hq/hosts/one-machine.yml --user bob \
+hq container provision --host examples/teams/one-machine/.hq/hosts/one-machine.yml --user bob \
   --repo examples/teams/one-machine/.hq/factory.yml
 ```
 
@@ -97,6 +97,6 @@ the GitHub App on `acme` with the organisation permission "Members: read" so the
   ([Where the isolation stops](../../../docs/known-limits.md#where-the-isolation-stops)); it shares your kernel and your
   container engine. Admit people you would give a login to.
 - **A pod is opened from the computer.** There is no ssh to a pod from another device on this host: you open one with
-  `pnpm hq container shell --host one-machine --user alice --repo <fleet file>`, and a person reaches theirs
+  `hq container shell --host one-machine --user alice --repo <fleet file>`, and a person reaches theirs
   through the app and their agents. A pod with its own tailnet device is the server shape ([`small-team`](../small-team/README.md)).
 - **Moving to a server later** is a second host spec ([Moving a host](../../../docs/moving-hosts.md)).

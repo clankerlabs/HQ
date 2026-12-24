@@ -520,7 +520,7 @@ and which are replaced.
 The copy you publish carries a starter manifest, `replicas/example.json`, so that it can publish copies of its own with
 one block. It is data you edit. `export` is everything and `exclude` carves out what belongs to you alone:
 `orchestrator.config.ts` and the three workflows rendered from it (`deploy.yml`, `infra.yml` and `replicas.yml`; each
-owner renders their own with `orchestrator standard sync --write`, and the other workflows go with the copy), the marker
+owner renders their own with `hq standard sync --write`, and the other workflows go with the copy), the marker
 the export writes, the changelog (replaced by its header, which the publisher fills in one section per release) and the
 `replicas` folder (the starter reaches the next copy through `add`). `optional` names the entries a tree may have no file
 for, such as `deploy.yml` in a copy that does not deploy; any other entry that matches no tracked file stops the export.
@@ -536,7 +536,7 @@ replicas: [
 ],
 ```
 
-then `orchestrator standard sync --write`. A copy of your copy names neither you nor the repository your copy came
+then `hq standard sync --write`. A copy of your copy names neither you nor the repository your copy came
 from, in a file, a commit or the release notes; the notes keep the public scopes only. A replica is never published
 to its own source: the release refuses a target that is the repository it runs in, and a target that already holds
 the tag as anything but a release this copy published. Publishing a tag the target already holds as a release changes

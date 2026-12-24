@@ -193,7 +193,7 @@ async function status(env, request, url) {
       if (e instanceof AuthError) return refuse(e.status, e.code, e.message);
       throw e;
     }
-    if (!principal) return refuse(401, "unauthorized", "sign in with `coordinator login`, or use a token from `coordinator token`");
+    if (!principal) return refuse(401, "unauthorized", "sign in with `hq login`, or use a token from `hq token create`");
   }
   const s = peerSettings(env);
   const identity = s.id ? await identityOf(env) : null;

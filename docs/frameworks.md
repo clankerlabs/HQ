@@ -12,7 +12,7 @@ What hq does, in every one of them:
 
 - It is a repository of its own, your copy of `hq`, cloned next to your projects. It is never added to a repository you
   already have, so a framework's repository, a team's rules repository or an existing project stays as it is.
-- It writes only inside that copy (the HQ), and inside a sibling checkout when you run `pnpm hq fleet clone`. It writes
+- It writes only inside that copy (the HQ), and inside a sibling checkout when you run `hq fleet clone`. It writes
   nothing in your home folder, in your agent's folders, in a workspace around it or in a project of the fleet.
 - It adds two skills to what an agent can read, `setup` and `write-skill`, and one rules file,
   `.hq/AGENTS.md`. That is all an agent reads from hq before it chooses a
@@ -27,8 +27,8 @@ Three commands show that it works wherever it is. Run them from the root of your
 
 ```sh
 pnpm --silent hq fleet list --json          # the repositories and where their checkouts are
-pnpm hq fleet status --offline     # the same, with what the fleet file says about each
-pnpm hq standard check --strict    # 0 to fix: the rules file and the skills are in place
+hq fleet status --offline     # the same, with what the fleet file says about each
+hq standard check --strict    # 0 to fix: the rules file and the skills are in place
 ```
 
 `fleet exec -- <command>` runs one command in every sibling, which is how an agent in any framework

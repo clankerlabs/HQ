@@ -2,7 +2,7 @@
 // build step; point `module` in orchestrator.config.ts at your own bundle
 // when you add one). Its bindings are declared in that file:
 //   APP_ENV      the stage's name, as text
-//   SESSION_KEY  a secret, stored by `orchestrator infra secrets ensure`
+//   SESSION_KEY  a secret, stored by `hq infra secrets ensure`
 export default {
   async fetch(request, env) {
     if (!env.SESSION_KEY)

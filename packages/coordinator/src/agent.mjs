@@ -1,4 +1,4 @@
-// `coordinator agent run`: answers on the gateway's board on behalf of ONE agent of a pod.
+// `hq agent run`: answers on the gateway's board on behalf of ONE agent of a pod.
 //
 // It follows the board's event feed as `<login>.<label>` (to the board: its owner's
 // principal with the profile `<label>`) and answers the messages addressed to it: one that
@@ -1924,7 +1924,7 @@ export class AgentRunner {
 
   // Sign the harness in from the board: its login CLI's URL becomes a message under this run
   // for the agent's owner. A code the page shows them is a secret and does not go on the
-  // board: they hand it to the gateway (`coordinator agent secret`, or the app), which this
+  // board: they hand it to the gateway (`hq agent secret`, or the app), which this
   // process reads. One login CLI at a time, and each run that needs one waits its turn and signs
   // in for ITSELF: a run that is stopped while it signs in drops its own sign-in, never another run's.
   async signIn(runId, run) {
@@ -1980,7 +1980,7 @@ export class AgentRunner {
           log: this.log,
           onPrompt: async ({ url, userCode, needsSecret }) => {
             const how = needsSecret
-              ? "Open the page and approve. It shows you a code: hand it to your agent in the app, or with `coordinator agent secret <this message's id>` (it reads the code from its input). It goes to your pod and is not kept. Do not write it here."
+              ? "Open the page and approve. It shows you a code: hand it to your agent in the app, or with `hq agent secret <this message's id>` (it reads the code from its input). It goes to your pod and is not kept. Do not write it here."
               : userCode
                 ? `Open the page and enter the code \`${userCode}\`. The agent carries on when you approve.`
                 : "Open the page and approve. The agent carries on when you do.";

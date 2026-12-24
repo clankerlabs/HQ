@@ -303,7 +303,7 @@ export async function frontendRoutes(env, request, url, { board, rest, caller, a
 
   // Everything else is a person, with their own gateway token.
   if (frontendToken(request)) return refuse(403, "frontend_token", "a frontend's token reads and writes its board; it manages nothing");
-  if (!caller) return refuse(401, "unauthorized", "sign in with `coordinator login`");
+  if (!caller) return refuse(401, "unauthorized", "sign in with `hq login`");
   if (caller.label) return refuse(403, "person_only", "a frontend is registered and signed in to by a person, not by an agent's token");
   if (!LOGIN_RE.test(caller.login)) return refuse(403, "person_only", "a frontend is registered and signed in to by a person");
 

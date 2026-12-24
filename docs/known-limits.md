@@ -420,8 +420,8 @@ Two verbs copy it, through the same runner as every host verb, so they work on a
 on a server alike:
 
 ```bash
-pnpm hq gateway backup --host <id>
-pnpm hq gateway restore --host <id> --file gateway-<id>-<time>.tar.gz
+hq gateway backup --host <id>
+hq gateway restore --host <id> --file gateway-<id>-<time>.tar.gz
 ```
 
 `gateway backup` writes a new file in the current folder (`--file` names another; an existing file is never

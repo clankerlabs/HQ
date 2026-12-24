@@ -7,7 +7,7 @@ name: replicas
 # job refuses a target that is this repository itself or the source of this copy, so a chain of replicas
 # cannot loop. By hand: dispatch with the tag, and `dry_run: true` to see the commit it would make and
 # push nothing. The steps are the engine's composite action `replicator`, run from a checkout of the
-# engine at ONE pinned commit (`standard.values.engineRef`, moved by `orchestrator fleet bump`).
+# engine at ONE pinned commit (`standard.values.engineRef`, moved by `hq fleet bump`).
 #
 # THE CREDENTIAL. The one secret is the state token, read to open this repository's stage store. The GitHub
 # App that may push to a replica is a value stored there (`hq setup app link --purpose replicator

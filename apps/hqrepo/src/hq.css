@@ -64,14 +64,14 @@
 .hq-hero h1::after { content: ""; display: block; width: 120px; height: 10px; margin-top: 22px; background: repeating-linear-gradient(-45deg, var(--signal) 0 8px, transparent 8px 14px); }
 .hq-lede { max-width: 52ch; margin-top: 24px; color: var(--text-soft); font-size: clamp(17px, 1.5vw, 19px); line-height: 1.6; animation: hq-rise .9s .12s cubic-bezier(.2, .8, .2, 1) both; }
 .hq-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 34px; animation: hq-rise .9s .22s cubic-bezier(.2, .8, .2, 1) both; }
-.hq-clone { display: flex; align-items: stretch; width: fit-content; max-width: 100%; margin-top: 24px; border-left: 4px solid var(--signal); background: var(--chalk); color: var(--term-text); animation: hq-rise .9s .3s cubic-bezier(.2, .8, .2, 1) both; }
-.hq-clone code { min-width: 0; padding: 10px 14px; overflow-x: auto; white-space: nowrap; font: 13px var(--mono); scrollbar-width: none; }
-.hq-clone code::-webkit-scrollbar { display: none; }
-.hq-clone-copy { display: grid; flex: none; place-items: center; width: 44px; border: 0; border-left: 1px solid var(--line); background: transparent; color: var(--term-text); cursor: pointer; }
-.hq-clone-copy:hover, .hq-clone-copy:focus-visible { background: var(--signal); color: var(--on-signal); }
-.hq-clone-copy svg { width: 16px; height: 16px; }
+.hq-install { display: flex; align-items: stretch; width: fit-content; max-width: 100%; margin-top: 24px; border-left: 4px solid var(--signal); background: var(--chalk); color: var(--term-text); animation: hq-rise .9s .3s cubic-bezier(.2, .8, .2, 1) both; }
+.hq-install code { min-width: 0; padding: 10px 14px; overflow-x: auto; white-space: nowrap; font: 13px var(--mono); scrollbar-width: none; }
+.hq-install code::-webkit-scrollbar { display: none; }
+.hq-install-copy { display: grid; flex: none; place-items: center; width: 44px; border: 0; border-left: 1px solid var(--line); background: transparent; color: var(--term-text); cursor: pointer; }
+.hq-install-copy:hover, .hq-install-copy:focus-visible { background: var(--signal); color: var(--on-signal); }
+.hq-install-copy svg { width: 16px; height: 16px; }
 .hq-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.hq-clone code span { color: var(--accent); font-weight: 700; }
+.hq-install code span { color: var(--accent); font-weight: 700; }
 @keyframes hq-rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
 
 /* The unit: no screen, no frame. A reticle and read-outs float on the page around the place where the
@@ -285,13 +285,13 @@ a.hq-stat:hover .hq-stat-label { color: var(--accent); }
   .hq-stat { border-right: 1px solid var(--line); border-top: 1px solid var(--line); }
   .hq-cards, .hq-path { grid-template-columns: 1fr; }
   .hq-actions .hq-button { width: 100%; justify-content: center; }
-  .hq-clone { width: 100%; }
-  .hq-clone code { padding: 10px 10px; font-size: clamp(9px, 2.6vw, 12px); letter-spacing: -.02em; }
-  .hq-clone-copy { width: 40px; }
-  .hq-clone code span { display: none; }
+  .hq-install { width: 100%; }
+  .hq-install code { padding: 10px 10px; font-size: clamp(9px, 2.6vw, 12px); letter-spacing: -.02em; }
+  .hq-install-copy { width: 40px; }
+  .hq-install code span { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .hq-hero h1, .hq-lede, .hq-actions, .hq-clone, .hq-unit, .hq-hazard-track, .hq-caret, .hq-stats[aria-busy="true"] .hq-stat-value { animation: none; }
+  .hq-hero h1, .hq-lede, .hq-actions, .hq-install, .hq-unit, .hq-hazard-track, .hq-caret, .hq-stats[aria-busy="true"] .hq-stat-value { animation: none; }
   .hq-belt-row { animation: none; flex-wrap: wrap; width: auto; }
   .hq-belt-row.is-reverse { display: none; }
   .hq-belt { mask-image: none; }

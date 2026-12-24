@@ -25,8 +25,8 @@ credential. A cluster keeps it answering while one of its hosts is down.
 ## Check it
 
 ```sh
-pnpm hq validate examples/teams/cluster/.hq/factory.yml --offline
-pnpm hq plan host examples/teams/cluster/.hq/hosts/acme-hel1.yml --pods 10 --fleet examples/teams/cluster/.hq/factory.yml
+hq validate examples/teams/cluster/.hq/factory.yml --offline
+hq plan host examples/teams/cluster/.hq/hosts/acme-hel1.yml --pods 10 --fleet examples/teams/cluster/.hq/factory.yml
 ```
 
 With several hosts `validate` checks every host and says which host each line is about. It also refuses hosts of one
@@ -42,14 +42,14 @@ A cluster of one host is the single-host setup plus `gateway.cluster`. The secon
 2. The same `gateway.cluster.tunnelOwner` on both hosts, naming the host that creates the tunnel. Needs
    `ingress.provider: cloudflare-tunnel` on the same account on every host.
 3. `access.provider: tailscale` on both: the nodes find each other by their names on the tailnet. Both hosts carry the
-   same tag, which the tailnet policy lets reach each other's cluster port (`pnpm hq setup tailnet-policy --host <spec>`).
+   same tag, which the tailnet policy lets reach each other's cluster port (`hq setup tailnet-policy --host <spec>`).
 4. **The same key on every host.** Make it once and store the same value in each host's store (32 bytes or more), then
    store the bucket's two credentials on each host:
 
    ```sh
    openssl rand -hex 32 > key.txt
-   pnpm hq secrets set gatewayClusterKey --host examples/teams/cluster/.hq/hosts/acme-hel1.yml < key.txt
-   pnpm hq secrets set gatewayClusterKey --host examples/teams/cluster/.hq/hosts/acme-nbg1.yml < key.txt
+   hq secrets set gatewayClusterKey --host examples/teams/cluster/.hq/hosts/acme-hel1.yml < key.txt
+   hq secrets set gatewayClusterKey --host examples/teams/cluster/.hq/hosts/acme-nbg1.yml < key.txt
    rm key.txt
    ```
 
@@ -59,8 +59,8 @@ A cluster of one host is the single-host setup plus `gateway.cluster`. The secon
 6. Bring up the host that `tunnelOwner` names first, then the other:
 
    ```sh
-   pnpm hq host up --host examples/teams/cluster/.hq/hosts/acme-hel1.yml --fleet examples/teams/cluster/.hq/factory.yml
-   pnpm hq host up --host examples/teams/cluster/.hq/hosts/acme-nbg1.yml --fleet examples/teams/cluster/.hq/factory.yml
+   hq host up --host examples/teams/cluster/.hq/hosts/acme-hel1.yml --fleet examples/teams/cluster/.hq/factory.yml
+   hq host up --host examples/teams/cluster/.hq/hosts/acme-nbg1.yml --fleet examples/teams/cluster/.hq/factory.yml
    ```
 
 A node starts from an empty data directory. A converge that would turn a gateway that already holds data into a

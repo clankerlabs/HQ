@@ -29,7 +29,7 @@ no infrastructure. A declared project that does not exist stops the release.
 ## The contract
 
 The contract is built from the `static` block of the repository's `orchestrator.config.ts` by
-`orchestrator infra static-contract` (see `examples/` for the shape). A target's `project` is a name or `{ "fromOutput": "<key>" }`, read
+`hq infra static-contract` (see `examples/` for the shape). A target's `project` is a name or `{ "fromOutput": "<key>" }`, read
 at publish time from the stage's outputs file (`--outputs`), so a rename needs no
 contract edit. `validate` and `seal` check the shape only.
 

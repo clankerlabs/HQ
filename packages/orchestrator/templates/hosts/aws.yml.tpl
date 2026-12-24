@@ -1,4 +1,4 @@
-# Written by `orchestrator init host --profile aws`.
+# Written by `hq init host --profile aws`.
 #
 # One AWS account holds everything: the instance, its firewall, a static
 # address, one wildcard DNS record, and the state. The engine uses the
@@ -59,7 +59,7 @@ state:
     app: %%app%%
 %%?gateway%%
 %%?gateway%%# The sign-in and the pods' coordination server, run on this host. The
-%%?gateway%%# GitHub App it acts as is created by `orchestrator setup github-app`.
+%%?gateway%%# GitHub App it acts as is created by `hq setup github-app`.
 %%?gateway%%gateway:
 %%?gateway%%  host: api.%%zone%%
 %%?gateway%%  imageTag: %%gatewayTag%%

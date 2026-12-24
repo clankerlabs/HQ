@@ -3,7 +3,7 @@
   // Claude Code, Codex and the Antigravity CLI. Each signs in on its own, from the chat. With
   // `worktrees` the first keeps the pod's checkout and the other two each work in their own git worktrees.
   // The keys are explained in docs/devcontainer.md, "Several agents in the chat".
-  // Set `image` to the base image of your release, as `orchestrator init` writes it.
+  // Set `image` to the base image of your release, as `hq init` writes it.
   "image": "ghcr.io/example/factory-base:3",
   "forwardPorts": [3000],
   "portsAttributes": { "3000": { "label": "web" } },

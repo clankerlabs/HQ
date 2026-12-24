@@ -380,6 +380,8 @@ export function renderSetupScript(model: InPlaceModel): string {
     "    # shellcheck disable=SC2016",
     '    spawn "$log" env "HQ_SANDBOX_PROC=$id" "${as[@]}" bash -c \'cd "$1" && set -a && . "$2" && set +a && exec bash -c "$3"\' up "$dir" "$file" "$cmd"',
     '    echo "$!" > "$pid"',
+    "    # It carries its name only once it runs: wait for that, so that a second --up finds it.",
+    '    for _ in $(seq 1 50); do if proc_pid "$id" >/dev/null || ! kill -0 "$!" 2>/dev/null; then break; fi; sleep 0.1; done',
     '    printf \'==> %s: started (its log is %s)\\n\' "$name" "$log"',
     "  done",
     "}",

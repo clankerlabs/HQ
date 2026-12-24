@@ -8,7 +8,7 @@
  *   - `gatewaySecretNames`, `gatewayEnv`, `GATEWAY_ENV_NAMES` and
  *     `GATEWAY_SECRET_ENV_NAMES` (`host/gateway.ts`),
  *   - the compose file's `environment:` and `secrets:` (`renderGatewayCompose`),
- *   - the rotation verb's table (`orchestrator secrets rotate`).
+ *   - the rotation verb's table (`hq secrets rotate`).
  *
  * gateway (`apps/gateway/` in this repository) reads every setting from its
  * environment, and any one from a file when `NAME_FILE` names it. That decides
@@ -60,7 +60,7 @@ export interface GatewayConfigEntry {
   /** The schema description of a top-level reference field. */
   describe?: string;
   /**
-   * How the engine mints a new value for `orchestrator secrets rotate`: `hex32` a random 32-byte hex
+   * How the engine mints a new value for `hq secrets rotate`: `hex32` a random 32-byte hex
    * string, `ed25519` a PKCS#8 PEM private key (the gateway's peer identity; its public half is what
    * the peers pin).
    */
@@ -315,7 +315,7 @@ export const GATEWAY_CONFIG: readonly GatewayConfigEntry[] = [
     sensitive: false,
     consumer: "service",
     required: false,
-    why: "whether the server runs GitHub's device flow for a client that cannot (the CLI's `coordinator login`); set to false when nobody signs in from a CLI",
+    why: "whether the server runs GitHub's device flow for a client that cannot (the CLI's `hq login`); set to false when nobody signs in from a CLI",
   },
   {
     env: "GATEWAY_GITHUB_APP_ID",
@@ -337,9 +337,9 @@ export const GATEWAY_CONFIG: readonly GatewayConfigEntry[] = [
     consumer: "service",
     required: false,
     defaultRef: "secret:gatewayGithubClientId",
-    why: "the GitHub OAuth app `coordinator login` runs the device flow with — optional: unset, the CLI has no sign-in",
+    why: "the GitHub OAuth app `hq login` runs the device flow with — optional: unset, the CLI has no sign-in",
     describe:
-      "The client id of a GitHub OAuth app with device flow enabled, for `coordinator login`. Not a secret (a device-flow client has none). The gateway's own pre-existing OAuth app is reused: enable Device Flow on its settings page.",
+      "The client id of a GitHub OAuth app with device flow enabled, for `hq login`. Not a secret (a device-flow client has none). The gateway's own pre-existing OAuth app is reused: enable Device Flow on its settings page.",
     rotateAt:
       "the OAuth app's settings page (Developer settings): the client id belongs to the app; a different app is a different `hq secrets set`",
   },

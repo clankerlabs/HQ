@@ -48,8 +48,8 @@ The verbs follow the same rules, so what you learn from one holds for the next:
 A pod carries no engine: there an engine verb says so and exits `2`. The two parts are also commands of
 their own, `orchestrator` and `coordinator`, for one more release; after it, `hq` is the only one.
 
-In your HQ run it as `pnpm hq <verb>` from the folder of the copy. The docs write `hq` for that, except
-where a command is shown whole. In a repository that holds an HQ and is not a copy of `hq`, run
+The docs write `hq`, the command the installer below leaves on your machine. Where it is not installed, `pnpm hq <verb>` from
+the folder of your HQ is the same command; the pages an agent follows there write that. In a repository that holds an HQ and is not a copy of `hq`, run
 `node <checkout>/packages/hq/bin/hq.mjs <verb>` from the repository. In a pod, `hq` is on the path. On any
 other machine, install it:
 

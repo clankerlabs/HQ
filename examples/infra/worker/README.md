@@ -5,6 +5,6 @@ uploaded as it is. The `secrets` block of the config declares the two secrets it
 generated on the runner, `zoneId` comes from a private values file.
 
 ```sh
-orchestrator infra secrets ensure --config orchestrator.config.ts --stage staging --values-file <file>
-orchestrator infra diff --config orchestrator.config.ts --stage staging
+hq infra secrets ensure --config orchestrator.config.ts --stage staging --values-file <file>
+hq infra diff --config orchestrator.config.ts --stage staging
 ```

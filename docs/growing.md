@@ -50,8 +50,8 @@ your projects by default ([Your HQ](hq.md)): it lists the repositories, and hold
 ([the commands](agent-setup.md#2-make-the-hq)), then, in it:
 
 ```sh
-pnpm hq setup fleet --repo <owner/name> --repo <owner/name> --users <your login>
-pnpm hq setup fleet --repo <owner/name> --repo <owner/name> --users <your login> --write
+hq setup fleet --repo <owner/name> --repo <owner/name> --users <your login>
+hq setup fleet --repo <owner/name> --repo <owner/name> --users <your login> --write
 ```
 
 With `--write` it writes the fleet file, clones what is missing next to the HQ, links the repositories' skills and renders one
@@ -68,8 +68,8 @@ with a public name for each app. It is made from the same two files, so nothing 
 the engine makes the second place beside the first.
 
 ```sh
-pnpm hq profiles                          # the kinds of server
-pnpm hq setup host --profile <name>       # writes the host file, says what is missing, then shows the plan
+hq profiles                          # the kinds of server
+hq setup host --profile <name>       # writes the host file, says what is missing, then shows the plan
 ```
 
 It is one run that goes on from where it stopped: run it again after each thing it asks for. It creates nothing until you approve the
@@ -103,9 +103,9 @@ every dev-container file valid. Change nothing yet.
 It runs these, and tells you what is not pushed:
 
 ```sh
-pnpm hq status --brief                              # branches, and what differs from the trunk
-pnpm hq fleet exec -- git status --short --branch   # what is not committed or not pushed, in each repository
-pnpm hq validate .hq/factory.yml --siblings         # each dev-container file, as it is checked out here
+hq status --brief                              # branches, and what differs from the trunk
+hq fleet exec -- git status --short --branch   # what is not committed or not pushed, in each repository
+hq validate .hq/factory.yml --siblings         # each dev-container file, as it is checked out here
 ```
 
 ### The conversation
@@ -144,8 +144,8 @@ offers it when the HQ has a host with a gateway), so it can take a task there an
 ## 4. Your team
 
 ```sh
-pnpm hq team list               # who may hold a pod
-pnpm hq team add <login>        # the change to the fleet file; --write writes it
+hq team list               # who may hold a pod
+hq team add <login>        # the change to the fleet file; --write writes it
 ```
 
 It adds the login to the lists in the fleet file and touches nothing else in it. Then it says what to run to make the pod, and what

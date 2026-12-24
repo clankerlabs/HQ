@@ -844,14 +844,15 @@ describe("a repository's processes in a sandbox", () => {
       });
       return { code: r.status, out: r.stdout, err: r.stderr };
     };
-    const up = (...a: string[]) =>
-      call(`up_repo ../app .env.local Procfile.dev ${a.join(" ")}`);
+    const upLine = (...a: string[]) =>
+      `up_repo ../app .env.local Procfile.dev ${a.join(" ")}`;
+    const up = (...a: string[]) => call(upLine(...a));
     const down = (...a: string[]) => call(`down_repo ../app ${a.join(" ")}`);
     const pid = (name: string) =>
       Number(
         fs.readFileSync(path.join(state, "procs", `app-${name}.pid`), "utf8"),
       );
-    return { call, up, down, pid, state };
+    return { call, up, upLine, down, pid, state };
   }
   // The pid is checked in /proc, as on every sandbox the script runs in.
   const onLinux = process.platform === "linux" ? it : it.skip;
@@ -880,6 +881,26 @@ describe("a repository's processes in a sandbox", () => {
       expect(p.down().out).toBe("==> worker: stopped\n");
       expect(alive(worker)).toBe(false);
       expect(p.down().out).toContain("nothing that --up started is running");
+    } finally {
+      p.down();
+    }
+  });
+
+  onLinux("finds a process it started a moment ago, on a slow machine", () => {
+    const p = processes();
+    // The program that names the process takes a while to start.
+    const slow = path.join(tmp, "slow");
+    fs.mkdirSync(slow);
+    fs.writeFileSync(
+      path.join(slow, "env"),
+      '#!/bin/bash\nsleep 0.5\nexec /usr/bin/env "$@"\n',
+      { mode: 0o755 },
+    );
+    try {
+      const up = p.upLine("web");
+      expect(p.call(`PATH=${slow}:$PATH; ${up}; ${up}`).out).toMatch(
+        /web: started[^]*web: already running/,
+      );
     } finally {
       p.down();
     }

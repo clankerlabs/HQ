@@ -12,7 +12,7 @@ No workflow runs the audit. Run it by hand, with a token that may read the repos
 in `GITHUB_TOKEN` (export it in your own shell; it is read and never printed). It writes nothing.
 
 ```sh
-pnpm hq ci audit --repo <owner/name> --workflow ci.yml --runs 150
+hq ci audit --repo <owner/name> --workflow ci.yml --runs 150
 ```
 
 ## Three rules that outrank speed

@@ -1,4 +1,4 @@
-# orchestrator standard hq-repo@1, template ci.yml.tpl 6afcd497b2fb
+# orchestrator standard hq-repo@1, template ci.yml.tpl 1af1e1db0171
 # Rendered: change `standard.values`, layer a template in your set, or list this path under `standard.own` with a reason.
 name: CI
 
@@ -6,7 +6,7 @@ name: CI
 # repository declares, installs the workspace and runs its scripts, in ONE job named `CI passed`:
 # the single status a branch rule or a deploy waits for. The steps are the engine's composite
 # action `ci`, run from a checkout of the engine at ONE pinned commit (`standard.values.engineRef`,
-# moved by `orchestrator fleet bump`); nothing is called across repositories.
+# moved by `hq fleet bump`); nothing is called across repositories.
 #
 # On a push to the production branch this workflow runs by itself only where the repository has no release
 # workflow; with one (`deploy`), deploy.yml calls it for the same commit, so it is never run twice.

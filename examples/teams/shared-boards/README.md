@@ -27,8 +27,8 @@ joins that board.
 ## Check it
 
 ```sh
-pnpm hq validate examples/teams/shared-boards/.hq/factory.yml --offline
-pnpm hq plan host examples/teams/shared-boards/.hq/hosts/acme-dev.yml --pods 16 --fleet examples/teams/shared-boards/.hq/factory.yml
+hq validate examples/teams/shared-boards/.hq/factory.yml --offline
+hq plan host examples/teams/shared-boards/.hq/hosts/acme-dev.yml --pods 16 --fleet examples/teams/shared-boards/.hq/factory.yml
 ```
 
 The second command says whether 16 pods of this fleet's shape fit the host's `pods` numbers before you provision
@@ -37,10 +37,10 @@ one.
 ## Use it
 
 ```sh
-pnpm hq setup github-app --host examples/teams/shared-boards/.hq/hosts/acme-dev.yml --org acme
-pnpm hq setup github-app --host examples/teams/shared-boards/.hq/hosts/acme-dev.yml --sealed < sealed.txt
-pnpm hq host up --host examples/teams/shared-boards/.hq/hosts/acme-dev.yml --fleet examples/teams/shared-boards/.hq/factory.yml
-pnpm hq container provision --host examples/teams/shared-boards/.hq/hosts/acme-dev.yml --user alice \
+hq setup github-app --host examples/teams/shared-boards/.hq/hosts/acme-dev.yml --org acme
+hq setup github-app --host examples/teams/shared-boards/.hq/hosts/acme-dev.yml --sealed < sealed.txt
+hq host up --host examples/teams/shared-boards/.hq/hosts/acme-dev.yml --fleet examples/teams/shared-boards/.hq/factory.yml
+hq container provision --host examples/teams/shared-boards/.hq/hosts/acme-dev.yml --user alice \
   --repo examples/teams/shared-boards/.hq/factory.yml
 ```
 
@@ -50,7 +50,7 @@ the sealed code the page shows as `sealed.txt`. The `--sealed` run stores the Ap
 Install the GitHub App on **both** organisations and accept the organisation permission "Members: read" on each:
 without it the gateway cannot read a team and answers `team_unavailable` instead of guessing. To change who is on a
 board, change the GitHub team: it reaches the gateway within `accessRecheckSeconds` (600 by default). To remove the
-guest, take the login out of `boardGuests` and run `pnpm hq host converge`: the guest's next request is refused with
+guest, take the login out of `boardGuests` and run `hq host converge`: the guest's next request is refused with
 `guest_removed`.
 
 ## The keys that matter

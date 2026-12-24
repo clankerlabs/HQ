@@ -85,6 +85,11 @@ export function fakeDeps(
             },
           }
         : undefined,
+    // The web app's own record, on a host that serves the app: none yet, and every write is taken.
+    (c) =>
+      c.url.includes("/zones/zid/dns_records")
+        ? { body: { success: true, result: [] } }
+        : undefined,
   ]);
   const store = fakeSecretStore({ ...TEST_SECRETS });
   return {

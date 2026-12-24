@@ -1283,7 +1283,7 @@ export default {
         if (e instanceof AuthError) return error(e.status, e.code, e.message);
         throw e;
       }
-      if (!principal) return error(401, "unauthorized", "sign in with `coordinator login`, or use a token from `coordinator token`");
+      if (!principal) return error(401, "unauthorized", "sign in with `hq login`, or use a token from `hq token create`");
     }
     // Membership: a workspace is as open as its board. Where a board of the same name exists, a
     // caller the board lets read nothing (a person it was closed to, or their agent) reads nothing

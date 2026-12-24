@@ -1,4 +1,4 @@
-# Written by `orchestrator init host --profile aws`.
+# Written by `hq init host --profile aws`.
 #
 # One AWS account holds everything: the instance, its firewall, a static
 # address, one wildcard DNS record, and the state. The engine uses the

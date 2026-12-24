@@ -6,7 +6,7 @@ name: Drift
 # A dispatch from the default branch only: this workflow RUNS orchestrator.config.ts with the state
 # token, so a branch that edited that file must not be able to start it. The steps are the
 # engine's composite action `drift`, run from a checkout of the engine at ONE pinned commit
-# (`standard.values.engineRef`, moved by `orchestrator fleet bump`).
+# (`standard.values.engineRef`, moved by `hq fleet bump`).
 
 on:
 %%?driftCron%%  schedule:

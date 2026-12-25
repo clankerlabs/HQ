@@ -35,7 +35,7 @@ import { placementTeamsFor } from "../fleet/team-membership.js";
 import type { OrgTokenSource } from "./org-token.js";
 import { renderDiscoveryLine, type RetainedMember } from "../fleet/discover.js";
 import type { ContainerDeps } from "./deps.js";
-import { podPaths, type PodPaths } from "./layout.js";
+import { podPaths, sleepDir, type PodPaths } from "./layout.js";
 import {
   DEFAULT_OFFBOARD_AFTER_DAYS,
   daysSince,
@@ -43,12 +43,23 @@ import {
   membershipOf,
 } from "./pod-membership.machine.js";
 import { podInputFromRead } from "./input.js";
+import {
+  parseSleepReport,
+  renderSleepReport,
+  sleepInstallScript,
+  sleepRefusal,
+  sleepRemoveScript,
+} from "./sleep.js";
+import { serverIsOff } from "../host/power.js";
+import { ActionNeededError } from "../action-needed.js";
+import type { PodSleep } from "../schema/fleet.js";
 import { removeContainerDns } from "./dns.js";
 import { tailscaleClient } from "./tailscale.js";
 import {
   isPodInput,
   isPodRecord,
   parsePodState,
+  PodAsleepError,
   PodGoneError,
   podRecordPatchScript,
   podCloseScript,
@@ -167,6 +178,8 @@ type FleetSyncOutcome =
   | "gone"
   /** A pod on a host the fleet's `place` rules do not give its owner: left as it is, never moved on its own. */
   | "misplaced"
+  /** A pod nobody uses (`sync.sleep`): its owner is still allowed, and it is converged once it is awake. */
+  | "asleep"
   | "failed";
 
 /** One line of a pod row's members column: a container (`service:sshPort@sha`) or a workspace clone. */
@@ -226,7 +239,54 @@ for d in ${shellQuote(base)}/*/; do
   p=$(basename "$d")
   jq -c '. + {project: (.project // "'"$p"'")}' "$d/container.json" 2>/dev/null || true
 done
+[ ! -f ${shellQuote(`${sleepDir(spec)}/pod-sleep.sh`)} ] || echo "sleep-installed=1"
 `;
+}
+
+/**
+ * The host's own sleep program, kept to what the fleet asks (sleep.ts): installed or changed where it sets
+ * `sync.sleep`, taken away (every pod awake first) where it no longer does. What it knows of each pod goes in the
+ * summary. A host that cannot run it is a warning, never a reason to fail the converge that already happened.
+ */
+async function syncSleep(c: {
+  sleep: PodSleep | undefined;
+  installed: boolean;
+  spec: HostSpec;
+  target: SshTarget;
+  deps: ContainerDeps;
+}): Promise<string> {
+  const { sleep, spec, target, deps } = c;
+  if (!sleep && !c.installed) return "";
+  try {
+    const out = await deps.ssh.run(
+      target,
+      sleep ? sleepInstallScript(spec, sleep) : sleepRemoveScript(spec),
+      { log: () => {} },
+    );
+    if (!sleep) {
+      deps.log(
+        `fleet sync: no pod of ${spec.id} sleeps any more; every one is awake`,
+      );
+      return "";
+    }
+    if (!/^sleep-install=ok$/m.test(out)) {
+      deps.log(
+        `::warning::fleet sync: \`sync.sleep\` is not in effect on ${spec.id}: it needs root and systemd there`,
+      );
+      return "\nSleep: not in effect on this host (it needs root and systemd).\n";
+    }
+    const pods = parseSleepReport(out);
+    return `\nSleep: ${sleep.mode === "watch" ? "watching only, nothing is stopped" : "on"}, after ${sleep.afterMinutes} minutes without use.\n${
+      pods.length
+        ? `\n\`\`\`\n${renderSleepReport({ host: spec.id, installed: true, pods })}\n\`\`\`\n`
+        : ""
+    }`;
+  } catch (e) {
+    deps.log(
+      `::warning::fleet sync: \`sync.sleep\` could not be ${sleep ? "installed" : "removed"} on ${spec.id} (${(e as Error).message}); the next run tries again`,
+    );
+    return "";
+  }
 }
 
 export interface Discovered {
@@ -405,16 +465,32 @@ async function fleetSyncHost(
     `fleet sync: host ${spec.id}, ${read.repos.length} repo(s) [${read.repos.map((r) => `${r.slug}@${r.sha.slice(0, 7)}`).join(", ")}]${read.skipped.length ? `, disabled [${read.skipped.join(", ")}]` : ""}`,
   );
 
+  const sleep = read.pod ? read.fleet.sync.sleep : undefined;
+  const refusal = sleep && sleepRefusal(spec, sleep);
+  if (refusal) throw new ActionNeededError(refusal);
+
   // One look at the host: what is there.
   const opened = await openHostStack(spec, deps);
+  // A server that stopped itself is left off: everything on it sleeps, and the next sync that finds it on converges it.
+  if (sleep?.stopServer && (await serverIsOff(spec, deps, opened.secrets))) {
+    const line = `Host \`${spec.id}\` is off: every pod on it sleeps. \`hq host wake --host ${spec.id}\` starts it.`;
+    deps.log(`fleet sync: ${line}`);
+    return {
+      host: spec.id,
+      fleet: fleetPath,
+      items: [],
+      summary: `## Fleet sync — ${spec.id}\n\n${line}\n`,
+    };
+  }
   const t = targetFromOutputs(spec, await opened.stack.outputs());
   // Over the tailnet when the host spec says so (host/engine.ts
   // `resolveSshTarget`); the ephemeral runner node, if one was joined, is
   // left by the workflow's last step.
   const { target } = await resolveSshTarget(spec, deps, opened.secrets, t);
-  const found = parseDiscovery(
-    await deps.ssh.run(target, discoverScript(spec), { log: deps.log }),
-  );
+  const discovered = await deps.ssh.run(target, discoverScript(spec), {
+    log: deps.log,
+  });
+  const found = parseDiscovery(discovered);
   deps.log(`fleet sync: ${found.length} container(s) on ${spec.id}`);
 
   // A `discover` rule whose listing could not be read removes nothing: the
@@ -440,6 +516,14 @@ async function fleetSyncHost(
         ...(run ? { placedHere: run.placedHere } : {}),
       })
     : await syncContainers({ read, fleetPath, found, target, deps });
+  const sleepNotes = await syncSleep({
+    sleep,
+    // The discovery's last word: the host has the sleep program, from this fleet file or an older one.
+    installed: /^sleep-installed=1$/m.test(discovered),
+    spec,
+    target,
+    deps,
+  });
   // What the pods hold on the disk, read AFTER the converge so a new pod's volumes are in it.
   // Reading it is never a reason to fail the run: a host that cannot say shows "—".
   let disk: DiskReport = { freeGib: undefined, volumes: {} };
@@ -489,7 +573,7 @@ async function fleetSyncHost(
     host: spec.id,
     fleet: fleetPath,
     items,
-    summary: renderFleetSummary(spec.id, fleetPath, items, disk, floor),
+    summary: `${renderFleetSummary(spec.id, fleetPath, items, disk, floor)}${sleepNotes}`,
   };
   if (items.some((i) => i.outcome === "failed"))
     throw new FleetSyncError(result);
@@ -911,6 +995,17 @@ async function syncPods(c: {
         },
       });
     } catch (e) {
+      if (e instanceof PodAsleepError) {
+        out.push({
+          project: record.project,
+          user,
+          repo: recordedRepos,
+          outcome: "asleep",
+          detail: "left asleep; converged by the first sync after it wakes",
+          pod: podFromRecord(record),
+        });
+        return out;
+      }
       if (e instanceof PodGoneError) {
         deps.log(`::warning::${e.message}`);
         out.push({

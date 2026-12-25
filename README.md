@@ -22,6 +22,25 @@ developer containers (dev containers) on a server you own, with Claude Code, Cod
 every one. There is no hosted service and no account with anyone: it runs with your credentials, and what it
 stores stays in your accounts.
 
+## See it work in one command
+
+On a Linux machine with Docker, `hq try` makes a container of a public repository, with Claude Code, Codex and the
+Antigravity CLI installed in it. It needs no server and no account, and only your machine reaches it.
+
+```sh
+curl -fsSL https://hqrepo.com/install.sh | sh     # git and Node.js 22.18 or newer
+hq try                                            # the first run builds the image: 10 to 15 minutes and 15 GB of disk
+```
+
+<p align="center">
+  <img src="docs/assets/hq-try.svg" alt="A terminal: hq try builds the developer image, starts HQ on this machine and makes a container of octocat/Hello-World; curl reads a file from it; hq try shell shows its git log and the versions of the coding agents" width="900">
+</p>
+<p align="center"><sub>The output of a real run on a clean Ubuntu machine, shortened: the waiting and one line are cut. The times are the run's own.</sub></p>
+
+`hq try <owner>/<name> --run "<command>" --serves <port>` starts the app of a public repository of yours, and
+`hq try down --yes` removes it all ([docs/quickstart.md](docs/quickstart.md#see-it-work-first)). It is experimental: one container for each repository, no sign-in
+([what it does not do](docs/known-limits.md#a-host-on-this-machine)).
+
 ## Start with one repository
 
 ```sh
@@ -29,12 +48,16 @@ curl -fsSL https://hqrepo.com/install.sh | sh     # git and Node.js 22.18 or new
 cd <your repository> && hq setup repo             # shows the files; --write writes them
 ```
 
-Every cloud agent session of that repository then starts set up. When you need more, each step is one command, and
-`hq status` says which one you are on:
+Commit the files to the default branch, and a Claude Code cloud session of that repository starts set up by itself:
+tools, database, environment and dependencies. The same script sets up Codex and other cloud sandboxes, and Claude Code
+sessions with several repositories or in a project thread: name it once in the environment's setup field
+([where it goes](docs/growing.md#1-one-repository)).
+
+When you need more, each step is one command, and `hq status` says which one you are on:
 
 | Step                    | You get                                               | You need                                  | Command          |
 | ----------------------- | ----------------------------------------------------- | ----------------------------------------- | ---------------- |
-| 1. One repository       | Every cloud agent session of it starts set up         | GitHub                                    | `hq setup repo`  |
+| 1. One repository       | One script that sets up its cloud agent sessions      | GitHub                                    | `hq setup repo`  |
 | 2. Several repositories | One session sees them all, with one set of rules      | GitHub                                    | `hq setup fleet` |
 | 3. Your own server      | A pod that stays up, opened from a phone or an editor | A server or a cloud account, and a domain | `hq setup host`  |
 | 4. Your team            | A pod for each person, and shared boards              | Each person's GitHub login                | `hq team add`    |
@@ -150,7 +173,7 @@ One repository, or several, need only GitHub. A server also needs:
 - **Accounts for what your host spec names**: a server provider, a DNS zone you own, an edge account if you use
   a tunnel, a private network. [docs/byoc.md](docs/byoc.md) lists what to own before you start.
 - **Or, on this machine** (`--profile docker`, experimental): Linux with Docker Engine, and no other
-  account. The machine is the host, builds the images itself and answers only on `localhost`; a public
+  account. [`hq try`](#see-it-work-in-one-command) is this in one command. The machine is the host, builds the images itself and answers only on `localhost`; a public
   repository needs no sign-in, and the sign-in, which has not run on such a host yet, needs only the GitHub App
   ([docs/quickstart.md](docs/quickstart.md#on-this-machine)).
 
@@ -193,14 +216,11 @@ every release. To take a new release into a copy you already run, follow [UPGRAD
 
 ## Contributing
 
-Pull requests are not merged as they are: this repository is an export of releases, and changes are made in
-its source and arrive here as the next release.
+Open an issue: a bug, an idea or a question, small ones too. Pull requests are off. This repository is an export of
+releases, so a fix is made in its source and ships here in the next release.
 
-Coding agents make it too easy to send a large change with little context, and that costs maintainers more
-time than it saves. Thoughtful contributions are welcome. Understand the code, keep the patch focused, and
-respect the review time you are asking for. Open an issue that describes the change first; a maintainer
-answers there and says how to hand the patch over. Read [CONTRIBUTING.md](CONTRIBUTING.md), which holds
-the terms a patch is sent under. Security reports: [SECURITY.md](SECURITY.md).
+A good issue names the release tag you run, what you did, what you expected and what happened. A maintainer answers there.
+[CONTRIBUTING.md](CONTRIBUTING.md) has the rest. Security reports: [SECURITY.md](SECURITY.md).
 
 ## Licence
 

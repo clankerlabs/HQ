@@ -155,7 +155,7 @@ export function hasStarter(from) {
 export const STEPS = [
   {
     name: "one repository",
-    gives: "every cloud agent session of it starts set up",
+    gives: "one script that sets up its cloud agent sessions",
     needs: "GitHub",
     command: "hq setup repo",
   },

@@ -179,7 +179,10 @@ Before each apply the engine reads the machine back, so a container or network r
 `container teardown --dry-run` and `host down --dry-run` list what would go, by name; teardown keeps the volumes
 (`teardown.preserveVolumes`) and `purge` removes them. `host down` is refused while a container is still provisioned
 on the host: tear it down first. On a server (`transport.provider: ssh`) the converge still starts the front door and each
-container is still a Compose project.
+container is still a Compose project. `host down` of a server you already had (`machine.provider: existing`) stops what
+`host up` started on it (the gateway and the front door) and removes the credentials the host's folder
+holds. The server, its container engine, the images, the volumes and the rest of `/opt/factory` stay. When the server does not answer,
+the rest of the host is removed and a warning says that nothing on the server was stopped.
 
 #### `transport`
 
@@ -357,8 +360,8 @@ what has run, and what has not, is [Known limits](known-limits.md#a-host-on-this
   containers, stops every container of the host (the proxy, the pods, the gateway) and records `expired` in
   `expiry/state`. It stops and removes nothing else: the images, the volumes and the state stay, and `host up` starts
   the host again. `--ttl` takes `45s`, `90m`, `2h` or `1d` (at most `7d`; default `4h`); `host up` again
-  moves the moment, and `host down` ends the timer. A developer's pod has no such clock: `fleet sync` only
-  reports a pod with no file written for `sync.idleReportDays` days ([Fleet](fleet.md)).
+  moves the moment, and `host down` ends the timer. A developer's pod has no such clock:
+  it sleeps when nobody uses it, only where the fleet sets `sync.sleep` ([Pods that sleep](fleet.md#pods-that-sleep)), and is never removed by time.
 
 - _Pods share the machine._ A fleet with a `pod:` block must name `pod.limits.memory` and `pod.limits.cpus` for such a host
   (`validate` and `provision` refuse it otherwise): each member's compose file carries them, and `machine.capacity`,

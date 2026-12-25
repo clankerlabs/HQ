@@ -115,11 +115,13 @@ function tree(opts: {
   return { root, bin, verify };
 }
 
+/** What only the source of the public copy has: the leak gate step needs it, and runs in the root. */
+const SOURCE_FOLDERS = [...FOLDERS, "replicas/hq"];
 const COPY_FOLDERS = FOLDERS.filter((f) => f !== "apps/site");
 
 describe("pnpm run verify, in a tree that lacks a folder", () => {
   it("a tree with every folder runs every step, the site's included", () => {
-    const t = tree({ folders: FOLDERS });
+    const t = tree({ folders: SOURCE_FOLDERS });
     const r = t.verify();
     expect(r.stdout).not.toMatch(/skipped|skip {2}/);
     expect(r.status).toBe(0);
@@ -175,7 +177,11 @@ describe("pnpm run verify, in a tree that lacks a folder", () => {
   );
 
   it("a folder git tracks and the working tree lost is a failure, never a skip", () => {
-    const t = tree({ folders: FOLDERS, commit: true, remove: ["apps/site"] });
+    const t = tree({
+      folders: SOURCE_FOLDERS,
+      commit: true,
+      remove: ["apps/site"],
+    });
     const planned = t.verify("--plan");
     expect(planned.stdout).not.toMatch(/skipped/);
     expect(planned.stdout).toMatch(/^ {2}site build and prose check$/m);

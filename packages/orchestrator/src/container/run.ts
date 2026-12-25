@@ -14,7 +14,9 @@ import type { SshTarget } from "../transport/ssh.js";
 import type { ResolvedManifest } from "../schema/resolved.js";
 import type { ContainerDeps } from "./deps.js";
 import { isPodInput, type VerbInput } from "./lifecycle.js";
+import { podPaths } from "./layout.js";
 import { shellMember, type ShellTarget } from "./shell.js";
+import { wakeLine } from "./sleep.js";
 import {
   runEnding,
   runStreamMachine,
@@ -409,6 +411,8 @@ echo "${MARK}payload-end"`;
 
 export interface RunScriptInput {
   target: ShellTarget;
+  /** What wakes the pod when it sleeps (sleep.ts `wakeLine`); absent: a single container, which never does. */
+  wake?: string | undefined;
   /** The runs folder in the container (`runsDirOf`). */
   runs: string;
   id: string;
@@ -455,6 +459,7 @@ export function runScript(r: RunScriptInput): string {
     `RUNS=${q(runs)}`,
     `DIR=${q(dir)}`,
     `PIDF=${q(`${dir}.pid`)}`,
+    ...(r.wake ? [r.wake.trimEnd()] : []),
     `if ! docker ps --quiet --filter "name=^$C$" | grep -q .; then`,
     `  echo "::error::container $C is not running: provision the pod first"`,
     "  exit 3",
@@ -852,6 +857,15 @@ export async function podRun(
       target,
       runScript({
         target: t,
+        ...(isPodInput(input)
+          ? {
+              wake: wakeLine(
+                podPaths(spec, input.pod.project),
+                input.pod.project,
+                "pod run",
+              ),
+            }
+          : {}),
         runs: runsIn,
         id,
         tree,

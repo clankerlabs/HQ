@@ -39,13 +39,16 @@
 //
 // HQ_HANDOVER=0 keeps the launcher from handing over. A handover says so in one line on stderr.
 //
-// Four verbs are hq's own, because they are about both parts or about hq itself: `status` (the HQ,
+// Five verbs are hq's own, because they are about both parts or about hq itself: `ready` (what every
+// session runs first: it installs the HQ's own packages, runs the sandbox's setup script where there is
+// one to run, and says of each repository whether it is ready; src/ready.mjs), `status` (the HQ,
 // the gateways this machine is signed in to, and the pod when it runs in one; `--brief` is what a
 // session reads first: each checkout's branch and distance from the trunk, and what is amiss for the
 // agent tools), `doctor` (the engine's doctor, the agent tools' files (src/agents.mjs) and the
 // coordinator's sign-ins, one exit code), `skills` (the siblings' skills linked into the HQ's skills
-// folder, src/skills.mjs) and `trust` / `untrust`. The first two ask the parts through their own commands.
+// folder, src/skills.mjs) and `trust` / `untrust`. The first three ask the parts through their own commands.
 import { agentChecks, runRecord, scriptHasRun, stateLine } from "./agents.mjs";
+import { locateHq, missesDependencies } from "./locate.mjs";
 import { suggestion } from "./near.mjs";
 import {
   gapsOf,
@@ -58,7 +61,31 @@ import {
   STEPS,
 } from "./next.mjs";
 import { platformOf } from "./platforms.mjs";
+import {
+  canBeCloned,
+  inHq,
+  readyLines,
+  repoStates,
+  waitsForScript,
+} from "./ready.mjs";
+import {
+  runAlive,
+  runInFull,
+  staleBecause,
+  startServices,
+} from "./sandbox-run.mjs";
 import { hqRepoDir, syncLines, syncLinks } from "./skills.mjs";
+import {
+  askGh,
+  changeLines,
+  checkoutOf,
+  inChange,
+  onGithub,
+  readTests,
+  recordFile,
+  testChange,
+  testedTogether,
+} from "./change.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { constants } from "node:os";
@@ -106,12 +133,21 @@ export const ENGINE_VERBS = [
   "replicator",
   "profiles",
   "where",
+  "try",
 ];
 /** Engine verbs whose first word is the coordinator's (`pod`): matched on the first two words. */
-export const ENGINE_PATHS = ["pod run", "pod runs"];
-/** hq's own verbs: `status` and `doctor` report on each part, `version` names each, `skills` links the siblings'. */
+export const ENGINE_PATHS = [
+  "pod run",
+  "pod runs",
+  "pod sleep",
+  "pod wake",
+  "pod keep-awake",
+];
+/** hq's own verbs: `ready` makes a session ready, `status` and `doctor` report on each part, `version` names each, `skills` links the siblings'. */
 export const HQ_VERBS = [
+  "ready",
   "status",
+  "change",
   "doctor",
   "skills",
   "version",
@@ -134,6 +170,10 @@ const CREATING_VERBS = ["init", "setup", "bootstrap"];
 
 const STATUS_USAGE =
   "usage: hq status [--json]   hq status --brief\n  where you are (which of the four steps) and the one next thing to do; and what is here: the HQ, the gateways this machine is signed in to, the pod it runs in (exit 0 whatever is absent)\n  --brief: what a session reads first: each checkout's branch and distance from the trunk, stray worktrees, what is amiss for the agent tools, and what is missing here\n";
+const READY_USAGE =
+  "usage: hq ready [--json] [--check] [--setup] [--wait <seconds>]\n  what an agent runs first, from any folder of the layout: finds the HQ, installs its packages, runs the sandbox's setup script\n  where it has to run (its services where it has run), and says of each repository whether it is ready and what makes it so\n  --check: only report, change nothing; --setup: run the setup script here even if this is not known to be a sandbox\n  --wait: how long to wait for the setup script (default 100); it goes on after that, and the next `hq ready` says how far it is\n  exit 0: this HQ can be worked in; 1: no HQ here, or its setup or a repository's failed\n";
+const CHANGE_USAGE =
+  "usage: hq change [--json] [--offline]   hq change test -- <command> [args...]\n  one change over several repositories, seen as one: each repository's branch, commit, distance from its trunk, pull request and checks\n  (through gh; --offline asks nothing), and whether the commits that are here were tested together\n  test: run the command once, here, and record which commit every repository was at; it counts for exactly those commits\n  exit 0; test: the command's own exit code\n";
 const SKILLS_USAGE =
   "usage: hq skills sync [--json] [--dry-run]\n  link every sibling's skills into the HQ's skills folder as <repo>--<skill>, and remove the links whose skill is gone; exit 3 when a folder of that name is not a link\n";
 const TRUST_USAGE =
@@ -184,11 +224,11 @@ function allVerbs(table) {
   if (!table) rows.push(["Coordinator", "(not installed here)"]);
   rows.push([
     "Engine",
-    `${ENGINE_VERBS.join(" ")} pod run|runs   (the HQ, a laptop or CI; not in a pod)`,
+    `${ENGINE_VERBS.join(" ")} pod run|runs|sleep|wake|keep-awake   (the HQ, a laptop or CI; not in a pod)`,
   ]);
   rows.push([
     "hq",
-    `${HQ_VERBS.join(" ")}   (status [--json|--brief], doctor: every part that is here; skills sync: the siblings' skills, linked; trust: which HQ folders hq may run)`,
+    `${HQ_VERBS.join(" ")}   (status [--json|--brief], doctor: every part that is here; ready: set this session up and say what is ready; change: one change over several repositories, seen as one; skills sync: the siblings' skills, linked; trust: which HQ folders hq may run)`,
   ]);
   const w = Math.max(...rows.map((r) => r[0].length));
   const lines = rows.map(([group, verbs]) => `  ${group.padEnd(w)}  ${verbs}`);
@@ -197,6 +237,7 @@ function allVerbs(table) {
 
 /** The verbs of most days, one line each. */
 const EVERY_DAY = [
+  ["hq ready", "set this session up, and say which repositories are ready"],
   ["hq status", "where you are, and the one next thing to do"],
   ["hq doctor", "what is wrong here, and how to fix it"],
   ["hq fleet list", "the repositories, and which are checked out"],
@@ -218,6 +259,9 @@ function usage(env) {
     "usage: hq <verb> [args]   (hq <verb> --help for one, hq help --all for every verb)",
     ...(rows.length
       ? [
+          "",
+          "See it work first, on this machine (Linux with Docker; no server, no account):",
+          `  ${"hq try".padEnd(w)}  a container of a public repository, with the coding agents in it; hq try down --yes removes it`,
           "",
           "Start with one repository, and go on when you need to. Each shows what it would do; add --write to do it.",
           "The server's writes its own file, and creates nothing until you approve its preview.",
@@ -443,11 +487,12 @@ function version(env) {
   return code;
 }
 
-/** Run `node <bin> ...args` with its output captured: {code, out, err}. */
-function capture(bin, args, env) {
+/** Run `node <bin> ...args` with its output captured: {code, out, err}. `cwd`: another folder than this one. */
+function capture(bin, args, env, cwd) {
   const r = spawnSync(process.execPath, [bin, ...args], {
     encoding: "utf8",
     env,
+    ...(cwd ? { cwd } : {}),
   });
   if (r.error) return { code: 1, out: "", err: r.error.message };
   return { code: r.status ?? 1, out: r.stdout ?? "", err: r.stderr ?? "" };
@@ -465,8 +510,13 @@ function inPod(env) {
   );
 }
 
-/** The HQ the engine finds from here (`fleet list --json`), or null with the reason. */
-function hqPart(env) {
+/**
+ * The HQ from here (`fleet list --json`, asked from the HQ's folder when the session is above it or in a
+ * repository beside it), or null with the reason. The reasons are not alike: `engineMissing` (the HQ's
+ * packages are not installed, or there is no engine), `unreadable` (there is a fleet file and the engine
+ * refuses it), `several` (more than one HQ could be meant), and else there is no HQ.
+ */
+function hqPart(env, at = locateHq()) {
   const bin = engineBin(env);
   if (!bin)
     return {
@@ -475,13 +525,41 @@ function hqPart(env) {
       engineMissing: true,
       note: "the engine is not here",
     };
-  const r = capture(bin, ["fleet", "list", "--json"], env);
+  if (at.several.length)
+    return {
+      hq: null,
+      list: null,
+      several: at.several,
+      note: `more than one HQ here: ${at.several.join(", ")}`,
+    };
+  const r = capture(
+    bin,
+    ["fleet", "list", "--json"],
+    env,
+    at.root && at.where !== "here" ? at.root : undefined,
+  );
   let list;
   try {
     list = JSON.parse(r.out);
   } catch {
     list = null;
   }
+  if ((r.code !== 0 || !list?.hq) && missesDependencies(r.err))
+    return {
+      hq: null,
+      list: null,
+      engineMissing: true,
+      root: at.root,
+      note: `${at.root ? `there is one at ${at.root}, and its` : "this hq's"} packages are not installed`,
+    };
+  if ((r.code !== 0 || !list?.hq) && at.root)
+    return {
+      hq: null,
+      list: null,
+      unreadable: true,
+      root: at.root,
+      note: `the one at ${at.root} cannot be read: ${firstLine(r.err || r.out) || `fleet list exited ${r.code}`}`,
+    };
   if (r.code !== 0 || !list?.hq)
     return {
       hq: null,
@@ -569,6 +647,34 @@ const signIn = (g) =>
       ? "signed out by the gateway (hq login)"
       : `not reached${g.error ? `: ${g.error}` : ""}`;
 
+/** Where there is an HQ and it cannot be used yet: that, as the one gap, so nobody is sent to make another. */
+function blockedBy(h) {
+  const gap = (id, why, command) => ({ id, repo: null, why, command });
+  if (h.engineMissing)
+    return gap(
+      "no-engine",
+      h.root
+        ? `the HQ at ${h.root} is here, and its packages are not installed`
+        : "the engine is not here: this folder's dependencies are not installed",
+      h.root
+        ? inHq(h.root, "node packages/hq/bin/hq.mjs ready")
+        : "pnpm install (in the HQ folder)",
+    );
+  if (h.unreadable)
+    return gap(
+      "unreadable",
+      `the HQ is here, and its fleet file is refused: ${h.note}`,
+      `${inHq(h.root, "pnpm hq fleet list")}   (says what is wrong with it)`,
+    );
+  if (h.several)
+    return gap(
+      "several",
+      `more than one HQ is below this folder: ${h.several.join(", ")}`,
+      "cd to the one you mean, then hq ready",
+    );
+  return null;
+}
+
 /** `hq status [--json]`: what is here, part by part. Exit 0 whatever is absent. */
 function status(env, args) {
   if (args.includes("--help") || args.includes("-h")) {
@@ -592,15 +698,8 @@ function status(env, args) {
   const podOnly = h.engineMissing && Boolean(p.pod);
   const gaps = podOnly
     ? []
-    : h.engineMissing
-      ? [
-          {
-            id: "no-engine",
-            repo: null,
-            why: "the engine is not here: this folder's dependencies are not installed",
-            command: "pnpm install (in the HQ folder)",
-          },
-        ]
+    : blockedBy(h)
+      ? [blockedBy(h)]
       : !h.list && hasStarter(process.cwd())
         ? []
         : gapsOf(h.list, { record: runRecord(env) });
@@ -705,7 +804,8 @@ async function statusBrief(env) {
   const lines = [];
   if (!h.hq) {
     lines.push(`hq: none (${h.note})`);
-    lines.push(...nextLines(h.engineMissing ? [] : gapsOf(null), null));
+    const blocked = blockedBy(h);
+    lines.push(...nextLines(blocked ? [blocked] : gapsOf(null), null));
     process.stdout.write(`${lines.join("\n")}\n`);
     return 0;
   }
@@ -735,6 +835,255 @@ async function statusBrief(env) {
   );
   lines.push(...sandboxLines(h.list, env), ...(await boardLines(h.list, env)));
   process.stdout.write(`${lines.join("\n")}\n`);
+  return 0;
+}
+
+/** The HQ's own packages, from its lockfile: null, or why they are not installed. */
+function installHq(root, env) {
+  const r = spawnSync("pnpm", ["install", "--frozen-lockfile"], {
+    cwd: root,
+    encoding: "utf8",
+    env: { ...env, COREPACK_ENABLE_DOWNLOAD_PROMPT: "0" },
+  });
+  if (r.status === 0) return null;
+  if (r.error?.code === "ENOENT")
+    return "pnpm is not installed (corepack enable pnpm)";
+  const last = `${r.stdout ?? ""}\n${r.stderr ?? ""}`.trim().split("\n").at(-1);
+  return `pnpm install failed: ${last || r.error?.message || `exit ${r.status}`}`;
+}
+
+/**
+ * The HQ's git hooks (husky's) hold its rules for every tool, and an install that skipped the scripts leaves
+ * them off. Turns them on when git has no hooks folder set; whether it did.
+ */
+function armGitHooks(root, env) {
+  const husky = path.join(root, "node_modules", ".bin", "husky");
+  if (
+    env.HUSKY === "0" ||
+    !existsSync(husky) ||
+    !existsSync(path.join(root, ".husky", "pre-commit"))
+  )
+    return false;
+  const set = spawnSync("git", ["config", "core.hooksPath"], { cwd: root });
+  if (set.status === 0) return false;
+  return spawnSync(husky, [], { cwd: root, stdio: "ignore" }).status === 0;
+}
+
+/**
+ * `hq ready`: make this session ready, then say what is (src/ready.mjs has the states). It finds the HQ from
+ * the disk, installs its packages when the engine cannot start without them, runs the sandbox script where
+ * this is a sandbox, and reports. `--check` reports only.
+ */
+async function readyVerb(env, args) {
+  if (args.includes("--help") || args.includes("-h")) {
+    process.stdout.write(READY_USAGE);
+    return 0;
+  }
+  const w = args.indexOf("--wait");
+  const waitS = w < 0 ? 100 : Number(args[w + 1]);
+  const unknown = args.filter(
+    (a, i) =>
+      !["--json", "--check", "--setup", "--wait"].includes(a) &&
+      !(w >= 0 && i === w + 1),
+  );
+  const [json, check, setup] = ["--json", "--check", "--setup"].map((f) =>
+    args.includes(f),
+  );
+  if (unknown.length || (check && setup) || !(waitS >= 0)) {
+    process.stderr.write(
+      `error: hq ready does not take \`${printable(unknown[0] ?? (check && setup ? "--check with --setup" : "--wait without a number of seconds"))}\`\n\n${READY_USAGE}`,
+    );
+    return 2;
+  }
+  const say = (report, code) => {
+    const full = {
+      version: 1,
+      ready: false,
+      hq: null,
+      sandbox: null,
+      why: null,
+      next: null,
+      notes: [],
+      repos: [],
+      ...report,
+    };
+    process.stdout.write(
+      json
+        ? `${JSON.stringify(full, null, 2)}\n`
+        : `${readyLines(full).join("\n")}\n`,
+    );
+    return code;
+  };
+  // From here, else the HQ this very command is in: it is one, wherever the session's shell stands.
+  let at = locateHq();
+  const own = path.resolve(PKG, "..", "..");
+  if (!at.root && !standalone(env) && locateHq(own).root === own)
+    at = { root: own, where: "beside", several: [] };
+  let h = hqPart(env, at);
+  const notes = [];
+  if (h.engineMissing && h.root && !check) {
+    const failed = installHq(h.root, env);
+    if (failed)
+      return say(
+        {
+          why: `the HQ at ${h.root} is here, and its packages could not be installed: ${failed}`,
+          next: inHq(h.root, "pnpm install --frozen-lockfile"),
+        },
+        1,
+      );
+    notes.push("the HQ's packages were installed");
+    h = hqPart(env, at);
+  }
+  if (!h.hq) {
+    const gap = blockedBy(h) ?? gapsOf(null)[0];
+    return say({ why: gap.why, next: gap.command }, 1);
+  }
+
+  const root = hqRepoDir(h.list);
+  if (!check && armGitHooks(root, env))
+    notes.push("the HQ's git hooks were not installed; they are now");
+  const script = path.join(root, ".hq", SANDBOX_SCRIPT_FILE);
+  let platform = platformOf(env, setup || scriptHasRun(env));
+  const states = () =>
+    repoStates(h.list, { root, env, platform, record: runRecord(env) });
+  if (platform && !check && existsSync(script)) {
+    // The platform may have cloned a repository, or been given a secret, since the script last ran.
+    const record = runRecord(env);
+    const why =
+      staleBecause(record, script) ??
+      (record.status !== "ok"
+        ? null
+        : waitsForScript(states())
+          ? "a repository can be set up now"
+          : (await canBeCloned(h.list, env))
+            ? "a repository can be cloned now"
+            : null);
+    // The script asks for root; where nobody can type a password it is not started.
+    const may =
+      process.getuid?.() === 0 ||
+      spawnSync("sudo", ["-n", "true"], { stdio: "ignore" }).status === 0;
+    if (!may)
+      notes.push(
+        `the sandbox script needs root and was not run: ${inHq(root, `sudo -E bash .hq/${SANDBOX_SCRIPT_FILE}`)}`,
+      );
+    else if (why) {
+      const { ended, seconds } = await runInFull(script, {
+        cwd: root,
+        env,
+        waitS,
+      });
+      notes.push(
+        ended
+          ? `the sandbox script ran in full, ${why} (${seconds} s)`
+          : `the sandbox script is running in full, ${why}; run hq ready again to see how far it is`,
+      );
+      h = hqPart(env, at);
+    } else if (!runAlive(record) || record.status !== "running") {
+      const failed = startServices(script, { cwd: root, env });
+      if (failed) notes.push(`the services did not start: ${failed}`);
+    }
+    platform = platformOf(env, true);
+  }
+  if (!check) syncLinks(h.list);
+  const record = platform ? runRecord(env) : null;
+  const repos = states();
+  const running = record?.status === "running" && runAlive(record);
+  const broken =
+    record?.status === "failed" && !repos.some((r) => r.state === "failed");
+  const failed = broken || repos.some((r) => r.state === "failed");
+  return say(
+    {
+      ready: !failed && !running && repos.every((r) => r.state === "ready"),
+      hq: { repository: h.hq.repository, root },
+      sandbox: platform
+        ? {
+            platform: platform.id,
+            setup: running ? "running" : (record?.status ?? "not run"),
+            log: record?.log ?? null,
+          }
+        : null,
+      ...(broken
+        ? {
+            why: `the sandbox script failed: ${record.error || "its log says why"} (log: ${record.log})`,
+            next: `fix it, then: ${inHq(root, `bash .hq/${SANDBOX_SCRIPT_FILE}`)}`,
+          }
+        : {}),
+      notes,
+      repos,
+    },
+    failed ? 1 : 0,
+  );
+}
+
+/** `hq change`: one change over several repositories, seen as one (src/change.mjs). */
+async function changeVerb(env, args) {
+  const test = args[0] === "test";
+  const own = test ? args.slice(1) : args;
+  const dash = own.indexOf("--");
+  const flags = dash < 0 ? own : own.slice(0, dash);
+  if (flags.includes("--help") || flags.includes("-h")) {
+    process.stdout.write(CHANGE_USAGE);
+    return 0;
+  }
+  const command = test && dash >= 0 ? own.slice(dash + 1) : [];
+  const unknown = flags.filter(
+    (a) => test || !["--json", "--offline"].includes(a),
+  );
+  if (unknown.length || (test ? !command.length : dash >= 0)) {
+    process.stderr.write(
+      `error: hq change${test ? " test needs a command after `--`" : ` does not take \`${printable(unknown[0] ?? "--")}\``}\n\n${CHANGE_USAGE}`,
+    );
+    return 2;
+  }
+  const h = hqPart(env);
+  if (!h.hq) {
+    process.stderr.write(`error: hq change needs an HQ: ${h.note}\n`);
+    return 1;
+  }
+  const root = hqRepoDir(h.list) ?? path.dirname(h.hq.root);
+  const read = () =>
+    (h.list.repos ?? [])
+      .filter((r) => r.kind !== "disabled" && r.present !== false && r.dir)
+      .map(checkoutOf);
+  if (test) {
+    if (!recordFile(root)) {
+      process.stderr.write(
+        `error: ${root} is not a git checkout: there is nowhere to record which commits were tested\n`,
+      );
+      return 1;
+    }
+    const { exit, moved } = await testChange(root, read, command, {
+      env,
+      now: () => new Date(),
+    });
+    process.stderr.write(
+      moved.length
+        ? `hq change: not recorded as tested together: ${moved.join(", ")} held an edit no commit has, or moved while it ran\n`
+        : `hq change: ${exit === 0 ? "passed" : "failed"}, recorded with every repository's commit\n`,
+    );
+    return exit;
+  }
+  const ask = flags.includes("--offline") ? null : askGh(env);
+  const repos = read().map((r) => ({
+    ...r,
+    inChange: inChange(r),
+    ...(ask && inChange(r) && r.pushed && r.ahead !== 0 && r.slug
+      ? onGithub(r, ask)
+      : { pr: null, checks: null }),
+  }));
+  for (const r of h.list.repos ?? [])
+    if (r.kind !== "disabled" && r.present === false)
+      repos.push({ name: r.name, slug: r.slug, commit: null, inChange: false });
+  const report = {
+    version: 1,
+    repos,
+    tested: testedTogether(repos, readTests(root)),
+  };
+  process.stdout.write(
+    flags.includes("--json")
+      ? `${JSON.stringify(report, null, 2)}\n`
+      : `${changeLines(report).join("\n")}\n`,
+  );
   return 0;
 }
 
@@ -1009,14 +1358,18 @@ async function route(argv, env) {
     return 0;
   }
   if (verb === "version" || verb === "--version") return version(env);
+  if (verb === "ready") return readyVerb(env, rest);
   if (verb === "status") return status(env, rest);
+  if (verb === "change") return changeVerb(env, rest);
   if (verb === "doctor") return doctorBoth(env, rest);
   if (verb === "skills") return skillsVerb(env, rest);
   const table = await verbTable(env);
   if (verb === "help") {
     // `hq help <verb>`: that verb's usage, from the part that has it.
     const own = {
+      ready: READY_USAGE,
       status: STATUS_USAGE,
+      change: CHANGE_USAGE,
       doctor: DOCTOR_USAGE,
       skills: SKILLS_USAGE,
       trust: TRUST_USAGE,

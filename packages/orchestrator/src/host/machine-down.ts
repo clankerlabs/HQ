@@ -2,7 +2,14 @@ import type { HostSpec } from "../schema/host.js";
 import { machineProvider } from "../providers/machine/index.js";
 import type { Step } from "./dns-gate.js";
 import { GATEWAY_COMPOSE_PROJECT } from "../schema/gateway-config.js";
-import { TAILNET_CONTAINER, TAILNET_STATE_VOLUME } from "./layout.js";
+import {
+  CLOUDFLARED_CONTAINER,
+  CLOUDFLARED_GATEWAY_CONTAINER,
+  TAILNET_CONTAINER,
+  TAILNET_STATE_VOLUME,
+} from "./layout.js";
+import { tunnelRole } from "./gateway-tunnel.js";
+import { ingressProvider } from "../providers/ingress/index.js";
 import { shellQuote } from "./shell.js";
 import type { SshRunner, SshTarget } from "../transport/ssh.js";
 import { containerEngineOf } from "../runtime/compose/engine.js";
@@ -10,17 +17,42 @@ import { containerEngineOf } from "../runtime/compose/engine.js";
 /** The network every route on the host shares (`host up` creates it; host/converge.ts). */
 const TRAEFIK_NETWORK = "traefik-public";
 
+/** The containers a server's converge starts outside a compose project, by the ingress the spec names. */
+function edgeContainers(spec: HostSpec): string[] {
+  if (spec.transport.provider !== "ssh") return [];
+  return [
+    ...ingressProvider(spec).startsContainers,
+    ...(tunnelRole(spec) === "none" ? [] : [CLOUDFLARED_GATEWAY_CONTAINER]),
+  ];
+}
+
+/** The files under the host's folder that hold a credential the converge delivered (host/converge.ts). */
+const CREDENTIAL_PATHS = [
+  "gateway-secrets",
+  "gateway.env",
+  ".gateway-next",
+  ".gateway-prev",
+  ".gateway-swapping",
+  `${CLOUDFLARED_CONTAINER}.env`,
+  `${CLOUDFLARED_GATEWAY_CONTAINER}.env`,
+];
+
 /**
- * What `host down` removes from a host that is this machine. A server is
+ * What `host down` removes from a machine the engine did not create: this one, or a person's own
+ * server over ssh. A server the engine made is
  * deleted with everything on it; a machine is not ours to delete, so the
  * removal is the services `host up` started: the gateway, the gateway's tailnet
- * device, Traefik and their network. The images (a cache), the host folder (its routes and the clones of
+ * device, what faces the internet (Caddy, the tunnel's clients), Traefik and their network. On a
+ * server the credentials the converge wrote go too: nobody looks into its folder afterwards. The images (a cache), the host folder (its routes and the clones of
  * torn-down containers' volumes) and Docker itself stay. A container still
  * provisioned on the host is a refusal: `container teardown` first, so a
  * developer's environment is never cut off by a host verb.
  */
 export function machineDownSteps(spec: HostSpec): Step[] {
   return [
+    ...edgeContainers(spec).map(
+      (name) => ["delete", "docker:container", name] as Step,
+    ),
     ...(spec.gateway
       ? [["delete", "docker:compose", GATEWAY_COMPOSE_PROJECT] as Step]
       : []),
@@ -34,6 +66,16 @@ export function machineDownSteps(spec: HostSpec): Step[] {
 
 export function renderMachineDown(spec: HostSpec): string {
   const dir = machineProvider(spec).hostDir(spec);
+  const server = spec.transport.provider === "ssh";
+  const edge = edgeContainers(spec)
+    .map((name) => `docker rm -f ${name} >/dev/null 2>&1 || true\n`)
+    .join("");
+  const credentials = server
+    ? `rm -rf ${CREDENTIAL_PATHS.map((p) => `"$DIR/${p}"`).join(" ")}\n`
+    : "";
+  const kept = server
+    ? "images, volumes and $DIR are kept, without its credentials"
+    : "images and $DIR are kept";
   return `set -eu
 DIR=${shellQuote(dir)}
 # The label is read per container: \`ps --format\` has no \`.Label\` template on Podman, \`inspect\` has the same one on both engines.
@@ -46,11 +88,11 @@ for c in $(docker ps -a --filter label=com.docker.compose.project.working_dir --
   esac
 done
 if [ -n "$busy" ]; then
-  echo "host down: these containers are still provisioned on this machine; run container teardown for each first:" >&2
+  echo "host down: these containers are still provisioned on ${server ? "the server" : "this machine"}; run container teardown for each first:" >&2
   echo "$busy" >&2
   exit 3
 fi
-${spec.gateway ? `docker compose -p ${GATEWAY_COMPOSE_PROJECT} down --remove-orphans\n` : ""}${spec.ingress.provider === "tailnet" ? `docker rm -f ${TAILNET_CONTAINER} >/dev/null 2>&1 || true\n` : ""}traefik_project="$(docker inspect traefik --format '{{ index .Config.Labels "com.docker.compose.project" }}' 2>/dev/null || true)"
+${edge}${spec.gateway ? `docker compose -p ${GATEWAY_COMPOSE_PROJECT} down --remove-orphans\n` : ""}${spec.ingress.provider === "tailnet" ? `docker rm -f ${TAILNET_CONTAINER} >/dev/null 2>&1 || true\n` : ""}traefik_project="$(docker inspect traefik --format '{{ index .Config.Labels "com.docker.compose.project" }}' 2>/dev/null || true)"
 if [ -n "$traefik_project" ]; then
   docker compose -p "$traefik_project" down --remove-orphans
 else
@@ -60,7 +102,7 @@ if docker network inspect ${TRAEFIK_NETWORK} >/dev/null 2>&1; then
   docker network rm ${TRAEFIK_NETWORK} >/dev/null \
     || { echo "host down: network ${TRAEFIK_NETWORK} is still in use by:" >&2; docker network inspect ${TRAEFIK_NETWORK} --format '{{range .Containers}}{{.Name}} {{end}}' >&2 || true; exit 4; }
 fi
-echo "host down: the gateway${spec.ingress.provider === "tailnet" ? ", its tailnet device" : ""} and Traefik are stopped; images and $DIR are kept${spec.ingress.provider === "tailnet" ? `, and so is the device's state volume (${TAILNET_STATE_VOLUME}; delete the device in the tailnet's admin console too)` : ""}"
+${credentials}echo "host down: the gateway${spec.ingress.provider === "tailnet" ? ", its tailnet device" : ""} and Traefik are stopped; ${kept}${spec.ingress.provider === "tailnet" ? `, and so is the device's state volume (${TAILNET_STATE_VOLUME}; delete the device in the tailnet's admin console too)` : ""}"
 `;
 }
 

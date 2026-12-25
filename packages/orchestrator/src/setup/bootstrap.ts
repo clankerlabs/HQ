@@ -37,6 +37,8 @@ export interface BootstrapDeps {
   nameHost?: () => string[];
   /** Reads the host file and the fleet file; every problem, one line each (empty: both are good). */
   validate: () => Promise<string[]>;
+  /** What a person does about the host's images before `host up`; undefined when nothing is left to say. */
+  images?: () => string | undefined;
   /** The credentials the host reads and which of them the store holds (names only). */
   grants: () => Promise<SetupPlanReport>;
   /** The gated preview of the host program, as text the digest is taken over. */
@@ -187,7 +189,12 @@ export async function runBootstrap(
     report.state = state;
     report.ok = state === "up";
     if (digest) report.digest = digest;
-    report.next = nextSteps(report, deps.host);
+    const images =
+      state === "planned" || state === "up" ? undefined : deps.images?.();
+    report.next = [
+      ...(images ? [images] : []),
+      ...nextSteps(report, deps.host),
+    ];
     return report;
   };
 

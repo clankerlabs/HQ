@@ -3,6 +3,26 @@
 HQ gives your coding agents a place to work. Start with one repository: it takes one command and no server. Add your
 own server when you want places that stay up, and your team when you are ready.
 
+## See it work first
+
+On a Linux machine with the container engine (`docker`), one command makes a container of a public repository, with Claude Code, Codex and the
+Antigravity CLI installed in it. It needs no server and no account, and only this machine reaches it. [Install `hq`](#start-with-one-repository), then:
+
+```sh
+hq try                       # the first run builds the developer image: 10 to 15 minutes and 15 GB of disk
+hq try shell                 # a shell in the container
+hq try down --yes            # removes the container with its files, and stops the host
+```
+
+`hq try <owner>/<name>` takes a public repository of yours, and starts its app when you say how:
+
+```sh
+hq try docker/getting-started-app --setup "npm install" --run "SQLITE_DB_LOCATION=/tmp/todo.db node src/index.js" --serves 3000
+```
+
+Every flag is in [`try`](cli.md#try). It is experimental, and [Known limits](known-limits.md#a-host-on-this-machine) says what a
+host on this machine does not do.
+
 ## Start with one repository
 
 Install `hq`. It needs git and Node.js 22.18 or newer, writes under `~/.local` and asks for no password:
@@ -18,8 +38,9 @@ hq setup repo            # what it found and what it would write; nothing is wri
 hq setup repo --write
 ```
 
-Commit the files it writes. The next cloud agent session of that repository starts with its tools, database,
-environment and dependencies in place. `hq status` says where you are and what comes next.
+Commit the files it writes to the default branch. The next Claude Code cloud session of that repository starts with its tools,
+database, environment and dependencies in place. For Codex, or a session with several repositories, add
+[one setup line](growing.md#1-one-repository) to the environment. `hq status` says where you are and what comes next.
 
 | When you need                             | Run              | What it adds                                                                              |
 | ----------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------- |
@@ -43,7 +64,9 @@ hq container provision --host dev --user you --repo .hq/factory.yml
 ```
 
 The first three only write files, list what is missing and take your yes. `host up` is what changes the server, and
-you run it yourself. Your HQ has to have [built its images](#build-your-images-first) before that. For a server the
+you run it yourself. Your HQ has to have [built its images](#build-your-images-first) before that, so push it to a
+GitHub repository of your own first: the first command reads that repository from `origin` and names its images in the
+host file. For a server the
 engine creates, name another profile: `hq profiles` lists them.
 
 What the commands make, piece by piece, is the rest of this page: a dev-container file in each repository, two files
@@ -74,12 +97,12 @@ Every shape that signs people in needs a GitHub account: the sign-in is a GitHub
 creates with a single approval in a browser on any device, so it asks you for no key. What
 differs is where the machine runs and what you create to reach it:
 
-| Shape                                   | Accounts besides GitHub                                                            | Credentials you create                                                                                                   | What it gives you                                                                                                                                                                                         |
-| --------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **This machine** (`--profile docker`)   | None, and no server: the computer you run `hq` on, Linux with the container engine | None for one container of a public repository; with the sign-in, the GitHub App's one approval                           | Names under `localhost` that only this machine reaches, and the images built on it. **Experimental:** one container of a public repository, with no sign-in, is what has run ([below](#on-this-machine)). |
-| **Reference** (`--profile hetzner`)     | A cloud server host, a DNS and edge account (one zone), a private network          | Three tokens: the server host's, the edge account's (tunnel, DNS and storage scopes), the private network's OAuth client | No public port; an ssh and mosh address for every pod over your private network; the state in a bucket your CI can open. **The one that has run live: start here.**                                       |
-| **Your own server** (`--profile ssh`)   | None: any Ubuntu 24.04 VM, on any cloud or in a rack                               | No API token: an ssh key pair, and one wildcard DNS record you write at any DNS host                                     | Web names behind the sign-in and the app, with the host's own certificates. Pods answer on the web; ssh to a pod over a public address is not built yet. Tested under mocks.                              |
-| **One cloud account** (`--profile aws`) | One account with the instance, address, DNS zone and state                         | One set of credentials for it                                                                                            | The same web names, with the engine creating the server. Tested under mocks.                                                                                                                              |
+| Shape                                   | Accounts besides GitHub                                                            | Credentials you create                                                                                                   | What it gives you                                                                                                                                                                                                                                                           |
+| --------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **This machine** (`--profile docker`)   | None, and no server: the computer you run `hq` on, Linux with the container engine | None for one container of a public repository; with the sign-in, the GitHub App's one approval                           | Names under `localhost` that only this machine reaches, and the images built on it. **Experimental:** one container of a public repository, with no sign-in, is what has run ([`hq try`](#see-it-work-first) does it in one command, [below](#on-this-machine) is by hand). |
+| **Reference** (`--profile hetzner`)     | A cloud server host, a DNS and edge account (one zone), a private network          | Three tokens: the server host's, the edge account's (tunnel, DNS and storage scopes), the private network's OAuth client | No public port; an ssh and mosh address for every pod over your private network; the state in a bucket your CI can open. **The one that has run live: start here.**                                                                                                         |
+| **Your own server** (`--profile ssh`)   | None: any Ubuntu 24.04 VM, on any cloud or in a rack                               | No API token: an ssh key pair, and one wildcard DNS record you write at any DNS host                                     | Web names behind the sign-in and the app, with the host's own certificates. Pods answer on the web; ssh to a pod over a public address is not built yet. Rehearsed from end to end on a virtual machine; no real sign-in yet.                                               |
+| **One cloud account** (`--profile aws`) | One account with the instance, address, DNS zone and state                         | One set of credentials for it                                                                                            | The same web names, with the engine creating the server. Tested under mocks.                                                                                                                                                                                                |
 
 There is no provider for every cloud: a virtual machine on any other cloud is a
 server you already run, so it is the `ssh` profile. Whichever you pick, `hq init host
@@ -110,8 +133,8 @@ can take: one link that seals all the tokens in your browser, with the sealed te
 The machine you run `hq` on can be the host, with no account besides GitHub's and none at all for a public
 repository. The engine builds the images here, starts the reverse proxy on `127.0.0.1` and answers every name under
 `localhost`, so nothing needs a record and nobody else reaches it. It is experimental. There is no workflow, no `Images` run and no app
-to publish. What has run from end to end, in a coding agent's sandbox, is one container of a public repository with
-no sign-in:
+to publish. What runs from end to end, in the engine's CI on a clean machine, is one container of a public repository with
+no sign-in. [`hq try`](#see-it-work-first) does all of it in one command; these are its steps, in an HQ of yours:
 
 ```sh
 hq init host --profile docker
@@ -335,7 +358,8 @@ them in your own registry. A host that comes up before they exist has nothing to
    with cosign by the workflow's own identity, and `factory-base` also gets the tag of its major version (`3`), which moves to each new release.
 3. Name the same namespace in the host spec (`image.namespace`, above), and the repository and branch whose workflow signs
    the images (`image.signedBy`): the host runs an image only with that signature.
-   `hq init host --image-namespace ghcr.io/acme --image-signer acme/hq@main` writes both. The packages are private, so
+   `hq init host` writes both, and the read token below, from your HQ's `origin` when that is a GitHub repository of
+   yours; `--image-namespace ghcr.io/acme --image-signer acme/hq@main` names others. The packages are private, so
    the host also names the read token it pulls with
    (`image.pull.tokenFrom`, a token with `read:packages`; `hq init host --private-images` adds the block). Making a
    package public is your decision, in the package's own settings.
@@ -438,7 +462,7 @@ edge worker on the same DNS and edge provider your host spec already names;
 who serves it is one line of the host spec.
 
 **The host serves it** (`gateway.app.serve: host`): there is nothing to publish. `init host --gateway` writes this
-for the `ssh` and `aws` profiles, where it is tested under mocks; on a `hetzner` host it has run live, and you add
+for the `ssh` profile, where it has started and answered on a virtual machine, and for `aws`, where it is tested under mocks; on a `hetzner` host it has run live, and you add
 the line yourself ([Host specs](hosts.md#the-web-app-on-the-host)).
 
 **You publish it** (`gateway.app.serve: external`, the default, and what `init host --profile hetzner` leaves). Once, create the project, attach `app.<zone>`

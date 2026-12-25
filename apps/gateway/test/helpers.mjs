@@ -1,7 +1,8 @@
 // Shared helpers for the test suites: a server per suite on a free port,
 // an HTTP client, a CLI runner, and small git fixtures.
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { randomInt } from "node:crypto";
+import { cpSync, copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, mkdirSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -16,15 +17,51 @@ export const SERVER_CLI = path.join(projectRoot, "bin", "gateway-server.mjs");
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export function freePort() {
-  return new Promise((resolve, reject) => {
+/** The ports `freePort` picks from: below the range a system hands out by itself (32768 and up on Linux, 49152 elsewhere). */
+export const TEST_PORTS = { from: 20000, to: 32000 };
+
+const canBind = (port) =>
+  new Promise((resolve, reject) => {
     const s = createServer();
-    s.listen(0, "127.0.0.1", () => {
-      const { port } = s.address();
-      s.close(() => resolve(port));
-    });
-    s.on("error", reject);
+    s.once("error", (e) => (e.code === "EADDRINUSE" || e.code === "EACCES" ? resolve(false) : reject(e)));
+    s.listen(port, "127.0.0.1", () => s.close(() => resolve(true)));
   });
+
+// The ports the test processes of this machine have taken, one file each. Asking whether a port can be bound is not
+// enough: a port picked for a server that starts a second later looks free to the test file beside it, and the second
+// server on it dies while the first one answers its health check, so a test would go on against another test's server.
+const CLAIMS = path.join(tmpdir(), "cb-test-ports");
+const CLAIM_MAX_AGE_MS = 60 * 60 * 1000;
+const claimed = new Set();
+process.once("exit", () => {
+  for (const file of claimed) rmSync(file, { force: true });
+});
+
+/** Takes a port for this process until it exits: true for one process only. A claim a killed process left ends after an hour. */
+function claimPort(port) {
+  mkdirSync(CLAIMS, { recursive: true });
+  const file = path.join(CLAIMS, String(port));
+  const age = Date.now() - (statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? Date.now());
+  if (age > CLAIM_MAX_AGE_MS && !claimed.has(file)) rmSync(file, { force: true });
+  try {
+    writeFileSync(file, String(process.pid), { flag: "wx" });
+  } catch (e) {
+    if (e.code === "EEXIST") return false;
+    throw e;
+  }
+  claimed.add(file);
+  return true;
+}
+
+// A port nothing listens on and no other test was given, for a server that binds it a moment later. Not `listen(0)`: that
+// port comes from the range every outgoing connection and every other `listen(0)` draws from, so the test files running
+// beside this one can be given it before workerd binds it ("Address already in use"). `pick` is for the test of this.
+export async function freePort(pick = () => randomInt(TEST_PORTS.from, TEST_PORTS.to)) {
+  for (let tries = 0; tries < 50; tries += 1) {
+    const port = pick();
+    if (claimPort(port) && (await canBind(port))) return port;
+  }
+  throw new Error(`no free port found between ${TEST_PORTS.from} and ${TEST_PORTS.to}`);
 }
 
 export function tmp(prefix = "cb-test-") {
@@ -54,6 +91,7 @@ export const fakeAcpEnv = (env = {}) => ({
   FAKE_ACP_SAY: "",
   FAKE_ACP_SAY_BY: "",
   FAKE_ACP_RELAY: "",
+  FAKE_ACP_BETWEEN: "",
   FAKE_CREDS: "",
   FAKE_ACP_NEW_DELAY_MS: "",
   ...env,
@@ -117,7 +155,15 @@ export async function testServer({ github = {}, secrets = {}, tunables = {}, clu
   }
   child.stdout.on("data", (d) => (log += d));
   child.stderr.on("data", (d) => (log += d));
-  await waitForServer(url, { child });
+  try {
+    await waitForServer(url, { child });
+  } catch (e) {
+    // Its last words may arrive after its exit: they are all read once its streams have closed.
+    const closed = new Promise((r) => child.once("close", r));
+    child.kill("SIGKILL");
+    await Promise.race([closed, sleep(2000)]);
+    throw new Error(`${e.message}: ${log.trim().slice(-2000) || "it said nothing"}`, { cause: e });
+  }
   return {
     url,
     appUrl: app ? `http://127.0.0.1:${appPort}` : null,

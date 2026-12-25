@@ -2,7 +2,7 @@
 
 hq is open source, under the [Apache-2.0 licence](../LICENSE): read it, run it on your own machines, change it and
 redistribute it. The [README](../README.md) is the short version, [NOTICE](../NOTICE) lists the packages it builds on,
-and [CONTRIBUTING.md](../CONTRIBUTING.md) says how to send a change.
+and [CONTRIBUTING.md](../CONTRIBUTING.md) says how to open a good issue.
 
 ## Start here
 

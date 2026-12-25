@@ -159,6 +159,7 @@ import {
   type ProvisionMachineEgress,
 } from "./machine-egress.js";
 import { dq, heredoc } from "./script-text.js";
+import { releaseLine, wakeLine } from "./sleep.js";
 import {
   concurrencyKey,
   containerPaths,
@@ -1685,7 +1686,7 @@ function podMembersFor(
   });
 }
 
-async function openPod(
+export async function openPod(
   input: PodInput,
   deps: ContainerDeps,
   opts: { verb: "provision" | "sync" | "teardown" | "purge" | "select" },
@@ -2299,6 +2300,8 @@ export interface PodHostState {
   podCount?: number | undefined;
   /** Free GiB on the disk that holds the pods' volumes (`disk-free-gib=`): the host's `pods.minFreeGib` is measured against it. */
   diskFreeGib?: number | undefined;
+  /** The pod sleeps (`pod-asleep=`, sleep.ts): everything of it but `net` is stopped until somebody comes back. */
+  asleep?: true | undefined;
   /**
    * What the host's shell made of the record when it was read (`absent` when there is none): the
    * fields a plan is made from — presence, version, phase, the ssh ledger, the started members,
@@ -2353,6 +2356,19 @@ export class PodGoneError extends Error {
 }
 
 /**
+ * An unattended provision met a pod that is asleep (`sync.sleep`): nobody is there to need the new
+ * files, so it is left asleep. Thrown after the owner's access was checked, so a person who left is still found.
+ */
+export class PodAsleepError extends Error {
+  constructor(readonly project: string) {
+    super(
+      `pod ${project} is asleep: nothing was changed; the next sync after it wakes converges it, or its developer's own \`provision\` does`,
+    );
+    this.name = "PodAsleepError";
+  }
+}
+
+/**
  * Read back, BEFORE rendering, what a provision must not mint anew: the
  * record (whose `selected` the host-side choice honours and whose member
  * hostnames give the DNS prune set) and each member's REST token and
@@ -2368,10 +2384,16 @@ function podStateScript(
     engine?: ContainerEngineId | undefined;
     /** The `env.minted` names of each member, by service: their kept values are read from the member's env file. */
     minted?: Readonly<Record<string, readonly string[]>> | undefined;
+    /** The verb needs the pod running: a sleeping one wakes before it is read. */
+    wakeFor?: { project: string; verb: "sync" | "select" } | undefined;
   } = {},
 ): string {
   const lines = [
     `set -u`,
+    ...(opts.wakeFor
+      ? [wakeLine(paths, opts.wakeFor.project, opts.wakeFor.verb).trimEnd()]
+      : []),
+    `if [ -f ${shellQuote(paths.sleep.asleep)} ]; then echo "pod-asleep=1"; fi`,
     POD_DIGEST_FN,
     `if [ -f ${shellQuote(paths.record)} ]; then echo "pod-record-begin"; cat ${shellQuote(paths.record)}; echo; echo "pod-record-end"; fi`,
     `echo "pod-record-digest=$(pod_digest ${shellQuote(paths.record)})"`,
@@ -2493,6 +2515,7 @@ export function parsePodState(output: string): PodHostState {
   if (count !== undefined) state.podCount = Number(count);
   const free = /^disk-free-gib=(\d+)$/m.exec(output)?.[1];
   if (free !== undefined) state.diskFreeGib = Number(free);
+  if (/^pod-asleep=1$/m.test(output)) state.asleep = true;
   const slot = /^pod-egress-slot=(\d+|full|locked)$/m.exec(output)?.[1];
   if (slot === "full" || slot === "locked") state.egressSlot = slot;
   else if (slot !== undefined) state.egressSlot = Number(slot);
@@ -2954,7 +2977,7 @@ install_mv ${q(paths.netEnv)} || true
     parts.push(`# UNATTENDED: images refreshed (nothing restarts), then up WITHOUT recreating any running container —
 # net first (members wait for it healthy), a stopped or added member starts; --remove-orphans drops a departed member's container (volumes stay).
 ${compose} pull --quiet || echo "::warning::image pull failed — the running images stand; the next run retries"
-${compose} up -d --no-recreate --remove-orphans
+${releaseLine(paths, project)}${compose} up -d --no-recreate --remove-orphans
 # What a developer's provision would restart: a member whose files changed (its container id
 # unchanged, so the plain up left it), and any container whose image the pull moved past.
 STALE=""
@@ -2985,7 +3008,7 @@ fi
   } else {
     parts.push(`# net first (members wait for it healthy), every member; --remove-orphans drops a departed member's container (volumes stay).
 ${compose} pull --quiet
-${compose} up -d --remove-orphans
+${releaseLine(paths, project)}${compose} up -d --remove-orphans
 # The image this pull replaced is dangling now; it stays on the root disk
 # otherwise (a full disk breaks the host's gateway).
 docker image prune -f >/dev/null 2>&1 || true
@@ -3366,6 +3389,8 @@ async function provisionPodOn(
       assertPodVerb(hostState, "provision", pod.project);
     if (options.unattended && hostState === "absent")
       throw new PodGoneError(pod.project);
+    if (options.unattended && !options.start && state.asleep)
+      throw new PodAsleepError(pod.project);
     // A start a run left in the record (pod-member-start.machine.ts) is finished before this
     // plan is made: verified and promoted, or reverted. The cron runs beside a developer's
     // select, so it leaves a start younger than any run could be alone and carries its intent.
@@ -4156,6 +4181,7 @@ export async function selectPod(
         podStateScript(
           paths,
           ctx.planned.kept.map((m) => m.plan.service),
+          { wakeFor: { project: ctx.pod.project, verb: "select" } },
         ),
       ),
     );
@@ -4391,6 +4417,7 @@ export async function syncPod(
         podStateScript(
           paths,
           ctx.planned.kept.map((m) => m.plan.service),
+          { wakeFor: { project: ctx.pod.project, verb: "sync" } },
         ),
       ),
     );
@@ -4551,6 +4578,7 @@ if [ "$(jq -r '.phase // ""' ${q(paths.record)} 2>/dev/null || echo "")" != "tea
   exit 0
 fi
 `);
+  parts.push(releaseLine(paths, project));
   // The record is read HERE, under the flock: what the engine removes
   // from DNS and the tailnet is what the host held when the pod came down, not
   // what an earlier read saw. A pod's record is then marked `tearing-down`
@@ -4618,7 +4646,7 @@ export function podCloseScript(c: {
   project: string;
 }): string {
   const q = shellQuote;
-  return `${lockPreamble(c.paths, "close")}if [ -f ${q(c.paths.compose)} ]; then
+  return `${lockPreamble(c.paths, "close")}${releaseLine(c.paths, c.project)}if [ -f ${q(c.paths.compose)} ]; then
   ${podComposeCmd(c.paths, c.project)} stop
   echo "pod-closed=${dq(c.project)}"
 else

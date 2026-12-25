@@ -1239,7 +1239,7 @@ maybe("`sandbox pointers`", () => {
       `pointers in ${tmp}: the HQ is ./hq (5 written, 0 kept, 0 skipped)`,
     );
     expect(read("AGENTS.md")).toContain("The HQ is `./hq`");
-    expect(read("AGENTS.md")).toContain("cd hq && pnpm hq status --brief");
+    expect(read("AGENTS.md")).toContain("node hq/packages/hq/bin/hq.mjs ready");
     expect(read("CLAUDE.md")).toBe(
       "@AGENTS.md\n@hq/AGENTS.md\n\n<!-- written by `hq sandbox pointers`; the HQ is ./hq -->\n",
     );

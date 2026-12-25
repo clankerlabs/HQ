@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { declareMachineImages } from "../src/runtime/compose/images.js";
 import { installMocks, runProgram } from "./helpers/host-pulumi-mock.js";
 
@@ -119,13 +120,27 @@ describe("the images stage", () => {
     expect(types).not.toContain("docker:index/image:Image");
     const command = plain(run.byName("images").inputs) as {
       create: string;
+      update: string;
+      stdin: string;
       triggers: string[];
     };
-    expect(command.create).toContain("--build-context egress=");
-    expect(command.create).toContain("/etc/corp/ca.pem");
-    expect(command.create).toContain(
+    expect(command.stdin).toContain("--build-context egress=");
+    expect(command.stdin).toContain("/etc/corp/ca.pem");
+    expect(command.stdin).toContain(
       "export HTTPS_PROXY='http://proxy.corp:3128'",
     );
     expect(command.triggers).toEqual(["0123abc", "7"]);
+    // The provider runs the command with /bin/sh, which is dash on Debian and Ubuntu and has no
+    // `pipefail`: the script has to reach a bash, with the proxy's address on no command line.
+    expect(command.update).toBe(command.create);
+    expect(command.create).not.toContain("proxy.corp");
+    const ran = spawnSync("/bin/sh", ["-c", command.create], {
+      input: 'set -euo pipefail\n[ -n "$BASH_VERSION" ] && echo in bash\n',
+      encoding: "utf8",
+    });
+    expect({ status: ran.status, out: ran.stdout }).toEqual({
+      status: 0,
+      out: "in bash\n",
+    });
   });
 });

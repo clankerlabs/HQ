@@ -137,7 +137,8 @@ const EGRESS_HOSTS = `  egress hosts --host <id> [--fleet ${FLEET_FILE}] [--devc
 const HOST_COST = `  host cost --host <id> [--json]                what the host's machine may cost in a month (the rate for its
                                                    place/size in budget.hourlyUsd × 730 hours, plus its disk at
                                                    budget.diskUsdPerGbMonth) against budget.monthlyUsd; exit 1 over it`;
-const HOST_DOWN = `  host down --host <id> (--yes | --dry-run)  destroys the host; --dry-run lists the steps`;
+const HOST_DOWN = `  host down --host <id> (--yes | --dry-run)  destroys the host; --dry-run lists the steps
+                                                   (a server of your own stays: what \`host up\` started on it is stopped)`;
 const TAILNET_CLEANUP = `  tailnet cleanup --host <id> --names <name,...>  exact operator-selected registrations only`;
 const C_PROVISION = `  container provision --host <id> --user <login> [--repo ${FLEET_FILE}] [--entry <owner/name>] [--from-checkpoint <id>]
                                                    --from-checkpoint: start the container (a pod: the checkpoint's member)
@@ -179,6 +180,16 @@ const POD_RUN_PLAN = `  pod run --plan [--dir <folder>] [--env NAME]… [--json]
                                                    the files pod run would send and whether the size and deletion guards
                                                    let it; sends nothing`;
 const POD_RUNS = `  pod runs [--run <id>] [--json]                   the runs recorded in .hq/runs, newest first (one with --run)`;
+const POD_SLEEP = `  pod sleep|wake --host <id> --user <login> [--repo ${FLEET_FILE}] [--json]
+                                                   put your pod to sleep now, or start one that sleeps; nothing is
+                                                   removed either way, and only where the fleet sets sync.sleep`;
+const POD_KEEP = `  pod keep-awake --host <id> --user <login> [--for 4h] [--repo ${FLEET_FILE}] [--json]
+                                                   your pod does not sleep until then (at most 7d); --for 0 ends it`;
+const F_SLEEP = `  fleet sleep --host <id> [--json]                 which pods sleep, when each was last in use and by what, when it
+                                                   goes to sleep if nothing uses it, and the last lines of the host's
+                                                   log about it; reads only`;
+const HOST_WAKE = `  host wake --host <id>                        start a server that stopped itself because every pod on it slept
+                                                   (sync.sleep.stopServer), and wait until it answers`;
 const C_NOTE = `                                             (--repo: a devcontainer.json or a fleet file — then
                                               --entry names the fleet entry; --by: offboarding, as an org admin)`;
 const POD_HEADER = `  On a fleet with a \`pod:\` block (the developer's POD), the container verbs act on the WHOLE pod:`;
@@ -292,12 +303,18 @@ const APP_LINK = `  setup app link --host <id> --purpose <purpose> --repository 
                                                    release holds contents write, metadata read (docs/github-apps.md)`;
 const APP_ACCEPT = `  setup app accept --host <id> --purpose <purpose> --repository <owner/name> [...]   the sealed code on stdin: exchange it, store <purpose>AppId and <purpose>AppPrivateKey, verify`;
 const GHAPP_CHECK = `  setup github-app --host <id> --check [--fleet <${FLEET_FILE}>]   is the stored App installed on every repository the fleet lists (exit 1 if not)`;
-const SETUP_REPO = `  setup repo [<folder>] [--name <name>] [--port <label>=<number>[:public][:<health path>] …] [--write] [--json]
-                                                   one repository, no server: every cloud agent session of it starts set
-                                                   up. Reads what it needs from its own files, and writes its dev-container
-                                                   file (when it has none), the setup script made from it, the hook that runs
-                                                   it and, where needed, a line of .gitignore. Shows the files; --write
-                                                   writes them`;
+const SETUP_REPO = `  setup repo [<folder>] [--name <name>] [--port <label>=<number>[:public][:<health path>] …]
+             [--script short|whole] [--no-check] [--pull-request] [--write] [--json]
+                                                   one repository, no server: its cloud agent sessions can start set up.
+                                                   Reads what it needs from its own files, and writes its dev-container
+                                                   file (when it has none), a short setup script that names one release of
+                                                   HQ by its commit, the hook that runs it, a GitHub check that proves it
+                                                   and, where needed, a line of .gitignore. Shows the files; --write
+                                                   writes them; --pull-request --write puts them in one pull request of
+                                                   its own origin instead`;
+const SETUP_REPO_REMOVE = `  setup repo [<folder>] --remove [--pull-request] [--write] [--json]
+                                                   takes out what setup repo wrote and keeps what a person edited`;
+const SETUP_REPO_PRINT = `  setup repo [<folder>] --print [--name <name>]     the whole setup script on stdout: what the short one runs`;
 const SETUP_FLEET = `  setup fleet --repo <owner/name>[@<ref>] [--repo …] (--users <login,login,…> | --org <organisation>)
               [--workspace <owner/name>[@<ref>] …] [--default <owner/name>] [--dir <HQ folder, default .hq>] [--write] [--json]
                                                    several repositories in one HQ: writes the fleet file (or adds the
@@ -419,7 +436,7 @@ const INIT_HOST = `  init host --profile docker|kind [--id <id>, default local] 
                                                    cloud), the reference host (hetzner) or one AWS account (aws); checked
                                                    against the schema, never overwrites, and lists the secrets still to store;
                                                    --gateway adds the sign-in service's block (people's sign-in, the pods' coordination)
-                                                   --image-namespace writes image.namespace: where your own image pipeline pushes (default: this replica's, with a next step)
+                                                   --image-namespace writes image.namespace: where your own image pipeline pushes (default: this HQ's GitHub owner, read from origin, with the signer and --private-images)
                                                    --image-signer writes image.signedBy: the repository and branch whose images.yml signs them (acme/hq@main) (required with --image-namespace)
                                                    --private-images adds image.pull: the images are private, so the host stores a registry read token
   init host --profile kubernetes --id <id> --context <kubeconfig context> --zone <dns zone> [--dir <HQ folder, default .hq>]
@@ -512,6 +529,15 @@ const WHERE = `  where [--host <id>] [--skip-hosts] [--json]      what this plac
                                                    machine runs with, which hosts of egress hosts answer, whether the
                                                    home folder survives and a browser is here; the place to use, and
                                                    the next command. Changes nothing`;
+const TRY = `  try [<owner>/<name>] [--port <n>] [--setup "<command>"] [--run "<command>" --serves <n>] [--verbose]
+                                                   HQ on this machine in one command: Linux with Docker, no server and no account.
+                                                   Builds the developer image (10 to 15 minutes, the first time), starts the host and
+                                                   makes a container of a public repository (default: octocat/Hello-World), under
+                                                   localhost only. --run starts its app, which listens on --serves on 0.0.0.0 and
+                                                   answers / with 200 (default: a web server of its files); --setup runs once before
+                                                   it; --port is the local port the names answer on, when 80 is taken`;
+const TRY_SHELL = `  try shell [<name>] [-- <command>]                a shell in the trial's container, or one command in it`;
+const TRY_DOWN = `  try down --yes [--verbose]                       remove the trial: its containers with their files, and the host; the image stays`;
 const PROFILES = `  profiles [--json]                                the host profiles: each one's machine, runtime and transport, what it gives
                                                    (gateway, tailnet, pod run, gpu, arch) and what doctor --host checks`;
 
@@ -714,6 +740,14 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
       (require("./host/verbs.js") as typeof import("./host/verbs.js"))
         .hostMoveVerb,
   },
+  "host wake": {
+    summary: "start a server that stopped itself while every pod slept",
+    usage: [HOST_WAKE],
+    options: { ...HOST },
+    load: async () =>
+      (require("./container/verbs.js") as typeof import("./container/verbs.js"))
+        .hostWakeVerb,
+  },
   "host images": {
     summary: "build a host's images on this machine",
     usage: [HOST_IMAGES],
@@ -880,6 +914,30 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
     load: async () =>
       (require("./container/verbs.js") as typeof import("./container/verbs.js"))
         .containerCachePruneVerb,
+  },
+  "pod sleep": {
+    summary: "put your pod to sleep now; nothing is removed",
+    usage: [POD_SLEEP],
+    options: { ...HOST, ...JSON_FLAG, user: str, repo: str },
+    load: async () =>
+      (require("./container/verbs.js") as typeof import("./container/verbs.js"))
+        .podSleepVerb,
+  },
+  "pod wake": {
+    summary: "start a pod that sleeps",
+    usage: [POD_SLEEP],
+    options: { ...HOST, ...JSON_FLAG, user: str, repo: str },
+    load: async () =>
+      (require("./container/verbs.js") as typeof import("./container/verbs.js"))
+        .podWakeVerb,
+  },
+  "pod keep-awake": {
+    summary: "keep your pod from sleeping for some time",
+    usage: [POD_KEEP],
+    options: { ...HOST, ...JSON_FLAG, user: str, repo: str, for: str },
+    load: async () =>
+      (require("./container/verbs.js") as typeof import("./container/verbs.js"))
+        .podKeepAwakeVerb,
   },
   "pod run": {
     summary:
@@ -1093,6 +1151,15 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
       (require("./container/verbs.js") as typeof import("./container/verbs.js"))
         .fleetSyncVerb,
   },
+  "fleet sleep": {
+    summary:
+      "which pods sleep, when each was last in use and when it goes to sleep",
+    usage: [F_SLEEP],
+    options: { ...HOST, ...JSON_FLAG },
+    load: async () =>
+      (require("./container/verbs.js") as typeof import("./container/verbs.js"))
+        .fleetSleepVerb,
+  },
   "fleet status": {
     summary: "every fleet entry and the pods that hold it",
     usage: [F_STATUS],
@@ -1197,9 +1264,19 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
         .setupAppAcceptVerb,
   },
   "setup repo": {
-    summary: "one repository ready in every cloud agent session",
-    usage: [SETUP_REPO],
-    options: { name: str, port: strs, write: bool, ...JSON_FLAG },
+    summary: "one script that sets up a repository's cloud agent sessions",
+    usage: [SETUP_REPO, SETUP_REPO_REMOVE, SETUP_REPO_PRINT],
+    options: {
+      name: str,
+      port: strs,
+      script: str,
+      "no-check": bool,
+      "pull-request": bool,
+      remove: bool,
+      print: bool,
+      write: bool,
+      ...JSON_FLAG,
+    },
     load: async () =>
       (require("./setup/repo.js") as typeof import("./setup/repo.js"))
         .setupRepoVerb,
@@ -1606,6 +1683,39 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
     load: async () =>
       (require("./doctor-verbs.js") as typeof import("./doctor-verbs.js"))
         .doctorVerb,
+  },
+  try: {
+    summary: "HQ on this machine, in one command",
+    usage: [TRY, TRY_SHELL, TRY_DOWN],
+    options: {
+      port: str,
+      setup: str,
+      run: str,
+      serves: str,
+      verbose: bool,
+    },
+    load: async () => {
+      const m = require("./try.js") as typeof import("./try.js");
+      return (ctx) => m.tryVerb(ctx);
+    },
+  },
+  "try shell": {
+    summary: "a shell in the trial's container",
+    usage: [TRY_SHELL],
+    options: {},
+    load: async () => {
+      const m = require("./try.js") as typeof import("./try.js");
+      return (ctx) => m.tryShellVerb(ctx);
+    },
+  },
+  "try down": {
+    summary: "remove the trial",
+    usage: [TRY_DOWN],
+    options: { yes: bool, verbose: bool },
+    load: async () => {
+      const m = require("./try.js") as typeof import("./try.js");
+      return (ctx) => m.tryDownVerb(ctx);
+    },
   },
   profiles: {
     summary: "the host profiles, as data",

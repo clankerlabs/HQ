@@ -1,5 +1,7 @@
+import * as fs from "node:fs";
 import { enginePin, renderPinNote } from "./engine-pin.js";
 import { FLEET_DIR } from "./fleet/fleet-file.js";
+import { hqImages, imagesStep } from "./hq-images.js";
 import {
   renderInitDevcontainer,
   initDevcontainer,
@@ -67,13 +69,15 @@ export async function initVerb(ctx: VerbContext): Promise<number> {
 
 export async function initHostVerb(ctx: VerbContext): Promise<number> {
   const { io } = ctx;
-  const r = initHost(
-    await withAccountFromToken(
-      hostInitOptions(ctx.flags, engineDeps(io).root, io.env),
-      io,
-      engineDeps(io).fetch,
-    ),
+  const deps = engineDeps(io);
+  const opts = await withAccountFromToken(
+    hostInitOptions(ctx.flags, deps.root, io.env),
+    io,
+    deps.fetch,
   );
+  const r = initHost(opts);
+  const images = r.spec && imagesStep(r.spec, opts.dir);
+  if (images) r.next.unshift(images);
   (r.ok ? io.out : io.err)(renderInitHost(r));
   return r.ok ? 0 : 1;
 }
@@ -104,11 +108,17 @@ export async function initWorkflowVerb(ctx: VerbContext): Promise<number> {
 export async function initDevcontainerVerb(ctx: VerbContext): Promise<number> {
   const { flags, io } = ctx;
   const str = (n: string) => flagString(flags, n);
+  // Run in an HQ, the base image is the one that HQ builds; a repository on its own has no HQ to ask.
+  const { root } = engineDeps(io);
+  const own =
+    str("image") === undefined && fs.existsSync(root)
+      ? hqImages(root)?.namespace
+      : undefined;
   const r = initDevcontainer({
     dir: str("dir") ?? ".",
     name: str("name"),
     image: str("image"),
-    imageNamespace: str("image-namespace"),
+    imageNamespace: str("image-namespace") ?? own,
     ports: flagValues(flags, "port"),
     postgres: flags.postgres === true,
     engine: str("engine"),
@@ -184,10 +194,21 @@ export function hostInitOptions(
 ): InitHostOptions {
   const str = (n: string) => flagString(flags, n);
   const ci = (env.CI ?? "").trim().toLowerCase();
+  const dir = str("dir") ?? root;
+  const profile = str("profile");
+  // A server's images are the ones this HQ's own repository builds, unless the person names others.
+  // GitHub makes a package private, so the host also needs the token that reads them.
+  const own =
+    profile !== undefined &&
+    !["docker", "kind"].includes(profile) &&
+    str("image-namespace") === undefined &&
+    str("image-signer") === undefined
+      ? hqImages(dir)
+      : undefined;
   return {
     // The HQ folder (`root`): every host verb reads `hosts/<id>.yml` there.
-    dir: str("dir") ?? root,
-    profile: str("profile"),
+    dir,
+    profile,
     id: str("id"),
     zone: str("zone"),
     email: str("email"),
@@ -204,9 +225,9 @@ export function hostInitOptions(
     gateway: flags.gateway === true,
     tailnet: str("tailnet"),
     gatewayTag: str("gateway-tag"),
-    imageNamespace: str("image-namespace"),
-    imageSigner: str("image-signer"),
-    privateImages: flags["private-images"] === true,
+    imageNamespace: own?.namespace ?? str("image-namespace"),
+    imageSigner: own?.signer ?? str("image-signer"),
+    privateImages: own !== undefined || flags["private-images"] === true,
     port: str("port"),
     context: str("context"),
     allowExecPlugins: flags["allow-exec-plugins"] === true,

@@ -8,7 +8,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { spawn } from "node:child_process";
-import { SERVER_CLI, freePort, testServer, tmp, waitFor } from "./helpers.mjs";
+import { randomInt } from "node:crypto";
+import { createServer } from "node:net";
+import { SERVER_CLI, TEST_PORTS, freePort, testServer, tmp, waitFor } from "./helpers.mjs";
 import { LAUNCHER, launcherStep } from "../lib/launcher-machine.mjs";
 import { createLauncher, STOP_TIMEOUT_MS } from "../lib/launcher.mjs";
 import { boardsHealth } from "../src/boards.js";
@@ -220,6 +222,37 @@ test("/healthz is green on a running server, and only once the list of boards ha
     await srv.stop();
     srv.cleanup();
   }
+});
+
+test("a test server's port is one nothing holds, outside the range the system hands out by itself", async () => {
+  const port = await freePort();
+  assert.ok(port >= TEST_PORTS.from && port < TEST_PORTS.to, String(port));
+  const holder = createServer();
+  // A port the system picked: held, and never given to a test.
+  await new Promise((r) => holder.listen(0, "127.0.0.1", r));
+  try {
+    const held = holder.address().port;
+    const picks = [held];
+    const next = await freePort(() => picks.shift() ?? randomInt(TEST_PORTS.from, TEST_PORTS.to));
+    assert.equal(picks.length, 0);
+    assert.notEqual(next, held, "a port that is held is passed over");
+  } finally {
+    holder.close();
+  }
+});
+
+test("a port is given to one test only, also before its server listens and in another process", async () => {
+  const port = await freePort();
+  const again = [port];
+  const pick = () => again.shift() ?? randomInt(TEST_PORTS.from, TEST_PORTS.to);
+  assert.notEqual(await freePort(pick), port, "in this process");
+  const helpers = new URL("./helpers.mjs", import.meta.url).href;
+  const script = `const { freePort } = await import(${JSON.stringify(helpers)}); await freePort(() => ${port}).then((p) => console.log("given", p), (e) => console.log(e.message));`;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", script], { stdio: ["ignore", "pipe", "inherit"] });
+  let out = "";
+  child.stdout.on("data", (d) => (out += d));
+  await new Promise((r) => child.once("close", r));
+  assert.match(out, /^no free port found/, "in another process");
 });
 
 /** The CLI as the container runs it. */

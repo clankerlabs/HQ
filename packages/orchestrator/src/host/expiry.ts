@@ -29,8 +29,8 @@ import type { ExpiryStatus } from "./expiry.machine.js";
  *
  * Only a host that is this machine and keeps its state in the run's folder (`state.orchestrator.backend:
  * ephemeral`) carries an expiry (`hasExpiry`): its state ends with it, so the folder the timer reads lives as
- * long as the host does. A developer's pod keeps no
- * timer: `fleet sync` only reports a pod that has been idle for long (`sync.idleReportDays`).
+ * long as the host does. A developer's pod
+ * has no end: at most it sleeps while nobody uses it (container/sleep.ts).
  */
 
 /** The default life of an ephemeral host: the longest a CI job runs on a hosted runner is six hours. */
@@ -47,20 +47,30 @@ const UNITS: Readonly<Record<string, number>> = {
   d: 86400,
 };
 
-/** `--ttl 2h`: a whole number of seconds, minutes, hours or days (`45s`, `90m`, `2h`, `1d`), at most seven days. */
-export function parseTtl(text: string): number {
+/** `2h`: a whole number of seconds, minutes, hours or days (`45s`, `90m`, `2h`, `1d`), at most seven days. */
+export function parseDuration(
+  text: string,
+  flag: string,
+  why = "the longest it takes",
+): number {
   const m = /^([1-9][0-9]{0,6})([smhd])$/.exec(text.trim());
   if (!m)
     throw new ActionNeededError(
-      `--ttl \`${text}\` is not a duration: a whole number and one unit, \`45s\`, \`90m\`, \`2h\` or \`1d\` (at most 7d)`,
+      `${flag} \`${text}\` is not a duration: a whole number and one unit, \`45s\`, \`90m\`, \`2h\` or \`1d\` (at most 7d)`,
     );
   const seconds = Number(m[1]) * UNITS[m[2]!]!;
   if (seconds > MAX_TTL_SECONDS)
-    throw new ActionNeededError(
-      `--ttl ${text} is more than 7d: a host that should live that long is not an ephemeral host (a host whose state is not \`ephemeral\` has no end of its own)`,
-    );
+    throw new ActionNeededError(`${flag} ${text} is more than 7d: ${why}`);
   return seconds;
 }
+
+/** `--ttl 2h`. */
+export const parseTtl = (text: string): number =>
+  parseDuration(
+    text,
+    "--ttl",
+    `a host that should live that long is not an ephemeral host (a host whose state is not \`ephemeral\` has no end of its own)`,
+  );
 
 /** Does this host carry an expiry? One that is this machine and whose state ends with the run (`state.orchestrator.backend: ephemeral`). */
 export function hasExpiry(spec: HostSpec): boolean {

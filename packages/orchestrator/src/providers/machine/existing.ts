@@ -45,6 +45,14 @@ if ! command -v docker >/dev/null 2>&1; then
   apt-get update -qq && apt-get install -y -qq curl jq ca-certificates gnupg
 ${INSTALL_DOCKER.replace(/^/gm, "  ")}
 fi
+# A server whose owner put Docker there may lack the two other tools the converge runs.
+if ! command -v jq >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
+  apt-get update -qq && apt-get install -y -qq curl jq ca-certificates
+fi
+if ! docker compose version >/dev/null 2>&1; then
+  echo "::error::this server has Docker without its compose plugin: install it (apt-get install docker-compose-plugin with Docker's own packages, docker-compose-v2 with Ubuntu's docker.io) and run this again" >&2
+  exit 1
+fi
 # Missing, or older than the hybrid post-quantum key exchange needs: installed (or updated) from the stable repository.
 if ! command -v tailscale >/dev/null 2>&1 || ! version_at_least "$(tailscale_version)" ${TAILSCALE_MIN_VERSION}; then
   apt-get update -qq && apt-get install -y -qq curl ca-certificates gnupg

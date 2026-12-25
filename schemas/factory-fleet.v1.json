@@ -3888,10 +3888,87 @@
           "maximum": 3650
         },
         "idleReportDays": {
-          "description": "`fleet sync` says in its summary which running pods have had no file written in their workspace for this many days. Report only: a developer's pod keeps no time limit and nothing is stopped or removed. Absent: not reported. (An ephemeral host, whose state is `ephemeral`, is the one thing with a hard end: `host up --ttl`.)",
+          "description": "`fleet sync` says in its summary which running pods have had no file written in their workspace for this many days. Report only: nothing is stopped or removed (`sleep` is what stops an idle pod). Absent: not reported. (An ephemeral host, whose state is `ephemeral`, is the one thing with a hard end: `host up --ttl`.)",
           "type": "integer",
           "minimum": 1,
           "maximum": 3650
+        },
+        "sleep": {
+          "description": "Pods nobody uses go to sleep and wake when somebody comes back. Absent: no pod ever sleeps. A host's own timer looks every minute; `fleet sync` installs it, changes it and, when this is removed, wakes every pod and takes it away. A sleeping pod keeps its volumes, files, name and ssh port. Needs a `pod:` block and a server run by systemd.",
+          "type": "object",
+          "properties": {
+            "afterMinutes": {
+              "default": 60,
+              "description": "How long nothing of a pod must have been in use before it sleeps: no ssh session, no program started from a terminal, no `pod run`, almost no processor time and almost no traffic. What the host cannot measure counts as in use. Default 60.",
+              "type": "integer",
+              "minimum": 10,
+              "maximum": 10080
+            },
+            "mode": {
+              "default": "stop",
+              "description": "`stop` (the default) puts the pod to sleep: every container of it but its network one is stopped, and nothing is removed. `watch` stops nothing: the host only records when a pod would have slept and when it was next used (`hq fleet sleep`).",
+              "type": "string",
+              "enum": [
+                "watch",
+                "stop"
+              ]
+            },
+            "wakeOnSsh": {
+              "default": true,
+              "description": "The first ssh connection to a sleeping pod wakes it and goes on once it is up. `false`: only a verb (`pod wake`, `container provision`) or the schedule wakes it.",
+              "type": "boolean"
+            },
+            "wake": {
+              "description": "Wake every sleeping pod at a time of day, so it is up before its owner is. Absent: no schedule.",
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "string",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                  "description": "The time of day the pods wake, `HH:MM`."
+                },
+                "days": {
+                  "default": [
+                    "mon",
+                    "tue",
+                    "wed",
+                    "thu",
+                    "fri"
+                  ],
+                  "description": "On which days. Default: Monday to Friday.",
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "mon",
+                      "tue",
+                      "wed",
+                      "thu",
+                      "fri",
+                      "sat",
+                      "sun"
+                    ]
+                  }
+                },
+                "timezone": {
+                  "default": "UTC",
+                  "description": "The time zone `at` is in. Default `UTC`.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at"
+              ],
+              "additionalProperties": false
+            },
+            "stopServer": {
+              "default": false,
+              "description": "With `mode: stop`: the server stops itself once every pod on it has slept for fifteen minutes. Only where a stopped server ends the bill for the machine (`machine.provider: aws`; its disk is still billed) and only on a host without the gateway. Nothing on the host can wake it then: `hq host wake` starts it, so it cannot go with `wake`.",
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
         },
         "concurrency": {
           "description": "How many pods `fleet sync` converges at the same time. Each pod is already under its own lock, so this only bounds the load on the host and on the services every pod asks. Default 4.",

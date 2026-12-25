@@ -29,6 +29,9 @@ export const CLOUDFLARED_IMAGE_PINNED = `${CLOUDFLARED_IMAGE}@sha256:89ee50efb1e
  */
 export const CLOUDFLARED_ARGS =
   "tunnel --no-autoupdate --metrics 127.0.0.1:20241 run";
+/** The host's own tunnel client and the Caddy of `caddy-direct`, by container name. */
+export const CLOUDFLARED_CONTAINER = "cloudflared";
+export const CADDY_CONTAINER = "caddy";
 /**
  * The second tunnel client of a host that serves a gateway CLUSTER (`gateway.cluster`): it runs the
  * tunnel the gateway's name points at, beside the host's own. It has its own container name, its own

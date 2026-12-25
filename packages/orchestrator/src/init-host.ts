@@ -456,10 +456,6 @@ function nextSteps(
           ` --fleet ${FLEET_FILE}\``
       : "to give people containers on it, add a `gateway:` block (re-run with `--gateway`, or the quickstart) and a fleet file",
   );
-  if (defaultNamespace)
-    next.push(
-      `set \`image.namespace\` in hosts/${spec.id}.yml to the registry namespace your own image pipeline pushes to (it names this replica's now, a default kept for one release; \`hq doctor\` warns while it is unchanged)`,
-    );
   return next;
 }
 

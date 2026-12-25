@@ -70,6 +70,50 @@ describe("the host's apt repositories", () => {
   });
 });
 
+describe("a server whose owner already installed Docker", () => {
+  /** Runs the bootstrap with only the given tools on the PATH; `apt-get` notes what it is asked for. */
+  const bootstrap = (compose: boolean) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "own-docker-"));
+    const tool = (name: string, body: string) =>
+      fs.writeFileSync(path.join(dir, name), `#!${BASH}\n${body}\n`, {
+        mode: 0o755,
+      });
+    tool("docker", compose ? "exit 0" : '[ "$1" != compose ]');
+    tool("curl", "exit 0");
+    tool("tailscale", `echo ${TAILSCALE_MIN_VERSION}.0`);
+    tool("apt-get", 'echo "apt-get $*"');
+    for (const t of ["sort", "head"])
+      fs.symlinkSync(
+        spawnSync("sh", ["-c", `command -v ${t}`], {
+          encoding: "utf8",
+        }).stdout.trim(),
+        path.join(dir, t),
+      );
+    const r = spawnSync(
+      BASH,
+      ["-c", `set -euo pipefail\n${EXISTING_HOST_BOOTSTRAP}`],
+      { env: { PATH: dir }, encoding: "utf8" },
+    );
+    fs.rmSync(dir, { recursive: true, force: true });
+    return r;
+  };
+
+  it("gets jq, which the converge reads the daemon's settings with, and no other Docker", () => {
+    const r = bootstrap(true);
+    expect(r.stderr).toBe("");
+    expect(r.status).toBe(0);
+    expect(r.stdout).toMatch(/apt-get install .*\bjq\b/);
+    expect(r.stdout).not.toContain("docker-ce");
+  });
+
+  it("is told which package brings the compose plugin when it has none", () => {
+    const r = bootstrap(false);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("docker-compose-plugin");
+    expect(r.stderr).toContain("docker-compose-v2");
+  });
+});
+
 describe("a changed first-boot script never replaces a running server", () => {
   it("userData is an ignored input of every server type that takes it", () => {
     // host-entry.ts adds these to `ignoreChanges` of each resource of the host

@@ -16,41 +16,28 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { SANDBOX_SCRIPT_FILE } from "./next.mjs";
 import { PLATFORMS, platformOf } from "./platforms.mjs";
+import { runAlive, stateDir } from "./sandbox-run.mjs";
 import { hqRepoDir, lstat, planLinks, real, skillsDirOf } from "./skills.mjs";
 
 const WORKTREES = ".worktrees";
 const SANDBOX_SCRIPT = `.hq/${SANDBOX_SCRIPT_FILE}`;
-// What a sandbox says of itself in its environment (the engine's `where` reads the same names), and the
-// folder the sandbox script keeps its markers in (its `HQ_SANDBOX_STATE`).
+// What a sandbox says of itself in its environment (the engine's `where` reads the same names).
 const SANDBOX_MARKERS = [
   ...PLATFORMS.map((p) => p.marker),
   "GITHUB_ACTIONS",
   "CI",
 ];
-const sandboxState = (env) => env.HQ_SANDBOX_STATE || "/var/lib/hq-sandbox";
 
 /** The record the sandbox script wrote of its last full run, or null where there is none. */
 export function runRecord(env = process.env) {
-  const record = readJson(path.join(sandboxState(env), "last.json"));
+  const record = readJson(path.join(stateDir(env), "last.json"));
   return record?.version === 1 && typeof record.status === "string"
     ? record
     : null;
 }
 
 /** Whether the sandbox script has run here. */
-export const scriptHasRun = (env = process.env) =>
-  existsSync(sandboxState(env));
-
-/** Whether the process that wrote a `running` record is still there. */
-function runAlive(record) {
-  if (!Number.isInteger(record.pid)) return false;
-  try {
-    process.kill(record.pid, 0);
-    return true;
-  } catch (e) {
-    return e.code === "EPERM";
-  }
-}
+export const scriptHasRun = (env = process.env) => existsSync(stateDir(env));
 
 /** The steps a run has behind it, as words. */
 const stepsDone = (record) => {

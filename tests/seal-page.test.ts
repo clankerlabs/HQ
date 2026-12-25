@@ -133,6 +133,8 @@ async function runWired(
   where: { hash?: string; search?: string; pathname?: string },
   /** What the person does once the page has loaded: the globals stay in place until it is done. */
   then: () => Promise<void> | void = () => undefined,
+  /** True once the page has done what `then` reads: its key work runs on other threads, and a busy machine is slow at it. */
+  loaded: () => boolean = () => true,
 ): Promise<void> {
   const g = globalThis as unknown as Record<string, unknown>;
   const saved = ["document", "location", "history"].map(
@@ -149,7 +151,10 @@ async function runWired(
   try {
     new Function(script)();
     // The script's own promises (the fingerprint, the support check) settle.
-    await new Promise((r) => setTimeout(r, 30));
+    // One that never does is left to what `then` expects.
+    const until = Date.now() + 4000;
+    do await new Promise((r) => setTimeout(r, 30));
+    while (!loaded() && Date.now() < until);
     await then();
   } finally {
     for (const [k, v, had] of saved) {
@@ -297,6 +302,7 @@ describe("the seal page", () => {
         await dom.fire("match", "change");
         expect(dom.el("seal").disabled).toBe(true);
       },
+      () => !dom.el("match").disabled,
     );
   });
 

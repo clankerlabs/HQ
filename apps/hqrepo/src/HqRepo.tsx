@@ -92,7 +92,7 @@ const HOSTS: { id: string; label: string; note: string; steps: Step[] }[] = [
 
 /** The four steps a person grows through, with the names every page uses (docs/growing.md, `hq help`). */
 const PATH = [
-  { icon: BookOpen, title: "One repository", get: "Every cloud agent session of it starts set up: tools, database, environment and dependencies.", need: "a repository on GitHub.", command: "hq setup repo" },
+  { icon: BookOpen, title: "One repository", get: "One script that sets up its cloud agent sessions: tools, database, environment and dependencies. Claude Code can run it by itself as a session starts.", need: "a repository on GitHub.", command: "hq setup repo" },
   { icon: Network, title: "Several repositories", get: "One session sees them all, with one set of rules, every skill and one check across them.", need: "your own copy of HQ, on GitHub.", command: "hq setup fleet" },
   { icon: ShieldCheck, title: "Your own server", get: "A pod that stays up when the session ends. Open it from a phone, a browser or your editor.", need: "a server or a cloud account, and a domain.", command: "hq setup host" },
   { icon: UserCheck, title: "Your team", get: "A pod for each person, and boards where people and agents share the work.", need: "the GitHub login of each person.", command: "hq team add" },

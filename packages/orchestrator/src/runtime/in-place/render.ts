@@ -88,7 +88,7 @@ const HQ_HEADER: readonly string[] = [
 
 const ALONE_HEADER: readonly string[] = [
   "# Sets a cloud agent's sandbox up for this repository, from .devcontainer/devcontainer.json: rendered by",
-  "# `hq setup repo --write`, and again after an edit of that file. Run it as root (a platform's setup script",
+  "# `hq setup repo --script whole --write`, and again after an edit of that file. Run it as root (a platform's setup script",
   "# does), or with sudo; a second run changes nothing.",
   "#",
   "#   bash <this file>                                          set the sandbox up",

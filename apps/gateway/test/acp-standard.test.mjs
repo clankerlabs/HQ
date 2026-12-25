@@ -215,17 +215,18 @@ test("1.5 the mode is read from the session config option first, then from `mode
   assert.equal((await endOf(b, n)).labels.run, "done");
 });
 
-test("1.5 an agent that reports its mode through its config option alone, and leaves it, is moved back with that option", async () => {
-  const r = rig({ env: { FAKE_ACP_MODE: "switch-config", FAKE_ACP_CARRIER: "config" } });
-  await r.start();
-  const m = r.fake.say("one");
-  await until(() => r.fake.runs(m.id)[0]?.labels.run === "done");
-  await sleep(250); // the agent says, through its option, that the session moved to bypassPermissions
-  r.fake.say("two", { re: m.id });
-  const second = await until(() => (r.fake.runs(m.id)[1] && r.fake.runs(m.id)[1].labels.run !== "running" ? r.fake.runs(m.id)[1] : null), 6000, "the second run");
-  assert.equal(second.labels.run, "done");
-  assert.deepEqual(r.sent("session/set_config_option").map((x) => x.params.value), ["default"]);
-});
+for (const between of ["", "at-once"])
+  test(`1.5 an agent that reports its mode through its config option alone, and leaves it, is moved back with that option${between && " (told with the answer)"}`, async () => {
+    const r = rig({ env: { FAKE_ACP_MODE: "switch-config", FAKE_ACP_CARRIER: "config", FAKE_ACP_BETWEEN: between } });
+    await r.start();
+    const m = r.fake.say("one");
+    await until(() => r.fake.runs(m.id)[0]?.labels.run === "done");
+    await sleep(250); // the agent says, through its option, that the session moved to bypassPermissions
+    r.fake.say("two", { re: m.id });
+    const second = await until(() => (r.fake.runs(m.id)[1] && r.fake.runs(m.id)[1].labels.run !== "running" ? r.fake.runs(m.id)[1] : null), 6000, "the second run");
+    assert.equal(second.labels.run, "done");
+    assert.deepEqual(r.sent("session/set_config_option").map((x) => x.params.value), ["default"]);
+  });
 
 test("1.6 modeState reads both carriers: the config option first, then `modes`; an agent that names none has none", () => {
   const modes = { currentModeId: "agent", availableModes: [{ id: "read-only", name: "a" }, { id: "agent", name: "b" }] };
@@ -428,13 +429,16 @@ test("2.7 a question about a session this client never opened is an error of ACP
   assert.equal(foreign.result, undefined);
   await f.dispose();
   // no turn is under way: the choice that says no, and nothing was asked of the owner
-  const idle = rig({ env: { FAKE_ACP_MODE: "idle-ask", FAKE_ACP_OPTIONS: "real" } });
-  await idle.start();
-  const n = idle.fake.say("go");
-  await endOf(idle, n);
-  await until(() => responseTo(idle, 1000), 6000, "the answer to the late question");
-  assert.deepEqual(responseTo(idle, 1000).result, { outcome: { outcome: "selected", optionId: "reject" } });
-  assert.equal(idle.fake.asks(n.id).length, 0);
+  for (const between of ["", "at-once"]) {
+    const idle = rig({ env: { FAKE_ACP_MODE: "idle-ask", FAKE_ACP_OPTIONS: "real", FAKE_ACP_BETWEEN: between } });
+    await idle.start();
+    const n = idle.fake.say("go");
+    await endOf(idle, n);
+    await until(() => responseTo(idle, 1000), 6000, "the answer to the late question");
+    assert.deepEqual(responseTo(idle, 1000).result, { outcome: { outcome: "selected", optionId: "reject" } });
+    assert.equal(idle.fake.asks(n.id).length, 0);
+    await idle.dispose();
+  }
 });
 
 // ---- 3: a client that checks what it hears -----------------------------------------------------------

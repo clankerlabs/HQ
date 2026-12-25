@@ -5,8 +5,9 @@ import { parseJsonc } from "../devcontainer/jsonc.js";
 import { resolveFeatureId } from "../features/catalog.js";
 import type { FleetTarget } from "../fleet/list.js";
 import { initDevcontainer } from "../init-devcontainer.js";
+import { checkoutRelease, type EngineRelease } from "../engine-pin.js";
 import { slugOf } from "../init.js";
-import { replicaRoot } from "../replica.js";
+import { REPLICA, replicaRoot } from "../replica.js";
 import {
   buildInPlaceModel,
   DEVCONTAINER_PATH,
@@ -24,26 +25,41 @@ import {
   UsageError,
   type VerbContext,
 } from "../verb-io.js";
+import { CHECK_FILE, isOurCheck, renderCheck } from "./repo-check.js";
+import { openPullRequest } from "./repo-pull-request.js";
+import {
+  isOurScript,
+  isShort,
+  readMade,
+  renderShortScript,
+  servesShortScript,
+  sha256,
+  withMade,
+  type Made,
+} from "./repo-script.js";
 
 /**
  * `setup repo [<folder>] [--write]`: ONE repository set up for a cloud agent's sandbox, with no HQ, no
  * server and no account. It reads what the repository already says about itself (its lockfile, its
- * dependencies, a compose file), and plans the files that make every session start ready:
+ * dependencies, a compose file), and plans the files that make a cloud session start ready:
  *
  *   .devcontainer/devcontainer.json    written only when there is none; the same file a pod is made from later
- *   .devcontainer/sandbox-setup.sh     the setup script (`runtime/in-place`), rendered from that file
+ *   .devcontainer/sandbox-setup.sh     the setup script: the short form (`repo-script.ts`), which gets one release
+ *                                      of HQ by its commit, or the whole one (`runtime/in-place`), made from that file
  *   .claude/settings.json              the session-start hook that runs the script in a cloud session
+ *   .github/workflows/sandbox-setup.yml   the check that runs the script on a fresh runner
  *   .gitignore                         the env file the script writes, when git does not ignore it yet
  *
- * Bare, it writes nothing and prints the plan. Run again after an edit of the dev-container file, it
- * renders the script again and leaves the rest as it is.
+ * Bare, it writes nothing and prints the plan. Run again, it brings the files up to date and leaves a person's
+ * own as they are. `--remove` takes out what it made and nothing else, and `--pull-request` puts either change in
+ * one pull request of the repository's own `origin`.
  */
 
 const SETTINGS = ".claude/settings.json";
 
 interface PlannedFile {
   path: string;
-  action: "create" | "update" | "keep";
+  action: "create" | "update" | "keep" | "remove";
   /** What it is for, in a few words. */
   why: string;
   content?: string;
@@ -62,6 +78,8 @@ interface RepoSetupReport {
   /** What a person should know: what is not done, and what was left alone. */
   notes: string[];
   errors: string[];
+  /** The pull request, or the page that opens it. */
+  pullRequest?: string;
   next: string;
 }
 
@@ -317,14 +335,117 @@ interface RepoSetupOptions {
   dir: string;
   name?: string | undefined;
   ports?: readonly string[] | undefined;
+  /** The form of the script; default: the one that is there, else the short one. */
+  script?: "short" | "whole" | undefined;
+  /** Write the GitHub check. */
+  check: boolean;
+  /** The release a short script names; default: the one this engine runs. */
+  release?: EngineRelease | undefined;
   write: boolean;
   env: NodeJS.ProcessEnv;
 }
 
+/** `owner/name` of the `origin` of a checkout, where that is on GitHub. */
+function originOf(dir: string) {
+  const { code, out } = git(dir, "remote", "get-url", "origin");
+  if (code !== 0) return undefined;
+  const ssh = /^(?:ssh:\/\/)?git@github\.com[:/](.+?)(?:\.git)?$/.exec(
+    out,
+  )?.[1];
+  return normaliseRepoUrl(ssh ?? out) ?? undefined;
+}
+
+/** The model of one repository's sandbox, from its dev-container file. Throws with what the file gets wrong. */
+function modelOf(o: {
+  dir: string;
+  name: string;
+  url?: string | undefined;
+  devcontainer: string;
+  notes: string[];
+  env: NodeJS.ProcessEnv;
+}): InPlaceModel {
+  const target: FleetTarget = {
+    name: o.name,
+    path: ".",
+    dir: o.dir,
+    hq: false,
+    present: true,
+    agent: undefined,
+    ref: "main",
+    url: o.url ?? `https://github.com/local/${o.name}`,
+    kind: "container",
+  };
+  const { text, notes } = readForSandbox(o.devcontainer);
+  o.notes.push(...notes);
+  return buildInPlaceModel({
+    hqRoot: o.dir,
+    alone: { notDone: o.notes },
+    targets: [target],
+    readDevcontainerText: () => text,
+    root: replicaRoot(),
+    env: o.env,
+  });
+}
+
+/**
+ * `--print`: the whole script on stdout and nothing else. It is what the short script runs, as root and before
+ * anything else is there, so it asks git nothing.
+ */
+function printScript(dir: string, name: string, env: NodeJS.ProcessEnv) {
+  const file = path.join(dir, DEVCONTAINER_PATH);
+  if (!fs.existsSync(file)) throw new Error(`${file} is not there`);
+  return renderSetupScript(
+    modelOf({
+      dir,
+      name,
+      devcontainer: fs.readFileSync(file, "utf8"),
+      notes: [],
+      env,
+    }),
+  );
+}
+
+/** Writes and deletes what a plan says; a folder it leaves empty goes too. */
+function applyPlan(dir: string, planned: readonly PlannedFile[]): void {
+  for (const f of planned) {
+    const file = path.join(dir, f.path);
+    if (f.action === "remove") {
+      fs.rmSync(file);
+      for (
+        let up = path.dirname(file);
+        up !== dir && fs.readdirSync(up).length === 0;
+        up = path.dirname(up)
+      )
+        fs.rmdirSync(up);
+    } else if (f.content !== undefined) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, f.content);
+      if (f.mode !== undefined) fs.chmodSync(file, f.mode);
+    }
+  }
+}
+
+/** Why `dir` is not a repository's own folder, with what to do; undefined when it is one. */
+function notARepository(
+  dir: string,
+): { next: string; error: string } | undefined {
+  const top = git(dir, "rev-parse", "--show-toplevel");
+  if (top.code !== 0)
+    return {
+      next: "name the folder of a git repository: hq setup repo <folder>",
+      error: `${dir} is not a git repository`,
+    };
+  if (fs.realpathSync(top.out) !== fs.realpathSync(dir))
+    return {
+      next: `run it on the repository's own folder: hq setup repo ${top.out}`,
+      error: `${dir} is a folder inside the repository ${top.out}`,
+    };
+  return undefined;
+}
+
 function setupRepo(o: RepoSetupOptions): RepoSetupReport {
   const dir = path.resolve(o.dir);
-  const origin = git(dir, "remote", "get-url", "origin");
-  const url = origin.code === 0 ? normaliseRepoUrl(origin.out) : undefined;
+  const url = originOf(dir);
   const name = o.name ?? slugOf(url?.slug.split("/")[1] ?? path.basename(dir));
   const report: RepoSetupReport = {
     ok: false,
@@ -342,17 +463,8 @@ function setupRepo(o: RepoSetupOptions): RepoSetupReport {
     errors,
     next,
   });
-  const top = git(dir, "rev-parse", "--show-toplevel");
-  if (top.code !== 0)
-    return refuse(
-      "name the folder of a git repository: hq setup repo <folder>",
-      `${dir} is not a git repository`,
-    );
-  if (fs.realpathSync(top.out) !== fs.realpathSync(dir))
-    return refuse(
-      `run it on the repository's own folder: hq setup repo ${top.out}`,
-      `${dir} is a folder inside the repository ${top.out}`,
-    );
+  const wrong = notARepository(dir);
+  if (wrong) return refuse(wrong.next, wrong.error);
 
   const at = (rel: string) => path.join(dir, rel);
   const current = (rel: string) =>
@@ -378,13 +490,16 @@ function setupRepo(o: RepoSetupOptions): RepoSetupReport {
     });
   };
 
+  const script = current(STARTER_SCRIPT);
+  const made: Made = readMade(script);
+
   // 1. What the container is.
   const containerWhy = "what this repository needs to run";
   let devcontainer = current(DEVCONTAINER_PATH);
   if (devcontainer === undefined) {
     const needs = findNeeds(dir);
     report.found.push(...needs.why);
-    const made = initDevcontainer({
+    const written = initDevcontainer({
       dir,
       name,
       dryRun: true,
@@ -399,9 +514,10 @@ function setupRepo(o: RepoSetupOptions): RepoSetupReport {
         ...(needs.redis ? { redis: { exports: { url: "REDIS_URL" } } } : {}),
       },
     });
-    if (!made.ok || made.text === undefined)
-      return refuse("fix what is listed, then run it again", ...made.errors);
-    devcontainer = made.text;
+    if (!written.ok || written.text === undefined)
+      return refuse("fix what is listed, then run it again", ...written.errors);
+    devcontainer = written.text;
+    made.devcontainer = sha256(devcontainer);
     plan(DEVCONTAINER_PATH, devcontainer, containerWhy);
   } else {
     report.found.push(`${DEVCONTAINER_PATH}, which says what it needs`);
@@ -414,28 +530,14 @@ function setupRepo(o: RepoSetupOptions): RepoSetupReport {
       "there is no lockfile to install from (pnpm, npm, yarn or uv): if it needs an install step, add it as a `postClone` hook under `customizations.orchestrator.hooks`",
     );
 
-  // 2. The script, rendered from it.
-  const target: FleetTarget = {
-    name,
-    path: ".",
-    dir,
-    hq: false,
-    present: true,
-    agent: undefined,
-    ref: "main",
-    url: url?.url ?? `https://github.com/local/${name}`,
-    kind: "container",
-  };
   let model: InPlaceModel;
   try {
-    const { text, notes } = readForSandbox(devcontainer);
-    report.notes.push(...notes);
-    model = buildInPlaceModel({
-      hqRoot: dir,
-      alone: { notDone: report.notes },
-      targets: [target],
-      readDevcontainerText: () => text,
-      root: replicaRoot(),
+    model = modelOf({
+      dir,
+      name,
+      url: url?.url,
+      devcontainer,
+      notes: report.notes,
       env: o.env,
     });
   } catch (e) {
@@ -444,16 +546,11 @@ function setupRepo(o: RepoSetupOptions): RepoSetupReport {
       ...(e as Error).message.split("\n"),
     );
   }
-  plan(
-    STARTER_SCRIPT,
-    renderSetupScript(model),
-    "sets a sandbox up from that file; a second run changes nothing",
-    0o755,
-  );
 
-  // 3. The hook that runs it, and the env file kept out of git.
+  // 2. The hook that runs the script, the env file kept out of git, and the check.
   const settings = settingsWithHook(current(SETTINGS), sessionHook(name));
   const hookWhy = "runs the script when a cloud session starts";
+  if (current(SETTINGS) === undefined) made.settings = true;
   if ("content" in settings) plan(SETTINGS, settings.content, hookWhy);
   else keep(SETTINGS, hookWhy);
   if ("byHand" in settings)
@@ -466,16 +563,68 @@ function setupRepo(o: RepoSetupOptions): RepoSetupReport {
     git(dir, "check-ignore", "-q", repo.envFile).code === 1
   ) {
     const before = current(".gitignore") ?? "";
+    made.ignored = repo.envFile;
     plan(
       ".gitignore",
       `${before}${before === "" || before.endsWith("\n") ? "" : "\n"}${repo.envFile}\n`,
       `keeps ${repo.envFile}, which the script writes, out of git`,
     );
   }
-  if (repo && repo.secrets.length > 0)
-    report.notes.push(
-      `set these as the cloud environment's own variables, never in a conversation: ${repo.secrets.join(", ")}`,
+  const secrets = repo?.secrets ?? [];
+  const check = current(CHECK_FILE);
+  if (check !== undefined && !isOurCheck(check))
+    report.notes.push(`${CHECK_FILE} is not HQ's: it is left as it is`);
+  else if (o.check) {
+    plan(
+      CHECK_FILE,
+      renderCheck({ name, lockfile: lock?.[0], secrets }),
+      "proves the setup on a fresh GitHub runner, in the pull requests that touch it",
     );
+    if (secrets.length > 0)
+      report.notes.push(
+        `the check reads the same variables from the repository's Actions secrets, and does not run for a fork's pull request: ${secrets.join(", ")}`,
+      );
+  }
+  if (repo && secrets.length > 0)
+    report.notes.push(
+      `set these as the cloud environment's own variables, never in a conversation: ${secrets.join(", ")}`,
+    );
+
+  // 3. The script, which also carries what was made here.
+  const release = o.release ?? checkoutRelease();
+  const pinned =
+    release !== undefined &&
+    (o.release !== undefined || servesShortScript(replicaRoot(), release))
+      ? release
+      : undefined;
+  const wanted =
+    o.script ??
+    (script !== undefined && isOurScript(script) && !isShort(script)
+      ? "whole"
+      : "short");
+  if (wanted === "short" && pinned === undefined) {
+    const why =
+      "this hq is no release a short script can name (install one: curl -fsSL https://hqrepo.com/install.sh | sh)";
+    if (o.script === "short" || (script !== undefined && isShort(script)))
+      return refuse("run it with a released hq, or with --script whole", why);
+    report.notes.push(`${STARTER_SCRIPT} is the whole script: ${why}`);
+  }
+  const short = wanted === "short" && pinned !== undefined;
+  plan(
+    STARTER_SCRIPT,
+    short
+      ? renderShortScript({
+          name,
+          release: pinned,
+          repository: REPLICA.engineRepository,
+          made,
+        })
+      : withMade(renderSetupScript(model), made),
+    short
+      ? `sets a sandbox up from that file, with HQ ${pinned.release} at its commit`
+      : "sets a sandbox up from that file; a second run changes nothing",
+    0o755,
+  );
 
   report.files = planned.map(({ path: p, action, why }) => ({
     path: p,
@@ -495,14 +644,209 @@ function setupRepo(o: RepoSetupOptions): RepoSetupReport {
     report.next = "nothing was written yet; run it again with --write";
     return report;
   }
-  for (const f of changes) {
-    fs.mkdirSync(path.dirname(at(f.path)), { recursive: true });
-    fs.writeFileSync(at(f.path), f.content!);
-    if (f.mode !== undefined) fs.chmodSync(at(f.path), f.mode);
-  }
+  applyPlan(dir, changes);
   report.status = "written";
-  report.next = `commit these files to the default branch, and every cloud session of ${name} starts set up. To set this sandbox up now: bash ${STARTER_SCRIPT}`;
+  report.next = `commit these files to the default branch, and name \`bash ${STARTER_SCRIPT}\` in the setup field of each cloud environment that uses ${name}. Where that is not set, a Claude Code session of this repository alone runs it by its hook. To set this sandbox up now: bash ${STARTER_SCRIPT}`;
   return report;
+}
+
+/** The settings file without the hook: its text, "" when nothing is left in it, or why a person has to do it. */
+function settingsWithoutHook(
+  before: string,
+): { content: string } | { byHand: string } {
+  const render = (doc: unknown) => `${JSON.stringify(doc, null, 2)}\n`;
+  type Entry = { hooks?: { command?: unknown }[] };
+  let doc: { hooks?: { SessionStart?: Entry[] } & Record<string, unknown> };
+  try {
+    doc = JSON.parse(before) as typeof doc;
+  } catch {
+    return { byHand: "it is not plain JSON" };
+  }
+  if (render(doc) !== before) return { byHand: "its layout would change" };
+  const ours = (h: { command?: unknown }) =>
+    typeof h.command === "string" && h.command.includes(STARTER_SCRIPT);
+  const { SessionStart = [], ...others } = doc.hooks ?? {};
+  const left = SessionStart.flatMap((e) => {
+    if (!e.hooks?.some(ours)) return [e];
+    const hooks = e.hooks.filter((h) => !ours(h));
+    return hooks.length > 0 ? [{ ...e, hooks }] : [];
+  });
+  const { hooks: _, ...rest } = doc;
+  const hooks = {
+    ...others,
+    ...(left.length > 0 ? { SessionStart: left } : {}),
+  };
+  const after = {
+    ...rest,
+    ...(Object.keys(hooks).length > 0 ? { hooks } : {}),
+  };
+  return { content: Object.keys(after).length > 0 ? render(after) : "" };
+}
+
+/**
+ * `--remove`: takes out what `setup repo` made. A file of HQ's own text goes; one that is shared with a person
+ * (the settings, `.gitignore`) loses HQ's lines; the dev-container file goes only while it is the text HQ wrote.
+ */
+function removeRepo(o: {
+  dir: string;
+  /** The person's own checkout, where the env file is (`dir` may be a worktree made for a pull request). */
+  checkout?: string | undefined;
+  write: boolean;
+}): RepoSetupReport {
+  const dir = path.resolve(o.dir);
+  const report: RepoSetupReport = {
+    ok: false,
+    status: "refused",
+    dir,
+    name: slugOf(originOf(dir)?.name ?? path.basename(dir)),
+    found: [],
+    files: [],
+    notes: [],
+    errors: [],
+    next: "",
+  };
+  const wrong = notARepository(dir);
+  if (wrong) return { ...report, errors: [wrong.error], next: wrong.next };
+  const current = (rel: string) =>
+    fs.existsSync(path.join(dir, rel))
+      ? fs.readFileSync(path.join(dir, rel), "utf8")
+      : undefined;
+  const planned: PlannedFile[] = [];
+  const remove = (rel: string, why: string) =>
+    void planned.push({ path: rel, action: "remove", why });
+  const keep = (rel: string, why: string) =>
+    void planned.push({ path: rel, action: "keep", why });
+
+  const script = current(STARTER_SCRIPT);
+  const ours = script !== undefined && isOurScript(script);
+  const made = ours ? readMade(script) : {};
+  if (ours) remove(STARTER_SCRIPT, "HQ's script");
+  else if (script !== undefined)
+    keep(STARTER_SCRIPT, "it is not the script HQ wrote");
+  const check = current(CHECK_FILE);
+  if (check !== undefined && isOurCheck(check))
+    remove(CHECK_FILE, "HQ's check");
+
+  const settings = current(SETTINGS);
+  if (settings?.includes(STARTER_SCRIPT) && (ours || script === undefined)) {
+    const after = settingsWithoutHook(settings);
+    if ("byHand" in after) {
+      keep(SETTINGS, "HQ's hook is still in it");
+      report.notes.push(
+        `${SETTINGS} is left as it is (${after.byHand}): take out the SessionStart hook that runs ${STARTER_SCRIPT}`,
+      );
+    } else if (after.content === "" && made.settings)
+      remove(SETTINGS, "it held HQ's hook and nothing else");
+    else
+      planned.push({
+        path: SETTINGS,
+        action: "update",
+        why: "takes HQ's hook out",
+        content: after.content || "{}\n",
+      });
+  }
+
+  const devcontainer = current(DEVCONTAINER_PATH);
+  if (ours && devcontainer !== undefined) {
+    if (made.devcontainer === sha256(devcontainer))
+      remove(DEVCONTAINER_PATH, "as HQ wrote it");
+    else
+      keep(
+        DEVCONTAINER_PATH,
+        made.devcontainer
+          ? "it was edited since HQ wrote it, so it is yours"
+          : "HQ has no record of writing it, so it is yours",
+      );
+  }
+
+  const ignore = current(".gitignore");
+  const line = made.ignored;
+  if (line !== undefined && ignore?.split("\n").includes(line)) {
+    // With the line gone, an env file that is still there could be committed with the values in it.
+    const there = [dir, o.checkout ?? dir].some((d) =>
+      fs.existsSync(path.join(d, line)),
+    );
+    if (there) {
+      keep(".gitignore", `${line} is still in this checkout`);
+      report.notes.push(
+        `${line} holds this checkout's environment, so git still ignores it: delete the file, then its line in .gitignore`,
+      );
+    } else {
+      const lines = ignore.split("\n");
+      lines.splice(lines.lastIndexOf(line), 1);
+      const content = lines.join("\n");
+      if (content === "") remove(".gitignore", "it held HQ's line only");
+      else
+        planned.push({
+          path: ".gitignore",
+          action: "update",
+          why: `takes HQ's line out (${line})`,
+          content,
+        });
+    }
+  }
+
+  report.files = planned.map(({ path: p, action, why }) => ({
+    path: p,
+    action,
+    why,
+  }));
+  report.ok = true;
+  const changes = planned.filter((f) => f.action !== "keep");
+  if (changes.length === 0) {
+    report.status = "unchanged";
+    report.next = "nothing of HQ's to remove here";
+  } else if (!o.write) {
+    report.status = "dry-run";
+    report.next = "nothing was removed yet; run it again with --write";
+  } else {
+    applyPlan(dir, changes);
+    report.status = "written";
+    report.next =
+      "commit this, and HQ is out of the repository. Where an environment's setup field names the script, clear it";
+  }
+  return report;
+}
+
+/** What the pull request says: for a maintainer who has never heard of HQ. */
+function pullRequestText(r: RepoSetupReport, remove: boolean) {
+  const files = r.files
+    .filter((f) => f.action !== "keep")
+    .map((f) => `- \`${f.path}\` (${f.action}): ${f.why}`);
+  const notes = r.notes.map((n) => `- ${n}`);
+  const listed = [
+    ...files,
+    ...(notes.length ? ["", "Worth knowing:", "", ...notes] : []),
+  ];
+  return remove
+    ? {
+        branch: "hq-remove",
+        title: "chore: remove the HQ sandbox setup",
+        body: [
+          "This takes out what `hq setup repo` added. Files that were edited since are kept.",
+          "",
+          ...listed,
+        ].join("\n"),
+      }
+    : {
+        branch: "hq-setup",
+        title: "chore: set up sandboxes for coding agents",
+        body: [
+          "With this, a coding agent's cloud session of this repository can start with its tools, services, environment and dependencies ready. Nothing runs until this is merged, except the check below.",
+          "",
+          ...listed,
+          "",
+          `**What runs.** \`${STARTER_SCRIPT}\`, in a cloud session or a CI runner. The hook does nothing on a person's own computer. The script is made by [HQ](https://github.com/${REPLICA.engineRepository}), which is open source; there is no service behind it and nothing to sign up for.`,
+          "",
+          ...(r.files.some((f) => f.path === CHECK_FILE)
+            ? [
+                "**Proof.** The check `The sandbox sets up` runs the same script on a fresh GitHub runner, with read access to this repository only.",
+                "",
+              ]
+            : []),
+          "**The way out.** `hq setup repo --remove --write` deletes these files again and keeps what you edited. They belong to this repository and can also be deleted by hand.",
+        ].join("\n"),
+      };
 }
 
 function renderSetupRepo(r: RepoSetupReport): string {
@@ -511,6 +855,7 @@ function renderSetupRepo(r: RepoSetupReport): string {
     create: done ? "wrote" : "write",
     update: done ? "updated" : "update",
     keep: "keep",
+    remove: done ? "removed" : "remove",
   } as const;
   const width = Math.max(0, ...r.files.map((f) => f.path.length));
   return [
@@ -535,13 +880,119 @@ export async function setupRepoVerb(ctx: VerbContext): Promise<number> {
   const { flags, io } = ctx;
   if (ctx.args.length > 1)
     throw new UsageError("setup repo takes one folder (default: this one)");
-  const report = setupRepo({
-    dir: ctx.args[0] ?? ".",
-    name: flagString(flags, "name"),
-    ports: flagValues(flags, "port"),
-    write: flags.write === true,
-    env: io.env,
-  });
+  const dir = path.resolve(ctx.args[0] ?? ".");
+  const script = flagString(flags, "script");
+  if (script !== undefined && script !== "short" && script !== "whole")
+    throw new UsageError("--script takes `short` or `whole`");
+  const remove = flags.remove === true;
+  const setsUp = ["name", "port", "script", "no-check", "print"];
+  const beside = remove && setsUp.find((f) => flags[f] !== undefined);
+  if (beside) throw new UsageError(`--${beside} means nothing with --remove`);
+  if (flags.print === true) {
+    const others = [
+      "write",
+      "pull-request",
+      "json",
+      "script",
+      "port",
+      "no-check",
+    ];
+    if (others.some((f) => flags[f] !== undefined))
+      throw new UsageError("--print takes a folder and --name, nothing else");
+    const name =
+      flagString(flags, "name") ??
+      slugOf(originOf(dir)?.name ?? path.basename(dir));
+    try {
+      io.out(printScript(dir, name, io.env));
+      return 0;
+    } catch (e) {
+      io.err(`error: ${(e as Error).message}`);
+      return 1;
+    }
+  }
+  const change = (at: string, write: boolean): RepoSetupReport =>
+    remove
+      ? removeRepo({ dir: at, checkout: dir, write })
+      : setupRepo({
+          dir: at,
+          name: flagString(flags, "name"),
+          ports: flagValues(flags, "port"),
+          script,
+          check: flags["no-check"] !== true,
+          write,
+          env: io.env,
+        });
+  const report =
+    flags["pull-request"] === true
+      ? inPullRequest(dir, remove, flags.write === true, change, io.env)
+      : change(dir, flags.write === true);
   emit(io, flags.json === true, report, renderSetupRepo);
   return report.ok ? 0 : 1;
+}
+
+/** The change as one pull request in `origin`: shown first, opened with --write. */
+function inPullRequest(
+  dir: string,
+  remove: boolean,
+  write: boolean,
+  change: (at: string, write: boolean) => RepoSetupReport,
+  env: NodeJS.ProcessEnv,
+): RepoSetupReport {
+  const shown = change(dir, false);
+  if (!shown.ok) return shown;
+  const slug = originOf(dir)?.slug;
+  if (slug === undefined)
+    return {
+      ...shown,
+      ok: false,
+      status: "refused",
+      errors: ["origin is not a repository on GitHub"],
+      next: "write the files with --write and open the change where the repository lives",
+    };
+  if (!write) {
+    const { title, branch } = pullRequestText(shown, remove);
+    return {
+      ...shown,
+      next: `nothing was written yet. With --write too, this opens "${title}" in ${slug}, from a branch ${branch} off its default branch; your checkout stays as it is`,
+    };
+  }
+  const { result, pr, error } = openPullRequest({
+    dir,
+    slug,
+    env,
+    change: (tree) => {
+      const report = change(tree, true);
+      return {
+        report,
+        files:
+          report.status === "written"
+            ? report.files.filter((f) => f.action !== "keep").map((f) => f.path)
+            : [],
+      };
+    },
+    text: ({ report }) => pullRequestText(report, remove),
+  });
+  const report = { ...(result?.report ?? shown), dir };
+  if (error !== undefined)
+    return {
+      ...report,
+      ok: false,
+      status: "refused",
+      errors: [error],
+      next: "nothing was opened; fix it, then run it again",
+    };
+  if (pr === undefined)
+    return report.ok
+      ? {
+          ...report,
+          next: `the default branch of ${slug} has nothing to change`,
+        }
+      : report;
+  return {
+    ...report,
+    pullRequest: pr.url,
+    next: pr.opened
+      ? `review and merge ${pr.url}`
+      : `the branch is pushed; gh could not open the pull request (${pr.why}). Open it here: ${pr.url}`,
+  };
 }

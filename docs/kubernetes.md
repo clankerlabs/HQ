@@ -217,7 +217,7 @@ against the provider, and not yet a command you can run:
 | Object                                                                                   | When                                                                                   |
 | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
 | `Namespace <id>-system`                                                                  | always                                                                                 |
-| The Gateway API's and the proxy's resource definitions                                     | always, adopted when the cluster has them, never deleted                               |
+| The Gateway API's and the proxy's resource definitions                                   | always, adopted when the cluster has them, never deleted                               |
 | `ServiceAccount`, `ClusterRole` and `ClusterRoleBinding` `traefik`, `Deployment traefik` | always                                                                                 |
 | `Service traefik`                                                                        | always; a `LoadBalancer` with `ingress.cluster.loadBalancer`, with port 443 when `tls` |
 | `GatewayClass <id>-system`, `Gateway hq`                                                 | always; the Gateway has an HTTPS listener on 8443 when `tls`                           |

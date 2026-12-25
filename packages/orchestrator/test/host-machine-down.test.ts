@@ -180,3 +180,56 @@ describe("host down on this machine", () => {
     ]);
   });
 });
+
+/** A person's own server over ssh: the engine does not delete it, so it must leave nothing serving on it. */
+describe("host down on a person's own server", () => {
+  const ownServer = (over: Record<string, unknown> = {}): HostSpec =>
+    thisMachine({
+      id: "srv",
+      namePrefix: "srv",
+      transport: {
+        provider: "ssh",
+        ssh: { address: "198.51.100.7", user: "root" },
+      },
+      ingress: { provider: "direct", tls: { email: "ops@example.com" } },
+      dns: { provider: "manual", zones: ["example.com"] },
+      machine: { provider: "existing", firewall: { ssh: true } },
+      image: {
+        namespace: "ghcr.io/example",
+        signedBy: "example/hq@main",
+      },
+      ...over,
+    });
+
+  it("stops Traefik and removes the credentials the converge wrote, and keeps the volumes", () => {
+    const script = renderMachineDown(ownServer());
+    const r = runWithFakeDocker(
+      script.replace("DIR='/opt/factory'", "DIR='/nonexistent'"),
+      "",
+    );
+    expect(r.status).toBe(0);
+    expect(r.calls).toMatch(/^compose -p local down --remove-orphans$/m);
+    expect(script).toContain("DIR='/opt/factory'");
+    expect(script).toMatch(
+      /^rm -rf "\$DIR\/gateway-secrets" "\$DIR\/gateway\.env"/m,
+    );
+    expect(script).not.toMatch(/volume rm|--volumes| -v\b/);
+  });
+
+  it("stops what faces the internet, by the ingress the spec names, and touches no other container", () => {
+    const steps = (spec: HostSpec) => machineDownSteps(spec).map((s) => s[2]);
+    expect(steps(ownServer())).toEqual(["traefik", "traefik-public"]);
+    expect(renderMachineDown(ownServer())).not.toMatch(
+      /docker rm -f (caddy|cloudflared)/,
+    );
+    const caddy = ownServer({
+      ingress: { provider: "caddy-direct", tls: { email: "ops@example.com" } },
+    });
+    expect(steps(caddy)[0]).toBe("caddy");
+    expect(renderMachineDown(caddy)).toContain("docker rm -f caddy ");
+  });
+
+  it("this machine keeps its folder as it was", () => {
+    expect(renderMachineDown(thisMachine())).not.toContain("gateway-secrets");
+  });
+});

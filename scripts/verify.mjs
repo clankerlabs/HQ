@@ -155,6 +155,33 @@ export function plan(files, all, root = ROOT) {
       cmds: [["pnpm", ["run", "knip"]]],
       run: true,
     },
+    {
+      // CI's leak gate over the public copy, exported for a made-up owner. It reads the last COMMIT:
+      // commit first, or a leak in the working tree is only found by the push.
+      name: "public copy leak gate (the last commit)",
+      cmds: [
+        [
+          "node",
+          [
+            "packages/orchestrator/replicator/export.mjs",
+            ...["--rev", "HEAD", "--tag", "v0.0.0", "--owner", "acme"],
+            ...["--api-origin", "https://api.example.com"],
+            ...["--out", path.join(SCRATCH ?? os.tmpdir(), "public-copy")],
+          ],
+        ],
+        [
+          "node",
+          [
+            "packages/orchestrator/replicator/check.mjs",
+            path.join(SCRATCH ?? os.tmpdir(), "public-copy"),
+            ...["--source", "."],
+          ],
+        ],
+      ],
+      // Only the source publishes a copy, so only it has the files that go into one.
+      dirs: ["replicas/hq"],
+      run: true,
+    },
     { name: "format", cmds: [["pnpm", ["run", "check:format"]]], run: true },
     { name: "typecheck", cmds: [["pnpm", ["run", "typecheck"]]], run: true },
     {

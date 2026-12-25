@@ -64,7 +64,7 @@ flowchart LR
   `hq init devcontainer --image-namespace ghcr.io/acme` writes the `image` of a file that uses that image as it is
   (`ghcr.io/acme/factory-base:3`). The project publishes no image: your HQ builds `factory-base` with its `Images`
   workflow ([Build your images first](quickstart.md#build-your-images-first)), and without `--image-namespace` the
-  command writes this replica's namespace, a default kept for one more release, and says so.
+  command, run in your HQ, writes your HQ's own.
 - **Schema** for the block: `https://raw.githubusercontent.com/clankerlabs/HQ/main/schemas/devcontainer-customizations.v1.json`.
   Set it as the block's `$schema` and your editor validates it in place.
 - **Validate**: `hq validate .devcontainer/devcontainer.json --host <id>`,
@@ -148,7 +148,7 @@ image, `factory-base`, is that base plus every Feature below, one layer each.
 | `claude-code`     | Claude Code and its Agent Client Protocol adapter, at exact versions (options `version`, `acpVersion`)           |               |
 | `codex`           | Codex and its adapter, at exact versions (options `version`, `acpVersion`)                                       |               |
 | `antigravity`     | The Antigravity CLI, from the pin file, its SHA-512 checked                                                      |               |
-| `board-cli`       | `vb`, the board CLI `hq board` hands its verbs to, at the version the gateway runs                      |               |
+| `board-cli`       | `vb`, the board CLI `hq board` hands its verbs to, at the version the gateway runs                               |               |
 | `tsx`, `local-ci` | `tsx` and `run-local-ci`, at exact versions                                                                      |               |
 | `preview-browser` | The headless browser behind the pod's preview MCP server: Playwright's MCP server and its Chromium               |               |
 | `tailscale`       | The tailnet client from its stable repository, the key checked against its fingerprint; stops below `minVersion` |               |

@@ -22,6 +22,21 @@ The command reads the fleet file and each repository's checkout and nothing else
 credential. A repository that is not checked out next to the HQ is an error that names it (`hq fleet clone` fetches
 it; the script clones it too, on a sandbox that has none).
 
+## What an agent runs first
+
+`hq ready`, on every platform (`node packages/hq/bin/hq.mjs ready` before the HQ's packages are installed; `AGENTS.md` says
+so to every tool). It runs the script where it has to run, and says which repositories are ready and what the others
+need ([Ready](cli.md#ready)). Nothing depends on a hook, because a platform may not run one:
+
+| Where the session is                                              | The HQ's hooks | What gets it ready                                       |
+| ----------------------------------------------------------------- | -------------- | -------------------------------------------------------- |
+| Claude Code on the web, the HQ alone                              | Run            | The hook as the session starts; `hq ready` finds it done |
+| Claude Code on the web, several repositories, or a project thread | Do not run     | The environment's setup script, then `hq ready`          |
+| Codex cloud, Antigravity                                          | None           | The platform's install step, then `hq ready`             |
+
+The rules those hooks hold are also in `AGENTS.md`, and the HQ's git hooks and CI refuse what they can see: a commit of a
+file that holds secrets, of a legal page, or of a credential's value, and a push that does not verify.
+
 ## What the script does
 
 It is one idempotent bash script, in this order:
@@ -75,12 +90,15 @@ script's first argument or `HQ_ROOT` names another.
 
 ## One repository on its own
 
-A person with one repository needs no HQ for this. `hq setup repo --write`, run in the repository, renders the same script as
-`.devcontainer/sandbox-setup.sh` from that repository's dev-container file, and adds the hook that runs it. The differences:
+A person with one repository needs no HQ for this. `hq setup repo --write`, run in the repository, writes
+`.devcontainer/sandbox-setup.sh`: a short script that gets one release of HQ by its commit and runs the same script as above,
+made from that repository's dev-container file (`hq setup repo --print` shows it, and `--script whole` writes it instead). It
+adds the hook that runs it and the check that proves it. The differences:
 
 - The folder it sets up is the one it is in. It clones nothing and installs no `hq`.
 - An env file a person wrote is used as it is and never written over.
-- A Feature the engine does not ship is left out, and the head of the script names it.
+- A Feature the engine does not ship is left out, and the head of the whole script names it.
+- The short script needs Node.js 22.18 or newer, and reaches github.com and registry.npmjs.org the first time it runs.
 
 `--start`, `--in`, `--up` and `--down` are the same. When a second repository joins, `hq setup fleet` makes the HQ and its script
 ([From one repository to your team](growing.md)).
@@ -101,12 +119,12 @@ bash .hq/sandbox-setup.sh --down <repository> [process ...]  # stop them (all, o
 server needs the port `--up` holds: `--in` warns when the command it runs is one (`test`, `e2e`, `verify`) and the
 repository's processes are up, with the `--down` line to run first.
 
-A sandbox restored from a snapshot holds the files and none of the processes. In Claude Code on the web the HQ's
-SessionStart hook runs `--start` for you; elsewhere run it first (`--in` and `--up` start the services themselves).
+A sandbox restored from a snapshot holds the files and none of the processes. `hq ready` runs `--start` for you
+(`--in` and `--up` start the services themselves).
 
 The snapshot can also be older than the script: Claude Code on the web makes it again only when the environment's setup
-line changes, and that line never does. So the hook runs the whole script when it has not run here, when its last run
-stopped before its end, or when its text has changed since. It holds the session's start for at most 45 seconds
+line changes, and that line never does. So `hq ready`, and the HQ's SessionStart hook where it runs, runs the whole script when it has not run here, when its last run
+stopped before its end, or when its text has changed since. The hook holds the session's start for at most 45 seconds
 (`HQ_SANDBOX_WAIT`, in the environment, says another number) and then lets the run go on beside the session. A run of the
 same text that failed is not repeated: the brief says what failed.
 
@@ -133,7 +151,7 @@ What differs between the cloud sandboxes:
 | What runs the setup     | The setup script, cached when it ends within 5 min | The Install script, then the Start skill | `install`, then `terminals`, in a fresh machine |
 | A credential for a host | A network secret; the platform's proxy adds it     | Not held: the token stays a token        | Not held: the token stays a token               |
 | Containers              | An engine is installed; the script starts it       | No daemon: the services run natively     | As the machine has it: the script detects it    |
-| What holds the rules    | The HQ's hooks                                     | `AGENTS.md`; `hq doctor` after the fact  | `AGENTS.md`; `hq doctor` after the fact         |
+| What holds the rules    | `AGENTS.md`, git hooks; the HQ's hooks if alone    | `AGENTS.md`; `hq doctor` after the fact  | `AGENTS.md`; `hq doctor` after the fact         |
 
 ## One HQ for every tool
 
@@ -147,19 +165,21 @@ it (`../<name>`), the layout of a pod; where it cannot, the folder it starts in 
    repositories selected for the session, and a setup script cannot widen it):
    - **The HQ alone.** The session starts in the HQ, and every tool reads its rules, skills and hooks from the folder
      it is in. The setup script cannot clone the siblings (their clone is refused: `could not read Username`), so the
-     agent's first turn adds each sibling to the session (in Claude Code on the web, the `add_repo` tool), then runs
-     `pnpm hq fleet clone` and `pnpm hq skills sync`. `hq status --brief` names what is not checked out.
+     agent's first turn adds each sibling to the session (in Claude Code on the web and in a Claude project thread, the
+     `add_repo` tool), then runs `pnpm hq ready`, which clones what git can reach by then and sets it up. It names what
+     is still not checked out. In a Claude project the person can add the siblings to the project's repositories
+     instead, and then every new thread starts with them.
    - **The HQ and every sibling.** The platform clones them all into one folder and starts the session there, above
      the HQ. The setup script finds the HQ (the folder with `.hq/factory.yml`) and writes the pointer files of that
      folder (`hq sandbox pointers --dir`: `AGENTS.md`, `CLAUDE.md`, the Claude `settings.json` with the HQ's hooks,
-     `.claude/skills`, `.gemini/settings.json`), so the tools find the HQ from where they start and the hooks hold
-     there too. Nothing of a person's own is written over.
+     `.claude/skills`, `.gemini/settings.json`), so the tools find the HQ from where they start. Claude Code does not promise to run
+     hooks in such a session, so nothing counts on them. Nothing of a person's own is written over.
 
    In Codex cloud, make the HQ the environment's repository; its setup script runs in the HQ's checkout.
 
 2. **Commit the script** the HQ's fleet renders to: `hq sandbox setup --out .hq/sandbox-setup.sh`, run again when the
    fleet or a repository's dev-container file changes (`hq doctor` says when it is stale). A committed change reaches a
-   sandbox that has already been set up at its next session, through the SessionStart hook above.
+   sandbox that has already been set up at its next session, through `hq ready`.
 3. **Give the environment this one line** as its setup script (in Claude Code on the web the agent proposes the change
    with the environment tool its session has, and the owner approves it; in Codex cloud the person pastes it into the
    environment's settings, as no API reaches it). The platform runs it in the folder it clones the
@@ -179,9 +199,13 @@ it (`../<name>`), the layout of a pod; where it cannot, the folder it starts in 
    variables; the agent tells the person, who sets them (or does without that repository) and runs
    `bash .hq/sandbox-setup.sh` again, which then sets up what it left.
 
-4. **Check it** in the first turn: `pnpm hq status --brief` shows every checkout at its trunk and what is left for
+4. **Check it** in the first turn: `pnpm hq ready` says every repository is ready, `pnpm hq status --brief` shows every checkout at its trunk and what is left for
    later, `pnpm hq fleet list` shows every repository checked out, and `pnpm hq doctor` reports no skew and every
    agent check `ok`.
+
+In a Claude project thread that held the HQ alone, no hook had run; `hq ready` set up the HQ in
+48 seconds and named the two siblings; once both were added to the session they were cloned and ready in about a minute;
+a sibling's type check and tests ran there with `--in`, and `hq change` followed one change over two of them.
 
 What a first session on such a container found (2026-12-20, the HQ alone selected): the hooks were live, the three
 `hq` commands answered, the siblings could not be cloned until the agent added them to the session, and the sandbox

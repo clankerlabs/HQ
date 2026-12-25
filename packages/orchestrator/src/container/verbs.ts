@@ -4,7 +4,12 @@ import { describeStep } from "../runtime/compose/stage.js";
 import { resolveFleetFile } from "../fleet/fleet-file.js";
 import { webOrigin } from "../schema/origin.js";
 import { GITHUB_LOGIN_PATTERN } from "../schema/refs.js";
-import { appendSummary, containerDeps, hostOption } from "../verb-deps.js";
+import {
+  appendSummary,
+  containerDeps,
+  hostOption,
+  hostVerb,
+} from "../verb-deps.js";
 import {
   emit,
   flagString,
@@ -59,12 +64,22 @@ import {
   provisionPod,
   purge,
   purgePod,
+  openPod,
   selectPod,
   sync,
   syncPod,
   teardown,
   teardownPod,
 } from "./lifecycle.js";
+import { parseDuration } from "../host/expiry.js";
+import { wakeHost } from "../host/power.js";
+import {
+  podSleepAnswer,
+  podSleepScript,
+  readSleep,
+  renderSleepReport,
+  type PodSleepAsk,
+} from "./sleep.js";
 
 /**
  * The container verbs (`container provision|access-check|sync|teardown|purge|select`)
@@ -382,6 +397,87 @@ export const containerPurgeVerb = (ctx: VerbContext): Promise<number> =>
   containerLifecycle(ctx, "container purge");
 export const containerSelectVerb = (ctx: VerbContext): Promise<number> =>
   containerLifecycle(ctx, "container select");
+
+async function podSleepAsk(
+  ctx: VerbContext,
+  ask: PodSleepAsk,
+): Promise<number> {
+  const { flags, io } = ctx;
+  const deps = { ...containerDeps(io), log: io.err };
+  const loaded = await loadContainerInput({
+    manifestPath: flagString(flags, "repo"),
+    host: flagString(flags, "host"),
+    user: flagString(flags, "user"),
+    verb: "sync",
+    env: io.env,
+    root: deps.root,
+    resolvers: { fetchText: fetchTextVia(deps.fetch) },
+    deps,
+  });
+  for (const w of loaded.warnings) io.err(`warning: ${w}`);
+  if (!loaded.ok) {
+    for (const e of loaded.errors) io.err(`error: ${e}`);
+    return 2;
+  }
+  if (!isPodInput(loaded.input)) {
+    io.err(`error: pod ${ask.verb} needs a fleet file with a \`pod:\` block`);
+    return 2;
+  }
+  // Opened as a switch of the pod's name is: only a person the fleet still allows moves their pod.
+  const { pod, paths, target } = await openPod(loaded.input, deps, {
+    verb: "select",
+  });
+  const now = podSleepAnswer(
+    await deps.ssh.run(target, podSleepScript(paths, pod.project, ask)),
+    pod.project,
+    ask,
+  );
+  emit(io, flags.json === true, now, (p) =>
+    renderSleepReport({
+      host: loaded.input.spec.id,
+      installed: true,
+      pods: [{ ...p, log: [] }],
+    }),
+  );
+  return 0;
+}
+
+export const podSleepVerb = (ctx: VerbContext): Promise<number> =>
+  podSleepAsk(ctx, { verb: "sleep" });
+export const podWakeVerb = (ctx: VerbContext): Promise<number> =>
+  podSleepAsk(ctx, { verb: "wake" });
+export const podKeepAwakeVerb = (ctx: VerbContext): Promise<number> => {
+  const time = flagString(ctx.flags, "for") ?? "4h";
+  return podSleepAsk(ctx, {
+    verb: "keep-awake",
+    seconds: time === "0" ? 0 : parseDuration(time, "--for"),
+  });
+};
+
+/** `fleet sleep`: what the host's sleep program knows of each pod. Reads only. */
+export async function fleetSleepVerb(ctx: VerbContext): Promise<number> {
+  const { spec } = hostVerb(ctx, "fleet sleep needs --host <id>");
+  const deps = { ...containerDeps(ctx.io), log: ctx.io.err };
+  emit(
+    ctx.io,
+    ctx.flags.json === true,
+    await readSleep(spec, deps),
+    renderSleepReport,
+  );
+  return 0;
+}
+
+/** `host wake`: a server that stopped itself, on again (host/power.ts). */
+export async function hostWakeVerb(ctx: VerbContext): Promise<number> {
+  const { spec } = hostVerb(ctx, "host wake needs --host <id>");
+  const was = await wakeHost(spec, containerDeps(ctx.io));
+  ctx.io.out(
+    was === "running"
+      ? `host ${spec.id} is on already`
+      : `host ${spec.id} is on; its pods still sleep until somebody connects (or \`hq pod wake\`)`,
+  );
+  return 0;
+}
 
 /** `fleet status`: every entry and, from the host's pod records, the pods that hold it. Reads only. */
 export async function fleetStatusVerb(ctx: VerbContext): Promise<number> {

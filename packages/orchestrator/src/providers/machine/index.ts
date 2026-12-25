@@ -7,6 +7,8 @@ import type { HostCapacity } from "./capacity.js";
 
 export type { HostCapacity, ServerSize } from "./capacity.js";
 import { AWS_PROVIDER_KEY, AWS_SSH_USER, declareAwsHost } from "./aws.js";
+import { awsPower } from "./aws-power.js";
+import type { ServerPower } from "./power.js";
 import { declareExecHost } from "./exec.js";
 import { assertRuntimeBuilt } from "../../runtime/index.js";
 import { declareExistingHost, EXISTING_HOST_BOOTSTRAP } from "./existing.js";
@@ -102,6 +104,11 @@ export interface MachineProvider {
    * engine creates no machine; `unknown` with the reason when it creates one it cannot describe.
    */
   billing(spec: HostSpec): MachineBilling;
+  /**
+   * The server's power, where a server that stops itself ends its bill and can be started again
+   * (host/power.ts, `sync.sleep.stopServer`); absent where a stopped server is still billed, or is not the engine's.
+   */
+  power?(spec: HostSpec): ServerPower;
 }
 
 type MachineBilling =
@@ -181,6 +188,7 @@ const aws: MachineProvider = {
   onThisMachine: false,
   id: "aws",
   declare: (ctx) => declareAwsHost(ctx),
+  power: (spec) => awsPower(spec),
   staticAddress: () => undefined,
   credentialEnv: (spec, get) => {
     const a = spec.machine.aws;

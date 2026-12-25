@@ -436,6 +436,86 @@ const Cron = z
     "When the sync workflow re-reads every repo at its ref and converges the host (`hq fleet sync`). Optional; GitHub Actions `schedule:` syntax.",
   );
 
+const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
+
+/** `sync.sleep`: pods nobody uses, asleep (container/sleep.ts, host/pod-sleep.sh). */
+const SleepSchema = z
+  .object({
+    afterMinutes: z
+      .number()
+      .int()
+      .min(10)
+      .max(7 * 1440)
+      .default(60)
+      .describe(
+        "How long nothing of a pod must have been in use before it sleeps: no ssh session, no program started from a terminal, no `pod run`, almost no processor time and almost no traffic. What the host cannot measure counts as in use. Default 60.",
+      ),
+    mode: z
+      .enum(["watch", "stop"])
+      .default("stop")
+      .describe(
+        "`stop` (the default) puts the pod to sleep: every container of it but its network one is stopped, and nothing is removed. `watch` stops nothing: the host only records when a pod would have slept and when it was next used (`hq fleet sleep`).",
+      ),
+    wakeOnSsh: z
+      .boolean()
+      .default(true)
+      .describe(
+        "The first ssh connection to a sleeping pod wakes it and goes on once it is up. `false`: only a verb (`pod wake`, `container provision`) or the schedule wakes it.",
+      ),
+    wake: z
+      .object({
+        at: z
+          .string()
+          .regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, "a time such as `08:30`")
+          .describe("The time of day the pods wake, `HH:MM`."),
+        days: z
+          .array(z.enum(DAYS))
+          .min(1)
+          .default(["mon", "tue", "wed", "thu", "fri"])
+          .describe("On which days. Default: Monday to Friday."),
+        timezone: z
+          .string()
+          .refine(isTimeZone, "a time zone such as `America/Sao_Paulo`")
+          .default("UTC")
+          .describe("The time zone `at` is in. Default `UTC`."),
+      })
+      .strict()
+      .optional()
+      .describe(
+        "Wake every sleeping pod at a time of day, so it is up before its owner is. Absent: no schedule.",
+      ),
+    stopServer: z
+      .boolean()
+      .default(false)
+      .describe(
+        "With `mode: stop`: the server stops itself once every pod on it has slept for fifteen minutes. Only where a stopped server ends the bill for the machine (`machine.provider: aws`; its disk is still billed) and only on a host without the gateway. Nothing on the host can wake it then: `hq host wake` starts it, so it cannot go with `wake`.",
+      ),
+  })
+  .strict()
+  .refine((s) => !s.stopServer || s.mode === "stop", {
+    path: ["stopServer"],
+    message:
+      "`stopServer` needs `mode: stop`: a pod that is only watched never sleeps",
+  })
+  .refine((s) => !s.stopServer || !s.wake, {
+    path: ["stopServer"],
+    message:
+      "`stopServer` and `wake` do not go together: the schedule runs on the server, and a stopped one wakes nobody",
+  });
+
+/** `sync.sleep` as the engine reads it, every default filled. */
+export type PodSleep = z.infer<typeof SleepSchema>;
+
+function isTimeZone(name: string): boolean {
+  if (!/^[A-Za-z][A-Za-z0-9_+/-]*$/.test(name)) return false;
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: name });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function hostUnionError(iss: z.core.$ZodRawIssue): string | undefined {
   if (iss.code !== "invalid_union") return undefined;
   const branch =
@@ -1029,8 +1109,11 @@ export const FleetSchema = z
           .max(3650)
           .optional()
           .describe(
-            "`fleet sync` says in its summary which running pods have had no file written in their workspace for this many days. Report only: a developer's pod keeps no time limit and nothing is stopped or removed. Absent: not reported. (An ephemeral host, whose state is `ephemeral`, is the one thing with a hard end: `host up --ttl`.)",
+            "`fleet sync` says in its summary which running pods have had no file written in their workspace for this many days. Report only: nothing is stopped or removed (`sleep` is what stops an idle pod). Absent: not reported. (An ephemeral host, whose state is `ephemeral`, is the one thing with a hard end: `host up --ttl`.)",
           ),
+        sleep: SleepSchema.optional().describe(
+          "Pods nobody uses go to sleep and wake when somebody comes back. Absent: no pod ever sleeps. A host's own timer looks every minute; `fleet sync` installs it, changes it and, when this is removed, wakes every pod and takes it away. A sleeping pod keeps its volumes, files, name and ssh port. Needs a `pod:` block and a server run by systemd.",
+        ),
         concurrency: z
           .number()
           .int()

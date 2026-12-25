@@ -187,7 +187,7 @@ inbox accept` takes the sealed text). A person at a terminal of their own can fi
 
 11. Hand over: the address of the app and of the pod, how to connect, which files were added on which
     branches, which secret names are stored and where, and how to remove it all (`container teardown`,
-    then the last command below).
+    then the last command below). Offer `sync.sleep` ([pods that sleep](../../../docs/fleet.md#pods-that-sleep)), so that a pod nobody used for an hour stops until its owner is back, and `pnpm hq infra previews` for previews left behind.
 
 ## Later
 

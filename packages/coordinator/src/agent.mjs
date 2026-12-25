@@ -383,12 +383,13 @@ export class AcpConnection {
     }
   }
 
-  request(method, params) {
+  /** `onAnswered` runs as the answer is read, before the line after it: a promise is only heard of once every line of the same read was. */
+  request(method, params, onAnswered) {
     // Nothing answers a request made after the process is gone, and `exited` has already run.
     if (this.gone) return Promise.reject(new Error("the agent exited (it is gone)"));
     const id = this.next++;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
+      this.pending.set(id, { resolve, reject, onAnswered });
       this.send({ id, method, params });
     });
   }
@@ -413,6 +414,7 @@ export class AcpConnection {
       const p = this.pending.get(msg.id);
       if (!p) return;
       this.pending.delete(msg.id);
+      p.onAnswered?.();
       if (msg.error) p.reject(Object.assign(new Error(msg.error.message ?? "agent error"), { code: msg.error.code }));
       else p.resolve(msg.result);
       return;
@@ -1638,6 +1640,8 @@ export class AgentRunner {
     };
     // What the connection's handlers report into while THIS turn is current.
     const ctx = {
+      // The prompt was answered, and the run is only being written down: the session is between turns.
+      answered: false,
       // Every kind of update is in SESSION_UPDATES: handled here, or ignored there with its reason.
       onUpdate: (update) => {
         const u = update.update ?? {};
@@ -1686,7 +1690,8 @@ export class AgentRunner {
           case "config_option_update":
             // The session's mode was read where the connection hears it (open). The turn ends the
             // moment the session leaves the mode it is run in: what it did since may not have been asked.
-            if (t.mode && t.mode.id !== this.requiredMode && !run.aborted) {
+            // Once the prompt is answered the turn is over: the next one moves the session back.
+            if (t.mode && t.mode.id !== this.requiredMode && !run.aborted && !ctx.answered) {
               this.log(`${key}: the agent switched to mode ${t.mode.id}; ending the turn`);
               abort(`the agent switched to mode "${t.mode.id}"; only "${this.requiredMode}" is run, because in any other mode its questions may never reach its owner`);
             }
@@ -1877,7 +1882,8 @@ export class AgentRunner {
           if (t.mode?.id !== this.requiredMode) await this.ensureMode(key, t);
           if (run.state === "ending") return await end(run.aborted ? "failed" : "cancelled", run.aborted ?? undefined);
           if (!step("prompt_sent").ok) throw new Error(`the run cannot send its prompt while ${run.state}`);
-          const result = await run.conn.request("session/prompt", { sessionId: t.sessionId, prompt: [{ type: "text", text: prompt }, ...files.blocks] });
+          ctx.answered = false;
+          const result = await run.conn.request("session/prompt", { sessionId: t.sessionId, prompt: [{ type: "text", text: prompt }, ...files.blocks] }, () => (ctx.answered = true));
           const stop = result?.stopReason;
           // The session answered a prompt: it holds a conversation now.
           t.prompted = true;
@@ -2196,7 +2202,7 @@ export class AgentRunner {
       // No turn is current (a question between turns): nothing is answered for anyone. The answer
       // is the question's own way to say no; when it has none, the session is told to stop.
       onPermission: (p) => {
-        if (t.ctx) return t.ctx.onPermission(p);
+        if (t.ctx && !t.ctx.answered) return t.ctx.onPermission(p);
         if (p.sessionId !== t.sessionId) throw rpcError(INVALID_PARAMS, "this client holds no such session");
         const no = rejectOption(p.options);
         if (no) return { outcome: "selected", optionId: no.optionId };

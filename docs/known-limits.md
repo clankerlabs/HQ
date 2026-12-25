@@ -107,12 +107,15 @@ What has and has not been shown:
   mocks (the sync is tested with 60 pods, and no listing stops at one page). No host has run that many real pods.
 - There is no hard disk quota for a pod. The free-space floor and the usage report in the sync are the control,
   so a pod that fills the disk is found by the report and is not stopped by it.
-- Nothing stops an idle pod. A pod runs its network container, its proxy and every member all day. A pod of one
+- A pod runs its network container, its proxy and every member all day unless the fleet sets
+  [`sync.sleep`](fleet.md#pods-that-sleep), which is off by default. A pod of one
   repository with a database (members: sshd, tmux, one database), on a 2 vCPU, 4 GB server (`cpx22`), after ten idle minutes took
   130 to 190 MiB of memory (the sum of its three containers) and 2 to 3% of one processor over five minutes. The server's own
   baseline with the gateway, two tunnel clients and the edge proxy running was 650 MiB used, and it grew by 155 to 185 MiB with the pod. One
   person in two teams holds two pods, so about 320 to 340 MiB. This is the idle figure of that one shape; a member that
-  runs your build, tests or an editor server costs what that work costs. Pods that sleep when idle are not built.
+  runs your build, tests or an editor server costs what that work costs.
+- Sleeping pods have run in tests and on real containers of one machine, not yet on a team's server, and stopping
+  an AWS server has run only against recorded answers. An open terminal or agent conversation does not survive the sleep.
 - Images are built for one processor architecture (amd64). A host spec names an amd64 server size.
 - The gateway's own size is measured: how long people wait when 50, 200 and 1000 of them act at the same moment, on one
   node and on two ([How many people one gateway serves](#how-many-people-one-gateway-serves)).
@@ -616,13 +619,11 @@ even with an overlap: a browser sign-in under way (it lasts at most ten minutes)
 ## A host on this machine
 
 The `docker` profile (`transport.provider: local`) makes the machine you run `hq` on the host. It is
-experimental. What has run from end to end, once, in a coding agent's cloud sandbox: `init host`, `host images`,
-`host up`, one container of a public repository with `container provision` and `container shell`,
-`host diagnostics`, `container teardown` and `host down`, with no `gateway:` block and no credential of any kind.
-The container's dev-container file wrote its own Procfile in an `onCreateCommand`, since the repository has none.
-The sandbox reaches the internet through a proxy of its own, and the image build needed a wrapper, local to that
-sandbox, to pass the proxy and its certificate in. The engine's CI has a job for the same verbs on a hosted runner;
-it has not been seen to pass yet. Everything else below has not run.
+experimental. What runs from end to end, in the engine's CI on a clean hosted runner: `init host`, then [`hq try`](cli.md#try), which is `host images`, `host up` and `container provision` of
+a public repository in one command, `container shell`, `host diagnostics`, `container purge` and `host down`, with no
+`gateway:` block and no credential of any kind. The app of a second public repository has run beside the first.
+The container's dev-container file writes its own Procfile in an `onCreateCommand`, since the repository has none.
+The verbs also ran once in a coding agent's cloud sandbox. Everything else below has not run.
 
 - **The machine.** Linux with the container engine and its compose plugin, usable by the user who runs `hq` (or by
   root through `sudo` that asks no password, `transport.local.runAs: root`). macOS and Windows have not been tried.
@@ -681,7 +682,9 @@ it has not been seen to pass yet. Everything else below has not run.
 
 ## What is experimental
 
-Experimental means built and tested under mocks, and not yet run on real infrastructure. It works the way the
+Experimental means built and tested under mocks, and not yet run on real infrastructure. One item is further along: a
+server you already run, over ssh, has been rehearsed from end to end on a virtual machine with a test certificate
+authority, and nobody has signed in on one yet. It works the way the
 documentation says in every test in the repository, and nobody has relied on it in production. `hq validate`
 prints a note when a host spec or a fleet file uses one, and the schema's descriptions say so. The list is on the
 [stability page](stability.md#where-each-part-has-run), and a label comes off with the live run that proves it.
@@ -720,3 +723,6 @@ so a repository's nested container engine does not start there.
 
 The command line and the coordination server are tested on Linux only. macOS should work and nothing proves it.
 Windows is untested. They need Node 22 or later.
+
+The short script of `hq setup repo`, the check it writes and `--pull-request` have run from end to end once, on a sample
+repository on GitHub with a database and a key-value store. No repository of another team has used them yet.

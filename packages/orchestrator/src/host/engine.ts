@@ -74,7 +74,12 @@ import {
   disarmExpiry,
   hasExpiry,
 } from "./expiry.js";
-import { machineDown, removeTailnetDevice } from "./machine-down.js";
+import {
+  machineDown,
+  machineDownSteps,
+  removeTailnetDevice,
+  renderMachineDown,
+} from "./machine-down.js";
 import { ownerDownRefusal, replicasOf, tunnelRole } from "./gateway-tunnel.js";
 import {
   defaultSshRunner,
@@ -2246,6 +2251,40 @@ async function assertNoReplicasUp(
   if (up.length) throw new Error(ownerDownRefusal(spec, up));
 }
 
+/** A server the person already had, reached over ssh: the engine neither made it nor deletes it. */
+const isOwnServer = (spec: HostSpec): boolean =>
+  !machineProvider(spec).createsServer && spec.transport.provider === "ssh";
+
+/**
+ * Stop what `host up` started on a person's own server. A server that no longer answers does not hold
+ * the removal up (it may be gone, and its records and state must still go), and the log says what that
+ * leaves; a refusal of the script, or a server with another key, does.
+ */
+async function stopOwnServer(
+  spec: HostSpec,
+  deps: HostEngineDeps,
+  opts: { dryRun?: boolean },
+): Promise<Step[]> {
+  if (opts.dryRun === true) return machineDownSteps(spec);
+  let reached = false;
+  try {
+    await withHostShell(spec, deps, "host down", async (target) => {
+      reached = true;
+      await deps.ssh.run(target, renderMachineDown(spec), {
+        log: sharedMasker.wrapLog(deps.log),
+      });
+    });
+  } catch (e) {
+    if (reached || e instanceof HostKeyError || e instanceof HostKeyMismatch)
+      throw e;
+    deps.log(
+      `WARNING: host down ${spec.id}: the server could not be reached (${(e as Error).message.split("\n")[0]}), so nothing on it was stopped. If it still runs, its Traefik and gateway still do too: \`docker ps\` on the server shows them`,
+    );
+    return [];
+  }
+  return machineDownSteps(spec);
+}
+
 export async function hostDown(
   spec: HostSpec,
   deps: HostEngineDeps,
@@ -2294,7 +2333,13 @@ export async function hostDown(
   await assertNoReplicasUp(spec, deps);
   if (opts.dryRun !== true) assertStateOutlivesRun(spec, deps.env);
   run.fire("remove_images");
-  const runtime = declared ? await removeImages(spec, deps, opts) : [];
+  // A person's own server outlives its host, so what `host up` started on it is stopped here, while
+  // the key that reaches it is still in the state.
+  const runtime = declared
+    ? await removeImages(spec, deps, opts)
+    : isOwnServer(spec)
+      ? await stopOwnServer(spec, deps, opts)
+      : [];
   run.fire("lift");
   if (liftFirst) {
     const first = await openHostStack(spec, deps, { teardown: true });

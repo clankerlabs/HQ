@@ -47,6 +47,13 @@ export interface ImagesStageInput {
 /** Loads an image into a kind cluster's node again whenever the image's id changes. */
 export const KIND_LOAD = `"$KIND" load docker-image "$REF" --name "$CLUSTER"`;
 
+/**
+ * Runs the build script. The provider runs a command with `/bin/sh`, which is dash on Debian and Ubuntu
+ * and refuses the script's `pipefail`; on standard input the script, which holds the proxy's address, is
+ * also on no command line and in no error the provider prints.
+ */
+const RUN_BUILD_SCRIPT = "exec bash -s";
+
 /** The logical name of an image's resource: its reference, readable. */
 const imageResourceName = (ref: string): string =>
   ref.replace(/[^A-Za-z0-9._-]+/g, "-");
@@ -100,8 +107,9 @@ export function declareMachineImages(
       input.args ?? {},
     );
     const build = new command.local.Command("images", {
-      create: pulumi.secret(script),
-      update: pulumi.secret(script),
+      create: RUN_BUILD_SCRIPT,
+      update: RUN_BUILD_SCRIPT,
+      stdin: pulumi.secret(script),
       triggers: [input.revision, input.runId ?? ""],
     });
     return input.images.map((i) => {

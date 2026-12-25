@@ -77,8 +77,8 @@ function renderPointers(hqName: string, hqDir: string): PointerFile[] {
       content: `# Several repositories, side by side
 
 This folder holds several repositories, cloned next to each other. The HQ is \`./${hqName}\`: read
-\`${hqName}/AGENTS.md\` first, run \`cd ${hqName} && pnpm hq status --brief\`, and work from there. Its rules,
-skills and hooks hold here too. Before changing another repository, read its own \`AGENTS.md\`.
+\`${hqName}/AGENTS.md\` first, run \`node ${hqName}/packages/hq/bin/hq.mjs ready\` (it says which repositories are
+ready and what the others need), and work from there. Its rules and skills hold here too. Before changing another repository, read its own \`AGENTS.md\`.
 
 ${note}
 `,

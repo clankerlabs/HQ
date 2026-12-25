@@ -277,7 +277,8 @@ manifest with no fleet is its operator's own and is not judged.
 | `schedule`          | five-field cron expression      | —       | When the daily `fleet-sync` re-reads every repository at its ref and converges every pod on the host                                                                                                                                                                               |
 | `offboard`          | `report`, `close` or `teardown` | `close` | What `fleet-sync` does about a pod whose owner no entry allows any more. `close` stops its containers and removes nothing; `report` leaves it running and says how long the owner has been unauthorised; `teardown` closes it and removes it after `offboardAfterDays` (see below) |
 | `offboardAfterDays` | whole number of days            | `14`    | With `offboard: teardown`: how many days the owner must have been unauthorised, as `fleet-sync` runs have seen it, before the pod is removed. Volumes are kept unless a member opted out. Being allowed again clears it                                                            |
-| `idleReportDays`    | whole number of days, 1 to 3650 | —       | `fleet-sync` names in its summary each running pod with no file written in its workspace for this many days (`.git` and `node_modules` do not count). Report only: a developer's pod keeps no time limit, and nothing is stopped or removed. Absent: nothing is checked            |
+| `idleReportDays`    | whole number of days, 1 to 3650 | —       | `fleet-sync` names in its summary each running pod with no file written in its workspace for this many days (`.git` and `node_modules` do not count). Report only: nothing is stopped or removed. Absent: nothing is checked                                                       |
+| `sleep`             | object                          | —       | Pods nobody uses go to sleep and wake when somebody comes back ([Pods that sleep](#pods-that-sleep)). Absent: no pod ever sleeps                                                                                                                                                   |
 | `concurrency`       | whole number, 1 to 16           | `4`     | How many pods `fleet-sync` converges at the same time. Every pod is already under its own lock, so this only bounds the load on the host and on the services each pod asks. The summary shows how long each pod took                                                               |
 
 ### `policy` — the organisation's rules for environments
@@ -538,6 +539,68 @@ failed and nothing runs on it. And someone allowed for nothing is
 ([Quickstart](quickstart.md#what-each-action-does)). The run summary lists
 every pod with its members, their shas and ports, the selection and the
 outcome.
+
+### Pods that sleep
+
+A pod nobody uses still holds memory. With `sync.sleep` the host itself looks at every pod once a minute and
+puts one to sleep when nothing of it was in use for some time:
+
+```yaml
+sync:
+  sleep:
+    afterMinutes: 60 # default
+```
+
+That is all it takes: the next `hq fleet sync --host <id>` turns it on. `hq fleet sleep --host <id>` shows every pod: when
+it was last in use and by what, and when it goes to sleep if nothing uses it. `sleep: {}` takes every default.
+
+A sleeping pod is stopped, never removed. Its network container keeps running, so its name and its ssh port stay; its
+volumes and files are untouched. What ran in it is gone: a terminal, a development server and an open agent
+conversation end as they do when a computer is turned off.
+
+**In use** means any of these. What the host cannot measure counts as in use, so a pod is never stopped on a guess.
+
+- Somebody is connected over ssh.
+- A program started from a terminal still runs (a build, a test, an agent's command), for three times `afterMinutes` at
+  most: a development server left open does not hold a pod for good. A chat agent at work on a message, or waiting for
+  your answer, is one of these.
+- A `hq pod run` is in the pod.
+- Its containers use more than 5% of one processor, or receive more than 64 KiB a minute.
+- Its owner asked for it: `hq pod keep-awake --host <id> --user <login> --for 4h`.
+
+**It wakes** on the first ssh connection, which waits until the pod is up and then goes on (`wakeOnSsh: false` turns that
+off); on `hq pod wake`, `hq pod run`, and a provision, sync or switch from the command line or the app; and at a time of day, if you set one:
+
+```yaml
+sync:
+  sleep:
+    mode: stop
+    wake:
+      at: "08:30"
+      days: [mon, tue, wed, thu, fri] # default
+      timezone: America/Sao_Paulo # default UTC
+```
+
+Opening the pod's web address does not wake it, and neither does a message to its agent: both answer once the pod is awake.
+
+`fleet-sync` installs the timer, changes it when the file changes, and leaves a sleeping pod asleep: its row says `asleep`
+and it is converged by the first run after it wakes. The owner's access is still checked, and the pod of a person who is no longer
+allowed is closed, asleep or not. Remove `sleep` and the next run wakes every pod and takes the timer away. The host needs
+systemd.
+
+| Key            | Type                      | Default | Meaning                                                                                               |
+| -------------- | ------------------------- | ------- | ----------------------------------------------------------------------------------------------------- |
+| `afterMinutes` | whole number, 10 to 10080 | `60`    | How long nothing of the pod must have been in use                                                     |
+| `mode`         | `stop` or `watch`         | `stop`  | `watch` stops nothing and only writes down what it would do                                           |
+| `wakeOnSsh`    | true or false             | `true`  | The first ssh connection wakes the pod                                                                |
+| `wake`         | `at`, `days`, `timezone`  | —       | Wake every sleeping pod at a time of day                                                              |
+| `stopServer`   | true or false             | `false` | With `mode: stop`: the server stops itself once every pod on it has slept for fifteen minutes (below) |
+
+**The server too.** Sleeping pods free memory, not money: the server is billed all the same. On AWS a stopped server
+is not billed for its machine (its disk and its address are), so there `stopServer: true` lets the server stop
+itself once every pod has slept for fifteen minutes and nobody is signed in to it. Nothing on a stopped server can wake it: `hq host wake
+--host <id>` starts it, with the host's AWS keys, and then the pods wake as above. It is refused with `wake`, on a host that runs the gateway, and on a cloud that bills a
+stopped server as a running one.
 
 ### When a person is no longer allowed
 
@@ -1119,6 +1182,7 @@ A repository's own file is refused when it asks for more than its entry's [`allo
 | `access` missing, or `access.github` missing / with neither `org` nor `users`                                                                                         | error                                                                      |
 | `access.tailscale.hostname` with an unknown placeholder or a dot                                                                                                      | error                                                                      |
 | `sync.schedule` not five cron fields                                                                                                                                  | error                                                                      |
+| `sync.sleep.stopServer` without `mode: stop`, with `wake`, on a host with the gateway, or where a stopped server is still billed                                      | error                                                                      |
 | `sync.offboard` none of `report`, `close` or `teardown`, or `sync.offboardAfterDays` not a whole number of days                                                       | error                                                                      |
 | any unknown key at any level                                                                                                                                          | error                                                                      |
 | an `agents.workers` entry that is not a list, whose command holds a blank or a shell character, with a slot other than `{prompt}` and `{promptFile}`, or with neither | error                                                                      |

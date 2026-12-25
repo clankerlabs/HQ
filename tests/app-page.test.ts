@@ -170,11 +170,19 @@ const PAGE_IDS = [
   "copied",
 ];
 
+/** Wait for what the page does on other threads (its key work), which a busy machine is slow at. One that never happens is left to the test's own checks. */
+async function settle(done: () => boolean = () => true): Promise<void> {
+  const until = Date.now() + 4000;
+  do await new Promise((r) => setTimeout(r, 30));
+  while (!done() && Date.now() < until);
+}
+
 /** Run the page's script with a document and a location, as a browser would, then `then`; the globals are put back. */
 async function runWired(
   dom: ReturnType<typeof fakeDom>,
   where: { hash?: string; search?: string },
   then: (replaced: string[]) => Promise<void> | void,
+  loaded?: () => boolean,
 ): Promise<void> {
   const g = globalThis as unknown as Record<string, unknown>;
   const saved = ["document", "location", "history"].map(
@@ -193,7 +201,7 @@ async function runWired(
   };
   try {
     new Function(inline("script"))();
-    await new Promise((r) => setTimeout(r, 30));
+    await settle(loaded);
     await then(replaced);
   } finally {
     for (const [k, v, had] of saved) {
@@ -595,14 +603,19 @@ describe("the GitHub App setup page", () => {
       });
       const dom = fakeDom(PAGE_IDS);
       dom.el("start").hidden = true;
-      await runWired(dom, { hash: link.slice(link.indexOf("#")) }, () => {
-        expect(dom.el("start").hidden).toBe(false);
-        expect(dom.el("owner").textContent).toMatch(shown);
-        expect(dom.el("startfp").textContent).toBe(VECTOR_FINGERPRINT);
-        expect(dom.el("err").textContent).toBe("");
-        expect(JSON.parse(dom.el("manifest").value)).toEqual(manifest);
-        expect(dom.el("go").action).toContain(VECTOR_KEY);
-      });
+      await runWired(
+        dom,
+        { hash: link.slice(link.indexOf("#")) },
+        () => {
+          expect(dom.el("start").hidden).toBe(false);
+          expect(dom.el("owner").textContent).toMatch(shown);
+          expect(dom.el("startfp").textContent).toBe(VECTOR_FINGERPRINT);
+          expect(dom.el("err").textContent).toBe("");
+          expect(JSON.parse(dom.el("manifest").value)).toEqual(manifest);
+          expect(dom.el("go").action).toContain(VECTOR_KEY);
+        },
+        () => !dom.el("start").hidden && dom.el("startfp").textContent !== "",
+      );
     }
     // A description that carries a field the page does not describe shows nothing to post.
     const link = buildSetupLink({
@@ -650,13 +663,14 @@ describe("the GitHub App setup page", () => {
         await dom.fire("match", "change");
         expect(dom.el("sealit").disabled).toBe(false);
         await dom.fire("sealit", "click");
-        await new Promise((r) => setTimeout(r, 30));
+        await settle(() => !dom.el("result").hidden);
         expect(dom.el("result").hidden).toBe(false);
         expect(
           await open(keys.privateKey, keys.publicKey, dom.el("sealed").value),
         ).toBe(code);
         expect(dom.el("sealed").value).not.toContain(code);
       },
+      () => !dom.el("match").disabled,
     );
     // A return without a key of the right shape, or without a code, offers nothing to seal.
     for (const search of [

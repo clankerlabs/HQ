@@ -1,14 +1,14 @@
 # Contributing
 
-Changes to this replica are made in its source repository and arrive here as releases, so a pull
-request against this copy is not merged as is.
+The way to contribute is to open an issue. Pull requests are off: changes are made in the source repository and
+arrive here as releases.
 
-A vulnerability is not a contribution and is not reported in an issue or a patch: follow
-[SECURITY.md](SECURITY.md), which uses GitHub's private vulnerability reporting.
+A vulnerability is not reported in an issue: follow [SECURITY.md](SECURITY.md), which uses GitHub's private
+vulnerability reporting.
 
-To suggest a change, open an issue describing the problem and the change you would make. A maintainer
-answers there and says how to hand the patch over. Include the release tag you tested. Keep the patch focused on one change, and make sure you
-understand the code it touches: a large change with little context costs more review time than it saves.
+In the issue, describe the problem and, if you have one in mind, the change you would make. Include the release tag you tested,
+what you did, what you expected and what happened. A maintainer answers there, and a fix ships in the next release. Send a
+patch only when a maintainer asks for one in the issue; they say there how to send it.
 
 ## Working in your own copy
 

@@ -1,3 +1,15 @@
+# What a Claude Code hook refuses in the sessions that run one, held here for every tool and every session:
+# a file that holds secrets is never committed, and the legal pages are the owner's to change.
+staged=$(git diff --cached --name-only --no-renames)
+kept=$(git diff --cached --name-only --no-renames --diff-filter=d)
+if secret=$(printf '%s\n' "$kept" | grep -E '(^|/)(\.env(\..+)?|[^/]+\.env|env\.file)$|(^|/)\.ssh/' | grep -vE '(^|/)\.env\.(schema|example|sample|template)$'); then
+  printf 'pre-commit: these files hold secrets and are never committed (git restore --staged <file>):\n%s\n' "$secret" >&2
+  exit 1
+fi
+if [ "${HQ_OWNER_EDIT:-}" != 1 ] && legal=$(printf '%s\n' "$staged" | grep -E '^apps/site/src/(html/(terms-of-service|privacy-policy)\.html|pages/(terms|privacy)\.astro)$'); then
+  printf 'pre-commit: only the owner changes the legal pages (the owner commits with HQ_OWNER_EDIT=1; an agent never sets it):\n%s\n' "$legal" >&2
+  exit 1
+fi
 node_modules/.bin/lint-staged
 # A credential value set in this shell must not be staged (names only: .env.schema).
 DO_NOT_TRACK=1 node_modules/.bin/varlock scan --staged

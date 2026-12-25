@@ -64,7 +64,11 @@ describe("the kubernetes runtime's objects against the API's schemas (network)",
     bin = kubeconform();
   }, 120_000);
 
-  const validate = (yaml: string) => {
+  // One folder of downloaded schemas for the whole file, so a kind is fetched once and not once per case. A host that
+  // refuses a download (GitHub limits how often a runner may ask) says nothing about the object: that alone is asked
+  // again, after a wait and with what is already held. An invalid object is reported at the first answer.
+  const schemas = fs.mkdtempSync(path.join(os.tmpdir(), "kube-schemas-"));
+  const validateOnce = (yaml: string) => {
     const r = spawnSync(
       bin,
       [
@@ -72,6 +76,8 @@ describe("the kubernetes runtime's objects against the API's schemas (network)",
         "-summary",
         "-output",
         "text",
+        "-cache",
+        schemas,
         "-kubernetes-version",
         "1.31.0",
         "-schema-location",
@@ -80,9 +86,18 @@ describe("the kubernetes runtime's objects against the API's schemas (network)",
         CRDS_CATALOG,
         "-",
       ],
-      { input: yaml, encoding: "utf8", timeout: 120_000 },
+      { input: yaml, encoding: "utf8", timeout: 60_000 },
     );
     return { status: r.status, out: `${r.stdout}${r.stderr}` };
+  };
+  const validate = async (yaml: string) => {
+    let r = validateOnce(yaml);
+    for (const seconds of [15, 30, 60]) {
+      if (!r.out.includes("failed downloading schema")) break;
+      await new Promise((done) => setTimeout(done, seconds * 1000));
+      r = validateOnce(yaml);
+    }
+    return r;
   };
 
   it.each([
@@ -93,15 +108,17 @@ describe("the kubernetes runtime's objects against the API's schemas (network)",
     "front-door.cluster.kubernetes.yaml",
   ])(
     "%s is valid, every object, strictly",
-    (file) => {
-      const r = validate(fs.readFileSync(path.join(GOLDEN, file), "utf8"));
+    async (file) => {
+      const r = await validate(
+        fs.readFileSync(path.join(GOLDEN, file), "utf8"),
+      );
       expect(r.out).toMatch(/Invalid: 0, Errors: 0, Skipped: 0/);
       expect(r.status).toBe(0);
     },
-    120_000,
+    360_000,
   );
 
-  it("the host's front door is valid once its names are filled in", () => {
+  it("the host's front door is valid once its names are filled in", async () => {
     const objects = frontDoorObjects({
       id: "local",
       cluster: { kubeconfig: "/k" },
@@ -113,20 +130,20 @@ describe("the kubernetes runtime's objects against the API's schemas (network)",
       hostPort: 80,
       crds: [],
     });
-    const r = validate(objectsYaml(objects));
+    const r = await validate(objectsYaml(objects));
     expect(r.out).toMatch(/7 resources found .* Valid: 7, Invalid: 0/);
     expect(r.status).toBe(0);
-  }, 120_000);
+  }, 360_000);
 
-  it("a volume snapshot of the gateway's claim is valid", () => {
-    const r = validate(
+  it("a volume snapshot of the gateway's claim is valid", async () => {
+    const r = await validate(
       objectsYaml([
         gatewaySnapshotObject({ id: "local" }, "gateway-20261218", "csi"),
       ]),
     );
     expect(r.out).toMatch(/1 resource found .* Valid: 1, Invalid: 0/);
     expect(r.status).toBe(0);
-  }, 120_000);
+  }, 360_000);
 
   /** Every definition the pinned files declare, collected as each file is checked. */
   const declared: string[] = [];

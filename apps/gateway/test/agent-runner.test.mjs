@@ -512,25 +512,27 @@ test("4.5 Stop that arrives while the sign-in is being checked stops the run: no
   assert.equal(r.prompts().length, 0, "the turn did not run after Stop");
 });
 
-test("4.6 a session that moved to another mode between turns is moved back, and the turn runs in the mode the runner works in", async () => {
-  const record = path.join(tmp("acp-record-"), "record.jsonl");
-  const r = rig({ env: { FAKE_ACP_MODE: "switch", FAKE_ACP_RECORD: record } });
-  await r.start();
-  const m = r.fake.say("one");
-  await until(() => r.fake.runs(m.id)[0]?.labels.run === "done");
-  await sleep(250); // the adapter says, between turns, that it moved to bypassPermissions
-  r.fake.say("two", { re: m.id });
-  await until(() => r.fake.runs(m.id)[1], 6000, "the second run");
-  const second = await until(() => (r.fake.runs(m.id)[1].labels.run === "running" ? null : r.fake.runs(m.id)[1]), 6000, "the second run to end");
-  assert.equal(second.labels.run, "done");
-  assert.equal(r.prompts().length, 2);
-  const sent = readFileSync(record, "utf8").trim().split("\n").map((l) => JSON.parse(l));
-  const moves = sent.filter((x) => x.method === "session/set_mode");
-  assert.equal(moves.length, 1, "one request moved it back");
-  assert.equal(moves[0].params.modeId, "default");
-  // the move came before the second prompt
-  assert.ok(sent.indexOf(moves[0]) < sent.findLastIndex((x) => x.method === "session/prompt"));
-});
+// `at-once`: the move is read together with the answer it follows, as on a busy machine. The turn is over all the same.
+for (const between of ["", "at-once"])
+  test(`4.6 a session that moved to another mode between turns is moved back, and the turn runs in the mode the runner works in${between && " (told with the answer)"}`, async () => {
+    const record = path.join(tmp("acp-record-"), "record.jsonl");
+    const r = rig({ env: { FAKE_ACP_MODE: "switch", FAKE_ACP_RECORD: record, FAKE_ACP_BETWEEN: between } });
+    await r.start();
+    const m = r.fake.say("one");
+    await until(() => r.fake.runs(m.id)[0]?.labels.run === "done");
+    await sleep(250); // the adapter says, between turns, that it moved to bypassPermissions
+    r.fake.say("two", { re: m.id });
+    await until(() => r.fake.runs(m.id)[1], 6000, "the second run");
+    const second = await until(() => (r.fake.runs(m.id)[1].labels.run === "running" ? null : r.fake.runs(m.id)[1]), 6000, "the second run to end");
+    assert.equal(second.labels.run, "done");
+    assert.equal(r.prompts().length, 2);
+    const sent = readFileSync(record, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    const moves = sent.filter((x) => x.method === "session/set_mode");
+    assert.equal(moves.length, 1, "one request moved it back");
+    assert.equal(moves[0].params.modeId, "default");
+    // the move came before the second prompt
+    assert.ok(sent.indexOf(moves[0]) < sent.findLastIndex((x) => x.method === "session/prompt"));
+  });
 
 test("4.6 a session that moved to another mode between turns and cannot be moved back is not run again", async () => {
   const r = rig({ env: { FAKE_ACP_MODE: "switch", FAKE_ACP_SET_MODE: "refuse" } });

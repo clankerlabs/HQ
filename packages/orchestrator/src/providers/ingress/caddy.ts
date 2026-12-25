@@ -1,6 +1,7 @@
 import type { HostSpec } from "../../schema/host.js";
 import { shellQuote } from "../../host/shell.js";
 import {
+  CADDY_CONTAINER,
   CADDY_FLAGS,
   CADDY_IMAGE_PINNED,
   hostUserns,
@@ -35,8 +36,6 @@ import { TRAEFIK_CONTAINER } from "../../container/front-network.js";
 
 /** Where the `ask` answerer listens: inside Caddy's own container. */
 const ASK_ADDRESS = "127.0.0.1:9123";
-/** The container's name, and the name of the file it reads. */
-const CADDY_CONTAINER = "caddy";
 const DELIMITER = "CADDYFILE_EOF";
 
 /** The Caddyfile for a host spec: global options, the `ask` answerer, the TLS site, the redirect. */

@@ -142,7 +142,12 @@ export interface PodPaths {
   /** The ONE loaded Traefik file for this pod. */
   routes: string;
   member(service: string): PodMemberPaths;
+  /** The host's sleep program and this pod's "asleep" mark (sleep.ts); neither is there on a host whose fleet sets no `sync.sleep`. */
+  sleep: { script: string; asleep: string };
 }
+
+/** The host's folder of the pods' sleep (sleep.ts): the program, its settings, what it knows of each pod, its log. */
+export const sleepDir = (spec: HostSpec): string => `${hostDir(spec)}/sleep`;
 
 /**
  * The machine's egress on the host (pod/egress.ts): ONE set per host, written by every provision
@@ -189,6 +194,10 @@ export function podPaths(spec: HostSpec, project: string): PodPaths {
     dynamicDir: `${base}/dynamic`,
     routesTmp: `${base}/dynamic/.${project}.yml.tmp`,
     routes: `${base}/dynamic/${project}.yml`,
+    sleep: {
+      script: `${sleepDir(spec)}/pod-sleep.sh`,
+      asleep: `${sleepDir(spec)}/state/${project}.asleep`,
+    },
     member(service: string): PodMemberPaths {
       const mdir = `${dir}/${service}`;
       return {

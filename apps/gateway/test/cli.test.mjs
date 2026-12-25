@@ -146,8 +146,11 @@ test("live sync: the daemon fast-forwards on a head event within seconds", async
   const c2 = commitAndPush(path.join(A, "demo"), "b.txt", "second\n", "alice adds b.txt");
   run("alice", A, ["pod", "publish"]);
   await waitFor(() => git(path.join(B, "demo"), "rev-parse", "HEAD") === c2, { what: "bob to fast-forward" });
-  assert.match(bobDaemon.log, /fast-forwarded/);
-  const bob = (await api("GET", "/")).data.agents.find((a) => a.id === "bob");
+  // The checkout moves first; the daemon says so, and reports it, a moment later.
+  await waitFor(() => /fast-forwarded/.test(bobDaemon.log), { what: "bob's log to say so" });
+  const bobNow = async () => (await api("GET", "/")).data.agents.find((a) => a.id === "bob");
+  await waitFor(async () => (await bobNow()).repos.demo.head === c2, { what: "bob to report the new head" });
+  const bob = await bobNow();
   assert.equal(bob.online, true);
   assert.equal(bob.repos.demo.head, c2);
 });

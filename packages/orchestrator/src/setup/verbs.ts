@@ -34,6 +34,7 @@ import {
   rootOutputs,
 } from "../infra/index.js";
 import { initFleet } from "../init-fleet.js";
+import { imagesStep } from "../hq-images.js";
 import { initHost } from "../init-host.js";
 import {
   fleetInitOptions,
@@ -302,6 +303,7 @@ export async function bootstrapVerb(ctx: VerbContext): Promise<number> {
         if (!fleet.ok) errors.push(...fleet.errors);
         return errors;
       },
+      images: () => imagesStep(loadHostSpec(id, deps.root), deps.root),
       grants: () => setupPlan(loadHostSpec(id, deps.root), deps),
       preview: async () =>
         JSON.stringify(await hostPlan(loadHostSpec(id, deps.root), deps)),

@@ -68,9 +68,13 @@ writeFileSync(
   JSON.stringify({ version: "0.0.0" }),
 );
 
-function hq(args, env = {}) {
+// The folder a command runs in when a test says no other: outside any HQ and any repository.
+const nowhere = path.join(dir, "nowhere");
+mkdirSync(nowhere);
+function hq(args, env = {}, cwd = nowhere) {
   const r = spawnSync(process.execPath, [HQ, ...args], {
     encoding: "utf8",
+    cwd,
     env: {
       ...process.env,
       HQ_COORDINATOR: coordinator,
@@ -409,6 +413,51 @@ test("`hq status` says which part is absent, and exits 0", () => {
     state: null,
     error: "GET / -> 502",
   });
+});
+
+test("an HQ that cannot be used yet is never called absent: its packages, its fleet file, or which of two", () => {
+  const top = mkdtempSync(path.join(tmpdir(), "hq-there-"));
+  try {
+    const home = path.join(top, "home");
+    const make = (name, fleet = true) => {
+      mkdirSync(path.join(home, name, ".git"), { recursive: true });
+      mkdirSync(path.join(home, name, ".hq"));
+      if (fleet) writeFileSync(path.join(home, name, ".hq", "factory.yml"), "");
+      return path.join(home, name);
+    };
+    const root = make("hq");
+    const noPackages = reply({
+      "orchestrator fleet list --json": {
+        err: "node:internal/modules/cjs/loader:1433\n  throw err;\nError: Cannot find module 'tsx/cjs'\n",
+        code: 1,
+      },
+    });
+    // In the HQ, above it, and in a repository beside it: the same answer.
+    mkdirSync(path.join(home, "api", ".git"), { recursive: true });
+    for (const cwd of [root, home, path.join(home, "api")])
+      for (const args of [["status", "--brief"], ["status"]]) {
+        const r = hq(args, noPackages, cwd);
+        assert.equal(r.code, 0, r.err);
+        assert.match(r.out, /next: the HQ at .*\/hq is here, and its packages/);
+        assert.match(r.out, /run: cd .*\/hq && node .*hq\.mjs ready$/m);
+        assert.doesNotMatch(r.out, /not an HQ yet|hq setup|cjs\/loader/);
+      }
+    const refused = hq(
+      ["status", "--json"],
+      reply({
+        "orchestrator fleet list --json": { err: "repos: required\n", code: 1 },
+      }),
+      root,
+    );
+    const [gap] = JSON.parse(refused.out).next;
+    assert.equal(gap.id, "unreadable");
+    assert.match(gap.why, /repos: required/);
+    make("other");
+    const two = JSON.parse(hq(["status", "--json"], noPackages, home).out);
+    assert.equal(two.next[0].id, "several");
+  } finally {
+    rmSync(top, { recursive: true, force: true });
+  }
 });
 
 test("`hq status` takes --json and nothing else", () => {

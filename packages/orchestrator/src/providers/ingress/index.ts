@@ -4,7 +4,9 @@ import type { ProviderContext } from "../context.js";
 import type { DnsTarget } from "../dns/types.js";
 import type { HostFiles } from "../../host/files.js";
 import {
+  CADDY_CONTAINER,
   CADDY_IMAGE_PINNED,
+  CLOUDFLARED_CONTAINER,
   CLOUDFLARED_IMAGE_PINNED,
   TAILSCALE_IMAGE_PINNED,
   gatewayTunnelName,
@@ -102,6 +104,8 @@ export interface IngressProvider {
     spec: HostSpec,
     delivered: string | undefined,
   ): string | undefined;
+  /** The containers `convergeScript` starts by hand on a server, outside any compose project: `host down` of a server that stays removes them. */
+  readonly startsContainers: readonly string[];
   /**
    * What this host does about the tunnel a gateway cluster shares (`gateway.cluster`): `none` for a
    * host with no cluster and for every ingress that has no tunnel to share, `owner` for the host that
@@ -201,6 +205,7 @@ const cloudflareTunnel: IngressProvider = {
       ? { CLOUDFLARE_API_TOKEN: get(spec.ingress.tokenFrom) }
       : {},
   providerKeys: () => ["cloudflare", "random"],
+  startsContainers: [CLOUDFLARED_CONTAINER],
   publishesNames: true,
   requiresTunnelId: true,
   convergeSecret: async (spec, target, get, fetch) =>
@@ -305,12 +310,14 @@ function loopbackOnly(spec: HostSpec, compose: string): string {
 /** An ingress with no tunnel to share: a host on it has no gateway-tunnel role. */
 const NO_GATEWAY_TUNNEL: Pick<
   IngressProvider,
+  | "startsContainers"
   | "gatewayTunnelRole"
   | "declareGatewayTunnel"
   | "gatewayConvergeSecret"
   | "checkGatewayConverge"
   | "gatewayConvergeScript"
 > = {
+  startsContainers: [],
   gatewayTunnelRole: () => "none",
   declareGatewayTunnel: () => undefined,
   gatewayConvergeSecret: async () => undefined,
@@ -414,6 +421,7 @@ chmod 600 "$DIR/acme/acme.json"
 const caddyDirect: IngressProvider = {
   ...NO_GATEWAY_TUNNEL,
   id: "caddy-direct",
+  startsContainers: [CADDY_CONTAINER],
   images: [CADDY_IMAGE_PINNED],
   reaches: (spec) =>
     acmeAuthorities(spec, {

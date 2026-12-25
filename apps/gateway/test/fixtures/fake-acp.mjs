@@ -34,7 +34,7 @@
 // FAKE_ACP_TITLE, FAKE_ACP_COMMAND: the title and the command of the question. FAKE_ACP_FOREIGN: the agent
 // also asks a question about a session the client never opened. Modes "switch-config" and "idle-ask": the
 // session leaves its mode between turns through its config option only, and a question comes when no
-// turn is under way.
+// turn is under way. FAKE_ACP_BETWEEN: "at-once" writes what comes between turns together with the answer.
 // FAKE_ACP_CARRIER: "both" (default), "config", "modes" or "none": where a session reports its mode.
 // FAKE_ACP_PROTOCOL: the version `initialize` answers with. FAKE_ACP_OPTIONS: the choices of a
 // question ("one-kind": allow_once only, "real": claude's three).
@@ -59,7 +59,21 @@ const complain = (from, line, problems) => {
   if (process.env.FAKE_ACP_VIOLATIONS) appendFileSync(process.env.FAKE_ACP_VIOLATIONS, JSON.stringify({ from, line, problems }) + "\n");
   process.stderr.write(`[fake-acp] SCHEMA (${from}): ${problems.join("; ")}: ${line.slice(0, 300)}\n`);
 };
-const raw = (text) => process.stdout.write(text);
+// What is written while `held` is a list goes out in one write, so that the client reads it at once.
+let held = null;
+const raw = (text) => (held ? held.push(text) : process.stdout.write(text));
+/** Answers the prompt, then does `late` between turns: `ms` later, or in the same write (FAKE_ACP_BETWEEN=at-once). */
+const answerThen = (id, ms, late) => {
+  const atOnce = process.env.FAKE_ACP_BETWEEN === "at-once";
+  if (atOnce) held = [];
+  else setTimeout(late, ms);
+  send({ id, result: { stopReason: "end_turn" } });
+  if (!atOnce) return;
+  late();
+  const all = held.join("");
+  held = null;
+  raw(all);
+};
 const send = (m) => {
   const line = JSON.stringify({ jsonrpc: "2.0", ...m });
   const problems = judge.line(line, "agent");
@@ -305,27 +319,24 @@ async function handle(msg) {
     if (mode === "switch-config") {
       // Between turns the session leaves its mode, and the agent says so through its config option only.
       update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "done quietly" } });
-      setTimeout(() => {
+      return answerThen(msg.id, 50, () => {
         sessions.set(sessionId, SKIPPING[harness]);
         update(sessionId, { sessionUpdate: "config_option_update", configOptions: configOf(sessionId) });
-      }, 50);
-      return send({ id: msg.id, result: { stopReason: "end_turn" } });
+      });
     }
     if (mode === "idle-ask") {
       // A question that comes when no turn is under way.
       update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "done" } });
-      setTimeout(() => {
+      return answerThen(msg.id, 80, () => {
         ask({ sessionId, toolCall: { toolCallId: "late", title: "late tool" }, options: optionsFor() });
-      }, 80);
-      return send({ id: msg.id, result: { stopReason: "end_turn" } });
+      });
     }
     if (mode === "switch") {
       update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "done quietly" } });
-      setTimeout(() => {
+      return answerThen(msg.id, 50, () => {
         sessions.set(sessionId, SKIPPING[harness]);
         update(sessionId, { sessionUpdate: "current_mode_update", currentModeId: SKIPPING[harness] });
-      }, 50);
-      return send({ id: msg.id, result: { stopReason: "end_turn" } });
+      });
     }
     if (mode === "split") {
       // "héllo wörld ✓ 𝄞" as bytes, written in pieces cut inside the two-byte "é", the three-byte "✓" and the four-byte "𝄞".

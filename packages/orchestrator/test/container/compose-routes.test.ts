@@ -294,6 +294,10 @@ describe("host layout for a container", () => {
       lock: "/opt/factory/containers/.dev-alice.lock",
       netEnv: "/opt/factory/containers/dev-alice/net.env",
       routesDir: "/opt/factory/containers/dev-alice/routes",
+      sleep: {
+        script: "/opt/factory/sleep/pod-sleep.sh",
+        asleep: "/opt/factory/sleep/state/dev-alice.asleep",
+      },
       dynamicDir: "/opt/factory/dynamic",
       routesTmp: "/opt/factory/dynamic/.dev-alice.yml.tmp",
       routes: "/opt/factory/dynamic/dev-alice.yml",

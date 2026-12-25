@@ -88,11 +88,7 @@ describe("no secret outputs", () => {
       // the CA build's script names the proxy, so both are secret INPUTS of the stage, never exports.
       {
         file: "runtime/compose/images.ts",
-        line: "create: pulumi.secret(script),",
-      },
-      {
-        file: "runtime/compose/images.ts",
-        line: "update: pulumi.secret(script),",
+        line: "stdin: pulumi.secret(script),",
       },
       {
         file: "runtime/compose/images.ts",

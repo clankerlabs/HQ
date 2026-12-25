@@ -6,12 +6,12 @@ the next one gives you.
 
 | Step                    | You get                                                                                       | You need                                  | The command                                              |
 | ----------------------- | --------------------------------------------------------------------------------------------- | ----------------------------------------- | -------------------------------------------------------- |
-| 1. One repository       | Every cloud agent session of it starts set up: tools, database, environment, dependencies     | GitHub                                    | `hq setup repo`                                          |
+| 1. One repository       | One script that sets up its cloud agent sessions: tools, database, environment, dependencies  | GitHub                                    | `hq setup repo`                                          |
 | 2. Several repositories | One session sees them all: one set of rules, every repository's skills, one check across them | GitHub                                    | `hq setup fleet --repo <owner/name> --repo <owner/name>` |
 | 3. Your own server      | A pod that stays up when the session ends, opened from a phone, a browser or an editor        | A server or a cloud account, and a domain | `hq setup host --profile <name>`                         |
 | 4. Your team            | A pod for each person, and boards where people and agents share the work                      | Each person's GitHub login                | `hq team add <login>`                                    |
 
-Get the command first. The installer needs git and Node.js 22.18 or newer, writes under `~/.local` and asks for no password:
+Get the command first. (To see HQ work before you set anything up, run [`hq try`](quickstart.md#see-it-work-first) on a Linux machine with `docker`.) The installer needs git and Node.js 22.18 or newer, writes under `~/.local` and asks for no password:
 
 ```sh
 curl -fsSL https://hqrepo.com/install.sh | sh
@@ -33,13 +33,39 @@ It reads what the repository says about itself (its lockfile, its dependencies, 
 
 - `.devcontainer/devcontainer.json`, only when there is none. It is the standard file, and a pod is made from the same one in
   step 3.
-- `.devcontainer/sandbox-setup.sh`, the script that sets a sandbox up from that file. A second run changes nothing.
+- `.devcontainer/sandbox-setup.sh`, the script that sets a sandbox up from that file. It is short enough to read before you
+  merge it: it names one release of HQ by its commit, gets exactly that commit and runs it. A second run changes nothing.
 - A hook in the repository's Claude Code settings, which runs the script when a cloud session starts. It does nothing on your own
-  computer. In another tool, name the script in the environment's setup field.
+  computer.
+- A GitHub workflow, `sandbox-setup.yml`: a check that runs the script on a fresh GitHub runner in the pull requests that change
+  what it depends on. It can only read the repository. `--no-check` leaves it out.
 - A line of `.gitignore` for the env file the script writes, when git does not ignore it yet.
 
-Commit them to the default branch and the next session starts set up. After an edit of the dev-container file, run
-`hq setup repo --write` again. What the script does and does not do is in [Sandboxes without containers](sandboxes.md#one-repository-on-its-own).
+Commit them to the default branch, or let HQ open them as one pull request in your own repository:
+
+```sh
+hq setup repo --pull-request            # what it would open, and where; nothing is pushed
+hq setup repo --pull-request --write
+```
+
+The pull request uses your own git and `gh` sign-in, starts from the default branch and leaves your checkout as it is.
+
+Once the files are on the default branch, the next Claude Code cloud session of that repository starts set up by itself. Claude Code
+runs no repository hook in a session with several repositories or in a project thread, and other tools do not run this one. There,
+name the script once in the environment's setup field:
+
+| Where                                                         | The setup line                                               |
+| ------------------------------------------------------------- | ------------------------------------------------------------ |
+| Claude Code, several repositories or a project thread         | `bash <repository>/.devcontainer/sandbox-setup.sh \|\| true` |
+| Codex cloud, or another sandbox that starts in the repository | `bash ./.devcontainer/sandbox-setup.sh`                      |
+
+An edit of the dev-container file needs no second run: the script reads that file each time. To move to a newer HQ, install it and run
+`hq setup repo --write` again.
+
+To take HQ out, run `hq setup repo --remove` (then with `--write`, or `--pull-request --write`). It deletes what it wrote and
+keeps what you edited. The files are yours and need no service of ours, so deleting them by hand works too.
+
+What the script does and does not do is in [Sandboxes without containers](sandboxes.md#one-repository-on-its-own).
 
 You can say it to an agent instead: "Set this repository up with `hq setup repo`. Show me the files before you write them."
 

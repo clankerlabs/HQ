@@ -7,6 +7,7 @@ import {
   CLOUDFLARED_ARGS,
   CLOUDFLARED_FLAGS,
   CLOUDFLARED_GATEWAY_ARGS,
+  CLOUDFLARED_CONTAINER,
   CLOUDFLARED_GATEWAY_CONTAINER,
   CLOUDFLARED_IMAGE_PINNED,
   gatewayTunnelName,
@@ -198,7 +199,7 @@ export interface Connector {
 
 /** The host's own tunnel client, the sole ingress. */
 const HOST_CONNECTOR: Connector = {
-  container: "cloudflared",
+  container: CLOUDFLARED_CONTAINER,
   args: CLOUDFLARED_ARGS,
   title: "cloudflared: the sole ingress",
 };

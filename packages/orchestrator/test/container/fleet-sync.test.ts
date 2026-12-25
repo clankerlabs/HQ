@@ -1492,6 +1492,94 @@ describe("fleet sync and the developer's verbs share the pod's lock", () => {
     expect(r.summary).not.toContain("Disk:");
   });
 
+  describe("sync.sleep: the host's own program is kept to what the fleet asks", () => {
+    const withSleep = async (
+      fleet: string,
+      host: { installed?: boolean; asleep?: boolean; answer?: string } = {},
+      user = "alice",
+    ) => {
+      const f = await containerFake({
+        github: POD_GITHUB,
+        hostContainers: [
+          podRecordOf(user, [
+            { slug: "acme/web", service: "web", sshPort: 2201 },
+          ]),
+        ],
+        frontDoor: 2201,
+      });
+      const all: string[] = [];
+      const run = f.deps.ssh.run.bind(f.deps.ssh);
+      f.deps.ssh.run = async (...a: Parameters<typeof run>) => {
+        all.push(a[1]);
+        if (a[1].includes("sleep-install=ok"))
+          return host.answer ?? "sleep-install=ok\n";
+        if (a[1].includes("sleep-removed=1")) return "sleep-removed=1\n";
+        const out = await run(...a);
+        if (a[1].includes("sleep-installed=1") && host.installed)
+          return `${out}\nsleep-installed=1\n`;
+        if (a[1].includes("pod-record-digest=$") && host.asleep)
+          return `${out}pod-asleep=1\n`;
+        return out;
+      };
+      const result = await fleetSync({ fleetPath: fleetDir(fleet) }, f.deps);
+      return { result, all };
+    };
+    const SLEEP = `${POD_FLEET}sync:\n  sleep:\n    mode: stop\n`;
+
+    it("does nothing at all on a fleet without it, and takes it away where it was", async () => {
+      const never = await withSleep(POD_FLEET);
+      expect(never.all.join("\n")).not.toMatch(/systemctl/);
+      const before = await withSleep(POD_FLEET, { installed: true });
+      const removal = before.all.filter((s) => s.includes("sleep-removed=1"));
+      expect(removal).toHaveLength(1);
+      // After the converge: nothing is left asleep, and nothing is left behind.
+      expect(removal[0]).toContain("pod-sleep.sh' off");
+    });
+
+    it("installs it after the converge and puts what the host knows in the summary", async () => {
+      const r = await withSleep(SLEEP, {
+        answer: `sleep-install=ok\n${JSON.stringify({ pod: "dev-alice", user: "alice", state: "awake", now: 2, last: 1, why: "ssh", since: 0, keep: 0, log: [] })}\n`,
+      });
+      expect(r.result.items[0]!.outcome).toBe("converged");
+      expect(r.result.summary).toContain("Sleep: on, after 60 minutes");
+      expect(r.result.summary).toContain("dev-alice (alice): awake");
+    });
+
+    it("says so, and does not fail, on a host that cannot run it", async () => {
+      const r = await withSleep(SLEEP, {
+        answer: "sleep-install=unsupported\n",
+      });
+      expect(r.result.items[0]!.outcome).toBe("converged");
+      expect(r.result.summary).toContain("Sleep: not in effect on this host");
+    });
+
+    it("leaves a sleeping pod asleep: nothing of it is written or started", async () => {
+      const r = await withSleep(SLEEP, { installed: true, asleep: true });
+      expect(r.result.items[0]!.outcome).toBe("asleep");
+      expect(r.all.join("\n")).not.toMatch(/ up -d /);
+    });
+
+    it("still closes a sleeping pod whose owner is no longer allowed", async () => {
+      const r = await withSleep(
+        SLEEP,
+        { installed: true, asleep: true },
+        "mallory",
+      );
+      expect(r.result.items[0]!.outcome).toBe("skipped-unauthorised");
+      const close = r.all.find((s) => s.includes("pod-closed="))!;
+      expect(close.indexOf("release 'dev-mallory'")).toBeGreaterThan(-1);
+      expect(close.indexOf("release 'dev-mallory'")).toBeLessThan(
+        close.indexOf(" stop\n"),
+      );
+    });
+
+    it("refuses to stop a server that is billed all the same", async () => {
+      await expect(withSleep(`${SLEEP}    stopServer: true\n`)).rejects.toThrow(
+        /would not end its bill/,
+      );
+    });
+  });
+
   describe("sync.idleReportDays: pods nobody uses are reported, never touched", () => {
     const withIdle = async (
       fleet: string,

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/clankerlabs/HQ/main/schema/factory-fleet-list.v1.json",
+  "$id": "https://raw.githubusercontent.com/clankerlabs/HQ/main/schemas/factory-fleet-list.v1.json",
   "title": "factory.yml (fleet list --json)",
   "description": "The output of `hq fleet list --json`: the HQ, where its checkouts are, and each repository. Generated from packages/orchestrator/src/schema/fleet-list.ts — do not edit; run `pnpm run schema:generate` in packages/orchestrator.",
   "type": "object",

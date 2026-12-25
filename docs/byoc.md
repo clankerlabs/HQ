@@ -1,13 +1,13 @@
 # Bring your own cloud
 
-CLANKER.NET runs in **your** accounts. What runs there is a
+HQ runs in **your** accounts. What runs there is a
 host, your engineers' pods behind a reverse proxy, and the coordination
 server where engineers and their agents hand off work, for whatever
 repository you are building, never one of the project's.
 There is no hosted control plane and no vendor-held cloud credential. You run it yourself, so nothing is
 revoked on the project's side: it was never granted anything.
 
-This page is the trust model of running CLANKER.NET in your own accounts: the bill of materials you need before writing
+This page is the trust model of running HQ in your own accounts: the bill of materials you need before writing
 a [host spec](hosts.md), what lives in your state, the shared-responsibility
 split, and the limits. A compliance program (SOC 2 / ISO / GDPR) is not
 carried here; it belongs to whichever project sells it.

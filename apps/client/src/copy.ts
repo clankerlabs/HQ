@@ -24,6 +24,9 @@ const APP_NAME = brand.name;
 // vite.config.ts at build (empty under node, where the tests import this file).
 const DOCS_URL = typeof __DOCS_URL__ === 'undefined' ? '' : __DOCS_URL__;
 
+/** One page of it: a docs site serves `<page>`, docs read on GitHub are the file `<page>.md`. Empty when no address is known. */
+export const docsPage = (page: string, base: string = DOCS_URL) => (base ? `${base}${page}${base.includes('/blob/') ? '.md' : ''}` : '');
+
 // One entry per route with a literal URL.  A path not in the table is still
 // titled (see src/main.tsx).
 const TITLES = {

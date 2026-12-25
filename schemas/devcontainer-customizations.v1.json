@@ -1,12 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/clankerlabs/HQ/main/schema/devcontainer-customizations.v1.json",
+  "$id": "https://raw.githubusercontent.com/clankerlabs/HQ/main/schemas/devcontainer-customizations.v1.json",
   "title": "customizations.orchestrator (devcontainer.json)",
   "description": "CLANKER.NET's block inside a repo's .devcontainer/devcontainer.json: what the Dev Containers spec cannot express (public hostnames, per-port routing, secret names, templates, best-effort commands, the Procfile, image-provided Postgres, sync/teardown policy, coordination). Reference it from `customizations.orchestrator.$schema`. Generated from packages/orchestrator/src/schema/customizations.ts — do not edit; run `pnpm run schema:generate` in packages/orchestrator.",
   "type": "object",
   "properties": {
     "$schema": {
-      "description": "Set to `https://raw.githubusercontent.com/clankerlabs/HQ/main/schema/devcontainer-customizations.v1.json` so editors validate this block.",
+      "description": "Set to `https://raw.githubusercontent.com/clankerlabs/HQ/main/schemas/devcontainer-customizations.v1.json` so editors validate this block.",
       "type": "string"
     },
     "engine": {

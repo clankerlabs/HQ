@@ -1,6 +1,6 @@
 ---
 title: The repository standard
-description: One layout for every repository you build with CLANKER.NET, a declaration of what is deliberately different, and a command that checks the tree.
+description: One layout for every repository you build with HQ, a declaration of what is deliberately different, and a command that checks the tree.
 ---
 
 # The repository standard

@@ -94,7 +94,7 @@ function* strings(value: unknown, path: string): Generator<[string, string]> {
 }
 
 // What a person reads: every export but the app's own name, the docs address and the login path.
-const SKIP = new Set(['APP_NAME', 'DOCS_URL', 'LOGIN_PATH']);
+const SKIP = new Set(['APP_NAME', 'DOCS_URL', 'docsPage', 'LOGIN_PATH']);
 const all: [string, string][] = []; // every string a person reads on the surface
 const details: [string, string][] = []; // the strings under "For developers" / "Details"
 for (const [name, value] of Object.entries(copy)) {
@@ -107,6 +107,12 @@ const allowed = (path: string, word: string) => {
   const a = ALLOWED[key];
   return !!a && a.words.includes(word);
 };
+
+test('a docs page is the page of a docs site, or the file where the docs are read on GitHub', () => {
+  assert.equal(copy.docsPage('quickstart', 'https://example.com/docs/'), 'https://example.com/docs/quickstart');
+  assert.equal(copy.docsPage('quickstart', 'https://github.com/acme/hq/blob/main/docs/'), 'https://github.com/acme/hq/blob/main/docs/quickstart.md');
+  assert.equal(copy.docsPage('quickstart', ''), '');
+});
 
 test('copy.ts holds strings (the guard reads something)', () => {
   assert.ok(all.length > 200, `only ${all.length} strings were read`);

@@ -115,8 +115,8 @@ Claude app on a phone. Then:
    pnpm hq setup plan --host <host id>
    ```
 
-4. Store the credentials from a private file the person fills in with their editor; do not read
-   it back. Ask them to delete it when the import exits `0`.
+4. Store the credentials through the one link of `pnpm hq secrets inbox open --host <host id> --missing` (rule 1; `secrets
+inbox accept` takes the sealed text). A person at a terminal of their own can fill in a private file instead: never read it back.
 
    ```sh
    umask 077 && : > ./<host id>.env

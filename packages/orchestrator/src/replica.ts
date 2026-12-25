@@ -101,6 +101,16 @@ function readReplica(file = replicaPath()): ReplicaInfo {
 
 export const REPLICA: ReplicaInfo = readReplica();
 
+/**
+ * The address of one page of the docs, by its file name without `.md`. A docs site serves a page at
+ * `<docsUrl><page>/`; a copy whose docs are read on GitHub (`.../blob/main/docs/`) serves the file itself.
+ */
+export function docsPage(page: string, docsUrl = REPLICA.docsUrl): string {
+  return docsUrl.includes("/blob/")
+    ? `${docsUrl}${page}.md`
+    : `${docsUrl}${page}/`;
+}
+
 /** `ghcr.io/<ns>/factory-base:<float>`: what a member and a pod's `net` run unless told otherwise. */
 export const BASE_IMAGE_REF = `${REPLICA.imageNamespace}/${REPLICA.baseImage}:${REPLICA.baseImageFloat}`;
 

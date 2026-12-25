@@ -66,18 +66,19 @@ follow the `setup` skill, or run the steps yourself.
 list. Run the verbs from its root:
 
 ```sh
-hq init fleet --host <id> --repo <owner/name> --users <login,login,...>
+hq setup fleet --repo <owner/name> --repo <owner/name> --users <login,login,...>           # shows the file
+hq setup fleet --repo <owner/name> --repo <owner/name> --users <login,login,...> --write   # writes it
 hq standard sync --write
 hq standard check --strict
 ```
 
-`init fleet` writes `.hq/factory.yml` and the HQ's files in one go and never overwrites a file that
-exists. `standard sync --write` refreshes the files the engine owns (the default skills and
+`setup fleet` writes `.hq/factory.yml` and the HQ's files, clones the repositories that are missing next to the HQ and
+links their skills. It needs no server: `hq setup host` adds one later, to the same file. `standard sync --write` refreshes the files the engine owns (the default skills and
 `.agents/worker.md`) and creates the ones that are missing. `standard check` fails if the rules
 file lost its pointers, a skill is not in the common shape, or an engine-owned file was edited.
 
-A verb that takes a host id reads `.hq/hosts/<id>.yml` from anywhere in the work tree. `init host`,
-`init fleet` and `bootstrap` write there. `FACTORY_ROOT=<repository>` names the repository when you
+A verb that takes a host id reads `.hq/hosts/<id>.yml` from anywhere in the work tree. `setup fleet`,
+`setup host` and the `init` verbs write there. `FACTORY_ROOT=<repository>` names the repository when you
 run from somewhere else; the HQ is that repository. The fleet file's keys for the layout and the
 agent files are `workspace` and `agentFiles` ([the fleet file](fleet.md#where-the-checkouts-are-workspace)).
 
@@ -122,7 +123,7 @@ at all.
 `hq` is the public starter and engine, a repository on GitHub. It holds the engine, the pod images and these docs, and a release of
 it is one commit with its tag. The start is a copy of `hq` that you keep as your own
 repository, cloned next to your projects: `hq` runs its own engine from its folder. Where the engine is a
-separate checkout of `hq` (the [setup prompt](agent-setup.md) does this), every `hq` command in these docs is
+separate checkout of `hq`, every `hq` command in these docs is
 `node <checkout>/packages/hq/bin/hq.mjs`.
 
 ## This is your repository now
@@ -148,14 +149,14 @@ the scope, and a config file imports it by that name.
 
 ## The commands
 
-| Command                           | What it does                                                                                                   |
-| --------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `hq fleet list`                   | The repositories of the fleet, where each one is, whether it is checked out, which agent it uses               |
-| `hq fleet clone`                  | Clones the missing repositories with your own git access, next to the repository by default; keeps what exists |
-| `hq fleet exec -- <command>`      | Runs one command in every repository, a few at a time, and reports each result                                 |
-| `hq fleet run --task <file>`      | Starts one agent in each repository with the same rules and task; `--dry-run` shows exactly what would run     |
-| `hq validate --siblings`          | Checks the fleet against the repositories as they are on disk: the check for a change across them              |
-| `hq repo new <name>`              | Starts a new repository that has every feature from its first commit and adds it to the fleet                  |
+| Command                      | What it does                                                                                                   |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `hq fleet list`              | The repositories of the fleet, where each one is, whether it is checked out, which agent it uses               |
+| `hq fleet clone`             | Clones the missing repositories with your own git access, next to the repository by default; keeps what exists |
+| `hq fleet exec -- <command>` | Runs one command in every repository, a few at a time, and reports each result                                 |
+| `hq fleet run --task <file>` | Starts one agent in each repository with the same rules and task; `--dry-run` shows exactly what would run     |
+| `hq validate --siblings`     | Checks the fleet against the repositories as they are on disk: the check for a change across them              |
+| `hq repo new <name>`         | Starts a new repository that has every feature from its first commit and adds it to the fleet                  |
 
 Every command works from the files and the disk alone. None of them needs a network, an
 account or a running pod, except `fleet clone`, which needs your git access.

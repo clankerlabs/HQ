@@ -3,7 +3,7 @@ import * as path from "node:path";
 import * as yaml from "yaml";
 import { renderTemplate, TEMPLATE_DIR } from "./init.js";
 import { HOST_ID } from "./init-host.js";
-import { REPLICA, schemaId } from "./replica.js";
+import { REPLICA, docsPage, schemaId } from "./replica.js";
 import {
   FleetSchema,
   memberName,
@@ -197,7 +197,7 @@ export function initFleet(opts: InitFleetOptions): InitFleetResult {
   const text = renderTemplate(
     fs.readFileSync(path.join(TEMPLATE_DIR, FLEET_FILE_TEMPLATE), "utf8"),
     {
-      docsUrl: REPLICA.docsUrl,
+      docsPage: docsPage("fleet"),
       schemaUrl: schemaId(FLEET_SCHEMA_FILE),
       host: opts.noHost === true ? undefined : `./hosts/${host}.yml`,
       default: defaultUrl!,

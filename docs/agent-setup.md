@@ -63,7 +63,7 @@ Ask this before any step, in one message, unless the user's request already answ
 steps apply, so do not begin one until it is given. Whoever does them, the rules above hold: no secret in the
 conversation, and a yes before anything is created.
 
-> Where do you want CLANKER.NET to run?
+> Where do you want HQ to run?
 >
 > 1. **Here**, in the environment I am in now. It is the quickest and creates nothing in a cloud. A sandbox is
 >    rebuilt for each session by a script your HQ carries; your own machine keeps it.
@@ -76,11 +76,11 @@ conversation, and a yes before anything is created.
 Most users start with 1 to see it work and go to 2 later. The HQ keeps its files, so nothing is done twice
 ([step 12](#12-give-the-hq-a-home-of-its-own)). Offer 2 again whenever the user asks how to run it for a team.
 
-| They chose                                               | Follow                                                                                                                                                                                                                                                                                                         |
-| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1, here                                                  | `pnpm hq where` says what this place can run. `docker`: [On this machine](#on-this-machine). `in-place`, an agent's cloud sandbox (Claude Code on the web, Codex cloud): [Sandboxes without containers](sandboxes.md), where the HQ's own script sets the sandbox up and `hq status --brief` says what is left |
-| 2, and the user by hand, or a Claude on their computer   | The numbered steps below, run on the user's computer. Step 12 pushes the HQ to GitHub, and [the quickstart](quickstart.md) is the same path for a person who writes the files and runs each command                                                                                                            |
-| 2, and the Claude app on a phone, or a throwaway sandbox | [With only a phone](#with-only-a-phone): the engine runs in the HQ's GitHub workflow, and each secret is typed into a page that seals it                                                                                                                                                                       |
+| They chose                                               | Follow                                                                                                                                                                                                                                                                                                              |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1, here                                                  | `pnpm hq where` says what this place can run. `docker`: [On this machine](#on-this-machine). `in-place`, an agent's cloud sandbox (Claude Code on the web, Codex cloud): [Sandboxes without containers](sandboxes.md), do [Several repositories, in this sandbox](#several-repositories-in-this-sandbox), then stop |
+| 2, and the user by hand, or a Claude on their computer   | The numbered steps below, run on the user's computer. Step 12 pushes the HQ to GitHub, and [the quickstart](quickstart.md) is the same path for a person who writes the files and runs each command                                                                                                                 |
+| 2, and the Claude app on a phone, or a throwaway sandbox | [With only a phone](#with-only-a-phone): the engine runs in the HQ's GitHub workflow, and each secret is typed into a page that seals it                                                                                                                                                                            |
 
 ## One repository, on its own
 
@@ -108,6 +108,28 @@ Read the dev-container file it wrote against the repository, and correct what it
 `setup repo --write` again. Commit the files on a branch and say which: sessions start set up once it is merged. If the report names
 secrets, tell the user which variables to set in the environment, by name. End with what the next step would be, once, and only that:
 several repositories in one session ([From one repository to your team](growing.md)).
+
+## Several repositories, in this sandbox
+
+For a user with several repositories who works with an agent in a cloud sandbox. It creates no server. Make the HQ first
+([step 2](#2-make-the-hq)), then, in its folder:
+
+```sh
+pnpm hq setup fleet --repo <owner/name> --repo <owner/name> --users <login>
+```
+
+It writes nothing: show the user the fleet file it prints, and wait for a yes. Then:
+
+```sh
+pnpm hq setup fleet --repo <owner/name> --repo <owner/name> --users <login> --write
+bash .hq/sandbox-setup.sh        # sets this sandbox up now; needs root
+```
+
+`--write` writes the fleet file, clones what is missing next to the HQ, links the repositories' skills and renders the one
+script that sets a sandbox up for all of them ([Sandboxes without containers](sandboxes.md)). The sandbox is thrown away,
+so give the HQ a home before the session ends ([step 12](#12-give-the-hq-a-home-of-its-own)): the next session starts from
+that repository. `hq status` says what is left. If the script leaves a repository for later because of a secret, tell the user which variable to set in
+the environment, by name.
 
 ## What the model sees
 
@@ -304,11 +326,11 @@ port), whether it needs a database, and which other repositories belong to the s
 ## 4. Write the host file
 
 There is one command that does the file work of steps 4 to 8 in order and remembers where it stopped, so a
-new session or another agent carries on from the same place: `hq bootstrap --host <host id>`, with the flags
+new session or another agent carries on from the same place: `hq setup host --host <host id>`, with the flags
 of `init host` and `init fleet` the first time. It writes the host file (step 4), lists the credentials of
 steps 5 and 6 that only a person can give (names and who acts, never a value), writes and checks the fleet
 file (step 7; each repository's dev-container file is still written on its own branch), shows the host's plan
-with a digest, and waits for `hq bootstrap --host <host id> --approve <digest>` from the person who read
+with a digest, and waits for `hq setup host --host <host id> --approve <digest>` from the person who read
 exactly that plan (step 8). It stores no credential and creates no App: steps 5 and 6 are still done by hand,
 and it never creates the host: step 9 is the owner's own run. The steps below are the same work one command
 at a time, and either way the rules above hold.

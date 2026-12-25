@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { readDevcontainer } from "./devcontainer/read.js";
-import { REPLICA, baseImageRef, schemaId } from "./replica.js";
+import { baseImageRef, docsPage, schemaId } from "./replica.js";
 import { isEngineRange } from "./engine-range.js";
 import {
   DEFAULT_PORTS,
@@ -175,7 +175,7 @@ export function initDevcontainer(
   const text = renderTemplate(
     fs.readFileSync(path.join(TEMPLATE_DIR, "devcontainer.json.tpl"), "utf8"),
     {
-      docsUrl: REPLICA.docsUrl,
+      docsPage: docsPage("devcontainer"),
       baseImage: image,
       schemaUrl: schemaId("devcontainer-customizations.v1.json"),
       engineRange: engine,

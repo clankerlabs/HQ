@@ -4,7 +4,7 @@ import * as yaml from "yaml";
 import { FLEET_DIR, FLEET_FILE } from "./fleet/fleet-file.js";
 import { HOST_ID } from "./init-host.js";
 import { renderTemplate, TEMPLATE_DIR, UNPINNED } from "./init.js";
-import { REPLICA } from "./replica.js";
+import { REPLICA, docsPage } from "./replica.js";
 
 /**
  * `hq init workflow --host <id> [--dir <repo>] [--ref <sha>] [--release <tag>]` writes
@@ -54,7 +54,7 @@ export function renderWorkflow(o: {
   return renderTemplate(
     fs.readFileSync(path.join(TEMPLATE_DIR, "orchestrator.yml.tpl"), "utf8"),
     {
-      docsUrl: REPLICA.docsUrl,
+      docsPage: docsPage("quickstart"),
       engineRepository: REPLICA.engineRepository,
       ref,
       releaseComment: o.release && ref !== UNPINNED ? ` # ${o.release}` : "",

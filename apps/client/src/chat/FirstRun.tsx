@@ -10,7 +10,7 @@ import { MessagesSquare } from 'lucide-react';
 import { StatePanel, type StatePanelAction } from '@clankerlabs/common/ui';
 import * as store from '@/chat-store.ts';
 import { boardPath } from '@/view.ts';
-import { CHAT, DOCS_URL } from '@/copy.ts';
+import { CHAT, docsPage } from '@/copy.ts';
 import { useApp } from '@/app/AppContext.tsx';
 import { useChat } from './ChatProvider.tsx';
 
@@ -24,7 +24,7 @@ export function useStartAction(): StatePanelAction {
 }
 
 /** Where to learn to set up the computer the agents run on: a new tab, or nothing when no address is known. */
-export const setupUrl = () => (DOCS_URL ? `${DOCS_URL}quickstart` : '');
+export const setupUrl = () => (docsPage('quickstart'));
 
 interface Props {
   className?: string;

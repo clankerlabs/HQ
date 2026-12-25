@@ -48,7 +48,7 @@
       "extensions": ["dbaeumer.vscode-eslint", "esbenp.prettier-vscode"]
     },
     "orchestrator": {
-      "$schema": "https://raw.githubusercontent.com/clankerlabs/HQ/main/schema/devcontainer-customizations.v1.json",
+      "$schema": "https://raw.githubusercontent.com/clankerlabs/HQ/main/schemas/devcontainer-customizations.v1.json",
       "repo": {
         "name": "storefront",
         "url": "https://github.com/acme/storefront",

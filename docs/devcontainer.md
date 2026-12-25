@@ -38,7 +38,7 @@ flowchart LR
   "containerEnv": { "NODE_ENV": "development" },
   "customizations": {
     "orchestrator": {
-      "$schema": "https://raw.githubusercontent.com/clankerlabs/HQ/main/schema/devcontainer-customizations.v1.json",
+      "$schema": "https://raw.githubusercontent.com/clankerlabs/HQ/main/schemas/devcontainer-customizations.v1.json",
       "ports": {
         "web": { "public": true, "default": true, "health": "/healthz" },
       },
@@ -65,7 +65,7 @@ flowchart LR
   (`ghcr.io/acme/factory-base:3`). The project publishes no image: your HQ builds `factory-base` with its `Images`
   workflow ([Build your images first](quickstart.md#build-your-images-first)), and without `--image-namespace` the
   command writes this replica's namespace, a default kept for one more release, and says so.
-- **Schema** for the block: `https://raw.githubusercontent.com/clankerlabs/HQ/main/schema/devcontainer-customizations.v1.json`.
+- **Schema** for the block: `https://raw.githubusercontent.com/clankerlabs/HQ/main/schemas/devcontainer-customizations.v1.json`.
   Set it as the block's `$schema` and your editor validates it in place.
 - **Validate**: `hq validate .devcontainer/devcontainer.json --host <id>`,
   or through the fleet file ([The fleet file](fleet.md)), which reads every

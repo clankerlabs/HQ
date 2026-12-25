@@ -1,5 +1,5 @@
 # The host's workflow: one job that calls the engine's reusable workflow, run from the Actions tab.
-# Written once by `hq init workflow`; it is yours from here. Every action: %%docsUrl%%quickstart/
+# Written once by `hq init workflow`; it is yours from here. Every action: %%docsPage%%
 # Pin one 40-character commit on the `uses:` line and in `orchestrator_ref`, and move both together.
 name: Orchestrator
 on:

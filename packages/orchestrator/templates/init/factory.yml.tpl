@@ -1,5 +1,5 @@
 # The fleet file: the repositories this host runs for each engineer, and who may hold one.
-# Every key: %%docsUrl%%fleet/
+# Every key: %%docsPage%%
 # yaml-language-server: $schema=%%schemaUrl%%
 version: 1
 %%?host%%host: %%host%%

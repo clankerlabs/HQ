@@ -225,7 +225,7 @@ describe("schemas/devcontainer-customizations.v1.json (customizations.orchestrat
       CUSTOMIZATIONS_SCHEMA_ID,
     );
     expect(CUSTOMIZATIONS_SCHEMA_ID).toBe(
-      "https://raw.githubusercontent.com/clankerlabs/HQ/main/schema/devcontainer-customizations.v1.json",
+      "https://raw.githubusercontent.com/clankerlabs/HQ/main/schemas/devcontainer-customizations.v1.json",
     );
   });
 });

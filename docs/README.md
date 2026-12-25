@@ -8,8 +8,8 @@ and [CONTRIBUTING.md](../CONTRIBUTING.md) says how to send a change.
 
 | Page                            | What it covers                                                                    |
 | ------------------------------- | --------------------------------------------------------------------------------- |
-| [Quickstart](quickstart.md)     | Your first host, fleet and container, end to end                                  |
-| [Agent setup](agent-setup.md)   | Setting a host up with a coding agent                                             |
+| [Quickstart](quickstart.md)     | Install `hq`, set up one repository, then your own server, end to end             |
+| [Agent setup](agent-setup.md)   | What your coding agent follows: one repository, several, or a server              |
 | [Bring your own cloud](byoc.md) | What runs in your accounts, what is stored where, and what the project holds      |
 | [Examples](examples.md)         | Worked examples of the host spec, the fleet file and the dev-container file       |
 | [First week](first-week.md)     | A host owner's first week: seeding the secrets, the first checks, the way back in |

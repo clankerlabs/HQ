@@ -84,8 +84,9 @@ case "$cmd" in
     if [ "$first" = C-c ]; then
       [ -z "\${FAKE_TMUX_IGNORE_CTRL_C:-}" ] && (
         sleep "\${FAKE_TMUX_EXIT_DELAY:-0}"
-        echo bash > "$D/cmd/$target"
+        # logged first: once the window reads as a shell, the script may send at once
         echo "$(stamp) EXIT $target" >> "$D/log"
+        echo bash > "$D/cmd/$target"
       ) >/dev/null 2>&1 &
     else
       echo node > "$D/cmd/$target"

@@ -2,7 +2,7 @@
 
 Any repository that builds a static site, or a browser app that is nothing but
 files, can ship it to **your own hosting account** with one reviewed toolkit.
-It is the same promise as the rest of CLANKER.NET: it runs in your repository,
+It is the same promise as the rest of HQ: it runs in your repository,
 with your credentials, and the project holds none of them.
 
 The toolkit does four things and nothing else:

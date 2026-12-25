@@ -4,7 +4,7 @@ import { ENGINE_VERSION, parseVersion } from "./engine-range.js";
 import { WRANGLER_VERSION } from "./infra/static-contract.js";
 export { WRANGLER_VERSION };
 import { CONFIG_FILE } from "./repo-files.js";
-import { BASE_IMAGE_REF, REPLICA, schemaId } from "./replica.js";
+import { BASE_IMAGE_REF, docsPage, schemaId } from "./replica.js";
 import { loadStandard, templatePath } from "./standard/load.js";
 import { FLEET_FILE } from "./fleet/fleet-file.js";
 
@@ -261,7 +261,7 @@ export function initRepo(opts: InitOptions): InitResult {
         : "",
     baseImage: BASE_IMAGE_REF,
     schemaUrl: schemaId("devcontainer-customizations.v1.json"),
-    docsUrl: REPLICA.docsUrl,
+    docsPage: docsPage("devcontainer"),
     ...devcontainerPortValues(DEFAULT_PORTS, false),
     engineRef: opts.ref ?? UNPINNED,
     release: opts.release ?? (opts.ref ? "release" : "unpinned"),

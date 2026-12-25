@@ -11,7 +11,7 @@
   "postCreateCommand": "npm ci",
   "customizations": {
     "orchestrator": {
-      "$schema": "https://raw.githubusercontent.com/clankerlabs/HQ/main/schema/devcontainer-customizations.v1.json"
+      "$schema": "https://raw.githubusercontent.com/clankerlabs/HQ/main/schemas/devcontainer-customizations.v1.json"
     }
   },
   "userEnvProbe": "loginInteractiveShell"

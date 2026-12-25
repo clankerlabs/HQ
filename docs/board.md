@@ -99,25 +99,26 @@ that must be private a name of lower case letters, digits and hyphens, and make 
 
 ## The `hq` command
 
-The board is reached with `hq`, the one command of CLANKER.NET (its board part is the coordinator client,
-`packages/coordinator`). It is plain JavaScript and needs Node 22.18 or later. There are three ways to run
+The board is reached with `hq`, the one command of HQ (its board part is the coordinator client,
+`packages/coordinator`). It is plain JavaScript and needs Node 22.18 or later. There are four ways to run
 it, and they are the same command:
 
-| Where                    | How                          | What runs                                             |
-| ------------------------ | ---------------------------- | ----------------------------------------------------- |
-| In your HQ               | `pnpm hq <verb>`             | your HQ's own copy, engine included                   |
-| On any machine, from npm | `npx @clankerlabs/hq <verb>` | the released command: sign-in, boards, agents and MCP |
-| In a pod                 | `hq <verb>`                  | the command the pod's image holds                     |
+| Where                     | How                          | What runs                                             |
+| ------------------------- | ---------------------------- | ----------------------------------------------------- |
+| In your HQ                | `pnpm hq <verb>`             | your HQ's own copy, engine included                   |
+| On any machine, installed | `hq <verb>`                  | a whole release, engine included                      |
+| On any machine, from npm  | `npx @clankerlabs/hq <verb>` | the released command: sign-in, boards, agents and MCP |
+| In a pod                  | `hq <verb>`                  | the command the pod's image holds                     |
 
 ```bash
 npx @clankerlabs/hq login --server <your gateway's URL>
 ```
 
-To type `hq` alone, install the package once (`pnpm add --global @clankerlabs/hq`). Where the docs write
-`hq <verb>`, any of the three is meant. The package's name always carries its scope: a bare `hq` on a
+To type `hq` alone, use the installer (`curl -fsSL https://hqrepo.com/install.sh | sh`), or install the small package once
+(`pnpm add --global @clankerlabs/hq`). Where the docs write `hq <verb>`, any of the four is meant. The package's name always carries its scope: a bare `hq` on a
 package registry is another publisher's package.
 
-**Your own copy runs, not the released one.** The package from npm is a launcher. Run inside your HQ (any
+**Your own copy runs, not the released one.** The installed command is a launcher. Run inside your HQ (any
 folder of it), it hands the whole command line to that HQ's own `packages/hq`, which uses that HQ's own
 board client and engine, so a change your team made to its copy is what runs and nothing has to be
 published. Outside an HQ it runs the board client it carries, and an engine verb (`fleet`, `host`,

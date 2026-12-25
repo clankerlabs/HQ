@@ -448,7 +448,7 @@ export function exportRevision({
     repositoryName: name,
     imageNamespace: `ghcr.io/${owner.toLowerCase()}`,
     docsUrl: `https://github.com/${repository}/blob/main/docs/`,
-    schemaBase: `https://raw.githubusercontent.com/${repository}/main/schema`,
+    schemaBase: `https://raw.githubusercontent.com/${repository}/main/schemas`,
     defaultApiOrigin: parsedOrigin.origin,
     tag: rev,
     ...declaredValues,
@@ -584,7 +584,16 @@ export function exportRevision({
   };
   // The identity pairs, then the manifest's reviewed rewrites (each a phrase the public copy words
   // differently; `{{owner}}` is the owner), then the owner's login wherever either left it.
+  // A docs site's page address (`<docsUrl>fleet/`) is the file itself where the copy's docs are read (`fleet.md`).
+  const pagePairs = [...files.keys()]
+    .map((p) => /^docs\/([\w-]+)\.md$/.exec(p)?.[1])
+    .filter((page) => page && sourceReplica.docsUrl)
+    .map((page) => [
+      `${sourceReplica.docsUrl}${page}/`,
+      `${targetReplica.docsUrl}${page}.md`,
+    ]);
   const pairs = [
+    ...pagePairs,
     ...identityPairs(sourceReplica, targetReplica),
     ...(manifest.rewrite ?? []).map((r) => [r.from, render(r.to, { owner })]),
     ...ownerPairs(sourceReplica, targetReplica),

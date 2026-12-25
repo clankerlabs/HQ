@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/clankerlabs/HQ/main/schema/factory-fleet.v1.json",
+  "$id": "https://raw.githubusercontent.com/clankerlabs/HQ/main/schemas/factory-fleet.v1.json",
   "title": "factory.yml (fleet)",
   "description": "CLANKER.NET fleet file: the host plus the repositories whose developer containers it runs, each read from its own devcontainer.json at a pinned ref. Generated from packages/orchestrator/src/schema/fleet.ts — do not edit; run `pnpm run schema:generate` in packages/orchestrator.",
   "type": "object",

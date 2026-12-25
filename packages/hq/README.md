@@ -17,7 +17,8 @@ pnpm add --global @clankerlabs/hq
 hq whoami
 ```
 
-It needs Node 22.18 or later.
+It needs Node 22.18 or later. This package is the small one: the board client and no engine. The whole command, engine
+included, is one line: `curl -fsSL https://hqrepo.com/install.sh | sh`.
 
 ## Which `hq` answers
 

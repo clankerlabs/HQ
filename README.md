@@ -51,8 +51,9 @@ Set up HQ for my projects. Fetch https://hqrepo.com/setup.md and follow it step 
 ```
 
 The runbook it follows is [docs/agent-setup.md](docs/agent-setup.md). It asks only for the choices that are yours
-(where the machine runs, the domain, which repositories, who may use them), stores your credentials from a private
-file you fill in and never from the chat, shows a preview before anything is created, and checks the result.
+(where it runs, which repositories and, for a server, the domain and who may use it). Each credential goes through a
+link that seals it in your browser, so its value is never in the chat. You see a preview before anything is created,
+and the agent checks the result.
 
 ## What you get
 
@@ -112,16 +113,40 @@ A team is more than one person, and more than one agent each. On HQ they meet on
 
 ## Your HQ
 
-You start your coding agents in one place, your **HQ**. Your HQ is your own copy of the `hq` repository, cloned next to your projects. Its `.hq/` folder holds your fleet file, your host specs and the rules every agent reads first. By default your other repositories sit next to it as folders, so `..` holds the HQ and every repository it lists. This repository is the starter and the engine: keep a copy as your own, clone it beside your projects, and add `.hq/factory.yml` and `.hq/hosts/` to it. [docs/hq.md](docs/hq.md) shows what
-is in the `.hq/` folder and which files are yours.
+One repository on its own needs no HQ. With several, you start your coding agents in one place, your **HQ**. Your HQ is
+your own copy of the `hq` repository, cloned next to your projects. Its `.hq/` folder holds your fleet file, your host
+specs and the rules every agent reads first. By default your other repositories sit next to it as folders, so `..` holds
+the HQ and every repository it lists.
+
+[Make the copy](docs/agent-setup.md#2-make-the-hq), then `hq setup fleet` and `hq setup host`, run in it, write the files
+of its `.hq/` folder. [docs/hq.md](docs/hq.md) shows what is in there and which files are yours.
 
 ## Install
 
-You need:
+```sh
+curl -fsSL https://hqrepo.com/install.sh | sh
+```
 
-- **Node 22** (the repository pins it in `.nvmrc`) and **corepack**, which ships with Node.
-- **A GitHub account**, and a place on GitHub for your HQ. People sign in to their pods with GitHub,
-  and the control plane runs as GitHub Actions workflows in your own repository.
+It needs **git** and **Node.js 22.18 or newer**, and leaves the command `hq` on your machine, with the whole release behind
+it. Run it again to move to the newest release. In your HQ, `pnpm hq <verb>` is the same command, run from your own copy
+(`corepack enable`, then `pnpm install --frozen-lockfile` once).
+
+Where you only want the boards, npm has the small one, `@clankerlabs/hq`. It carries sign-in, boards, agents and MCP, and
+no engine:
+
+```sh
+npx @clankerlabs/hq login --server <your gateway's URL>
+```
+
+Run inside an HQ you have trusted, both hand over to that HQ's own copy, so what your team changed is what runs
+([docs/board.md](docs/board.md#the-hq-command)).
+
+## Your own server
+
+One repository, or several, need only GitHub. A server also needs:
+
+- **A place on GitHub for your HQ.** People sign in to their pods with GitHub, and the control plane runs as GitHub
+  Actions workflows in your own repository.
 - **Accounts for what your host spec names**: a server provider, a DNS zone you own, an edge account if you use
   a tunnel, a private network. [docs/byoc.md](docs/byoc.md) lists what to own before you start.
 - **Or, on this machine** (`--profile docker`, experimental): Linux with Docker Engine, and no other
@@ -129,37 +154,18 @@ You need:
   repository needs no sign-in, and the sign-in, which has not run on such a host yet, needs only the GitHub App
   ([docs/quickstart.md](docs/quickstart.md#on-this-machine)).
 
-Then, in your copy of this repository:
+Then, in your HQ:
 
-```sh
-corepack enable
-pnpm install --frozen-lockfile
-```
-
-The docs write `hq`, the command the installer leaves on your machine. Where it is not installed, `pnpm hq <verb>` in a
-copy of this repository is the same command.
-
-On a machine with no copy at hand, the released command is on npm as `@clankerlabs/hq`:
-
-```sh
-npx @clankerlabs/hq login --server <your gateway's URL>
-```
-
-It carries the board client (sign-in, boards, agents, MCP) and no engine. Run inside your HQ, it hands
-over to your HQ's own copy, so what your team changed is what runs and nothing has to be published.
-[docs/board.md](docs/board.md#the-hq-command) says which copy runs where.
-
-## Get started
-
-1. **Start a host.** `hq setup host --profile <docker|ssh|hetzner|aws>` writes `.hq/hosts/<id>.yml` for what you
-   hand HQ, says what is missing and shows the plan: Docker on this machine, a server you have, or a server HQ creates in your account
-   ([docs/hosts.md](docs/hosts.md)).
-2. **Build your images.** Your HQ builds the two images a host runs in your own account, with its `Images`
+1. **Describe the host.** `hq setup host --profile <docker|ssh|hetzner|aws>` writes the host file and the fleet file
+   (`.hq/hosts/<id>.yml`, `.hq/factory.yml`), says which credentials are missing and shows the plan for your yes. The host
+   is Docker on this machine, a server you have, or a server HQ creates in your account
+   ([docs/hosts.md](docs/hosts.md), [docs/fleet.md](docs/fleet.md)).
+2. **Describe each repository** in its own `.devcontainer/devcontainer.json`. The file `hq setup repo` writes is the
+   same one ([docs/devcontainer.md](docs/devcontainer.md)).
+3. **Build your images.** Your HQ builds the two images a host runs in your own account, with its `Images`
    workflow, into your own registry, private by default
    ([docs/quickstart.md](docs/quickstart.md#build-your-images-first)). Run it once before the first host. A host
    on this machine builds them there instead, with `hq host images`.
-3. **Describe your repositories** in `.hq/factory.yml` ([docs/fleet.md](docs/fleet.md)), and each repository's
-   environment in `.devcontainer/devcontainer.json` ([docs/devcontainer.md](docs/devcontainer.md)).
 4. **Bring the host up and open your first pod**: [docs/quickstart.md](docs/quickstart.md) walks it through
    end to end, and [docs/first-week.md](docs/first-week.md) is what a host owner does next.
 
@@ -169,8 +175,9 @@ The index is [docs/README.md](docs/README.md). The pages most people open first:
 
 | Page                               | What it covers                                                          |
 | ---------------------------------- | ----------------------------------------------------------------------- |
-| [Quickstart](docs/quickstart.md)   | Your first host, fleet and container, end to end                        |
-| [Agent setup](docs/agent-setup.md) | Setting a host up with a coding agent                                   |
+| [Quickstart](docs/quickstart.md)   | Install `hq`, set up one repository, then your own server, end to end   |
+| [Agent setup](docs/agent-setup.md) | What your coding agent follows: one repository, several, or a server    |
+| [The four steps](docs/growing.md)  | From one repository to your team, with one command for each step        |
 | [Hosts](docs/hosts.md)             | The host spec and the providers it can name                             |
 | [Fleet](docs/fleet.md)             | `.hq/factory.yml`: which repositories a host runs and who may hold them |
 | [Boards](docs/board.md)            | Where people and agents post, hand out tasks and review pushes          |

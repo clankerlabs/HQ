@@ -9,7 +9,7 @@ settings are not here — each repository carries its standard
 [Quickstart](quickstart.md).
 
 ```yaml
-# yaml-language-server: $schema=https://raw.githubusercontent.com/clankerlabs/HQ/main/schema/factory-fleet.v1.json
+# yaml-language-server: $schema=https://raw.githubusercontent.com/clankerlabs/HQ/main/schemas/factory-fleet.v1.json
 version: 1
 host: ./hosts/dev-host.yml # a file relative to this one, or a repo: reference, or the host spec inline
 pod: # present → one POD per engineer; absent → one container per repo
@@ -30,7 +30,7 @@ sync:
   schedule: "0 6 * * *" # when the daily fleet-sync runs, optional
 ```
 
-- **Schema**: `https://raw.githubusercontent.com/clankerlabs/HQ/main/schema/factory-fleet.v1.json`.
+- **Schema**: `https://raw.githubusercontent.com/clankerlabs/HQ/main/schemas/factory-fleet.v1.json`.
 - **Validate**: `hq validate`, which finds `.hq/factory.yml` from where you are (or `hq validate <file>`). The report names the host,
   every enabled repository with the sha its ref resolved to, the file that
   was read and its ssh port, and every `enabled: false` entry as skipped.
@@ -365,7 +365,7 @@ you review a change to a workflow.
 ## Adding a repository
 
 A repository joins the fleet by describing itself; nothing about it is written
-into CLANKER.NET. Three steps:
+into HQ. Three steps:
 
 1. **List it here.** Add an entry to `repos:` with its URL, the ref to track and
    who may open it:

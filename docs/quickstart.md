@@ -1,12 +1,54 @@
 # Quickstart
 
-From nothing to a developer pod on your own host, in your own accounts:
-a standard dev-container file in the repository your team builds, two files
-in the `.hq/` folder of the HQ of whoever holds the host, the two images your HQ builds for it, one workflow that calls
-the project's reusable workflow, the secrets your host spec names, and the web app people sign in through.
-Nothing else. What comes out is a
-mobile-first cloud development environment with Claude Code, Codex and the
-Antigravity CLI in every machine.
+HQ gives your coding agents a place to work. Start with one repository: it takes one command and no server. Add your
+own server when you want places that stay up, and your team when you are ready.
+
+## Start with one repository
+
+Install `hq`. It needs git and Node.js 22.18 or newer, writes under `~/.local` and asks for no password:
+
+```sh
+curl -fsSL https://hqrepo.com/install.sh | sh
+```
+
+Then, in your repository:
+
+```sh
+hq setup repo            # what it found and what it would write; nothing is written
+hq setup repo --write
+```
+
+Commit the files it writes. The next cloud agent session of that repository starts with its tools, database,
+environment and dependencies in place. `hq status` says where you are and what comes next.
+
+| When you need                             | Run              | What it adds                                                                              |
+| ----------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------- |
+| Several repositories in one session       | `hq setup fleet` | One set of rules, every repository's skills and one check across them                     |
+| Places that stay up when the session ends | `hq setup host`  | Your own server, with a pod for each person: the same repositories, in running containers |
+| Other people                              | `hq team add`    | A pod for each of them, and boards where people and agents share the work                 |
+
+[From one repository to your team](growing.md) takes the four steps in order. The rest of this page is the server.
+
+## Your own server, in five commands
+
+This is a server you already run, Ubuntu 24.04, reached over ssh. Run it in your [HQ](hq.md), the repository that
+holds your `.hq/` folder:
+
+```sh
+hq setup host --profile ssh --host dev --zone example.com --address 203.0.113.7 --email you@example.com --gateway --repo you/app --users you
+hq setup host --host dev                      # every credential still missing, by name, then the plan
+hq setup host --host dev --approve <digest>   # yes to exactly the plan you read
+hq host up --host dev --fleet .hq/factory.yml
+hq container provision --host dev --user you --repo .hq/factory.yml
+```
+
+The first three only write files, list what is missing and take your yes. `host up` is what changes the server, and
+you run it yourself. Your HQ has to have [built its images](#build-your-images-first) before that. For a server the
+engine creates, name another profile: `hq profiles` lists them.
+
+What the commands make, piece by piece, is the rest of this page: a dev-container file in each repository, two files
+in the `.hq/` folder, the two images your HQ builds, one workflow so that your own CI can run all of it, and the web
+app people sign in through. Every pod has Claude Code, Codex and the Antigravity CLI in it, and opens from a phone.
 
 ```mermaid
 flowchart LR
@@ -15,11 +57,11 @@ flowchart LR
   b --> i["Your images<br/>built by your HQ's Images workflow<br/><i>once, before the first host</i>"]
   c["3 · One workflow<br/>that calls the reusable workflow"] --> d["host-up<br/><i>the owner, once</i>"]
   i --> d
-  d --> e["provision<br/><i>each engineer, once</i>"]
+  d --> e["provision<br/><i>each engineer</i>"]
   e --> f["A pod per engineer<br/>public name · private address · ssh per repo"]
 ```
 
-What "your own accounts" means, and what the project never holds, is
+All of it is in your own accounts. What that means, and what the project never holds, is in
 [Bring your own cloud](byoc.md).
 
 ## Pick the shape of your host
@@ -59,7 +101,7 @@ you click once. Reaching the host over `ssh` with `access.provider: none` (the `
 alternative for a host without a private network, not the recommended path: it opens a port to the internet,
 which `machine.firewall.sshFrom` narrows.
 
-**Only a phone?** That is enough. The workflow of step 3 runs on GitHub, and every credential has a route a phone
+**Only a phone?** That is enough for a server. The workflow of step 3 runs on GitHub, and every credential has a route a phone
 can take: one link that seals all the tokens in your browser, with the sealed text pasted to your agent, and one link for the App
 ([Set everything up from a phone](hosts.md#set-everything-up-from-a-phone)).
 
@@ -101,7 +143,7 @@ any editor that understands it. The standard fields describe the container;
 what the standard cannot express goes under `customizations.orchestrator`.
 Every key is in [The dev-container file](devcontainer.md); the schema for the
 block is published at
-`https://raw.githubusercontent.com/clankerlabs/HQ/main/schema/devcontainer-customizations.v1.json`.
+`https://raw.githubusercontent.com/clankerlabs/HQ/main/schemas/devcontainer-customizations.v1.json`.
 
 ```jsonc
 {
@@ -111,7 +153,7 @@ block is published at
   "postCreateCommand": "pnpm install --frozen-lockfile",
   "customizations": {
     "orchestrator": {
-      "$schema": "https://raw.githubusercontent.com/clankerlabs/HQ/main/schema/devcontainer-customizations.v1.json",
+      "$schema": "https://raw.githubusercontent.com/clankerlabs/HQ/main/schemas/devcontainer-customizations.v1.json",
       "ports": { "web": { "public": true, "health": "/healthz" } },
       "services": {
         "postgres": {
@@ -125,7 +167,7 @@ block is published at
 }
 ```
 
-`image` is required and prebuilt — Orchestrator never builds on the host.
+`image` is required and prebuilt: a server never builds it.
 `forwardPorts` plus a `label` name the ports; the block says which are
 public, how they are probed, which built-in services to start and which
 secrets to deliver **by name**.
@@ -143,7 +185,7 @@ Two things are on without a line in this file:
   webhook, an OAuth callback — says `"auth": "none"` under its label.
 - **The pod's outbound traffic goes through its egress proxy**, which lets
   through what every pod needs (git and the GitHub APIs, the npm and PyPI
-  registries, the OS package mirrors, the two coding agents, your host's
+  registries, the OS package mirrors, the coding agents, your host's
   coordination server) and refuses the rest. A repository that calls
   anything else lists it under `"egress": { "proxy": { "allow": [...] } }` —
   that list then replaces the default one, so repeat what you still need —
@@ -202,7 +244,7 @@ gateway: # the sign-in every pod name is behind, and the pods' coordination serv
 
 That is the reference shape: a server with no public port. It is one of
 several. `hq init host --profile <ssh|aws|hetzner> --id <id>
---zone <zone>` writes the file for a server you already run on any cloud, for
+--zone <zone>` (and `--account <id>` for `hetzner`, your account id at the edge provider) writes the file for a server you already run on any cloud, for
 one cloud account that holds everything, or for the shape above, and prints
 the secrets it still needs by name; `hq secrets import` stores them
 from a private file ([Starting a host](cli.md#starting-a-host)).
@@ -252,7 +294,7 @@ name and one private-network address for all of them:
 
 ```yaml
 # .hq/factory.yml
-# yaml-language-server: $schema=https://raw.githubusercontent.com/clankerlabs/HQ/main/schema/factory-fleet.v1.json
+# yaml-language-server: $schema=https://raw.githubusercontent.com/clankerlabs/HQ/main/schemas/factory-fleet.v1.json
 version: 1
 host: ./hosts/acme.yml
 pod: {} # one pod per engineer; the defaults name it dev-<login>
@@ -273,9 +315,8 @@ not need it to bring a host up.
 `hq validate` tells you what the files refuse — including
 what each listed repository's dev-container file refuses — and
 `hq plan --user <login>` lists every secret NAME the host's store must
-hold before the first run. (Both run from a checkout of `clankerlabs/hq` as `pnpm hq …`, or
-`node packages/hq/bin/hq.mjs …`, from the root of the repository that holds your `.hq/`,
-[HQ](hq.md#the-public-hq-and-your-hq).)
+hold before the first run. Run both from the root of the repository that holds your `.hq/`
+([HQ](hq.md#the-public-hq-and-your-hq)).
 
 ### Build your images first
 
@@ -291,7 +332,7 @@ them in your own registry. A host that comes up before they exist has nothing to
    images for linux/amd64 and linux/arm64 (each on a runner of its own architecture, `ubuntu-24.04` and
    `ubuntu-24.04-arm`) and pushes them to `ghcr.io/<owner of the HQ>` with the workflow's own token, so there is no
    secret to add. Each image is one multi-arch image under the exact tag of the release (`v3.0.0`), signed keyless
-   with cosign by the workflow's own identity, and `factory-base` also gets the float `1`.
+   with cosign by the workflow's own identity, and `factory-base` also gets the tag of its major version (`3`), which moves to each new release.
 3. Name the same namespace in the host spec (`image.namespace`, above), and the repository and branch whose workflow signs
    the images (`image.signedBy`): the host runs an image only with that signature.
    `hq init host --image-namespace ghcr.io/acme --image-signer acme/hq@main` writes both. The packages are private, so
@@ -394,9 +435,13 @@ doing and what they did. It is also the sign-in. A browser that opens a pod
 name without a sign-in is sent to `https://app.<zone>/auth/pod`, so the web
 app has to be served at `app.<zone>`, talking to your `gateway.host`. It is a static build plus one
 edge worker on the same DNS and edge provider your host spec already names;
-by default the host does not serve it (`gateway.app.serve: external`, which `init host --profile hetzner` leaves
-as it is). `init host --gateway` writes `serve: host` for the `ssh` and `aws` profiles instead, which is
-tested under mocks only; then there is nothing to publish, as the end of this step says. Once, create the project, attach `app.<zone>`
+who serves it is one line of the host spec.
+
+**The host serves it** (`gateway.app.serve: host`): there is nothing to publish. `init host --gateway` writes this
+for the `ssh` and `aws` profiles, where it is tested under mocks; on a `hetzner` host it has run live, and you add
+the line yourself ([Host specs](hosts.md#the-web-app-on-the-host)).
+
+**You publish it** (`gateway.app.serve: external`, the default, and what `init host --profile hetzner` leaves). Once, create the project, attach `app.<zone>`
 to it, and set its variable `API_ORIGIN` to `https://<gateway.host>`; then,
 for each engine release you pin, build and publish it from that checkout:
 
@@ -410,10 +455,6 @@ pnpm dlx wrangler@4.107.0 pages project create acme-app --production-branch main
 cp apps/client/pages/_worker.js apps/client/pages/_headers apps/client/dist/
 pnpm dlx wrangler@4.107.0 pages deploy apps/client/dist --project-name acme-app --branch main
 ```
-
-Or let the host serve it and publish nothing: `gateway.app.serve: host` in the
-host spec serves the same app from the server image at `app.<zone>`, once the
-release you pin carries it ([Host spec](hosts.md), "The web app on the host").
 
 If you publish a copy of your repository to another repository (a replica,
 [Declaring replicas](environments.md#declaring-replicas)), that copy can publish the app from its own release,
@@ -461,7 +502,7 @@ Once a pod is provisioned and the app answers, this is what a new engineer does,
    ([Reviews](board.md#reviews)).
 
 On a computer, `hq login` signs the command line in, and `hq board` posts and reads from a terminal.
-With no clone at hand the command is `npx @clankerlabs/hq login --server <your gateway's URL>`:
+Where `hq` is not installed, the command is `npx @clankerlabs/hq login --server <your gateway's URL>`:
 [Boards](board.md#the-hq-command) says which copy of it runs where.
 
 ## More than one gateway
@@ -507,25 +548,26 @@ flowchart TB
     hd["host-down<br/>when it is over"]
   end
   subgraph dev["Each engineer"]
-    p["provision<br/>my pod — once"] --> s["select<br/>which repo the public name shows"]
+    p["provision<br/>make my pod, or apply what is stale"] --> s["select<br/>which repo the public name shows"]
     p --> sy["sync<br/>fast-forward every repo"]
     p --> t["teardown<br/>stop; keep my data"]
     t --> pu["purge<br/>remove my data too"]
   end
 ```
 
-| Who        | Action                            | What happens                                                                                                                                                                                                                                                                                             |
-| ---------- | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| host owner | `host-up`                         | Creates the host in your accounts, once, after your HQ has built its images ([Build your images first](#build-your-images-first)). `host-converge` re-applies the host after a spec change or an image bump; `host-down` removes it (it refuses while the host still provides a database or bucket)      |
-| host owner | `fleet-sync`                      | Converges every pod on the host to the fleet file: a repository added to the fleet joins every existing pod; a removed one leaves. It never restarts a running container — a change that needs one is reported `stale` for the engineer's own `provision`. Runs daily from `sync.schedule`, or on demand |
-| engineer   | `provision`                       | Once. The person who clicks owns the pod; a repository their login is not allowed is simply left out. The onboarding card — public name, private address, an `ssh` port per repository, a ready-made `~/.ssh/config` block — lands in the job summary                                                    |
-| engineer   | `select`                          | Moves the public name (and plain `ssh` on port 22) to the repository named in `entry`, in seconds, restarting nothing. The same switch is `factory-select <name>` from a shell inside the pod                                                                                                            |
-| engineer   | `sync`                            | Fast-forwards every repository in the pod at its ref and re-runs its update command                                                                                                                                                                                                                      |
-| engineer   | `teardown` / `purge`              | Stops the pod and keeps its data; `purge` removes the data too                                                                                                                                                                                                                                           |
-| org admin  | `teardown` / `purge` with `user:` | Offboarding: an admin of the organisation named under `access` removes a departed member's pod. The dispatcher's role is checked, never the target's membership                                                                                                                                          |
+| Who        | Action                            | What happens                                                                                                                                                                                                                                                                                                             |
+| ---------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| host owner | `host-up`                         | Creates the host in your accounts, once, after your HQ has built its images ([Build your images first](#build-your-images-first)). `host-converge` re-applies the host after a spec change or an image bump; `host-down` removes it (it refuses while the host still provides a database or bucket)                      |
+| host owner | `fleet-sync`                      | Converges every pod on the host to the fleet file: a repository added to the fleet joins every existing pod; a removed one leaves. It never restarts a running container — a change that needs one is reported `stale` for the engineer's own `provision`. Runs daily from `sync.schedule`, or on demand                 |
+| engineer   | `provision`                       | Makes the pod, and run again applies what `fleet-sync` reported `stale`. The person who clicks owns the pod; a repository their login is not allowed is simply left out. The onboarding card — public name, private address, an `ssh` port per repository, a ready-made `~/.ssh/config` block — lands in the job summary |
+| engineer   | `select`                          | Moves the public name (and plain `ssh` on port 22) to the repository named in `entry`, in seconds, restarting nothing. The same switch is `factory-select <name>` from a shell inside the pod                                                                                                                            |
+| engineer   | `sync`                            | Fast-forwards every repository in the pod at its ref and re-runs its update command                                                                                                                                                                                                                                      |
+| engineer   | `teardown` / `purge`              | Stops the pod and keeps its data; `purge` removes the data too                                                                                                                                                                                                                                                           |
+| org admin  | `teardown` / `purge` with `user:` | Offboarding: an admin of the organisation named under `access` removes a departed member's pod. The dispatcher's role is checked, never the target's membership                                                                                                                                                          |
 
-Nobody provisions twice; a repository added later reaches every pod through
-`fleet-sync`.
+A repository added later reaches every pod through `fleet-sync`. A new image or a changed dev-container file waits
+for the engineer: the pod is reported `stale`, and running `provision` again applies it. That re-creates the
+containers, so what runs in them stops, and the clones and the databases stay.
 
 **What "provision succeeded" actually verifies:** every
 member's container booting and its sshd answering is not the same claim as

@@ -32,9 +32,13 @@ const program = (name: string): string =>
 
 const UNIT = "hq-pod-sleep";
 
-/** More than this share of one processor since the last look, or this much traffic a minute, is somebody's work. */
-const BUSY_CPU_PERCENT = 5;
-const BUSY_BYTES_A_MINUTE = 64 * 1024;
+/**
+ * More than this share of one processor since the last look, or this much traffic a minute, is somebody's work.
+ * A build takes a whole processor; the development servers and databases of a pod nobody uses took 14 percent of one,
+ * and its own sync fetches every minute.
+ */
+const BUSY_CPU_PERCENT = 50;
+const BUSY_BYTES_A_MINUTE = 1024 * 1024;
 
 /** `pod-sleep.sh` with the settings of one host at its top. */
 export function sleepProgram(spec: HostSpec, sleep: PodSleep): string {
@@ -44,6 +48,8 @@ SLEEP_BASE=${q(hostDir(spec))}
 SLEEP_AFTER=${sleep.afterMinutes * 60}
 SLEEP_MODE=${sleep.mode}
 SLEEP_SSH=${sleep.wakeOnSsh ? 1 : 0}
+SLEEP_WEB=${sleep.wakeOnWeb ? 1 : 0}
+SLEEP_ASK=${sleep.wakeOnMessage ? 1 : 0}
 SLEEP_CPU=${BUSY_CPU_PERCENT}
 SLEEP_NET=${BUSY_BYTES_A_MINUTE}
 SLEEP_START=${q(sleep.wake?.at ?? "")}
@@ -157,6 +163,8 @@ export interface PodSleepReport {
   keptAwakeUntil?: string;
   /** When an awake pod goes to sleep if nothing of it is used before then; absent where the host only watches. */
   sleepsAt?: string;
+  /** What held it lately (one idle time back), the most frequent first: how many of the looks, one a minute, and why. */
+  uses: { looks: number; why: string }[];
   /** The last lines the host logged about it, oldest first. */
   log: string[];
 }
@@ -195,6 +203,10 @@ export function parseSleepReport(output: string): PodSleepReport[] {
       ...(since ? { asleepSince: since } : {}),
       ...(keep ? { keptAwakeUntil: keep } : {}),
       ...(stop ? { sleepsAt: stop } : {}),
+      uses: (Array.isArray(j.uses) ? j.uses.map(String) : []).flatMap((u) => {
+        const m = /^(\d+) (.+)$/.exec(u);
+        return m ? [{ looks: Number(m[1]), why: m[2]! }] : [];
+      }),
       log: Array.isArray(j.log) ? j.log.map(String) : [],
     });
   }
@@ -212,6 +224,11 @@ export function renderSleepReport(r: {
   return r.pods
     .flatMap((p) => [
       `${p.pod} (${p.user}): ${p.state}${p.asleepSince ? ` since ${p.asleepSince}` : ""}${p.keptAwakeUntil ? `, kept awake until ${p.keptAwakeUntil}` : ""}${p.lastUsedAt ? `; last in use ${p.lastUsedAt}${p.lastUse ? ` (${p.lastUse})` : ""}` : ""}${p.sleepsAt ? `; sleeps at ${p.sleepsAt} if nothing uses it` : ""}`,
+      ...(p.state === "awake" && p.uses.length
+        ? [
+            `    in use lately, by the minute: ${p.uses.map((u) => `${u.looks} × ${u.why}`).join("; ")}`,
+          ]
+        : []),
       ...p.log.map((l) => `    ${l}`),
     ])
     .join("\n");

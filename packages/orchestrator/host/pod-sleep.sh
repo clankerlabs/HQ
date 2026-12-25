@@ -13,15 +13,18 @@
 # NOTHING of it was in use for SLEEP_AFTER seconds, and whatever cannot be measured counts as in use:
 #
 #   ssh       somebody is connected
+#   web       a page of its address is open: a connection from outside to a port behind the sign-in
 #   job       a program started from a terminal of the pod still runs (a build, a test, an agent's command), for
-#             three times SLEEP_AFTER at most: a development server is one too, and must not hold a pod for good
+#             three times SLEEP_AFTER at most: a development server is one too, and must not hold a pod for good. The
+#             pod's own windows are not work: they look again every few seconds, so each look would be a new program
 #   run       a `pod run` is in the pod
-#   cpu       its containers used more than SLEEP_CPU percent of one processor since the last look
-#   traffic   it received more than SLEEP_NET bytes a minute since the last look (a page, an agent's answer)
+#   cpu       its containers used more than SLEEP_CPU percent of one processor since the last look: a build does,
+#             development servers and databases that wait for somebody stay far below it
+#   traffic   it received more than SLEEP_NET bytes a minute since the last look (a download)
 #   keep      a person asked to keep it awake
 #
 # State, one file a pod in $dir/state: `last` (when it was last in use, and why), `sample` (the counters of the last
-# look), `asleep` (since when, and what was stopped), `keep`, `woken` (the last day the schedule woke it), `would`.
+# look), `uses` (every look of late that found it in use, and why), `asleep` (since when, and what was stopped), `keep`, `woken` (the last day the schedule woke it), `would`.
 set -u
 dir="${SLEEP_BASE:?}/sleep"
 state="$dir/state"
@@ -56,7 +59,13 @@ working() {
   docker ps --no-trunc --filter "label=com.docker.compose.project=$1" --format '{{.ID}} {{.Label "com.docker.compose.service"}}' | awk '$2 != "net"'
 }
 
-# ---- the listener that wakes a sleeping pod on its first ssh connection ----
+# The ports behind the sign-in, as the routes the host serves name them, each in the given form: a port anybody can
+# reach wakes nothing and keeps nothing awake.
+web_ports() { # pod form
+  awk -v form="$2 " '/^# wakes:( [0-9]+)+$/ { for (i = 3; i <= NF; i++) if ($i > 0 && $i < 65536) printf form, $i; exit }' "$SLEEP_BASE/dynamic/$1.yml" 2>/dev/null
+}
+
+# ---- the listener that wakes a sleeping pod when somebody connects over ssh or opens its web address ----
 waker_unit() { printf 'hq-pod-wake-%s' "$1"; }
 systemd() { [ -d /run/systemd/system ]; }
 waker_on() {
@@ -64,16 +73,19 @@ waker_on() {
   else [ -f "$state/$1.waker" ] && kill -0 "$(cat "$state/$1.waker")" 2>/dev/null; fi
 }
 waker_start() {
-  [ "$SLEEP_SSH" = 1 ] || return 0
+  [ "$SLEEP_SSH$SLEEP_WEB" != 00 ] || return 0
   waker_on "$1" && return 0
-  command -v python3 >/dev/null 2>&1 && command -v nsenter >/dev/null 2>&1 || { log "$1: no python3 or nsenter here: ssh does not wake it"; return 0; }
+  command -v python3 >/dev/null 2>&1 && command -v nsenter >/dev/null 2>&1 || { log "$1: no python3 or nsenter here: neither ssh nor its web address wakes it"; return 0; }
   pid=$(net_pid "$1"); [ -n "$pid" ] || return 0
-  ports=$(jq -r '[.repos[] | select(.kind == "container") | .sshPort] | unique | map(tostring) | join(" ")' "$(record "$1")")
+  ports=""
+  [ "$SLEEP_SSH" = 0 ] || ports=$(jq -r '[.repos[] | select(.kind == "container") | .sshPort] | unique | map(tostring) | join(" ")' "$(record "$1")")
+  [ "$SLEEP_WEB" = 0 ] || ports="$ports $(web_ports "$1" web:%d)"
+  [ -n "${ports# }" ] || return 0
   # In the pod's own network, where its sshd would listen: nothing in the pod is asked, and nothing in it may ask the host.
   if systemd; then
     # shellcheck disable=SC2086
     systemd-run --quiet --collect --unit="$(waker_unit "$1")" nsenter -t "$pid" -n python3 -I "$dir/pod-wake.py" "$dir/pod-sleep.sh" "$1" $ports 9>&- \
-      || log "$1: the listener that wakes it on ssh did not start"
+      || log "$1: the listener that wakes it did not start"
   else
     # shellcheck disable=SC2086
     setsid nsenter -t "$pid" -n python3 -I "$dir/pod-wake.py" "$dir/pod-sleep.sh" "$1" $ports </dev/null >>"$dir/log" 2>&1 8>&- 9>&- &
@@ -99,13 +111,19 @@ in_use() {
     busy=$(printf '%s\n' "$top" | awk -v most="$((SLEEP_AFTER * 3))" '
       NR == 1 { next }
       { pid[NR] = $1; up[$1] = $2; tty[$1] = ($3 != -1); age[$1] = $4; a = $0; sub(/^ *[0-9]+ +[0-9]+ +-?[0-9]+ +[0-9]+ +/, "", a); args[$1] = a }
+      # The programs `factory-start` keeps in windows of their own, run by name or through a shell.
+      function own(a) { return a ~ /^([^ ]*\/)?((ba|da)?sh +)?([^ ]*\/)?factory-(auto-sync|watchdog|pod-library)( |$)/ }
+      # What only waits is not work (the script that waits still is), and nor is a chat runner between two starts:
+      # the coding agent it starts for a message is a program of its own.
+      function idle(a) { return a ~ /^([^ ]*\/)?sleep( |$)/ || a ~ / agent run --harness / || a ~ / agent clear --name / }
       END {
         for (n in pid) if (args[pid[n]] ~ /^sshd(-session)?: [^ ]+@/) { print "ssh"; exit }
         for (n in pid) { p = pid[n]
-          if (age[p] > most) continue
+          if (age[p] > most || idle(args[p])) continue
           # Its oldest ancestor that has a terminal: started well before this one, it is a prompt this was started from.
-          root = ""
-          for (q = p; q in up; q = up[q]) if (tty[q]) root = q
+          root = ""; ours = 0
+          for (q = p; q in up; q = up[q]) { if (tty[q]) root = q; if (own(args[q])) ours = 1 }
+          if (ours) continue
           # The program alone, never its arguments: a command line can hold a secret, and this is logged.
           if (root != "" && root != p && age[root] > age[p] + 120) { split(args[p], w, " "); sub(/.*\//, "", w[1]); print "job: " substr(w[1], 1, 40); exit } }
       }')
@@ -124,6 +142,11 @@ in_use() {
     ns=$(readlink "$proc/$pid/ns/net")
     case " $seen " in *" $ns "*) ;; *)
       seen="$seen $ns"
+      # Established (01), to one of the ports, from anywhere but the pod itself: its own checks come from 127.0.0.1.
+      open=$(cat "$proc/$pid/net/tcp" "$proc/$pid/net/tcp6" 2>/dev/null | awk -v ports=" $(web_ports "$p" %04X)" '
+        $4 == "01" { n = split($2, l, ":"); split($3, r, ":")
+          if (index(ports, " " l[n] " ") && r[1] !~ /^(0000000000000000FFFF0000)?......7F$/ && r[1] != "00000000000000000000000001000000") { print "web"; exit } }')
+      [ -n "$open" ] && { echo "$open"; return; }
       got=$(awk 'NR > 2 { sub(/:/, " "); if ($1 != "lo") n += $2 } END { printf "%d", n }' "$proc/$pid/net/dev" 2>/dev/null)
       [ -n "$got" ] || { echo "unknown: its traffic could not be read"; return; }
       bytes=$((bytes + got)) ;;
@@ -138,6 +161,14 @@ in_use() {
   [ "$percent" -ge "$SLEEP_CPU" ] && { echo "cpu: $percent% of one processor"; return; }
   [ "$got" -ge "$SLEEP_NET" ] && echo "traffic: $((got / 1024)) KiB a minute"
   return 0
+}
+
+# What held the pod in the last SLEEP_AFTER seconds: a line for each kind of use, with how many looks found it and the
+# last one's words, the most frequent first.
+uses() { # pod
+  awk -v since="$((now - SLEEP_AFTER))" '
+    $1 > since { why = $0; sub(/^[0-9]+ /, "", why); kind = why; if (kind !~ /^job:/) sub(/:.*/, "", kind); n[kind]++; last[kind] = why }
+    END { for (k in n) print n[k] " " last[k] }' "$state/$1.uses" 2>/dev/null | sort -k1,1nr -k2 | head -n 5
 }
 
 # ---- the two moves, each under the pod's own lock (the one every verb takes) ----
@@ -171,7 +202,7 @@ wake() { # pod why
   [ -f "$state/$p.asleep" ] || return 0
   names=$(rest "$state/$p.asleep")
   # The listener gave its ports back before it called this; for anybody else it has to go first.
-  [ "$2" = ssh ] || waker_stop "$p"
+  case "$2" in ssh | web) ;; *) waker_stop "$p" ;; esac
   # shellcheck disable=SC2086
   if compose "$p" start $names >/dev/null 2>&1 9>&- || compose "$p" up -d --no-recreate $names >/dev/null 2>&1 9>&-; then
     now=$(date -u +%s); used "$p" "woken: $2"; forget "$p" asleep sample would
@@ -180,6 +211,24 @@ wake() { # pod why
     log "$p: did not wake ($2): compose could not start $names"
     return 1
   fi
+}
+
+# Whether its person wrote to an agent of theirs since the pod went to sleep: the gateway's answer to the capability the
+# pod itself holds (compose.env, root's alone), which goes to curl on its input and never on a command line. No gateway,
+# an older one or no answer is a no, and the next look asks again.
+asked() { # pod
+  [ "$SLEEP_ASK" = 1 ] || return 1
+  for f in "$SLEEP_BASE/containers/$1"/*/compose.env; do grep -q '^FACTORY_BROKER_SECRET=' "$f" 2>/dev/null && break; done
+  held() { sed -n "s/^FACTORY_BROKER_$1='\\([^\"\\\\]*\\)'\$/\\1/p" "$f" 2>/dev/null | head -n 1; }
+  url=$(held URL); [ -n "$url" ] && [ -n "$(held SECRET)" ] || return 1
+  url="${url%%\?*}"
+  ago=$({
+    printf 'header = "%s"\n' "authorization: Bearer $(held SECRET)" "x-factory-subject: $(held SUBJECT)" "x-factory-repos: $(held REPOS)"
+    [ -z "$(held EXPIRY)" ] || printf 'header = "x-factory-expiry: %s"\n' "$(held EXPIRY)"
+    [ -z "$(held ACCESS_SECRET)" ] || printf 'header = "%s"\n' "CF-Access-Client-Id: $(held ACCESS_ID)" "CF-Access-Client-Secret: $(held ACCESS_SECRET)"
+  } | curl -fsS -m 10 --config - "${url%/git-credential}/asked" 2>/dev/null | jq -r '.ago_s // empty | floor' 2>/dev/null)
+  case "$ago" in '' | *[!0-9]*) return 1 ;; esac
+  [ "$ago" -lt "$((now - $(first "$state/$1.asleep")))" ]
 }
 
 # Whether the schedule starts this pod now: once a day, in the hour after its time.
@@ -201,6 +250,7 @@ look() { # pod
       # Somebody started it another way, or a wake is under way: it is awake once that ends.
       (lock "$p" 0 && waker_stop "$p" && forget "$p" asleep && used "$p" "started")
     elif starts_now "$p"; then (wake "$p" schedule)
+    elif asked "$p"; then (wake "$p" "a message to its agent")
     # Under the lock: a verb that starts the pod has released it by then, or waits until this is done.
     else (lock "$p" 0 && [ -f "$state/$p.asleep" ] && waker_start "$p"); fi
     return 0
@@ -212,6 +262,8 @@ look() { # pod
     # The watch's answer to "was that right?": how long after it would have slept somebody came back, and how.
     [ -f "$state/$p.would" ] && log "$p: in use again $(((now - $(first "$state/$p.would")) / 60)) minutes after it would have slept ($why)"
     forget "$p" would; used "$p" "${why:-started}"
+    { awk -v since="$((now - SLEEP_AFTER))" '$1 > since' "$state/$p.uses" 2>/dev/null; echo "$now ${why:-started}"; } > "$state/$p.uses.tmp"
+    mv -f "$state/$p.uses.tmp" "$state/$p.uses"
     return 0
   fi
   idle=$((now - $(first "$state/$p.last")))
@@ -257,7 +309,12 @@ case "${1:-}" in
   wake) wake "$2" "${3:-asked for}" ;;
   keep) if [ "$3" = 0 ]; then forget "$2" keep; else put "$state/$2.keep" "$((now + $3))"; fi ;;
   off) for p in $(pods); do (wake "$p" "sleep is off"); waker_stop "$p"; done ;;
-  release) waker_stop "$2"; forget "$2" asleep sample would; used "$2" "started" ;;
+  release)
+    waker_stop "$2"
+    # One that runs already is not in use for being looked after: a sync that starts nothing leaves its idle time as it is.
+    if [ -f "$state/$2.asleep" ] || [ ! -f "$state/$2.last" ] || [ -z "$(working "$2")" ]; then
+      forget "$2" asleep sample would; used "$2" "started"
+    fi ;;
   report)
     for p in $(pods); do
       s=awake; [ -f "$state/$p.asleep" ] && s=asleep; [ -n "$(net_pid "$p")" ] || s=closed
@@ -265,8 +322,9 @@ case "${1:-}" in
         --argjson last "$(first "$state/$p.last")" --arg why "$(rest "$state/$p.last")" \
         --argjson since "$(first "$state/$p.asleep")" --argjson keep "$(first "$state/$p.keep")" --argjson now "$now" \
         --argjson after "$([ "$SLEEP_MODE" = stop ] && echo "$SLEEP_AFTER" || echo 0)" \
+        --arg uses "$(uses "$p")" \
         --arg log "$(grep -F " $p: " "$dir/log" 2>/dev/null | tail -n 5)" \
-        '{pod: $pod, user: $user, state: $state, now: $now, last: $last, why: $why, since: $since, keep: $keep, after: $after, log: ($log | split("\n") | map(select(. != "")))}'
+        '{pod: $pod, user: $user, state: $state, now: $now, last: $last, why: $why, since: $since, keep: $keep, after: $after, uses: ($uses | split("\n") | map(select(. != ""))), log: ($log | split("\n") | map(select(. != "")))}'
     done ;;
   *) echo "usage: pod-sleep.sh tick | sleep <pod> | wake <pod> [<why>] | keep <pod> <seconds> | release <pod> | report | off" >&2; exit 2 ;;
 esac

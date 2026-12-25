@@ -14,6 +14,7 @@ import { board as boardMachine } from "../../lib/board.machine.mjs";
 import { step } from "../../lib/machine-kit.mjs";
 import { createBoardBackend } from "./backend.js";
 import { creatorAdmitted } from "./admission.js";
+import { authCall } from "../auth.js";
 
 /** The header the Worker states the verified caller in: `{ login }` as base64url JSON. */
 export const CALLER_HEADER = "x-gateway-caller";
@@ -145,13 +146,28 @@ const verify = async (request) => {
 };
 
 /** One board: its log and tables in the object's SQLite, its timers on the object's alarm. */
+const PERSON = /^gateway:user:([A-Za-z0-9][A-Za-z0-9-]{0,38})$/;
+
+/**
+ * Whose agent a new message is for, when its own person (or another agent or hook of theirs) wrote it: the login, or null.
+ * The rule a pod's runner starts a turn by (packages/coordinator/src/agent.mjs, `addressedTo`), without the agent's
+ * name: a pod may hold several. A board frontend signed in as the person (`web-<host>`) sets no agent off, so it wakes none.
+ */
+function agentAskedBy({ channel, text, by }) {
+  const login = PERSON.exec(String(by?.principal ?? ""))?.[1].toLowerCase();
+  if (!login || (typeof by.profile === "string" && by.profile.startsWith("web-"))) return null;
+  const said = String(text ?? "").toLowerCase();
+  const named = String(channel).toLowerCase().startsWith(`agents/${login}/`) || said.includes(`@${login}/`) || said.includes(`@[gateway:user:${login}+`);
+  return named ? login : null;
+}
+
 export class BoardObject {
   constructor(ctx, env) {
     this.ctx = ctx;
     this.env = env;
     // A scheduled send asks the object whether its creator is still admitted (src/board/admission.js): the same
     // admission the Worker applies to a live request, which the alarm never passes.
-    this.backend = createBoardBackend(doSeam(ctx), { admit: (principal, token) => this.admit(principal, token) });
+    this.backend = createBoardBackend(doSeam(ctx), { admit: (principal, token) => this.admit(principal, token), posted: (message) => this.asked(message) });
     this.server = null;
     this.origin = null;
     this.name = null;
@@ -205,6 +221,12 @@ export class BoardObject {
   admit(principal, token) {
     if (!this.name) throw new Error("this object does not know its board's name yet");
     return creatorAdmitted(this.env, this.name, principal, token);
+  }
+
+  /** A person wrote to their own agent: kept for a pod that sleeps (`GET /broker/asked`). Best effort, never the post's to wait for. */
+  asked(message) {
+    const login = agentAskedBy(message);
+    if (login) void authCall(this.env, { op: "asked_put", login }).catch((error) => console.warn("[board] a message to an agent was not noted:", error?.message ?? error));
   }
 
   /** Makes the board ready for the creator the registry names: its grants, once; safe to ask again. */

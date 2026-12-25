@@ -14,6 +14,7 @@
 //        the same token as JSON
 //   POST /broker/agent-token[?name=label]      (alias: /broker/gateway-token)
 //        a gateway token for the agent <login>.<label> (default "pod")
+//   GET  /broker/asked   how long ago the subject last wrote to one of their own agents: {ago_s}, null for never
 //   GET  /broker/connections[?since=<version>&wait=<seconds>]
 //        {version, connections: [{name, value}]}: what the subject connected
 //        from the app (src/connect.js), for their own pod alone. `version`
@@ -46,7 +47,7 @@
 // person can currently push it. One audit line per answer.
 
 import { githubApp, isRepo, SCOPES, DEFAULT_SCOPE, gateRepos, gateMode, repoGate } from "./github-app.js";
-import { accessStillOk, githubSettings } from "./auth.js";
+import { accessStillOk, authCall, githubSettings } from "./auth.js";
 import { GUEST_SCOPE } from "./board-guests.js";
 import { AGENT_LABEL_RE, agentIdFor, sameHex } from "./util.js";
 import { connectionsFor, waitForConnections } from "./connect.js";
@@ -237,10 +238,15 @@ export const BROKER_PATHS = ["/broker/git-credential", "/broker/github-token", "
 /** The one broker READ: the subject's connected services (src/connect.js), for the pod's provision. */
 export const BROKER_CONNECTIONS_PATH = "/broker/connections";
 
+/** When the subject last wrote to one of their own agents: a host asks it for a pod that sleeps, and wakes the pod. */
+export const BROKER_ASKED_PATH = "/broker/asked";
+
 export async function brokerRoutes(env, request, url) {
   const connections = url.pathname === BROKER_CONNECTIONS_PATH;
-  if (!connections && !BROKER_PATHS.includes(url.pathname)) return null;
-  if (connections ? request.method !== "GET" : request.method !== "POST") return deny(405, connections ? "the connections are read with GET" : "a broker request is a POST", "method");
+  const asked = url.pathname === BROKER_ASKED_PATH;
+  const read = connections || asked;
+  if (!read && !BROKER_PATHS.includes(url.pathname)) return null;
+  if (read ? request.method !== "GET" : request.method !== "POST") return deny(405, read ? "this is read with GET" : "a broker request is a POST", "method");
   const c = await caller(env, request);
   if (c instanceof Response) return c;
   const why = {};
@@ -256,6 +262,13 @@ export async function brokerRoutes(env, request, url) {
     }
   }
   const personDetail = why.detail ? `this person has not signed in to gateway yet, and GitHub could not confirm them: ${why.detail}` : "this person has not signed in to gateway yet";
+
+  // A time and nothing of the message. The answer is an age, so the host's clock and this one need not agree.
+  if (asked) {
+    if (!who) return deny(404, personDetail, personStage);
+    const { ago_s } = await authCall(env, { op: "asked_get", login: who.login });
+    return Response.json({ ago_s }, { headers: { "cache-control": "no-store" } });
+  }
 
   // The subject's own connections and nobody else's: the capability names
   // the person, and the rows are keyed by that person's login. The audit

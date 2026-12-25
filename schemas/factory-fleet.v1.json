@@ -3918,6 +3918,16 @@
               "description": "The first ssh connection to a sleeping pod wakes it and goes on once it is up. `false`: only a verb (`pod wake`, `container provision`) or the schedule wakes it.",
               "type": "boolean"
             },
+            "wakeOnWeb": {
+              "default": true,
+              "description": "Opening a sleeping pod's web address wakes it: the page loads once its app answers. Only a page a signed-in person opens does; a tab left open does not, and neither does a port with `auth: none`.",
+              "type": "boolean"
+            },
+            "wakeOnMessage": {
+              "default": true,
+              "description": "A message its person writes to one of their own agents, in the agent's channel or naming it, wakes a sleeping pod within about a minute; the agent then answers. The host asks the gateway once a minute.",
+              "type": "boolean"
+            },
             "wake": {
               "description": "Wake every sleeping pod at a time of day, so it is up before its owner is. Absent: no schedule.",
               "type": "object",

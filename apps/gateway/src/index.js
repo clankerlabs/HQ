@@ -1102,6 +1102,7 @@ const ROUTES = [
   "POST   /broker/github-token?repo=&scope=   pods: the same as JSON (scope git, actions or issues)",
   "POST   /broker/agent-token?name=      pods: a gateway token for <login>.<name>",
   "GET    /broker/connections[?since=<version>&wait=<seconds>]   pods: the subject's connected services, {version, connections: [{name, value}]}; with since = the current version it waits (up to 25 s) for a change (needs GATEWAY_CONNECT_KEY)",
+  "GET    /broker/asked                 pods: how long ago the subject last wrote to one of their own agents on a board, {ago_s} (null: never); a host asks it for a pod that sleeps",
   "GET    /connect                      the services the fleet declares (GATEWAY_CONNECT_SERVERS) and which of them you connected: {servers: [{name, label, connected, login?, since?, account?, workspaces?, manageUrl?}]}",
   "POST   /connect/:name/start          begin connecting one: {url} (the service's consent page, discovered from its MCP url; PKCE, single-use state, 10 min; the service chooses the workspaces)",
   "GET    /connect/:name/client.json    public: the OAuth client metadata document whose URL is this server's client id at the service",

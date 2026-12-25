@@ -12,7 +12,7 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { writeFileSync, rmSync } from "node:fs";
 import path from "node:path";
-import { testServer, fakeGithub, tmp } from "./helpers.mjs";
+import { testServer, fakeGithub, sleep, tmp, waitFor } from "./helpers.mjs";
 import { pickWorkspace, messageName, inputSummary, RUN_LIMIT } from "../src/workflows.js";
 
 const USERS = { ghp_octo: { login: "OctoCat", id: 1001 }, ghp_hubot: { login: "hubot", id: 1002 }, ghp_mona: { login: "mona", id: 1003 }, ghp_ada: { login: "ada", id: 1004 }, ghp_bea: { login: "bea", id: 1005 }, ghp_cy: { login: "cy", id: 1006 }, ghp_dee: { login: "dee", id: 1007 }, ghp_eli: { login: "eli", id: 1008 } };
@@ -634,4 +634,27 @@ test("an announcement the board cannot take is posted:false beside the run, neve
   assert.deepEqual(taken, { posted: true, status: 201, message: { id: 7 } });
   const unreadable = await announceRun(async () => new Response("not json", { status: 201 }), { channel: "a", text: "t", id: "run-1" });
   assert.deepEqual(unreadable, { posted: true, status: 201, message: null });
+});
+
+test("GET /broker/asked: how long ago the person wrote to an agent of theirs, on any board, and of nobody else's words", async () => {
+  const repos = ["clankerlabs/hq"];
+  const asked = async (subject = "github:1001") => {
+    const r = await fetch(`${srv.url}/broker/asked`, { headers: { authorization: `Bearer ${capability(subject, repos)}`, "x-factory-subject": subject, "x-factory-repos": repos.join(",") } });
+    assert.equal(r.status, 200);
+    return (await r.json()).ago_s;
+  };
+  assert.equal((await fetch(`${srv.url}/broker/asked`)).status, 401);
+  assert.equal(await asked(), null, "never");
+  const post = async (token, channel, text) => assert.equal((await api("POST", `/b/${WS}/messages`, { token, body: { channel, text } })).status, 201);
+  await post(octo, "general", "good morning, and mail me at octocat/x");
+  await post(hubot, "agents/octocat/pod", "somebody else's word");
+  await post(hubot, "general", "@octocat/pod run the tests");
+  await sleep(300);
+  assert.equal(await asked(), null, "none of these is octocat writing to an agent of theirs");
+  await post(octo, "agents/octocat/pod", "run the tests");
+  await waitFor(async () => (await asked()) !== null, { what: "the message in the agent's channel" });
+  assert.ok((await asked()) <= 2);
+  assert.equal(await asked("github:1002"), null, "hubot's own answer");
+  await post(hubot, "general", "hey @hubot/reviewer, look");
+  await waitFor(async () => (await asked("github:1002")) !== null, { what: "the message that names the agent" });
 });

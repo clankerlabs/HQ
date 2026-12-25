@@ -462,6 +462,18 @@ const SleepSchema = z
       .describe(
         "The first ssh connection to a sleeping pod wakes it and goes on once it is up. `false`: only a verb (`pod wake`, `container provision`) or the schedule wakes it.",
       ),
+    wakeOnWeb: z
+      .boolean()
+      .default(true)
+      .describe(
+        "Opening a sleeping pod's web address wakes it: the page loads once its app answers. Only a page a signed-in person opens does; a tab left open does not, and neither does a port with `auth: none`.",
+      ),
+    wakeOnMessage: z
+      .boolean()
+      .default(true)
+      .describe(
+        "A message its person writes to one of their own agents, in the agent's channel or naming it, wakes a sleeping pod within about a minute; the agent then answers. The host asks the gateway once a minute.",
+      ),
     wake: z
       .object({
         at: z

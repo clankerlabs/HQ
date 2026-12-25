@@ -520,6 +520,7 @@ export function createBoardBackend(seam, options = {}) {
     );
     input.along?.(posted);
     const message = t.message(posted.index);
+    if (input.importedBy === undefined) options.posted?.({ channel, text: input.text, by: identity.author });
     return shownTo(view(message, actorMap(authorsOf([message])), readerFor(identity.principal.access, [message])), identity.principal.access, sent);
   }
 

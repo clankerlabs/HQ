@@ -552,7 +552,7 @@ sync:
 ```
 
 That is all it takes: the next `hq fleet sync --host <id>` turns it on. `hq fleet sleep --host <id>` shows every pod: when
-it was last in use and by what, and when it goes to sleep if nothing uses it. `sleep: {}` takes every default.
+it was last in use and by what, what kept it awake lately, and when it goes to sleep if nothing uses it. `sleep: {}` takes every default.
 
 A sleeping pod is stopped, never removed. Its network container keeps running, so its name and its ssh port stay; its
 volumes and files are untouched. What ran in it is gone: a terminal, a development server and an open agent
@@ -563,13 +563,15 @@ conversation end as they do when a computer is turned off.
 - Somebody is connected over ssh.
 - A program started from a terminal still runs (a build, a test, an agent's command), for three times `afterMinutes` at
   most: a development server left open does not hold a pod for good. A chat agent at work on a message, or waiting for
-  your answer, is one of these.
+  your answer, is one of these. The pod's own windows (`sync`, `watchdog`, `library`) are not.
 - A `hq pod run` is in the pod.
-- Its containers use more than 5% of one processor, or receive more than 64 KiB a minute.
+- A page of its web address is open, on a port behind the sign-in.
+- Its containers use more than half of one processor, or receive more than 1 MiB a minute.
 - Its owner asked for it: `hq pod keep-awake --host <id> --user <login> --for 4h`.
 
 **It wakes** on the first ssh connection, which waits until the pod is up and then goes on (`wakeOnSsh: false` turns that
-off); on `hq pod wake`, `hq pod run`, and a provision, sync or switch from the command line or the app; and at a time of day, if you set one:
+off); when a signed-in person opens its web address, whose page loads once the app answers (`wakeOnWeb: false`); when its
+owner writes to its agent, which answers once the pod is up, a minute or two later (`wakeOnMessage: false`); on `hq pod wake`, `hq pod run`, and a provision, sync or switch from the command line or the app; and at a time of day, if you set one:
 
 ```yaml
 sync:
@@ -581,20 +583,24 @@ sync:
       timezone: America/Sao_Paulo # default UTC
 ```
 
-Opening the pod's web address does not wake it, and neither does a message to its agent: both answer once the pod is awake.
+A tab left open does not wake it: it shows that the workspace is asleep, with a link that wakes it. A port with `auth: none`
+wakes nothing, since anybody can reach it. A message wakes it when its owner, or another agent of theirs, writes it in the
+agent's channel or names the agent; somebody else's does not.
 
 `fleet-sync` installs the timer, changes it when the file changes, and leaves a sleeping pod asleep: its row says `asleep`
 and it is converged by the first run after it wakes. The owner's access is still checked, and the pod of a person who is no longer
 allowed is closed, asleep or not. Remove `sleep` and the next run wakes every pod and takes the timer away. The host needs
 systemd.
 
-| Key            | Type                      | Default | Meaning                                                                                               |
-| -------------- | ------------------------- | ------- | ----------------------------------------------------------------------------------------------------- |
-| `afterMinutes` | whole number, 10 to 10080 | `60`    | How long nothing of the pod must have been in use                                                     |
-| `mode`         | `stop` or `watch`         | `stop`  | `watch` stops nothing and only writes down what it would do                                           |
-| `wakeOnSsh`    | true or false             | `true`  | The first ssh connection wakes the pod                                                                |
-| `wake`         | `at`, `days`, `timezone`  | —       | Wake every sleeping pod at a time of day                                                              |
-| `stopServer`   | true or false             | `false` | With `mode: stop`: the server stops itself once every pod on it has slept for fifteen minutes (below) |
+| Key             | Type                      | Default | Meaning                                                                                               |
+| --------------- | ------------------------- | ------- | ----------------------------------------------------------------------------------------------------- |
+| `afterMinutes`  | whole number, 10 to 10080 | `60`    | How long nothing of the pod must have been in use                                                     |
+| `mode`          | `stop` or `watch`         | `stop`  | `watch` stops nothing and only writes down what it would do                                           |
+| `wakeOnSsh`     | true or false             | `true`  | The first ssh connection wakes the pod                                                                |
+| `wakeOnWeb`     | true or false             | `true`  | A signed-in person who opens its web address wakes the pod                                            |
+| `wakeOnMessage` | true or false             | `true`  | A message its owner writes to its agent wakes the pod                                                 |
+| `wake`          | `at`, `days`, `timezone`  | —       | Wake every sleeping pod at a time of day                                                              |
+| `stopServer`    | true or false             | `false` | With `mode: stop`: the server stops itself once every pod on it has slept for fifteen minutes (below) |
 
 **The server too.** Sleeping pods free memory, not money: the server is billed all the same. On AWS a stopped server
 is not billed for its machine (its disk and its address are), so there `stopServer: true` lets the server stop

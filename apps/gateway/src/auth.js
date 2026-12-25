@@ -184,6 +184,11 @@ CREATE TABLE IF NOT EXISTS revocations (
 );
 CREATE INDEX IF NOT EXISTS revocations_due ON revocations (next_at);
 CREATE INDEX IF NOT EXISTS revocations_login ON revocations (login, name);
+-- asked: when a person last wrote to one of their own agents on a board (GET /broker/asked wakes a sleeping pod by it).
+CREATE TABLE IF NOT EXISTS asked (
+  login       TEXT PRIMARY KEY,
+  at          INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS connect_versions (
   login       TEXT PRIMARY KEY,
   version     INTEGER NOT NULL
@@ -1225,6 +1230,14 @@ export class Auth {
     }
     // Held open while the person's version is still `since`, at most
     // CONNECT_WAIT_MAX_MS; answers the version either way.
+    if (op === "asked_put") {
+      this.rows("INSERT INTO asked (login, at) VALUES (?, ?) ON CONFLICT (login) DO UPDATE SET at = excluded.at", String(a.login ?? "").toLowerCase(), now);
+      return Response.json({ ok: true });
+    }
+    if (op === "asked_get") {
+      const [row] = this.rows("SELECT at FROM asked WHERE login = ?", String(a.login ?? "").toLowerCase());
+      return Response.json({ ago_s: row ? Math.max(0, Math.floor((now - row.at) / 1000)) : null });
+    }
     if (op === "connect_wait") {
       const login = String(a.login ?? "");
       const since = Number(a.since);

@@ -1,11 +1,14 @@
-import { spawnSync } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
+import * as http from "node:http";
+import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import { FleetSchema, type PodSleep } from "../../src/schema/fleet.js";
 import { podPaths } from "../../src/container/layout.js";
 import {
   parseSleepReport,
+  renderSleepReport,
   podSleepAnswer,
   podSleepScript,
   releaseLine,
@@ -22,6 +25,8 @@ import { freshSpec } from "../helpers/specs.js";
  * files and a kernel (`/proc`, the cgroup counters) made of files, so what counts as "in use" is decided here
  * and not by the machine the test runs on.
  */
+
+const HOST_WAKE = path.resolve(__dirname, "../../host/pod-wake.py");
 
 const REPOS = [
   {
@@ -49,6 +54,8 @@ describe("sync.sleep in the fleet file", () => {
       afterMinutes: 60,
       mode: "stop",
       wakeOnSsh: true,
+      wakeOnWeb: true,
+      wakeOnMessage: true,
       stopServer: false,
     });
   });
@@ -119,6 +126,7 @@ describe("the scripts the engine sends", () => {
         state: "awake",
         lastUsedAt: "1970-01-01T00:00:40Z",
         lastUse: "ssh",
+        uses: [],
         log: ["t dev-alice: a verb is at work on it"],
       },
     ]);
@@ -156,7 +164,7 @@ onLinux("host/pod-sleep.sh", () => {
     const spec = freshSpec();
     const text = sleepProgram(
       spec,
-      sleepOf({ mode: "stop", wakeOnSsh: false, ...over }),
+      sleepOf({ mode: "stop", wakeOnSsh: false, wakeOnWeb: false, ...over }),
     ).replace(/^SLEEP_BASE=.*$/m, `SLEEP_BASE='${base}'`);
     write("prog.sh", text);
     const r = spawnSync("sh", [at("prog.sh"), ...args], {
@@ -182,6 +190,14 @@ onLinux("host/pod-sleep.sh", () => {
       `Inter-|\n face |\n    lo: 999999999 0\n  eth0: ${bytes} 0\n`,
     );
   };
+  const routes = (line: string) =>
+    write(`dynamic/${POD}.yml`, `# dev-alice.yml\n${line}\nhttp: {}\n`);
+  /** The kernel's list: `<local> <remote> <state>` each. */
+  const connections = (list: string[]) =>
+    write(
+      `proc/${PID}/net/tcp`,
+      `  sl  local_address rem_address   st\n${list.map((l, i) => `   ${i}: ${l} 00000000:00000000\n`).join("")}`,
+    );
   /** The last look was `ago` seconds ago, with these counters; the pod was last in use `idle` seconds ago. */
   const seen = (ago: number, cpu: number, bytes: number, idle: number) => {
     const now = Math.floor(Date.now() / 1000);
@@ -244,6 +260,44 @@ esac
     );
   });
 
+  it("the pod's own windows do not keep it awake: they look again every few seconds, for ever", () => {
+    // As tmux and `factory-start` make them: a shell a window, the program typed into it.
+    top([
+      "4400 1 -1 90000 tmux new-session -d -s dev",
+      "4410 4400 4411 90000 -bash",
+      "4411 4410 4411 89999 bash /usr/local/bin/factory-auto-sync",
+      "4412 4411 4411 3 sleep 60",
+      "4413 4411 4411 1 git fetch --quiet origin main",
+      "4420 4400 4421 90000 -bash",
+      "4421 4420 4421 89999 bash /usr/local/bin/factory-watchdog",
+      "4422 4421 4421 1 curl -s http://127.0.0.1:3000/",
+      "4430 4400 4431 90000 -bash",
+      "4431 4430 4431 89999 bash /usr/local/bin/factory-pod-library --watch",
+      "4432 4431 4431 4 sleep 300",
+      "4440 4400 4441 90000 -bash",
+      "4441 4440 4441 7 sleep 10",
+      "4450 4400 4451 90000 -bash",
+      "4451 4450 4451 6 node /opt/factory/coordinator agent run --harness codex --cwd /workspaces",
+    ]);
+    run(["tick"]);
+    expect(asleep()).toBe(true);
+  });
+
+  it("idle development servers, the pod's own checks and a port open to anybody do not keep it awake", () => {
+    usage(1_000_000 + 60 * 140_000, 5_000 + 60 * 5_000);
+    routes("# wakes: 3000");
+    connections([
+      "0100007F:0BB8 0100007F:D431 01",
+      "0000000000000000FFFF00000100007F:0BB8 0000000000000000FFFF00000100007F:D432 01",
+      "00000000000000000000000001000000:0BB8 00000000000000000000000001000000:D433 01",
+      "050012AC:1F90 020012AC:D434 01",
+      "050012AC:D435 08080808:0BB8 01",
+      "050012AC:0BB8 020012AC:D436 06",
+    ]);
+    run(["tick"]);
+    expect(asleep()).toBe(true);
+  });
+
   it("only writes it down while it watches, and later says when the pod was next used", () => {
     run(["tick"], { mode: "watch" });
     expect(running()).toHaveLength(2);
@@ -271,6 +325,16 @@ esac
       /^job: pnpm$/,
     ],
     [
+      "a script somebody started is waiting between two steps",
+      () =>
+        top([
+          "4400 1 4500 9000 -bash",
+          "4500 4400 4500 600 bash ./deploy.sh",
+          "4501 4500 4500 5 sleep 30",
+        ]),
+      /^job: bash$/,
+    ],
+    [
       // The chat runner lives in a window of the pod's tmux; the agent it starts has a session of its own.
       "a chat agent is open: at work on a message, or waiting for its owner's answer",
       () =>
@@ -283,13 +347,22 @@ esac
       /^job: node$/,
     ],
     [
+      "a page of its web address is open",
+      () => {
+        routes("# wakes: 3000 4400");
+        // 172.18.0.5:3000, as the host's front door connects to it.
+        connections(["050012AC:0BB8 020012AC:D431 01"]);
+      },
+      /^web$/,
+    ],
+    [
       "the processor works",
-      () => usage(1_000_000 + 60 * 400_000, 5_000),
-      /^cpu: (3|4)\d%/,
+      () => usage(1_000_000 + 60 * 900_000, 5_000),
+      /^cpu: (8|9)\d%/,
     ],
     [
       "there is traffic",
-      () => usage(1_000_000, 5_000 + 60 * 100_000),
+      () => usage(1_000_000, 5_000 + 120 * 1024 * 1024),
       /^traffic: /,
     ],
     [
@@ -394,6 +467,86 @@ esac
     expect(at_({ mode: "watch" })).toBeNaN();
   });
 
+  it("says what held an awake pod lately, by kind, and forgets what is older than the idle time", () => {
+    const now = Math.floor(Date.now() / 1000);
+    write(
+      `sleep/state/${POD}.uses`,
+      `${[
+        `${now - 9000} ssh`,
+        `${now - 300} cpu: 6% of one processor`,
+        `${now - 240} job: pnpm`,
+        `${now - 180} cpu: 9% of one processor`,
+      ].join("\n")}\n`,
+    );
+    top(["4300 4242 -1 5000 sshd: dev@pts/0"]);
+    run(["tick"]);
+    const pods = parseSleepReport(run(["report"]).stdout);
+    expect(pods[0]!.uses).toEqual([
+      { looks: 2, why: "cpu: 9% of one processor" },
+      { looks: 1, why: "job: pnpm" },
+      { looks: 1, why: "ssh" },
+    ]);
+    expect(read(`sleep/state/${POD}.uses`).trim().split("\n")).toHaveLength(4);
+    expect(
+      renderSleepReport({ host: "dev-host", installed: true, pods }),
+    ).toMatch(
+      /in use lately, by the minute: 2 × cpu: 9% of one processor; 1 × job/,
+    );
+  });
+
+  it("a message its person wrote to their agent after it fell asleep wakes it, and the capability is on no command line", () => {
+    const mark = (ago: number) =>
+      write(
+        `sleep/state/${POD}.asleep`,
+        `${Math.floor(Date.now() / 1000) - ago} web\n`,
+      );
+    const answers = (body: string, code = 0) => {
+      write(
+        "bin/curl",
+        `#!/bin/sh\necho "$*" > '${base}/curl-args'; cat > '${base}/curl-config'; echo '${body}'; exit ${code}\n`,
+      );
+      fs.chmodSync(at("bin/curl"), 0o755);
+    };
+    write(
+      `containers/${POD}/web/compose.env`,
+      "# Reserved\nFACTORY_BROKER_URL='https://gw.example/broker/git-credential'\nFACTORY_BROKER_SUBJECT='github:7'\nFACTORY_BROKER_REPOS='acme/web'\nFACTORY_BROKER_SECRET='c4p'\nFACTORY_BROKER_EXPIRY='99.ab'\n",
+    );
+    run(["sleep", POD]);
+    mark(600);
+    for (const [body, code] of [
+      ['{"ago_s":null}', 0],
+      ['{"ago_s":900}', 0],
+      ["<html>", 0],
+      ["", 22],
+    ] as const) {
+      answers(body, code);
+      run(["tick"]);
+      expect(asleep()).toBe(true);
+    }
+    answers('{"ago_s":30}');
+    run(["tick"], { wakeOnMessage: false });
+    expect(asleep()).toBe(true);
+    run(["tick"]);
+    expect(asleep()).toBe(false);
+    expect(why()).toBe("woken: a message to its agent");
+    expect(read("curl-args")).toContain("https://gw.example/broker/asked");
+    expect(read("curl-args")).not.toContain("c4p");
+    expect(read("curl-config")).toBe(
+      'header = "authorization: Bearer c4p"\nheader = "x-factory-subject: github:7"\nheader = "x-factory-repos: acme/web"\nheader = "x-factory-expiry: 99.ab"\n',
+    );
+  });
+
+  it("a sync that looks after a pod leaves its idle time alone, and one that starts it does not", () => {
+    seen(60, 1_000_000, 5_000, 3000);
+    const before = read(`sleep/state/${POD}.last`);
+    run(["release", POD]);
+    expect(read(`sleep/state/${POD}.last`)).toBe(before);
+    run(["sleep", POD]);
+    run(["release", POD]);
+    expect(asleep()).toBe(false);
+    expect(why()).toBe("started");
+  });
+
   it("wakes every pod when the fleet stops asking for sleep", () => {
     run(["sleep", POD]);
     run(["off"]);
@@ -415,5 +568,113 @@ esac
     run(["sleep", POD]);
     run(["tick"], { wake: { at: hhmm, days: [today] } });
     expect(asleep()).toBe(true);
+  });
+});
+
+describe("host/pod-wake.py", () => {
+  // The listener for real, beside a stand-in for the host's script: `wake` starts what the pod would serve.
+  let base: string;
+  let child: ChildProcess | undefined;
+  let port: number;
+  const at = (f: string) => path.join(base, f);
+  const woken = () =>
+    fs.existsSync(at("woken"))
+      ? fs.readFileSync(at("woken"), "utf8").trim()
+      : "";
+  const get = (target: string, headers: Record<string, string>) =>
+    new Promise<{
+      status: number;
+      headers: http.IncomingHttpHeaders;
+      body: string;
+    }>((resolve, reject) => {
+      http
+        .get(
+          { host: "127.0.0.1", port, path: target, headers, agent: false },
+          (res) => {
+            let body = "";
+            res.on("data", (d: Buffer) => (body += d.toString()));
+            res.on("end", () =>
+              resolve({ status: res.statusCode!, headers: res.headers, body }),
+            );
+          },
+        )
+        .on("error", reject);
+    });
+  const PAGE = { accept: "text/html,*/*", "sec-fetch-mode": "navigate" };
+
+  beforeEach(async () => {
+    base = fs.mkdtempSync(path.join(os.tmpdir(), "pod-wake-"));
+    const probe = net.createServer();
+    port = await new Promise<number>((r) =>
+      probe.listen(0, "127.0.0.1", () =>
+        r((probe.address() as net.AddressInfo).port),
+      ),
+    );
+    await new Promise((r) => probe.close(r));
+    fs.writeFileSync(
+      at("app.cjs"),
+      `require("http").createServer((q, r) => r.end("app " + q.url)).listen(${port}, "127.0.0.1"); setTimeout(() => process.exit(), 20000);`,
+    );
+    fs.writeFileSync(
+      at("pod-sleep.sh"),
+      `echo "$1 $2 $3" > '${base}/woken'\n(sleep 0.5; exec '${process.execPath}' '${base}/app.cjs') >/dev/null 2>&1 &\necho $! > '${base}/app.pid'\n`,
+    );
+  });
+  afterEach(() => {
+    child?.kill("SIGKILL");
+    if (fs.existsSync(at("app.pid")))
+      spawnSync("pkill", ["-KILL", "-f", at("app.cjs")]);
+    fs.rmSync(base, { recursive: true, force: true });
+  });
+  const listen = async (kind: "web" | "ssh") => {
+    child = spawn(
+      "python3",
+      [
+        "-I",
+        HOST_WAKE,
+        at("pod-sleep.sh"),
+        "dev-alice",
+        kind === "web" ? `web:${port}` : String(port),
+      ],
+      { stdio: "ignore" },
+    );
+    for (let i = 0; i < 100; i += 1) {
+      // Reads the kernel's list: a connection would be the first one.
+      const hex = `:${port.toString(16).toUpperCase().padStart(4, "0")} 00000000:0000 0A`;
+      if (fs.readFileSync("/proc/net/tcp", "utf8").includes(hex)) return;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error("the listener did not start");
+  };
+
+  it("a page a person opens wakes the pod, and is served by it", async () => {
+    await listen("web");
+    const r = await get("/docs?a=1", { ...PAGE, "sec-fetch-user": "?1" });
+    expect(r.body).toBe("app /docs?a=1");
+    expect(woken()).toBe("wake dev-alice web");
+  });
+
+  it("a tab left open does not: it says the pod is asleep, and its link wakes it and leaves no trace in the address", async () => {
+    await listen("web");
+    const asset = await get("/@vite/client", {
+      accept: "*/*",
+      "sec-fetch-mode": "no-cors",
+    });
+    expect([asset.status, asset.body]).toEqual([503, ""]);
+    const page = await get('/docs?a=1&b="><script>', PAGE);
+    expect(page.status).toBe(503);
+    expect(page.body).toContain("This workspace is asleep");
+    expect(page.body).not.toContain("<script>");
+    expect(woken()).toBe("");
+    const link = await get("/docs?a=1&hq-wake", PAGE);
+    expect([link.status, link.headers.location]).toEqual([303, "/docs?a=1"]);
+    expect(woken()).toBe("wake dev-alice web");
+    expect((await get("/docs?a=1", PAGE)).body).toBe("app /docs?a=1");
+  });
+
+  it("any connection to an ssh port does, whatever it says", async () => {
+    await listen("ssh");
+    expect((await get("/", {})).body).toBe("app /");
+    expect(woken()).toBe("wake dev-alice ssh");
   });
 });

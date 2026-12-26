@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -286,4 +287,50 @@ test("a wrong option is refused with the usage", () => {
   const l = layout([]);
   for (const args of [["--all"], ["--wait", "soon"], ["--check", "--setup"]])
     assert.equal(l.ready("hq", { args }).code, 2);
+});
+
+test("an engine verb in a fresh copy of the HQ installs its packages once, or says how to", () => {
+  const root = path.join(base, "fresh");
+  cpSync(path.join(path.dirname(HQ), ".."), path.join(root, "packages", "hq"), {
+    recursive: true,
+    filter: (from) => path.basename(from) !== "node_modules",
+  });
+  const engineDir = path.join(root, "packages", "orchestrator", "bin");
+  mkdirSync(engineDir, { recursive: true });
+  writeFileSync(
+    path.join(engineDir, "orchestrator.js"),
+    'require("tsx/cjs"); console.log(process.argv.slice(2).join(" "));',
+  );
+  writeFileSync(path.join(root, "pnpm-lock.yaml"), "");
+  const tools = path.join(base, "fresh-bin");
+  mkdirSync(tools);
+  const pnpm = (script) => {
+    writeFileSync(path.join(tools, "pnpm"), `#!/bin/sh\n${script}\n`);
+    chmodSync(path.join(tools, "pnpm"), 0o755);
+  };
+  const setup = () => {
+    const { HQ_ORCHESTRATOR: _engine, ...env } = process.env;
+    return spawnSync(
+      process.execPath,
+      [path.join(root, "packages", "hq", "bin", "hq.mjs"), "setup", "repo"],
+      {
+        cwd: root,
+        encoding: "utf8",
+        env: { ...env, PATH: `${tools}:${env.PATH}` },
+      },
+    );
+  };
+  pnpm("echo no network >&2; exit 1");
+  const refused = setup();
+  assert.equal(refused.status, 1);
+  assert.match(
+    refused.stderr,
+    /pnpm install failed: no network\nnext: .*pnpm install --frozen-lockfile/,
+  );
+  assert.doesNotMatch(refused.stderr, /MODULE_NOT_FOUND/);
+  pnpm("mkdir -p node_modules/tsx && : > node_modules/tsx/cjs.js");
+  const first = setup();
+  assert.deepEqual([first.status, first.stdout], [0, "setup repo\n"]);
+  assert.match(first.stderr, /installing the packages of the HQ/);
+  assert.deepEqual([setup().status, setup().stderr], [0, ""]);
 });

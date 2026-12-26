@@ -1,6 +1,6 @@
 // src/review.ts -- a review as the app shows it (gateway's src/reviews.js): the list in its three
 // sections, a revision's files and lines, where a comment is anchored, the drafts a person keeps until
-// "Submit comments", and the files they marked viewed. Pure: no React, no DOM (review.test.ts).
+// "Finish review", and the files they marked viewed. Pure: no React, no DOM (review.test.ts).
 //
 // An ANCHOR is what the gateway checks a comment against: {revision, path, side, line}, where `side`
 // is `old` (the line as it was, a removed line) or `new` (as it is now: an added line, and a line of
@@ -36,7 +36,7 @@ export interface Anchored extends Anchor {
   resolved?: boolean;
 }
 
-/** What "Submit comments" sends for one draft. */
+/** What "Finish review" posts for one draft. */
 export interface DraftComment extends Anchor {
   body: string;
 }
@@ -47,20 +47,21 @@ export const reviewPath = (id?: unknown): string => `/reviews/${encodeURICompone
 const newestFirst = (a: Sectionable, b: Sectionable): number => (Number(b.updated_at) || 0) - (Number(a.updated_at) || 0) || String(a.id).localeCompare(String(b.id));
 
 /**
- * The list in its sections: what waits on me (`needs_me`, the gateway's own rule), the rest still open,
- * and the closed ones. Newest change first in each.
+ * The list in its sections: what waits on me (`needs_me`, the gateway's own rule), the ones still in
+ * progress (open, or changes were asked for), and the done ones (approved, closed). Newest change first in each.
  */
-export function groupReviews<R extends Sectionable>(list?: readonly (R | null | undefined)[] | null): { needs: R[]; open: R[]; closed: R[] } {
-  const out: { needs: R[]; open: R[]; closed: R[] } = { needs: [], open: [], closed: [] };
+export function groupReviews<R extends Sectionable>(list?: readonly (R | null | undefined)[] | null): { needs: R[]; open: R[]; done: R[] } {
+  const out: { needs: R[]; open: R[]; done: R[] } = { needs: [], open: [], done: [] };
   for (const r of Array.isArray(list) ? list : []) {
     if (!r || !r.id) continue;
-    if (r.state === 'closed') out.closed.push(r);
+    if (r.state === 'closed') out.done.push(r);
     else if (r.needs_me) out.needs.push(r);
+    else if (r.state === 'approved') out.done.push(r);
     else out.open.push(r);
   }
   out.needs.sort(newestFirst);
   out.open.sort(newestFirst);
-  out.closed.sort(newestFirst);
+  out.done.sort(newestFirst);
   return out;
 }
 
@@ -231,7 +232,7 @@ export function unresolvedIn(comments: readonly Anchored[] | null | undefined, r
   return (comments || []).filter((c) => c.revision === revision && c.path === path && !c.resolved).length;
 }
 
-// ---- drafts: kept in this browser until "Submit comments" ----------------------------------
+// ---- drafts: kept in this browser until "Finish review" ----------------------------------
 
 /** A draft as it was stored: an anchor and a body (the key is worked out again on reading). */
 const isStoredDraft = (d: unknown): d is DraftComment =>
@@ -282,7 +283,7 @@ export function putDraft(drafts: readonly ReviewDraft[] | null | undefined, anch
 
 export const dropDraft = (drafts: readonly ReviewDraft[] | null | undefined, key: string): ReviewDraft[] => (drafts || []).filter((d) => d.key !== key);
 
-/** What "Submit comments" sends: one batch, the drafts with something written, as the gateway takes them. */
+/** What "Finish review" posts: one batch, the drafts with something written, as the gateway takes them. */
 export function draftBatch(drafts?: readonly DraftComment[] | null): DraftComment[] {
   return (drafts || []).filter((d) => d.body.trim()).map((d) => ({ revision: d.revision, path: d.path, side: d.side, line: d.line, body: d.body.trim() }));
 }

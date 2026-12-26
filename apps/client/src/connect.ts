@@ -1,4 +1,4 @@
-// src/connect.ts -- connections as the You screen reads them (its Permissions
+// src/connect.ts -- connections as Settings reads them (its Connected services
 // section): the rows gateway's `GET /connect` lists, grouped into ONE CARD PER SERVICE, the chain
 // that runs a card's approvals one after the other, and what the URL says when
 // the browser comes back from a service's consent page.  Plain TypeScript (no
@@ -29,7 +29,7 @@ interface Pair {
   label: string;
 }
 
-/** One connection as the You screen reads it (a row of `GET /connect`, kept to what the app knows). */
+/** One connection as Settings reads it (a row of `GET /connect`, kept to what the app knows). */
 export interface Row {
   /** The server's id (what links and the DELETE carry): never shown. */
   name: string;
@@ -236,7 +236,7 @@ function cardStatus(card: Card, opts?: StatusOptions): string {
 // Each approval is its own consent at the service and its own redirect. The
 // chain is what the app remembers between them (session storage, ten minutes):
 // the names still to go. The Connect link records it and goes to the first;
-// back on the You screen with `?connected=<name>`, `chainNext` says which is
+// back in Settings with `?connected=<name>`, `chainNext` says which is
 // next, and the app goes on.  Stopping in the middle leaves what was approved
 // connected; the card says what is missing.
 
@@ -348,7 +348,7 @@ function startPath(name: string): string {
 
 // ---- the Agents screen's line ----------------------------------------------------------
 //
-// The card is on You. The Agents screen says only that your agents cannot use a
+// The card is in Settings. The Agents screen says only that your agents cannot use a
 // service yet, and points there: one line per card whose agents' approval is
 // not in place. Nothing for a card whose agents' half is connected, and nothing
 // at all when the team declares no service.

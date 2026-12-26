@@ -3,7 +3,7 @@
 // server offers the app-only `clanker-chat` connection (GET /connect); the
 // sheet (a dialog on a wide screen, a drawer on a phone) then
 //   - sends a person who has not connected (or whose consent no longer allows
-//     running) to You, under Permissions, where the one card for the service is, and
+//     running) to Settings, under Connected services, where the one card for the service is, and
 //   - otherwise lists their workflows, asks for the input the chosen one
 //     takes and runs it.  gateway starts it with MY connection and posts the
 //     "Started …" message with the run's link on the board, as me, in this
@@ -96,7 +96,7 @@ function ConnectPrompt({ need, service, onClose }: { need: ConnectNeed; service:
           href="/settings"
           data-testid="run-connect-link"
           onClick={(e) => {
-            // In the app: the sheet closes and You opens (a modified click keeps its own way).
+            // In the app: the sheet closes and Settings opens (a modified click keeps its own way).
             if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
             e.preventDefault();
             onClose();

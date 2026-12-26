@@ -2,10 +2,11 @@
 // this browser is signed in to, and ONE merged read of their boards and what waits on them.
 //
 // The list is the worker's (`GET /auth/gateways`, src/gateways.ts): the app never holds a token, so "signed in"
-// is the worker's word for "it holds a session for that team". One team, or a worker that lists none, is the
-// app it always was: nothing here renders and nothing is polled. With two or more signed in, the roster
-// (src/roster.ts) reads every one of them, each through its OWN prefixed fetch, so each is asked with its
-// own sign-in; the switcher, the inbox and the tab badge read that one snapshot.
+// is the worker's word for "it holds a session for that team". One team with one board, or a worker that lists
+// none, is the app it always was: nothing here renders and nothing is polled. With two or more teams signed in,
+// or more than one board in this one, the roster (src/roster.ts) reads every one of them, each through its OWN
+// prefixed fetch, so each is asked with its own sign-in; the switcher, the inbox and the tab badge read that one
+// snapshot, so what waits on another board is never silent.
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
@@ -28,6 +29,8 @@ interface GatewaysValue {
   gateways: Gateway[];
   snapshot: Snapshot | null;
   apiFor: (id: string) => Api;
+  /** The open team says it has more than one board: what waits on the others is read too. */
+  setManyBoards: (many: boolean) => void;
 }
 
 const POLL_MS = 60000;
@@ -37,13 +40,14 @@ const ALONE: Gateway[] = [{ id: HOME, label: '', home: true, signedIn: true }];
 const apiOf = (id: string): Api => createApi({ fetch: scopedFetch(globalThis.fetch.bind(globalThis), id) });
 
 // The default is the one-team answer: nothing is read, and no other gateway's api is made.
-const Ctx = createContext<GatewaysValue>({ gateways: ALONE, snapshot: null, apiFor: apiOf });
+const Ctx = createContext<GatewaysValue>({ gateways: ALONE, snapshot: null, apiFor: apiOf, setManyBoards: () => {} });
 
 const labelled = (list: Gateway[]): Gateway[] => list.map((g) => ({ ...g, label: g.label || (g.home ? GATEWAYS.home : g.id) }));
 
 export function GatewaysProvider({ children, enabled = true }: { children?: ReactNode; enabled?: boolean }) {
   const [gateways, setGateways] = useState<Gateway[]>(ALONE);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [manyBoards, setManyBoards] = useState(false);
   const [raw] = useState(() => platform.install());
   const apis = useRef(new Map<string, Api>());
   const apiFor = useCallback((id: string): Api => {
@@ -73,9 +77,9 @@ export function GatewaysProvider({ children, enabled = true }: { children?: Reac
     };
   }, [enabled]);
 
-  // The merged read: only with two or more teams signed in; kept fresh while the tab is looked at.
+  // The merged read: only with two or more teams, or boards, to merge; kept fresh while the tab is looked at.
   const signed = useMemo(() => gateways.filter((g) => g.home || g.signedIn), [gateways]);
-  const many = signed.length > 1;
+  const many = signed.length > 1 || manyBoards;
   useEffect(() => {
     if (!enabled || !many) {
       setSnapshot(null);
@@ -107,11 +111,17 @@ export function GatewaysProvider({ children, enabled = true }: { children?: Reac
     };
   }, [enabled, many, signed, apiFor, raw]);
 
-  const value = useMemo(() => ({ gateways, snapshot, apiFor }), [gateways, snapshot, apiFor]);
+  const value = useMemo(() => ({ gateways, snapshot, apiFor, setManyBoards }), [gateways, snapshot, apiFor]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
 const useGateways = () => useContext(Ctx);
+
+/** Called by the open team's shell, which knows its boards. */
+export function useManyBoards(many: boolean): void {
+  const { setManyBoards } = useGateways();
+  useEffect(() => setManyBoards(many), [many, setManyBoards]);
+}
 
 /**
  * The merged view for the screen a person is on: whether rows name their team, this team's name, the boards of
@@ -136,7 +146,7 @@ export function useMerged(openBoard: string | null | undefined) {
 /** Where a row of another team goes: its address inside that team. */
 export const rowPath = (gateway: string, path: string): string => gatewayPath(gateway, path);
 
-/** You: the teams, which this browser is signed in to, and the way in or out of each. Only with more than one. */
+/** Settings: the teams, which this browser is signed in to, and the way in or out of each. Only with more than one. */
 export function GatewaysCard() {
   const { gateways, apiFor } = useGateways();
   const { gateway, go } = useApp();

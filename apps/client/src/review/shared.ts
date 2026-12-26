@@ -78,7 +78,7 @@ export interface ReviewDetail extends ReviewSummary {
   comments: ReviewComment[];
 }
 
-/** A comment kept in this browser until "Submit comments". */
+/** A comment kept in this browser until "Finish review". */
 export interface ReviewDraft extends Anchor {
   key: string;
   body: string;

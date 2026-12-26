@@ -1,6 +1,10 @@
-// src/inbox.ts -- what is waiting on me on a board, in one list: the questions
-// my agents ask (a permission, a sign-in), the threads that mention me, and my
-// agents' failed runs. Plain TypeScript over the store's state (inbox.test.ts).
+// src/inbox.ts -- what is waiting on me, in one list: the questions my agents ask (a
+// permission, a sign-in), the reviews that need me, the threads that mention me, and
+// my agents' failed runs. Plain TypeScript over the store's state and the reviews the
+// gateway says need me (inbox.test.ts).
+//
+// A thing is here ONCE. A review's news also reaches me as a mention in its board
+// thread; while the review itself waits on me, that mention is the same thing and is left out.
 //
 // `hot` marks what needs ME: an answer, or a thread that mentions me with
 // something in it I have not read (the read position is this browser's, per
@@ -8,6 +12,10 @@
 // information. Newest first.
 
 import type { Message } from './api.ts';
+import { askSubject } from './ask-text.ts';
+import { reviewPath } from './review.ts';
+import type { ReviewSummary } from './review/shared.ts';
+import { boardPath } from './view.ts';
 import { at, authorOf, type ChatState, isMyAgents, isRun, threadUnread, waitingAsks } from './chat-store.ts';
 
 // A run that failed longer ago than this is history, not something to look at.
@@ -21,6 +29,8 @@ export interface AskItem {
   readonly channel: string;
   readonly root: string;
   readonly agent: string;
+  /** What it wants to do, in plain text: read before Allow is tapped. */
+  readonly wants: string;
   readonly at: number;
   readonly hot: true;
 }
@@ -44,20 +54,48 @@ export interface MentionItem {
   readonly root: string;
   readonly by: string;
   readonly text: string;
+  /** The review this thread is about, when it is one: the row opens the review. */
+  readonly review: string | null;
   readonly at: number;
   readonly hot: boolean;
 }
 
-/** One line of the inbox. `hot` marks what needs me. */
-export type InboxItem = AskItem | FailedItem | MentionItem;
+/** A review that needs me. */
+interface ReviewItem {
+  readonly kind: 'review';
+  readonly id: string;
+  readonly review: string;
+  readonly title: string;
+  readonly repo: string;
+  readonly by: string;
+  readonly at: number;
+  readonly hot: true;
+}
 
-function inboxItems(state: ChatState, now: number = Date.now()): InboxItem[] {
+/** What the inbox reads of a review (`GET /w/:ws/reviews?needs=me`). */
+export type WaitingReview = Pick<ReviewSummary, 'id' | 'title' | 'repo' | 'author' | 'author_agent' | 'updated_at'>;
+
+/** One line of a board's inbox. `hot` marks what needs me. */
+type BoardItem = AskItem | FailedItem | MentionItem;
+export type InboxItem = BoardItem | ReviewItem;
+
+const reviewItems = (reviews: readonly WaitingReview[]): ReviewItem[] =>
+  reviews.map((r) => ({ kind: 'review', id: `review:${r.id}`, review: r.id, title: r.title, repo: r.repo, by: r.author_agent || r.author, at: r.updated_at, hot: true }));
+
+const newestFirst = (a: InboxItem, b: InboxItem) => b.at - a.at;
+
+/** Where a row opens: the review, or the thread on its board. */
+const itemPath = (board: string | null, i: InboxItem): string =>
+  i.kind === 'review' || (i.kind === 'mention' && i.review) ? reviewPath(i.review) : board ? boardPath(board, { channel: i.channel, thread: i.root }) : '/';
+
+/** What a board holds for me; `reviews` are the ones listed beside it. */
+function boardItems(state: ChatState, now: number = Date.now(), reviews: readonly WaitingReview[] = []): BoardItem[] {
   const me = state.me;
   if (!me) return [];
-  const out: InboxItem[] = [];
+  const out: BoardItem[] = [];
   for (const a of waitingAsks(state, now)) {
     const m = a.message;
-    out.push({ kind: a.kind === 'login' ? 'login' : 'ask', id: `ask:${m.id}`, ask: m.id, channel: m.channel, root: m.re || m.id, agent: a.agent, at: at(m), hot: true });
+    out.push({ kind: a.kind === 'login' ? 'login' : 'ask', id: `ask:${m.id}`, ask: m.id, channel: m.channel, root: m.re || m.id, agent: a.agent, wants: a.kind === 'login' ? '' : askSubject(m.text), at: at(m), hot: true });
   }
   for (const m of Object.values(state.messages)) {
     if (!isRun(m) || m.deleted || m.labels?.run !== 'failed' || !isMyAgents(state, m)) continue;
@@ -74,14 +112,16 @@ function inboxItems(state: ChatState, now: number = Date.now()): InboxItem[] {
     const mine = (m: Message | null | undefined) => !m || !!(m.by && m.by.principal === me.principal);
     if (mine(root) && mine(last)) continue;
     const newest = last || root;
-    out.push({ kind: 'mention', id: `mention:${id}`, channel: root.channel, root: id, by: authorOf(mine(root) ? newest : root), text: root.text, at: at(newest), hot: !mine(newest) && threadUnread(state, id) });
+    const review = root.labels?.review || null;
+    if (review && reviews.some((r) => r.id === review)) continue;
+    out.push({ kind: 'mention', id: `mention:${id}`, channel: root.channel, root: id, by: authorOf(mine(root) ? newest : root), text: root.text, review, at: at(newest), hot: !mine(newest) && threadUnread(state, id) });
   }
-  return out.sort((a, b) => b.at - a.at);
+  return out.sort(newestFirst);
 }
 
-/** What wants me: the questions waiting and the mentions I have not looked at. */
-function attention(state: ChatState, now: number = Date.now()): number {
-  return inboxItems(state, now).filter((i) => i.hot).length;
+/** The open board's inbox: what it holds for me and the reviews that need me, newest first. */
+function inboxItems(state: ChatState, now: number = Date.now(), reviews: readonly WaitingReview[] = []): InboxItem[] {
+  return state.me ? [...reviewItems(reviews), ...boardItems(state, now, reviews)].sort(newestFirst) : [];
 }
 
-export { inboxItems, attention };
+export { inboxItems, boardItems, reviewItems, itemPath };

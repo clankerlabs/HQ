@@ -1,5 +1,5 @@
 // src/app/Connections.tsx -- the services your agents and this app use with your
-// own account, as ONE CARD PER SERVICE, in the You screen under Permissions (it
+// own account, as ONE CARD PER SERVICE, in Settings under Connected services (it
 // is the person's own connection, and it enables both sides). It is shown only
 // where the gateway lists a service (the repository declares one): a team with
 // none sees no card and no section. The Agents screen carries only
@@ -19,6 +19,7 @@ import { type AgentsNeed, type Card, type Notice as Returned, type Row, agentsNe
 import { connectionCard, readEvent } from '@/connection-card.machine.ts';
 import { useApp } from './AppContext.tsx';
 import { useMachineMap } from './useMachine.ts';
+import { useRead } from './useRead.ts';
 import { Section } from './Screen.tsx';
 
 type CardState = (typeof connectionCard)['initial'];
@@ -49,7 +50,7 @@ const chainStorage = () => {
 // kept in session storage for ten minutes); stopping after the first leaves that
 // one connected and the card says what is missing, with Finish connecting. Connect
 // is a plain link to the first approval: the worker sends the browser to the
-// service's consent page and it comes back to You with `?connected=<name>` or
+// service's consent page and it comes back to Settings with `?connected=<name>` or
 // `?connect_error=<code>` (src/connect.ts words both). Under Manage, each is
 // turned off on its own (asked first, one DELETE, the rows read again) and a link
 // to change what the connection covers opens at the service in a new tab. A server
@@ -307,28 +308,13 @@ export function Connections() {
 
 /**
  * The Agents screen's line: your agents cannot use a service yet, and where to
- * allow it (You, under Permissions). One per service whose agents' approval is
+ * allow it (Settings, under Connected services). One per service whose agents' approval is
  * not given; nothing once it is, and nothing when the team declares no service
- * or the read fails (the card on You says what is wrong).
+ * or the read fails (the card in Settings says what is wrong).
  */
 export function ConnectionsNotice() {
   const { api, navigate } = useApp();
-  const [need, setNeed] = useState<AgentsNeed[]>([]);
-  useEffect(() => {
-    if (!api) return undefined;
-    let cancelled = false;
-    api
-      .connections()
-      .then((d) => {
-        if (!cancelled) setNeed(agentsNeedOf(rowsOf(d)));
-      })
-      .catch(() => {
-        if (!cancelled) setNeed([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [api]);
+  const need: AgentsNeed[] = useRead(async () => agentsNeedOf(rowsOf(await api.connections())), [api]).data ?? [];
   if (!need.length) return null;
   return (
     <div className="flex flex-col gap-2" data-testid="connections-notice">
@@ -336,7 +322,7 @@ export function ConnectionsNotice() {
         <div key={n.key} className="flex flex-col gap-3 border border-border p-3 sm:flex-row sm:items-center" data-testid="connections-need">
           <span className="min-w-0 flex-1 text-sm break-words">{CONNECT.agentsNeed(n.named ? n.title : null)}</span>
           <Button variant="outline" size="sm" className="self-start" onClick={() => navigate('/settings')} data-testid="connections-open">
-            {CONNECT.openYou}
+            {CONNECT.openSettings}
           </Button>
         </div>
       ))}

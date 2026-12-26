@@ -179,8 +179,8 @@ test('the Agents screen\'s line: one per service whose agents\' approval is not 
   assert.deepEqual(agentsNeedOf(rows).map((n) => [n.title, n.named]), [['Workspace', true]]);
   assert.deepEqual(agentsNeedOf(rowsOf({ servers: [{ name: 'a', label: 'a', connected: false }] })).map((n) => [n.title, n.named]), [[CONNECT.unnamed, false]]);
   assert.deepEqual(agentsNeedOf([]), []);
-  assert.equal(CONNECT.agentsNeed('Workspace'), 'Your agents cannot use Workspace yet. Allow it in You, under Permissions.');
-  assert.equal(CONNECT.agentsNeed(null), 'Your agents cannot use it yet. Allow it in You, under Permissions.');
+  assert.equal(CONNECT.agentsNeed('Workspace'), 'Your agents cannot use Workspace yet. Allow it in Settings, under Connected services.');
+  assert.equal(CONNECT.agentsNeed(null), 'Your agents cannot use it yet. Allow it in Settings, under Connected services.');
 });
 
 // ---- the chain: one Connect, every approval ----------------------------------------
@@ -283,7 +283,7 @@ test('every card has a title that is a display name, never a server id, and a de
   assert.ok(CONNECT.about.trim().length > 40, 'a description');
   // One card enables both sides: you and your agents use your team's skills and memory there; starting a workflow is yours, from a channel.
   assert.equal(CONNECT.about, "Lets you and your agents use your team's skills and memory there, and lets you start its workflows from a channel.");
-  assert.equal(CONNECT.title, 'Permissions');
+  assert.equal(CONNECT.title, 'Connected services');
   assert.deepEqual(Object.keys(CONNECT.note), ['agents', 'app']);
   // The refusal is worded by the title, or plainly when the card has none.
   assert.equal(refusalOf(nth(cards, 0)), 'Your team does not have Acme Agents access yet. Request it from agents.example.');

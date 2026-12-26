@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 564" width="1040" height="564" role="img" aria-label="A recording of hq setup repo in a terminal">
+<style>text{font:13px ui-monospace,SFMono-Regular,Menlo,Consolas,"DejaVu Sans Mono",monospace;fill:#d7dde5}.c{fill:#fff;font-weight:600}.g{fill:#4ade80}.d{fill:#8b98a9}.a{fill:#fbbf24}
+@keyframes l0{0%,0.00%{opacity:0}0.01%,100%{opacity:1}}#l0{animation:l0 20.7s linear infinite}
+@keyframes l1{0%,12.48%{opacity:0}12.49%,100%{opacity:1}}#l1{animation:l1 20.7s linear infinite}
+@keyframes l2{0%,12.72%{opacity:0}12.73%,100%{opacity:1}}#l2{animation:l2 20.7s linear infinite}
+@keyframes l3{0%,12.96%{opacity:0}12.97%,100%{opacity:1}}#l3{animation:l3 20.7s linear infinite}
+@keyframes l4{0%,13.20%{opacity:0}13.21%,100%{opacity:1}}#l4{animation:l4 20.7s linear infinite}
+@keyframes l5{0%,13.44%{opacity:0}13.45%,100%{opacity:1}}#l5{animation:l5 20.7s linear infinite}
+@keyframes l6{0%,13.69%{opacity:0}13.70%,100%{opacity:1}}#l6{animation:l6 20.7s linear infinite}
+@keyframes l7{0%,13.93%{opacity:0}13.94%,100%{opacity:1}}#l7{animation:l7 20.7s linear infinite}
+@keyframes l8{0%,14.17%{opacity:0}14.18%,100%{opacity:1}}#l8{animation:l8 20.7s linear infinite}
+@keyframes l9{0%,14.41%{opacity:0}14.42%,100%{opacity:1}}#l9{animation:l9 20.7s linear infinite}
+@keyframes l11{0%,28.92%{opacity:0}28.93%,100%{opacity:1}}#l11{animation:l11 20.7s linear infinite}
+@keyframes l12{0%,35.44%{opacity:0}35.45%,100%{opacity:1}}#l12{animation:l12 20.7s linear infinite}
+@keyframes l13{0%,42.70%{opacity:0}42.71%,100%{opacity:1}}#l13{animation:l13 20.7s linear infinite}
+@keyframes l14{0%,42.94%{opacity:0}42.95%,100%{opacity:1}}#l14{animation:l14 20.7s linear infinite}
+@keyframes l16{0%,48.26%{opacity:0}48.27%,100%{opacity:1}}#l16{animation:l16 20.7s linear infinite}
+@keyframes l17{0%,48.50%{opacity:0}48.51%,100%{opacity:1}}#l17{animation:l17 20.7s linear infinite}
+@keyframes l19{0%,58.17%{opacity:0}58.18%,100%{opacity:1}}#l19{animation:l19 20.7s linear infinite}
+@keyframes l20{0%,67.12%{opacity:0}67.13%,100%{opacity:1}}#l20{animation:l20 20.7s linear infinite}
+@keyframes l21{0%,67.36%{opacity:0}67.37%,100%{opacity:1}}#l21{animation:l21 20.7s linear infinite}
+@keyframes l22{0%,67.60%{opacity:0}67.61%,100%{opacity:1}}#l22{animation:l22 20.7s linear infinite}
+@keyframes l23{0%,67.84%{opacity:0}67.85%,100%{opacity:1}}#l23{animation:l23 20.7s linear infinite}
+@keyframes l24{0%,68.09%{opacity:0}68.10%,100%{opacity:1}}#l24{animation:l24 20.7s linear infinite}
+@media (prefers-reduced-motion:reduce){text{animation:none!important}}</style>
+<rect width="1040" height="564" rx="10" fill="#0f1720"/><circle cx="22" cy="20" r="5" fill="#3b4757"/><circle cx="40" cy="20" r="5" fill="#3b4757"/><circle cx="58" cy="20" r="5" fill="#3b4757"/>
+<text id="l0" class="c" x="20" y="58" xml:space="preserve"><tspan class="g">$</tspan> hq setup repo --write</text>
+<text id="l1" class="n" x="20" y="78" xml:space="preserve">found:</text>
+<text id="l2" class="n" x="20" y="98" xml:space="preserve">  PostgreSQL, as DATABASE_URL: package.json depends on pg</text>
+<text id="l3" class="n" x="20" y="118" xml:space="preserve">  Redis, as REDIS_URL: package.json depends on redis</text>
+<text id="l4" class="n" x="20" y="138" xml:space="preserve">  dependencies with npm, from package-lock.json</text>
+<text id="l5" class="n" x="20" y="158" xml:space="preserve">files:</text>
+<text id="l6" class="n" x="20" y="178" xml:space="preserve">  wrote   .devcontainer/devcontainer.json      what this repository needs to run</text>
+<text id="l7" class="n" x="20" y="198" xml:space="preserve">  wrote   .claude/settings.json                runs the script when a cloud session starts</text>
+<text id="l8" class="n" x="20" y="218" xml:space="preserve">  wrote   .github/workflows/sandbox-setup.yml  proves the setup on a fresh GitHub runner, in the pull requests that touch it</text>
+<text id="l9" class="n" x="20" y="238" xml:space="preserve">  wrote   .devcontainer/sandbox-setup.sh       sets a sandbox up from that file, with HQ v3.7.1 at its commit</text>
+<text id="l11" class="c" x="20" y="278" xml:space="preserve"><tspan class="g">$</tspan> bash .devcontainer/sandbox-setup.sh</text>
+<text id="l12" class="d" x="20" y="298" xml:space="preserve">==&gt; HQ v3.7.1 (29e392a0)</text>
+<text id="l13" class="d" x="20" y="318" xml:space="preserve">==&gt; env file ~/shop/.env.local</text>
+<text id="l14" class="d" x="20" y="338" xml:space="preserve">==&gt; shop: dependencies, from its lockfile</text>
+<text id="l16" class="d" x="20" y="378" xml:space="preserve">added 20 packages in 1s</text>
+<text id="l17" class="g" x="20" y="398" xml:space="preserve">==&gt; done</text>
+<text id="l19" class="c" x="20" y="438" xml:space="preserve"><tspan class="g">$</tspan> bash .devcontainer/sandbox-setup.sh --in shop npm test</text>
+<text id="l20" class="g" x="20" y="458" xml:space="preserve">✔ an order is saved in Postgres (30.904249ms)</text>
+<text id="l21" class="g" x="20" y="478" xml:space="preserve">✔ the cart is kept in Redis (32.378119ms)</text>
+<text id="l22" class="n" x="20" y="498" xml:space="preserve">ℹ tests 2</text>
+<text id="l23" class="g" x="20" y="518" xml:space="preserve">ℹ pass 2</text>
+<text id="l24" class="n" x="20" y="538" xml:space="preserve">ℹ fail 0</text>
+</svg>

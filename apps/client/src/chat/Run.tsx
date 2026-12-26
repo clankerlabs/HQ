@@ -27,10 +27,11 @@ import { Input } from '@clankerlabs/common/ui';
 import { cn } from '@clankerlabs/common/ui';
 import * as store from '@/chat-store.ts';
 import { firstLine } from '@/chat-view.ts';
+import { askWords, signInWords } from '@/ask-text.ts';
 import { CHAT } from '@/copy.ts';
 import { useNow } from '@/app/hooks.ts';
+import { useSubmit } from '@/app/useSubmit.ts';
 import { opened, useChat } from './ChatProvider.tsx';
-import { messageOf } from './failure.ts';
 import { Markdown } from './Markdown.tsx';
 import { NameOf, Who } from './Identity.tsx';
 import type { AskView, Message, RunCardState, RunView } from '@/chat-store.ts';
@@ -69,31 +70,26 @@ function PanelHead({ icon, tone, children }: { icon: ReactNode; tone?: Tone | nu
 /** A permission question: what the agent wants to do, and -- for its owner -- the answer. */
 function Ask({ ask }: { ask: AskView }) {
   const { actions, state } = useChat();
-  const [busy, setBusy] = useState(false);
+  const sent = useSubmit();
+  const busy = sent.busy || sent.state === 'done';
   const me = state.me && state.me.handle;
   const pending = ask.card === 'pending';
   // One tap takes: the buttons stay off until the question leaves "pending" (the board's own copy of my
   // answer arrives), and the reply is posted under one key per question, so a second tap changes nothing.
-  const answer = async (d: string) => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await opened(actions).answer(ask.id, d);
-    } catch (e) {
-      setBusy(false); // the provider said why
-    }
-  };
+  // A refusal is said by the provider, and the buttons are there to try again.
+  const answer = (d: string) => sent.run(() => opened(actions).answer(ask.id, d));
   const head = ask.card === 'pending' ? CHAT.asks : ask.card === 'answering' ? CHAT.askSent : ask.card === 'foreign' ? CHAT.asks : `${CHAT.asked} · ${ask.card === 'expired' ? CHAT.askAnswer.expired : (ask.answer !== null && ASK_ANSWER[ask.answer]) || ask.answer}`;
   return (
     <Panel data-testid={`ask-${ask.id}`} data-state={ask.card === 'answered' ? ask.answer : ask.card === 'answering' ? 'sent' : ask.card === 'foreign' ? 'pending' : ask.card} tone={pending ? 'warning' : 'border'}>
       <PanelHead tone={pending ? 'warning' : null} icon={<ShieldQuestionMark className="size-3.5" />}>
         {head}
       </PanelHead>
-      <Markdown text={ask.message.text} me={me} className="text-[13px]" testID="ask-text" />
+      <Markdown text={askWords(ask.message.text)} me={me} className="text-[13px]" testID="ask-text" />
       {pending ? (
-        <div className="flex flex-wrap gap-2">
+        // On a phone the two answers are side by side, each half the width; "for now" stands under them.
+        <div className="flex flex-wrap gap-2 max-sm:grid max-sm:grid-cols-2">
           <Button size="sm" data-testid="ask-allow" disabled={busy} onClick={() => answer('allow')}>{CHAT.allow}</Button>
-          <Button size="sm" variant="outline" data-testid="ask-allow-session" disabled={busy} onClick={() => answer('allow_session')}>{CHAT.allowSession}</Button>
+          <Button size="sm" variant="outline" className="max-sm:order-last max-sm:col-span-2" data-testid="ask-allow-session" disabled={busy} onClick={() => answer('allow_session')}>{CHAT.allowSession}</Button>
           <Button size="sm" variant="destructive" data-testid="ask-deny" disabled={busy} onClick={() => answer('deny')}>{CHAT.deny}</Button>
         </div>
       ) : ask.card === 'foreign' ? (
@@ -110,34 +106,19 @@ function Ask({ ask }: { ask: AskView }) {
 function LoginAsk({ ask }: { ask: AskView }) {
   const { actions, state } = useChat();
   const [code, setCode] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [cancelling, setCancelling] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const signIn = useSubmit();
+  const cancelled = useSubmit(); // a refusal is said by the provider
+  const off = [signIn, cancelled].some((s) => s.busy || s.state === 'done');
   const me = state.me && state.me.handle;
   const waiting = ask.card === 'pending';
-  const submit = async (e?: FormEvent<HTMLFormElement>) => {
-    if (e) e.preventDefault();
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
     const secret = code.trim();
-    if (!secret || busy) return;
-    setBusy(true);
-    setError(null);
+    if (!secret || off) return;
     setCode('');
-    try {
-      await opened(actions).submitLogin(ask.id, secret);
-    } catch (err) {
-      setError(messageOf(err) ?? '');
-      setBusy(false);
-    }
+    void signIn.run(() => opened(actions).submitLogin(ask.id, secret));
   };
-  const cancel = async () => {
-    if (cancelling) return;
-    setCancelling(true);
-    try {
-      await opened(actions).cancelLogin(ask.id);
-    } catch (err) {
-      setCancelling(false); // the provider said why
-    }
-  };
+  const cancel = () => cancelled.run(() => opened(actions).cancelLogin(ask.id));
   // The card's own word for where the sign-in stands: waiting, sent (the code is with the agent), or what the agent marked.
   const outcome = ask.card === 'pending' || ask.card === 'foreign' ? 'pending' : ask.card === 'answering' ? 'sent' : ask.card === 'expired' ? 'expired' : ask.answer;
   const tone = waiting ? 'primary' : outcome === 'failed' ? 'error' : outcome === 'done' ? 'success' : 'border';
@@ -148,7 +129,8 @@ function LoginAsk({ ask }: { ask: AskView }) {
       </PanelHead>
       {waiting ? (
         <form className="flex flex-col gap-2" onSubmit={submit}>
-          <Markdown text={ask.message.text} me={me} className="text-[13px]" testID="login-text" />
+          <Markdown text={signInWords(ask.message.text, { url: ask.url, field: ask.secretWanted })} me={me} className="text-[13px]" testID="login-text" />
+          {ask.secretWanted ? <p className="text-[13px] text-muted-foreground">{CHAT.signInHow}</p> : null}
           {ask.url ? (
             <Button asChild size="sm" className="self-start">
               <a data-testid="login-open" href={ask.url} target="_blank" rel="noopener noreferrer">
@@ -173,13 +155,13 @@ function LoginAsk({ ask }: { ask: AskView }) {
           ) : null}
           <div className="flex flex-wrap gap-2">
             {ask.secretWanted ? (
-              <Button type="submit" size="sm" data-testid="login-submit" disabled={busy || cancelling || !code.trim()}>{CHAT.signInSubmit}</Button>
+              <Button type="submit" size="sm" data-testid="login-submit" disabled={off || !code.trim()}>{CHAT.signInSubmit}</Button>
             ) : null}
-            <Button type="button" size="sm" variant="ghost" data-testid="login-cancel" disabled={busy || cancelling} onClick={cancel}>
+            <Button type="button" size="sm" variant="ghost" data-testid="login-cancel" disabled={off} onClick={cancel}>
               {CHAT.signInLater}
             </Button>
           </div>
-          {error ? <p className="text-xs text-destructive" data-testid="login-error">{error}</p> : null}
+          {signIn.error ? <p className="text-xs text-destructive" data-testid="login-error">{signIn.error}</p> : null}
         </form>
       ) : (
         <>
@@ -227,16 +209,9 @@ export function Run({ m }: { m: Message }) {
   const status = store.agentState(state, run.agent);
   const asked = run.asked;
   const name = store.nameOf(state, run.agent);
-  const [stopTapped, setStopTapped] = useState(false);
-  const stop = async () => {
-    if (stopTapped) return;
-    setStopTapped(true);
-    try {
-      await opened(actions).stop(m.id);
-    } catch (e) {
-      setStopTapped(false); // the provider said why
-    }
-  };
+  const stopping = useSubmit(); // a refusal is said by the provider
+  const stopTapped = stopping.busy || stopping.state === 'done';
+  const stop = () => stopping.run(() => opened(actions).stop(m.id));
   return (
     <div className="flex flex-col gap-2.5" data-testid={`run-${m.id}`} data-state={run.state}>
       {run.text ? (
@@ -251,7 +226,7 @@ export function Run({ m }: { m: Message }) {
           {CHAT.runState[run.state] || run.state}
         </Badge>
         {(run.running || run.stopping) && run.mine ? (
-          <Button size="sm" variant="destructive" className="h-7" data-testid="run-stop" disabled={run.stopping || stopTapped} onClick={stop}>
+          <Button size="sm" variant="destructive" className="h-7 pointer-coarse:min-w-20" data-testid="run-stop" disabled={run.stopping || stopTapped} onClick={stop}>
             <Square className="fill-current" />
             {run.stopping || stopTapped ? CHAT.stopping : CHAT.stop}
           </Button>

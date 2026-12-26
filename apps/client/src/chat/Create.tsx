@@ -8,10 +8,10 @@ import { useState, type FormEvent } from 'react';
 import { Input } from '@clankerlabs/common/ui';
 import { Label } from '@clankerlabs/common/ui';
 import { ResponsiveSheet, SheetSubmit } from '@/components/ui/responsive-sheet.tsx';
+import { useSubmit } from '@/app/useSubmit.ts';
 import { CHAT } from '@/copy.ts';
 import { boardNameOf, channelPathOf } from '@/view.ts';
 import { opened, useChat, type Creating } from './ChatProvider.tsx';
-import { messageOf } from './failure.ts';
 
 interface NameFormProps {
   testID: string;
@@ -26,20 +26,11 @@ interface NameFormProps {
 
 function NameForm({ testID, label, hint, placeholder, read, show, submitLabel, onSubmit }: NameFormProps) {
   const [name, setName] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { busy, error, run } = useSubmit();
   const value = read(name);
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (busy || !value) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await onSubmit(value);
-    } catch (err) {
-      setError(messageOf(err) ?? '');
-      setBusy(false);
-    }
+    if (value) await run(() => onSubmit(value));
   };
   return (
     <form id={`${testID}-form`} onSubmit={submit} className="flex min-h-0 flex-col gap-4" data-testid={testID}>

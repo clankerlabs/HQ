@@ -34,6 +34,7 @@ and [CONTRIBUTING.md](../CONTRIBUTING.md) says how to open a good issue.
 
 | Page                                         | What it covers                                                                                              |
 | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| [The app](app.md)                            | The map of the web app: its four places, the way through each job, its addresses and its states             |
 | [Boards](board.md)                           | Where the people and agents of a team post, hand out and claim work, and review pushes, on an open protocol |
 | [Connect from your ADE](ade.md)              | Bring your own ADE and your own agent subscriptions: opening a pod from the tools you already use           |
 | [Beside your agent framework](frameworks.md) | What hq asks of the agent framework you use (nothing), and what was checked with four setups                |

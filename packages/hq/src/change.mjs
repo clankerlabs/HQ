@@ -252,6 +252,34 @@ const checksText = (c) =>
           ? "checks: none on this commit"
           : `checks: ${c.state} (${c.total})`;
 
+/** What keeps the change from being done, one line each: nothing it could not read is taken for good. */
+export function openEnds(report) {
+  const part = report.repos.filter((r) => r.inChange);
+  const out = part.flatMap((r) => {
+    if (r.uncommitted === null)
+      return [`${r.name}: git could not say what is not committed`];
+    if (r.uncommitted)
+      return [
+        `${r.name}: ${r.uncommitted} file${r.uncommitted === 1 ? "" : "s"} not committed`,
+      ];
+    if (!r.pushed) return [`${r.name}: ${r.commit.slice(0, 7)} is not pushed`];
+    return ["passed", "none"].includes(r.checks?.state)
+      ? []
+      : [`${r.name}: ${checksText(r.checks)}`];
+  });
+  // One repository was tested by its own checks; several have to have been tested as they are now, at once.
+  if (part.length > 1 && report.tested.state !== "passed")
+    out.push(testedText(report.tested));
+  return out;
+}
+
+const testedText = (t) =>
+  t.state === "never"
+    ? "tested together: never (hq change test -- <command>)"
+    : t.state === "moved"
+      ? `tested together: not as it is now; ${t.moved.join(", ")} changed since \`${t.command}\` ran at ${t.at}`
+      : `tested together: ${t.state} at these commits (\`${t.command}\`, ${t.at})`;
+
 export function changeLines(report) {
   const lines = [];
   const part = report.repos.filter((r) => r.inChange);
@@ -288,14 +316,6 @@ export function changeLines(report) {
       `not in the change: ${still.map((r) => (r.commit ? `${r.name}${r.behind ? ` (${r.behind} behind)` : ""}` : `${r.name} (not checked out)`)).join(", ")}`,
     );
   if (!part.length) lines.unshift("no change: every checkout is at its trunk");
-  const t = report.tested;
-  if (part.length)
-    lines.push(
-      t.state === "never"
-        ? "tested together: never (hq change test -- <command>)"
-        : t.state === "moved"
-          ? `tested together: not as it is now; ${t.moved.join(", ")} changed since \`${t.command}\` ran at ${t.at}`
-          : `tested together: ${t.state} at these commits (\`${t.command}\`, ${t.at})`,
-    );
+  if (part.length) lines.push(testedText(report.tested));
   return lines;
 }

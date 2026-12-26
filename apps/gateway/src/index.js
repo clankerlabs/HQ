@@ -26,7 +26,7 @@
 // clones/fetches/fast-forwards the local checkouts to the heads the server
 // knows about and publishes new heads after a push.
 
-import { Auth, AuthError, authRoutes, authenticate, githubSettings, sha256 } from "./auth.js";
+import { Auth, AuthError, authCall, authRoutes, authenticate, githubSettings, sha256 } from "./auth.js";
 import { logAccessRecheckPolicy } from "./access-policy.js";
 import { boardCall, boardOfWorkspace, boardRoutes, boardsAvailable, boardsHealth, frontendSessionRoutes, profileOf, workspaceAccess } from "./boards.js";
 import { brokerRoutes } from "./broker.js";
@@ -36,6 +36,7 @@ import { directoryRoutes } from "./directory.js";
 import { connectRoutes } from "./connect.js";
 import { chatWorkflowRoutes } from "./workflows.js";
 import { CardError, cardSummary, normalizeCard, servedCard } from "./card.js";
+import { parseDevice } from "./push.js";
 import { HOOK_BODY_MAX_BYTES, HOOK_ID_RE, HOOK_SECRET_RE, Hooks, hookError, hookMacOk, hookNotFound } from "./hooks.js";
 import { WorkError, int, normalizeActivity } from "./work.js";
 import { DAY, overview as rollup } from "./overview.js";
@@ -191,6 +192,8 @@ function attachmentOf(ws) {
   }
 }
 
+/** Whose browser may ask for alerts: a person's login, never an agent's name (`ada.pod`). */
+const DEVICE_OWNER_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
 const SHA_RE = /^[0-9a-f]{7,64}$/;
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 /** The most an agent's `info` may be (JSON characters), in one heartbeat and after it is merged into what is kept. */
@@ -1001,6 +1004,24 @@ export class Workspace {
     }
   }
 
+  // A person's own devices, for alerts with the app closed (src/push.js). An agent has none.
+  async devices(m, body, me) {
+    if (!me || !DEVICE_OWNER_RE.test(me)) return error(403, "person_only", "only a person's own browser can ask for alerts");
+    if (m === "GET") return json(await authCall(this.env, { op: "push_key" }));
+    if (m === "POST") {
+      // A push service on this machine is a test double, allowed only beside a GitHub that is one too.
+      const device = parseDevice(body, { local: /^http:\/\/(localhost|127\.0\.0\.1)[:/]/.test(`${this.env.GATEWAY_GITHUB_API ?? ""}/`) });
+      if (!device) return error(400, "bad_subscription", "subscription is what the browser's pushManager.subscribe answered, and app the web app's own origin");
+      await authCall(this.env, { op: "push_put", login: me, device });
+      return json({ ok: true }, 201);
+    }
+    if (m === "DELETE") {
+      await authCall(this.env, { op: "push_drop", login: me, endpoint: body?.endpoint });
+      return json({ ok: true });
+    }
+    return error(405, "method_not_allowed", "GET, POST or DELETE");
+  }
+
   // ---- router ---------------------------------------------------------------
 
   async fetch(request) {
@@ -1035,6 +1056,11 @@ export class Workspace {
         if (who.error) return who.error;
         const me = who.agent && NAME_RE.test(who.agent) ? who.agent : null;
         return this.hooks.route_(request, url, parts, m, body, me, request.headers.get("x-gateway-workspace"));
+      }
+      if (path === "/push") {
+        const who = actingAs(p, url.searchParams.get("as") || undefined);
+        if (who.error) return who.error;
+        return await this.devices(m, body, who.agent ?? null);
       }
       if (parts[0] === "reviews") {
         const who = actingAs(p, url.searchParams.get("as") || undefined);
@@ -1164,6 +1190,7 @@ const ROUTES = [
   "PATCH  /w/:ws/reviews/:id/comments/:cid   {resolved}  a person resolves a comment or opens it again",
   "PATCH  /w/:ws/reviews/:id           {state: open|changes_requested|approved|closed}  a person (an agent's token: 403 person_only)",
   "POST   /w/:ws/reviews/:id/send-to-agent   {comments: [cid...]}  the selected unresolved comments as ONE message in the author agent's channel, as the person",
+  "GET    /w/:ws/push                  {key}: the public key a person's browser subscribes to alerts with;  POST {subscription, app} adds this device, DELETE {endpoint} takes it away",
   "POST   /w/:ws/hooks                 {channel, name}  a channel's owner makes an incoming hook: 201 {id, name, channel, url}; the URL (its secret) is shown once",
   "GET    /w/:ws/hooks                 the hooks of the channels you own: {hooks: [{id, name, channel, createdAt, lastUsedAt}]}, never a secret;  DELETE /w/:ws/hooks/:id revokes",
   "POST   /hooks/:id/:secret           PUBLIC, no other credential: {text, title?, status?: running|succeeded|failed|cancelled, url?: https, source?} (body <= 16 KB, 30 a minute per hook) -> 201 {id}: a message from the app in the hook's channel; anything wrong with the id or secret is 404",

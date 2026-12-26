@@ -31,20 +31,22 @@ export const docsPage = (page: string, base: string = DOCS_URL) => (base ? `${ba
 // titled (see src/main.tsx).
 const TITLES = {
   '/': 'Home',
-  '/settings': 'You',
+  '/settings': 'Settings',
   '/inbox': 'Inbox',
+  '/tasks': 'Work',
+  '/work': 'Work',
   '/agents': 'Agents',
   '/search': 'Search',
   '/login': 'Sign in',
 };
 
-// The four places a phone's bottom bar (and a wide screen's list) goes to.
+// The four places a phone's bottom bar (and a wide screen's list) goes to (src/places.ts).
 const TABS = {
   label: 'Main navigation',
   home: 'Home',
   inbox: 'Inbox',
+  work: 'Work',
   agents: 'Agents',
-  you: 'You',
 };
 
 // The one route anyone may load without a session.
@@ -131,7 +133,7 @@ const CHAT = {
   noSuchBoardOwn: 'This is your team\'s board. It has not been made yet.',
   createThisBoard: 'Make this board',
   create: 'Create',
-  settings: 'You',
+  settings: 'Settings',
   noAgents: 'None of your agents is online.',
   // the only sentence that says where an agent lives (copy.test.ts allows "pod" here)
   startPod: 'How to set up your cloud computer',
@@ -172,7 +174,6 @@ const CHAT = {
   discard: 'Discard',
   loadEarlier: 'Load earlier threads',
   loadEarlierReplies: 'Load earlier replies',
-  tasks: 'Tasks',
   jumpLatest: 'Jump to latest',
   thread: 'Thread',
   close: 'Close',
@@ -201,6 +202,7 @@ const CHAT = {
   signInState: { sent: 'Signing in…', done: 'Signed in', failed: 'Sign-in failed', cancel: 'Not signed in', expired: 'Sign-in expired' },
   signInWaiting: (owner: string) => `Waiting for ${owner} to sign their agent in.`,
   signInOpen: 'Open the sign-in page',
+  signInHow: 'Approve on the page, then paste the code it shows you here. The code goes to your agent and is not kept.',
   signInPaste: 'Paste the code the sign-in page shows you',
   signInSubmit: 'Sign in',
   signInLater: 'Not now',
@@ -214,6 +216,7 @@ const CHAT = {
   reload: 'Reload',
   notifyAsk: 'Get a notification for mentions and your agents',
   notifyEnable: 'Turn on',
+  gotIt: 'Got it',
   // the inbox, search, the pod screen
   searchPlaceholder: 'Search',
   searchAll: (q: string) => `Search this board for "${q}"`,
@@ -223,8 +226,11 @@ const CHAT = {
   inbox: 'Inbox',
   inboxSub: (n: number) => `${n} waiting`,
   inboxEmpty: 'Nothing waiting on you',
-  inboxEmptyBody: 'Questions your agents ask you and threads that mention you show here.',
-  inboxKinds: { ask: 'wants your OK', login: 'needs signing in', mention: 'mentioned you', failed: "couldn't finish" },
+  inboxEmptyBody: 'Questions your agents ask you, reviews that need you and threads that mention you show here.',
+  inboxKinds: { ask: 'wants your OK', login: 'needs signing in', review: 'needs your review', mention: 'mentioned you', failed: "couldn't finish" },
+  inboxNeeds: 'Needs you',
+  inboxRest: 'Recent',
+  inboxReadAll: 'Mark mentions read',
   attach: 'Attach files',
   voiceNote: 'Voice note',
   voiceRecord: 'Record a voice note',
@@ -249,7 +255,6 @@ const CHAT = {
   runWorkflow: 'Run a workflow',
   cancel: 'Cancel',
   podStatus: 'Agents',
-  overviewAttention: 'Needs a look',
   copy: 'Copy',
   copied: 'Copied',
   copyFailed: 'Could not copy',
@@ -264,6 +269,7 @@ const CHAT = {
   activityPlumbing: 'Show system events',
   activityPlumbingHide: 'Hide system events',
   loading: 'Loading…',
+  outOfDate: 'This may be out of date.',
   podAgents: 'Agents',
   // runs
   tryAgain: 'Try again',
@@ -289,14 +295,14 @@ const CHAT = {
 const ACCESS = (service: string, host: string | null | undefined) => `Your team does not have ${service} access yet. ${host ? `Request it from ${host}.` : 'Ask whoever runs your team.'}`;
 const ACCESS_GENERIC = 'Your team does not have access to this service yet. Request it from the service.';
 
-// You -> Permissions: one card per service, on the You screen (it is the person's
+// Settings -> Connected services: one card per service (it is the person's
 // own connection and enables both sides). A service may be connected for two
 // things, each its own approval at the service: your agents using it, and
 // starting its workflows from a channel (gateway's /connect rows, grouped by
 // `service`). The service's display name is the data's own; no name of one is
 // written here.
 const CONNECT = {
-  title: 'Permissions',
+  title: 'Connected services',
   intro: 'What your agents and this app may use with your account.',
   // under a card's title: what connecting does, for both sides (the same for every service)
   about: "Lets you and your agents use your team's skills and memory there, and lets you start its workflows from a channel.",
@@ -332,9 +338,9 @@ const CONNECT = {
     app: 'You can no longer start its workflows from a channel. You can connect again any time.',
   },
   cancel: 'Cancel',
-  // The Agents screen's one line while the agents' half is not connected: the card is on You.
-  agentsNeed: (service: string | null | undefined) => `Your agents cannot use ${service || 'it'} yet. Allow it in You, under Permissions.`,
-  openYou: 'Open Permissions',
+  // The Agents screen's one line while the agents' half is not connected: the card is in Settings.
+  agentsNeed: (service: string | null | undefined) => `Your agents cannot use ${service || 'it'} yet. Allow it in Settings, under Connected services.`,
+  openSettings: 'Open Settings',
   // A connection (or a disconnection) reaches your agents by itself, in a few seconds.
   applyHint: 'Your agents pick this up in a few seconds.',
   // A service only this app uses (no agents' approval on it): ready at once.
@@ -390,10 +396,10 @@ const RUN = {
   badNumber: (field: string) => `${field} must be a number.`,
   badJson: (field: string) => `${field} is not in a format we can read. Check it and try again.`,
   connectTitle: (service: string) => `Connect ${service} first`,
-  connectBody: (service: string) => `Starting a workflow needs your own connection to ${service}. You allow it in You, under Permissions, then come back.`,
-  connect: 'Open Permissions',
+  connectBody: (service: string) => `Starting a workflow needs your own connection to ${service}. You allow it in Settings, under Connected services, then come back.`,
+  connect: 'Open Settings',
   reconnectTitle: 'Connect again',
-  reconnectBody: 'The connection no longer allows running workflows. Allow it again in You, under Permissions.',
+  reconnectBody: 'The connection no longer allows running workflows. Allow it again in Settings, under Connected services.',
   errors: {
     not_connected: 'Connect the service first.',
     scope_missing: 'The connection does not allow running workflows. Connect again.',
@@ -417,11 +423,11 @@ const RUN = {
   errorOther: 'That did not work. Try again.',
 };
 
-// What only a developer needs, one tap away under "Details" / "For developers"
+// What only a developer needs, one tap away under "Details" / "Dev URL and log"
 // and nowhere else: the word lists of copy.test.ts do not apply to these strings
 // (they name repositories, branches, addresses and logs, which is the point).
 const DETAILS = {
-  title: 'For developers',
+  title: 'Dev URL and log',
   repos: 'Repositories',
   noRepos: 'No repository yet. Your agents report on each one once they run.',
   // What a repository's status means (the raw word is the badge's tooltip).
@@ -571,31 +577,34 @@ const INCOMING = {
   full: 'This channel already has all the apps it can hold.',
 };
 
-// The Agents screen: Now, Reviews, History.
+// Work: what is being made, in three views.
+const WORK = {
+  title: 'Work',
+  tabsLabel: 'Work view',
+  history: 'History',
+  historyEmptyBody: 'What your agents do shows here, newest first.',
+  folderOpen: (folder: string, n: number) => `${folder} · ${n} ${n === 1 ? 'file' : 'files'}`,
+};
+
+// Agents: who works here and what each is doing. What one asks you is answered in the Inbox.
 const AGENTS = {
   title: 'Agents',
-  tabsLabel: 'Agents view',
-  now: 'Now',
-  reviews: 'Reviews',
-  history: 'History',
-  nowEmpty: 'None of your team\'s agents is online.',
-  nowEmptyBody: 'Your team\'s agents show here, with what each is doing, once they are online.',
-  historyEmptyBody: 'What your agents do shows here, newest first.',
-  asks: 'Wants your OK',
-  folderOpen: (folder: string, n: number) => `${folder} · ${n} ${n === 1 ? 'file' : 'files'}`,
-  more: 'More',
-  summaryNone: 'No agent work in the last 7 days.',
+  empty: 'None of your team\'s agents is online.',
+  emptyBody: 'Your team\'s agents show here, with what each is doing, once they are online.',
+  message: 'Message',
+  waiting: (n: number) => (n === 1 ? 'Waits for your answer' : `${n} questions wait for your answer`),
+  toInbox: 'Open Inbox',
 };
 
 // Reviews: a change an agent or a teammate asks the team to read, comment on and decide on.
 const REVIEWS = {
   title: 'Review',
+  list: 'Reviews',
   needs: 'Needs you',
-  open: 'Open',
-  closed: 'Closed',
+  open: 'In progress',
+  done: 'Done',
   empty: 'No reviews yet',
   emptyBody: 'When an agent or a teammate asks for a review, it shows here.',
-  inboxTitle: 'Reviews that need you',
   state: { open: 'Open', changes_requested: 'Changes asked', approved: 'Approved', closed: 'Closed' },
   decide: { approved: 'Approve', changes_requested: 'Request changes', closed: 'Close', open: 'Reopen' },
   decided: { approved: 'Approved.', changes_requested: 'Changes requested.', closed: 'Closed.', open: 'Open again.' },
@@ -626,18 +635,19 @@ const REVIEWS = {
   draft: 'Draft',
   removeDraft: 'Remove',
   drafts: (n: number) => `${n} ${n === 1 ? 'draft' : 'drafts'} not sent yet`,
-  submit: 'Submit comments',
-  submitted: (n: number) => `${n} ${n === 1 ? 'comment' : 'comments'} posted.`,
+  how: 'Tap a line number to comment.',
+  finish: 'Finish review',
+  finishBody: 'Your comments, your decision and what the agent is sent go together.',
+  finishFailed: (why: string) => `That did not finish. What was already sent is kept. ${why}`,
+  finished: 'Review sent.',
+  commentOnly: 'Comment only',
+  toAgent: 'Send comments to the agent',
+  toAgentBody: 'They go as one message, and the agent can start on them.',
+  sayWhat: 'To request changes, first tap a line number and say what should change.',
   resolve: 'Resolve',
   reopen: 'Open again',
   resolved: 'Resolved',
   sent: 'Sent to the agent',
-  sendTitle: 'Send to agent',
-  sendBody: 'Pick the open comments to send. They go to the agent as one message.',
-  sendPicked: (n: number) => `Send ${n}`,
-  sendDone: 'Sent to the agent.',
-  sendNone: 'No open comments to send.',
-  noAgent: 'A teammate asked for this review, so there is no agent to send it to.',
   elsewhere: 'Comments on other revisions',
   onRevision: (n: number) => `revision ${n}`,
   peopleOnly: 'Only a person can decide on a review or comment on it.',
@@ -646,16 +656,18 @@ const REVIEWS = {
   back: 'Reviews',
 };
 
-// You (Settings).
+// Settings, behind your name.
 const SETTINGS = {
   account: 'Account',
   notifications: 'Notifications',
   notificationsLabel: 'Mentions, your agents\' questions and runs',
   notificationsBlocked: 'This browser blocks notifications for the app. Allow them in its site settings.',
-  notificationsNone: 'This browser has no notifications. On an iPhone, add the app to the home screen first.',
+  notificationsNone: 'This browser has no notifications.',
+  notificationsInstall: 'To hear from your agents here, tap Share, then Add to Home Screen. Open the app from there and turn this on.',
+  notificationsClosed: 'They reach this device even with the app closed. What an agent asks is never shown in them.',
+  notificationsAsk: 'Turn this on and your browser asks you to allow it.',
   notificationsHint: 'Shown while the app is in the background. They say only that something needs you.',
   appearance: 'Appearance',
-  status: 'Status',
   statusLive: 'Connected',
   statusOff: 'Reconnecting',
   details: 'Details',
@@ -676,8 +688,7 @@ const GATEWAYS = {
   signIn: 'Sign in',
   signOut: 'Sign out',
   signOutFailed: 'Could not sign out of that team. Try again.',
-  elsewhere: 'In your other teams',
   otherBoards: 'Other teams',
 };
 
-export { APP_NAME, DOCS_URL, TITLES, TABS, SERVER, LOGIN, LOGIN_PATH, CHAT, CONNECT, RUN, TASKS, SHARING, INCOMING, AGENTS, REVIEWS, SETTINGS, GATEWAYS, DETAILS, ERRORS };
+export { APP_NAME, DOCS_URL, TITLES, TABS, SERVER, LOGIN, LOGIN_PATH, CHAT, CONNECT, RUN, TASKS, SHARING, INCOMING, WORK, AGENTS, REVIEWS, SETTINGS, GATEWAYS, DETAILS, ERRORS };

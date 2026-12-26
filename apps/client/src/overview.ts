@@ -132,12 +132,11 @@ export function agentName(id: string, { name = (x) => x, me = null }: AgentNameO
 }
 
 /** The one sentence at the top: how the period went. */
-export function headline(o: Pick<Overview, 'totals' | 'attention_total'> | null | undefined): string {
+export function headline(o: Pick<Overview, 'totals'> | null | undefined): string {
   const t = o && o.totals;
   if (!t || !t.runs) return 'No agent work in this period yet.';
   if (t.done === t.runs) return t.runs === 1 ? '1 task finished.' : `All ${t.runs} tasks finished.`;
-  const n = o.attention_total || 0;
-  return `${t.done} of ${plural(t.runs, 'task')} finished.${n ? ` ${n} ${n === 1 ? 'needs' : 'need'} a look.` : ''}`;
+  return `${t.done} of ${plural(t.runs, 'task')} finished.`;
 }
 
 /**

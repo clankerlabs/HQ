@@ -30,6 +30,10 @@ import {
   TEMPLATES_DIR,
 } from "./config.mjs";
 
+/** A template with its values filled in. A file that is not text (a picture) goes as it is, byte for byte. */
+const rendered = (buf, values) =>
+  buf.includes(0) ? buf : Buffer.from(render(buf.toString("utf8"), values));
+
 function git(cwd, args, opts = {}) {
   return execFileSync("git", args, { cwd, maxBuffer: 1 << 30, ...opts });
 }
@@ -489,10 +493,7 @@ export function exportRevision({
       continue;
     }
     files.set(dest, {
-      content: Buffer.from(
-        render(blob(cwd, src.oid).toString("utf8"), values),
-        "utf8",
-      ),
+      content: rendered(blob(cwd, src.oid), values),
       executable: false,
     });
   }
@@ -506,10 +507,7 @@ export function exportRevision({
       if (!src)
         throw new Error(`declared file template ${template} is not at ${rev}`);
       files.set(dest, {
-        content: Buffer.from(
-          render(blob(cwd, src.oid).toString("utf8"), values),
-          "utf8",
-        ),
+        content: rendered(blob(cwd, src.oid), values),
         executable: false,
       });
     }

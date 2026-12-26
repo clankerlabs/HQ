@@ -6,7 +6,7 @@
 // another screen could read.
 
 import type { Message } from './api.ts';
-import { inboxItems } from './inbox.ts';
+import { boardItems } from './inbox.ts';
 import type { ChatState } from './chat-store.ts';
 import { at, isMyAgents, isRun } from './chat-store.ts';
 
@@ -39,7 +39,7 @@ const isNewsKind = (kind: string): kind is NewsKind => kind in TEXT;
 export function newsItems(state: ChatState, now: number): NewsItem[] {
   if (!state.me) return [];
   const out: NewsItem[] = [];
-  for (const i of inboxItems(state, now)) {
+  for (const i of boardItems(state, now)) {
     if (!isNewsKind(i.kind)) continue;
     if (i.kind === 'failed' && now - i.at > NEWS_MS) continue;
     out.push({ key: i.id, kind: i.kind, channel: i.channel, root: i.root });

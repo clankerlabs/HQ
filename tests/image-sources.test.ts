@@ -350,7 +350,16 @@ describe("images/sources.json is the one place a download is named", () => {
           .filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l))
           .join("\n"),
       );
-    const called = [...new Set(code.flatMap(literalHosts))].sort();
+    // An alert's address comes from a browser, and push.js holds it to this list (`.name`: any host under it).
+    const push = /const PUSH_HOSTS = (\[[^\]]+\]);/.exec(
+      read("apps/gateway/src/push.js"),
+    )!;
+    const pushHosts = (JSON.parse(push[1]!) as string[]).map((h) =>
+      h.replace(/^\./, "*."),
+    );
+    const called = [
+      ...new Set([...code.flatMap(literalHosts), ...pushHosts]),
+    ].sort();
     expect(called).toEqual(Object.keys(SOURCES.runtime.gateway).sort());
   });
 

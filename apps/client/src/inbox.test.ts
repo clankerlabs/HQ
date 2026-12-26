@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import * as S from './chat-store.ts';
-import { attention, inboxItems, type AskItem, type InboxItem, type MentionItem } from './inbox.ts';
+import { inboxItems, itemPath, type AskItem, type InboxItem, type MentionItem } from './inbox.ts';
 
 const NOW = Date.parse('2026-11-25T12:00:00.000Z');
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -21,6 +21,7 @@ function found<T extends InboxItem>(items: readonly InboxItem[], is: (i: InboxIt
   assert.ok(item, 'the item is in the inbox');
   return item;
 }
+const hot = (s: S.ChatState) => inboxItems(s, NOW).filter((i) => i.hot).length;
 const isAsk = (i: InboxItem): i is AskItem => i.kind === 'ask';
 const isMention = (i: InboxItem): i is MentionItem => i.kind === 'mention';
 const mentionOf = (items: readonly InboxItem[], id: string) => found(items, (i): i is MentionItem => i.kind === 'mention' && i.id === id);
@@ -59,10 +60,10 @@ test('the inbox: what my agents ask me, the threads that mention me, my failed r
   assert.deepEqual([ask.ask, ask.channel, ask.root, ask.agent], ['3', 'agents/ada/pod', '1', 'ada/pod']);
   const mention = mentionOf(items, 'mention:20');
   assert.deepEqual([mention.channel, mention.root, mention.by], ['ops', '20', 'bob']);
-  assert.equal(attention(s, NOW), 3);
+  assert.equal(hot(s), 3);
   // Reading that thread: the mention is no longer news; the questions still wait.
   s = S.reduce(s, { type: 'threadSeen', root: '20' });
-  assert.equal(attention(s, NOW), 2);
+  assert.equal(hot(s), 2);
   assert.equal(mentionOf(inboxItems(s, NOW), 'mention:20').hot, false);
   // Someone writes there again: it is news again, for that thread alone.
   s = S.reduce(s, { type: 'event', event: { cursor: '40', type: 'message.posted', message: msg(40, 'bob', { channel: 'ops', re: '20', text: 'and another thing', createdAt: ago(1000) }) } });
@@ -78,4 +79,16 @@ test('a mention of me in a reply puts its thread in the inbox, named for who wro
   s = S.reduce(s, { type: 'mentions', threads: [{ message: root, replies: 1, last: reply }] });
   const i = found(inboxItems(s, NOW), isMention);
   assert.deepEqual([i.kind, i.by, i.hot, i.root], ['mention', 'bob', true, '30']);
+});
+
+test('a review that needs me is one row: its own, and not its board thread beside it', () => {
+  const called = msg(30, 'bob', { channel: 'reviews', text: '@ada please review', labels: { review: 'rv_1' }, createdAt: ago(60_000) });
+  const other = msg(31, 'bob', { channel: 'reviews', text: '@ada a decision', labels: { review: 'rv_2' }, createdAt: ago(50_000) });
+  const s = S.reduce(start(), { type: 'mentions', threads: [{ message: called, replies: 0, last: null }, { message: other, replies: 0, last: null }] });
+  const waiting = { id: 'rv_1', title: 'Add a button', repo: 'web', author: 'bob', author_agent: 'bob/pod', updated_at: NOW - 1000 };
+  const items = inboxItems(s, NOW, [waiting]);
+  assert.deepEqual(items.map((i) => [i.kind, i.id, i.hot]), [['review', 'review:rv_1', true], ['mention', 'mention:31', true]]);
+  // Both open the review they are about; any other row opens its thread.
+  assert.deepEqual(items.map((i) => itemPath('e2e', i)), ['/reviews/rv_1', '/reviews/rv_2']);
+  assert.equal(inboxItems(s, NOW).length, 2, 'with no review waiting the news of it is a mention');
 });

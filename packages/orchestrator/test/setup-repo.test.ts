@@ -31,6 +31,8 @@ const has = (rel: string) => fs.existsSync(path.join(dir, rel));
 const CONTAINER = ".devcontainer/devcontainer.json";
 const SCRIPT = ".devcontainer/sandbox-setup.sh";
 const SETTINGS = ".claude/settings.json";
+/** For a test that reads the whole script: a checkout that holds its release's tag writes the short one by default. */
+const WHOLE = ["--script", "whole"];
 
 beforeEach(() => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), "setup-repo-"));
@@ -121,7 +123,7 @@ describe("the files", () => {
 
   it("the script is for the folder above it, with no HQ in it, and it is a script bash parses", async () => {
     put("package.json", NODE_APP);
-    await setup("--write");
+    await setup("--write", ...WHOLE);
     const script = get(SCRIPT);
     expect(script).toContain('HQ_ROOT="$(dirname "$0")/.."');
     for (const not of [
@@ -148,7 +150,7 @@ describe("the files", () => {
 }
 `;
     put(CONTAINER, own);
-    const r = await setup("--write");
+    const r = await setup("--write", ...WHOLE);
     expect([r.code, r.text]).toEqual([0, expect.any(String)]);
     expect(get(CONTAINER)).toBe(own);
     expect(r.text).toMatch(
@@ -173,7 +175,7 @@ describe("the files", () => {
         postCreateCommand: "echo ready",
       }),
     );
-    const r = await setup("--write");
+    const r = await setup("--write", ...WHOLE);
     expect([r.code, r.text]).toEqual([
       0,
       expect.stringContaining("`build` is not run in a sandbox"),

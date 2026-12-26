@@ -16,6 +16,8 @@ import { parseSSEChunk } from '@clankerlabs/common/core';
 
 import { useApp } from '@/app/AppContext.tsx';
 import { notificationsAllowed } from '@/app/hooks.ts';
+import { pushOn } from '@/app/push.ts';
+import { useRead } from '@/app/useRead.ts';
 import { looking } from '@/attention.ts';
 import { follow } from '@/board-feed.ts';
 import { createOutbox, newPostKey } from '@/outbox.ts';
@@ -27,6 +29,7 @@ import { firstLine } from '@/chat-view.ts';
 import { fresh, newsItems, TEXT as NEWS_TEXT } from '@/notify.ts';
 import { CHAT } from '@/copy.ts';
 import { loadSeen, saveSeen } from '@/settings.ts';
+import { boardPhase, type BoardPhase } from '@/board-phase.ts';
 import { mergeMarks } from '@/marks.ts';
 import { boardPath, parseBoardPath } from '@/view.ts';
 import * as store from '@/chat-store.ts';
@@ -38,6 +41,7 @@ import type { WorkspaceEvent, WorkspaceState } from '@/api.ts';
 import type { ComposeRequest } from '@/compose.ts';
 import type { FeedStatus, PhaseDetail } from '@/board-feed.ts';
 import type { FeedState as FeedPhase } from '@/feed.machine.ts';
+import type { ReviewSummary } from '@/review/shared.ts';
 
 export type { BoardThread };
 
@@ -120,7 +124,8 @@ export interface ChatValue {
   board: string | null;
   boards: { name: string }[] | null;
   defaultBoard: string | null;
-  missing: boolean;
+  /** What stands between the person and the board, in one word (src/board-phase.ts). */
+  phase: BoardPhase;
   boardWorkspace: string | null;
   agentsHere: boolean;
   live: LiveStatus;
@@ -138,6 +143,8 @@ export interface ChatValue {
   setCompose: (v: ComposeRequest | null | ((c: ComposeRequest | null) => ComposeRequest | null)) => void;
   workTick: number;
   reviewTick: number;
+  /** The reviews that need me: the Inbox lists them, and its count holds them. */
+  needsReview: readonly ReviewSummary[];
   feed: FeedState;
   side: { fatal: string | null };
 }
@@ -152,6 +159,7 @@ interface Refs {
 }
 
 const Ctx = createContext<ChatValue | null>(null);
+const NO_REVIEWS: readonly ReviewSummary[] = [];
 const THREADS_PAGE = 50;
 // A channel's newest messages across its threads: the runs and questions under what is listed.
 const MESSAGES_PAGE = 200;
@@ -193,6 +201,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const [workTick, setWorkTick] = useState(0); // counts work news (WORK_EVENTS)
   const [reviewTick, setReviewTick] = useState(0); // counts review news (review.*)
   const [loadError, setLoadError] = useState<string | null | undefined>(null);
+  const waiting = useRead(api && workspace && login ? async () => ((await api.reviews(workspace, { needs: 'me' })).reviews || []).filter((r) => r.state !== 'closed') : null, [api, workspace, login], [reviewTick]);
+  const needsReview = waiting.data ?? NO_REVIEWS;
   // A dialog opened from the list and drawn by the shell: 'channel' | 'board' | null.
   const [creating, setCreating] = useState<Creating>(null);
   // Text put into a composer (edit and resend, "ask about this"): {channel, re, text, nonce}.
@@ -211,8 +221,18 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const remembered = settings && exists(settings.board) ? settings.board : null;
   const board = (route && route.board) || remembered || defaultBoard || (boards && boards[0] ? boards[0].name : null);
   const known = exists(board);
-  const missing = boards !== null && !!board && !known;
-  const ready = boards !== null && (!board || missing || (state.board === board && state.channelsLoaded));
+  const { session, config } = app;
+  const phase = boardPhase({
+    session: session && session.state === 'error' ? { denied: !!session.denied } : null,
+    config: config ? { workspace: workspace || '', error: config.error || null } : null,
+    boards: boards && boards.length,
+    board,
+    known,
+    loaded: state.board === board && state.channelsLoaded,
+    fatal: live.fatal ? { status: live.httpStatus } : null,
+    failed: !!loadError,
+  });
+  const ready = phase === 'ready' || phase === 'no_board' || phase === 'missing';
 
   // The unsent posts of this person on this board (src/outbox.ts): sent with one key each, settled
   // when a response is lost, and kept in this tab so a reload or a sign-out redirect loses nothing.
@@ -476,6 +496,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   };
 
   function show(title: string, body: string, tag: string, to: string): void {
+    // This device hears it from the gateway already.
+    if (!gateway && pushOn()) return;
     try {
       const n = new Notification(title, { body, tag });
       n.onclick = () => {
@@ -696,8 +718,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }, [api, defaultBoard]);
 
   const value = useMemo<ChatValue>(
-    () => ({ state, sidebar, me: login, board, boards, defaultBoard, missing, boardWorkspace, agentsHere, live, snapshot, ready, loadError, actions, createBoard, askAgent, withdrawAgent, workspace, creating, setCreating, compose, setCompose, workTick, reviewTick, feed, side }),
-    [state, sidebar, login, board, boards, defaultBoard, missing, boardWorkspace, agentsHere, live, snapshot, ready, loadError, actions, createBoard, askAgent, withdrawAgent, workspace, creating, compose, workTick, reviewTick, feed, side],
+    () => ({ state, sidebar, me: login, board, boards, defaultBoard, phase, boardWorkspace, agentsHere, live, snapshot, ready, loadError, actions, createBoard, askAgent, withdrawAgent, workspace, creating, setCreating, compose, setCompose, workTick, reviewTick, needsReview, feed, side }),
+    [state, sidebar, login, board, boards, defaultBoard, phase, boardWorkspace, agentsHere, live, snapshot, ready, loadError, actions, createBoard, askAgent, withdrawAgent, workspace, creating, compose, workTick, reviewTick, needsReview, feed, side],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

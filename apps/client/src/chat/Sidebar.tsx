@@ -1,15 +1,16 @@
 // src/chat/Sidebar.tsx -- a board at a glance: your agents (each opens its own
 // channel) and the board's channels, each with what arrived since you last
 // looked. On a wide screen it sits beside the channel, with the four places of
-// the app (Home, Inbox, Agents, You) closing it; on a phone it IS Home, and
+// the app (Home, Inbox, Work, Agents) closing it; on a phone it IS Home, and
 // those four are the bar along the bottom (src/app/Tabs.tsx).
+// Your name at the top opens Settings.
 //
 // The name at the top is the board's menu (BoardMenu.tsx): the boards, New
 // board, and what a board is.
 
 import { useState, type ReactNode } from 'react';
 import { useLocation } from 'wouter';
-import { ChevronRight, Hash, ListChecks, Plus, Search } from 'lucide-react';
+import { ChevronRight, Hash, Plus, Search, Settings } from 'lucide-react';
 
 import { Button } from '@clankerlabs/common/ui';
 import { Input } from '@clankerlabs/common/ui';
@@ -137,7 +138,10 @@ export function Sidebar({ full }: { full?: boolean }) {
         <div className="label flex items-center gap-2 text-muted-foreground">
           <Dot status={live.live ? 'active' : 'away'} />
           <span className="truncate" data-testid="sidebar-live">{live.live ? 'live' : 'connecting'}</span>
-          <span className="ml-auto truncate normal-case tracking-normal">{me ? `@${me}` : ''}</span>
+          <button type="button" onClick={() => navigate('/settings')} aria-label={CHAT.settings} title={CHAT.settings} aria-current={path === '/settings' ? 'page' : undefined} data-testid="open-settings" className={cn('ml-auto -mr-2 flex min-h-11 min-w-0 items-center gap-2 px-2 normal-case tracking-normal hover:text-foreground', path === '/settings' && 'text-primary')}>
+            <span className="truncate">{me ? `@${me}` : CHAT.settings}</span>
+            <Settings className="size-4 shrink-0" />
+          </button>
         </div>
         <form
           className="relative"
@@ -188,27 +192,6 @@ export function Sidebar({ full }: { full?: boolean }) {
           ) : (
             <p className="px-4 py-1 text-[13px] text-muted-foreground">{CHAT.noAgents}</p>
           )}
-        </Section>
-        ) : null}
-
-        {!q ? (
-          <Row testID="tasks-link" avatar={<Glyph><ListChecks className="size-4" /></Glyph>} title={CHAT.tasks} active={at && at.board === board && at.page === 'tasks'} onPress={() => board && navigate(boardPath(board, { page: 'tasks' }))} />
-        ) : null}
-
-        <Section label={CHAT.channels} onAdd={() => setCreating('channel')} addLabel={CHAT.newChannel} testID="sec-channels">
-          {sb.channels.filter((c) => match(c.path)).map((c) => (
-            <Row
-              key={c.path}
-              testID={`channel-${c.path}`}
-              avatar={<Glyph><Hash className="size-4" /></Glyph>}
-              title={c.path}
-              sub={typeof c.threads === 'number' ? plural(c.threads, 'thread') : ''}
-              active={open === c.path}
-              unread={store.unreadOf(state, c.path)}
-              onPress={() => go(c.path)}
-            />
-          ))}
-          {!sb.channels.length && !q && !firstRun ? <p className="px-4 py-1 text-[13px] text-muted-foreground">{CHAT.noChannels}</p> : null}
           {sb.agentChannels.length ? (
             <button type="button" data-testid="browse" onClick={() => setBrowsing(!browsing)} aria-expanded={browsing} className="label flex h-10 items-center gap-2 px-4 text-muted-foreground hover:bg-accent/60">
               <ChevronRight className={cn('size-4 transition-transform', browsing && 'rotate-90')} />
@@ -233,6 +216,23 @@ export function Sidebar({ full }: { full?: boolean }) {
                 );
               })
             : null}
+        </Section>
+        ) : null}
+
+        <Section label={CHAT.channels} onAdd={() => setCreating('channel')} addLabel={CHAT.newChannel} testID="sec-channels">
+          {sb.channels.filter((c) => match(c.path)).map((c) => (
+            <Row
+              key={c.path}
+              testID={`channel-${c.path}`}
+              avatar={<Glyph><Hash className="size-4" /></Glyph>}
+              title={c.path}
+              sub={typeof c.threads === 'number' ? plural(c.threads, 'thread') : ''}
+              active={open === c.path}
+              unread={store.unreadOf(state, c.path)}
+              onPress={() => go(c.path)}
+            />
+          ))}
+          {!sb.channels.length && !q && !firstRun ? <p className="px-4 py-1 text-[13px] text-muted-foreground">{CHAT.noChannels}</p> : null}
         </Section>
         {firstRun ? <FirstRun className="h-auto flex-none py-6" /> : null}
       </nav>

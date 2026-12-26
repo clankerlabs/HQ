@@ -212,6 +212,21 @@ test('incoming hooks stay on the workspace: list, make one (a name and a channel
   assert.deepEqual(jsonBody(nth(calls, 1)), { channel: 'alerts', name: 'Build bot' });
 });
 
+test('alerts for this device: the key, this device added with the address of the app, and taken away', async () => {
+  const { f, calls } = fakeFetch(() => ({ body: {} }));
+  const api = createApi({ fetch: f });
+  await api.pushKey('ws');
+  await api.pushAdd('ws', { endpoint: 'https://web.push.apple.com/x' }, 'https://app.example.dev');
+  await api.pushDrop('ws', 'https://web.push.apple.com/x');
+  assert.deepEqual(calls.map((c: Seen) => [c.init.method, c.url]), [
+    ['GET', '/w/ws/push'],
+    ['POST', '/w/ws/push'],
+    ['DELETE', '/w/ws/push'],
+  ]);
+  assert.deepEqual(jsonBody(nth(calls, 1)), { subscription: { endpoint: 'https://web.push.apple.com/x' }, app: 'https://app.example.dev' });
+  assert.deepEqual(jsonBody(nth(calls, 2)), { endpoint: 'https://web.push.apple.com/x' });
+});
+
 test('reviews stay on the workspace: list, one, a revision, open, revise, a batch of comments, resolve, the state, send to the agent', async () => {
   const { f, calls } = fakeFetch(() => ({ body: {} }));
   const api = createApi({ fetch: f });

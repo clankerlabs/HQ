@@ -80,6 +80,7 @@ hq setup fleet --repo <owner/name> --repo <owner/name> --users <your login>
 hq setup fleet --repo <owner/name> --repo <owner/name> --users <your login> --write
 ```
 
+In a fresh copy the first command installs the HQ's packages by itself (it needs `pnpm`).
 With `--write` it writes the fleet file, clones what is missing next to the HQ, links the repositories' skills and renders one
 sandbox script for all of them. Run it again with another `--repo` to add one; a step that failed is tried again and the
 rest stays as it is. The dev-container files of step 1 are used as they are, and the fleet file names no server yet.

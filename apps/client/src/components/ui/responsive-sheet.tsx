@@ -84,7 +84,7 @@ function Page({ open, onOpenChange, title, description, children }: SheetProps) 
           'data-[state=open]:zoom-in-100 data-[state=closed]:zoom-out-100',
         )}
       >
-        <header className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 border-b border-border px-2 pt-[env(safe-area-inset-top)]">
+        <header className="grid shrink-0 grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_minmax(max-content,1fr)] items-center gap-2 border-b border-border px-2 pt-[env(safe-area-inset-top)]">
           <Button type="button" variant="ghost" className="h-11 justify-self-start px-3" onClick={() => onOpenChange(false)} data-testid="sheet-cancel">
             {CHAT.cancel}
           </Button>

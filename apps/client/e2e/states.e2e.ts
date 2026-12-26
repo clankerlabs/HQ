@@ -326,7 +326,7 @@ test('a dev URL switch nobody answers says "no change yet" after 90 seconds, and
   const ada = await signIn('ada');
   await ada.page.clock.install({ time: Date.now() });
   await ada.page.goto(`${h.appUrl}/agents`);
-  await ada.page.locator(`${id('pod-details')} > summary`).click();
+  await ada.page.locator(`${id('agent-details-ada.pod')} > summary`).click();
   await ada.page.locator(id('pod-devurl-ada.pod')).waitFor({ timeout: 15000 });
   await ada.page.locator(id('pod-select-web')).waitFor();
   // The agent dies, but the gateway has not noticed yet: the switch can still be asked for, and nobody does it.

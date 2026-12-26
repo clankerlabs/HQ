@@ -13,7 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { onGithub, testedTogether } from "../src/change.mjs";
+import { onGithub, openEnds, testedTogether } from "../src/change.mjs";
 
 const HQ = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -178,4 +178,36 @@ test("what GitHub did not answer is unknown, never passed", () => {
 test("refuses what it does not take", () => {
   assert.equal(hq("--bogus").status, 2);
   assert.equal(hq("test").status, 2);
+});
+
+test("check: done only when every repository of the change is committed, pushed and passed, and several were tested together", () => {
+  const good = {
+    name: "api",
+    inChange: true,
+    uncommitted: 0,
+    pushed: true,
+    commit: "0123456789",
+    checks: { state: "passed", total: 2 },
+  };
+  const never = { state: "never" };
+  const open = (repos, tested = never) => openEnds({ repos, tested });
+  assert.deepEqual(open([good, { name: "web", inChange: false }]), []);
+  assert.deepEqual(open([{ ...good, checks: { state: "none" } }]), []);
+  for (const [r, why] of [
+    [{ uncommitted: 1 }, /1 file not committed/],
+    [{ uncommitted: null }, /could not say/],
+    [{ pushed: false }, /0123456 is not pushed/],
+    [{ checks: { state: "failed", failed: ["lint"] } }, /failed \(lint\)/],
+    [{ checks: { state: "running", total: 1 } }, /running/],
+    [{ checks: { state: "unknown", why: "no answer" } }, /unknown/],
+    [{ checks: null }, /not asked/],
+  ])
+    assert.match(open([{ ...good, ...r }]).join(), why);
+  const both = [good, { ...good, name: "web" }];
+  assert.match(open(both).join(), /tested together: never/);
+  assert.deepEqual(open(both, { state: "passed" }), []);
+  const r = hq("check");
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stdout, /not done:/);
+  assert.equal(hq("check", "--offline").status, 2);
 });

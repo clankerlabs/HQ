@@ -21,7 +21,7 @@ const BANNED: ReadonlyArray<readonly [string, RegExp]> = [
 ];
 
 // LIST B: what only a developer says. Banned in every label, button, empty state
-// and error; allowed in DETAILS only (the strings under "For developers" /
+// and error; allowed in DETAILS only (the strings behind "Dev URL and log" /
 // "Details": repositories, the dev URL, the agent log), where naming them is the point.
 const TECHNICAL: ReadonlyArray<readonly [string, RegExp]> = [
   ['repository', /\b(repositor(y|ies)|repos?)\b/i],
@@ -96,7 +96,7 @@ function* strings(value: unknown, path: string): Generator<[string, string]> {
 // What a person reads: every export but the app's own name, the docs address and the login path.
 const SKIP = new Set(['APP_NAME', 'DOCS_URL', 'docsPage', 'LOGIN_PATH']);
 const all: [string, string][] = []; // every string a person reads on the surface
-const details: [string, string][] = []; // the strings under "For developers" / "Details"
+const details: [string, string][] = []; // the strings behind "Dev URL and log" / "Details"
 for (const [name, value] of Object.entries(copy)) {
   if (SKIP.has(name)) continue;
   (name === 'DETAILS' ? details : all).push(...strings(value, name));
@@ -178,6 +178,7 @@ test('short: no string over 140 characters, no sentence over 25 words, no dash a
 });
 
 test('the four places of the tab bar have their own words', () => {
-  assert.deepEqual(Object.keys(copy.TABS).sort(), ['agents', 'home', 'inbox', 'label', 'you']);
-  assert.deepEqual([copy.AGENTS.now, copy.AGENTS.reviews, copy.AGENTS.history], ['Now', 'Reviews', 'History']);
+  assert.deepEqual(Object.keys(copy.TABS).sort(), ['agents', 'home', 'inbox', 'label', 'work']);
+  const words = [copy.TABS.home, copy.TABS.inbox, copy.TABS.work, copy.TABS.agents, copy.CHAT.settings, copy.REVIEWS.list, copy.TASKS.title, copy.WORK.history];
+  assert.equal(new Set(words).size, words.length, 'no two places or views share a name');
 });

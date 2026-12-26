@@ -1,19 +1,21 @@
 // src/review/Review.tsx -- one review (gateway GET /w/:ws/reviews/:id), at /reviews/:id.
 //
 //   the header   title, repository, base…head, who asked, the state, the revision picker, the linked
-//                change if there is one, and a person's decisions (Approve, Request changes, Close, Reopen);
-//                an agent signed in to the app is offered none (the gateway refuses it anyway)
+//                change if there is one, and Close or Reopen
 //   the files    a tree (collapsed on a phone) with a viewed mark per file, kept in this browser per person,
 //                review, revision and file (src/review.ts); unified or side by side; find in the changes
-//   comments     a tap on a line number opens a draft there; drafts stay in this browser until "Submit
-//                comments" posts them in one batch; each line's thread shows under it with Resolve
-//   send         the chosen unresolved comments go to the agent that asked, as one message
+//   comments     a tap on a line number opens a draft there; drafts stay in this browser until the
+//                review is finished; each line's thread shows under it with Resolve
+//   finish       one button at the bottom: the drafts, the decision and what the agent is sent go
+//                together (FinishReview.tsx). An agent signed in to the app is offered none of it (the
+//                gateway refuses it anyway)
 //
 // It reads again on review news (the provider's `reviewTick`), so a teammate's comment shows up here.
 
 import { useCallback, useEffect, useMemo, useState, type SetStateAction } from 'react';
 import { useParams } from 'wouter';
-import { ChevronDown, ChevronRight, CircleCheck, ExternalLink, FileCode, Folder, GitPullRequest, Lock, MessageSquare, PanelLeft, Search, Send, X } from 'lucide-react';
+import { useHistoryState } from 'wouter/use-browser-location';
+import { ChevronDown, ChevronRight, CircleCheck, ExternalLink, FileCode, Folder, GitPullRequest, Lock, MessageSquare, PanelLeft, Search, X } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { Badge, Button, Input, Segmented, StatePanel, cn } from '@clankerlabs/common/ui';
@@ -33,7 +35,6 @@ import {
   parseViewed,
   putDraft,
   reviewFiles,
-  sendable,
   serializeDrafts,
   serializeViewed,
   setViewed,
@@ -45,16 +46,19 @@ import {
 import { ago, short } from '@/view.ts';
 import { CHAT, REVIEWS } from '@/copy.ts';
 import { useApp } from '@/app/AppContext.tsx';
-import { useNarrow, useNow } from '@/app/hooks.ts';
-import { Screen } from '@/app/Screen.tsx';
+import { boardAt, useNarrow, useNow } from '@/app/hooks.ts';
+import { Screen, Stale, Unread } from '@/app/Screen.tsx';
+import { useRead } from '@/app/useRead.ts';
+import { useSubmit } from '@/app/useSubmit.ts';
+import { workPath } from '@/places.ts';
+import type { FinishCalls } from '@/review-finish.machine.ts';
 import { useChat } from '@/chat/ChatProvider.tsx';
 import { Who } from '@/chat/Identity.tsx';
-import { ResponsiveSheet } from '@/components/ui/responsive-sheet.tsx';
+import { FinishReview } from './FinishReview.tsx';
 import { ReviewDiff, type DiffContext } from './ReviewDiff.tsx';
 import { StateBadge } from './Reviews.tsx';
-import { failureOf, type Anchor, type ReviewComment, type ReviewDetail, type ReviewDraft, type ReviewFile, type ReviewRevision, type ReviewState } from './shared.ts';
+import { failureOf, type Anchor, type ReviewComment, type ReviewDraft, type ReviewFile } from './shared.ts';
 
-const BACK = '/agents?tab=reviews';
 const STATUS_TONE: Record<string, string> = { A: 'text-success', D: 'text-destructive' };
 const shortRef = (ref: string | null | undefined): string => {
   const s = String(ref || '');
@@ -139,7 +143,7 @@ function FileSection({ file, revision, viewed, onViewed, ctx, comments, forceOpe
   return (
     <section className="border border-border bg-card" data-review-file={file.path} data-testid={`review-file-${file.path}`}>
       <header className="sticky top-0 z-10 flex items-center gap-2 border-b border-border bg-card px-2 py-1.5 font-mono text-xs">
-        <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={shown} className="flex min-w-0 flex-1 items-center gap-2 text-left" data-testid={`review-file-toggle-${file.path}`}>
+        <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={shown} className="tap-row flex min-w-0 flex-1 items-center gap-2 text-left" data-testid={`review-file-toggle-${file.path}`}>
           {shown ? <ChevronDown className="size-3.5 shrink-0" /> : <ChevronRight className="size-3.5 shrink-0" />}
           <span className={cn('w-3 shrink-0 font-semibold', STATUS_TONE[file.status] || 'text-warning')}>{file.status}</span>
           <span className="min-w-0 flex-1 truncate" title={file.path}>{file.path}</span>
@@ -155,7 +159,7 @@ function FileSection({ file, revision, viewed, onViewed, ctx, comments, forceOpe
             <span className="text-success">+{file.added}</span> <span className="text-destructive">−{file.removed}</span>
           </span>
         )}
-        <label className="flex min-h-8 shrink-0 cursor-pointer items-center gap-1.5 pl-2 font-sans text-xs text-muted-foreground select-none">
+        <label className="tap-row flex min-h-8 shrink-0 cursor-pointer items-center gap-1.5 pl-2 font-sans text-xs text-muted-foreground select-none">
           <input type="checkbox" className="size-4 accent-primary" checked={seen} onChange={(e) => onViewed(file.path, e.target.checked)} data-testid={`review-viewed-${file.path}`} />
           {REVIEWS.viewed}
         </label>
@@ -173,105 +177,32 @@ function FileSection({ file, revision, viewed, onViewed, ctx, comments, forceOpe
   );
 }
 
-function SendSheet({ open, onOpenChange, comments, onSend }: { open: boolean; onOpenChange: (open: boolean) => void; comments: ReviewComment[]; onSend: (ids: number[]) => Promise<void> }) {
-  const list = sendable(comments);
-  const [picked, setPicked] = useState<Set<number>>(() => new Set());
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    if (open) setPicked(new Set(sendable(comments).map((c) => c.id)));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
-  const flip = (id: number) => setPicked((s) => (s.has(id) ? new Set([...s].filter((x) => x !== id)) : new Set(s).add(id)));
-  const send = async () => {
-    setBusy(true);
-    try {
-      await onSend([...picked]);
-      onOpenChange(false);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <ResponsiveSheet open={open} onOpenChange={onOpenChange} title={REVIEWS.sendTitle} description={REVIEWS.sendBody}>
-      <div className="flex flex-col gap-3" data-testid="review-send-sheet">
-        {list.length ? (
-          <ul className="flex max-h-[50vh] flex-col gap-1 overflow-y-auto">
-            {list.map((c) => (
-              <li key={c.id}>
-                <label className="flex min-h-11 cursor-pointer items-start gap-3 border border-border p-2 text-sm hover:bg-accent">
-                  <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-primary" checked={picked.has(c.id)} onChange={() => flip(c.id)} data-testid={`review-send-pick-${c.id}`} />
-                  <span className="flex min-w-0 flex-col gap-0.5">
-                    <span className="truncate font-mono text-xs text-muted-foreground">{`${c.path}:${c.line} · ${REVIEWS.onRevision(c.revision)} · ${c.author}`}</span>
-                    <span className="line-clamp-3 break-words whitespace-pre-wrap">{c.body}</span>
-                  </span>
-                </label>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-sm text-muted-foreground">{REVIEWS.sendNone}</p>
-        )}
-        <Button onClick={send} disabled={busy || !picked.size} data-testid="review-send-go">
-          <Send className="size-4" /> {REVIEWS.sendPicked(picked.size)}
-        </Button>
-      </div>
-    </ResponsiveSheet>
-  );
-}
-
 export function ReviewPage() {
   const { id = '' } = useParams();
   const { api, workspace } = useApp();
-  const { me, reviewTick, state } = useChat();
+  const from: unknown = useHistoryState();
+  const { me, reviewTick, state, board } = useChat();
   const narrow = useNarrow();
   const now = useNow(30000);
-  const [review, setReview] = useState<ReviewDetail | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [missing, setMissing] = useState(false);
   const [picked, setPicked] = useState<number | null>(null); // the revision shown; null is the latest
-  const [older, setOlder] = useState<ReviewRevision | null>(null); // {n, files, patch} of an older revision
   const [layout, setLayout] = useState<'unified' | 'split' | null>(null); // none picked follows the width
   const [query, setQuery] = useState('');
   const [hitAt, setHitAt] = useState(0);
   const [treeOpen, setTreeOpen] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
-  const [sendOpen, setSendOpen] = useState(false);
-  const [busy, setBusy] = useState<string | null>(null);
+  const [finishing, setFinishing] = useState(false);
+  const { busy, run } = useSubmit();
   const [viewed, setViewedSet] = useKept(id ? viewedKey(id) : null, parseViewed, serializeViewed);
   const [drafts, setDrafts] = useKept(id ? draftsKey(id) : null, parseDrafts, serializeDrafts);
   const person = canDecide(me);
 
-  const load = useCallback(async () => {
-    try {
-      const r = await api.review(workspace, id);
-      setReview(r);
-      setError(null);
-      setMissing(false);
-    } catch (e) {
-      const failure = failureOf(e);
-      if (failure.status === 404) setMissing(true);
-      else setError(failure.message);
-    }
-  }, [api, workspace, id]);
-  useEffect(() => {
-    load();
-  }, [load, reviewTick]);
-
+  const read = useRead(() => api.review(workspace, id), [api, workspace, id], [reviewTick]);
+  const review = read.data;
   const latest = review ? review.revision : 0;
   const revision = picked && picked !== latest ? picked : latest;
-  useEffect(() => {
-    if (!review || revision === latest) return undefined;
-    let stale = false;
-    setOlder(null);
-    api.reviewRevision(workspace, id, revision).then(
-      (r: ReviewRevision) => !stale && setOlder(r),
-      (e: unknown) => !stale && toast(CHAT.actionFailed(failureOf(e).message)),
-    );
-    return () => {
-      stale = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, workspace, id, revision, latest]);
+  // An older revision's patch is read when it is picked; the latest comes with the review.
+  const past = useRead(review && revision !== latest ? () => api.reviewRevision(workspace, id, revision) : null, [api, workspace, id, revision]);
+  const older = past.data;
 
   const shownRev = review ? (revision === latest ? review.revisions.find((x) => x.n === latest) : older) : null;
   const patch = review ? (revision === latest ? review.patch : older && older.patch) : null;
@@ -289,40 +220,40 @@ export function ReviewPage() {
     if (el) el.scrollIntoView({ block: 'center' });
   }, [hit]);
 
-  if (missing) return <Screen title={REVIEWS.title} back={BACK} testID="review"><StatePanel testID="review-missing" tone="warning" title={REVIEWS.missing} body={REVIEWS.missingBody} /></Screen>;
-  if (!review) return <Screen title={REVIEWS.title} back={BACK} testID="review" loading={!error} error={error} />;
+  // Back to where it was opened from: the Inbox, or the list of reviews.
+  const back = from && typeof from === 'object' && 'from' in from && from.from === 'inbox' ? boardAt(board, { page: 'inbox' }) : workPath('reviews');
+  if (read.state === 'missing') return <Screen title={REVIEWS.title} back={back} testID="review"><StatePanel testID="review-missing" tone="warning" title={REVIEWS.missing} body={REVIEWS.missingBody} /></Screen>;
+  if (!review) return <Screen title={REVIEWS.title} back={back} testID="review"><Unread read={read} /></Screen>;
 
-  const act = async (what: string, fn: () => Promise<unknown>) => {
-    if (busy) return;
-    setBusy(what);
-    try {
-      await fn();
-      await load();
-    } catch (e) {
-      toast(CHAT.actionFailed(failureOf(e).message));
-    } finally {
-      setBusy(null);
-    }
-  };
-  const decide = (s: ReviewState) => act(`state-${s}`, async () => {
-    await api.setReviewState(workspace, id, s);
-    toast(REVIEWS.decided[s]);
-  });
-  const resolve = (c: ReviewComment, resolved: boolean) => act(`resolve-${c.id}`, () => api.resolveComment(workspace, id, c.id, resolved));
+  // One call about the review as it stands (resolve a comment, close it): refused in words, read again after.
+  const act = (call: () => Promise<unknown>, said?: string) =>
+    run(async () => {
+      try {
+        await call();
+      } catch (e) {
+        toast(CHAT.actionFailed(failureOf(e).message));
+        throw e;
+      }
+      if (said) toast(said);
+      read.again();
+    });
+  const resolve = (c: ReviewComment, resolved: boolean) => act(() => api.resolveComment(workspace, id, c.id, resolved));
   const batch = draftBatch(drafts);
-  const submit = () => act('submit', async () => {
-    const r = await api.commentReview(workspace, id, batch);
-    setDrafts([]);
-    setEditing(null);
-    toast(REVIEWS.submitted(((r && r.comments) || batch).length));
-  });
-  const send = (ids: number[]) => act('send', async () => {
-    await api.sendReviewToAgent(workspace, id, ids);
-    toast(REVIEWS.sendDone);
-  });
+  const calls: FinishCalls = {
+    comments: async () => (await api.review(workspace, id)).comments,
+    post: async (list) => (await api.commentReview(workspace, id, list)).comments || [],
+    posted: () => {
+      setDrafts([]);
+      setEditing(null);
+    },
+    decide: (s) => api.setReviewState(workspace, id, s),
+    send: (ids) => api.sendReviewToAgent(workspace, id, ids),
+  };
+  const shelve = decisions(review.state).filter((s) => s === 'closed' || s === 'open');
 
   const ctx: DiffContext = {
-    layout: layout || (narrow ? 'unified' : 'split'),
+    // Two columns on a phone are two halves of nothing: there it is one, whatever a wide screen chose.
+    layout: narrow ? 'unified' : layout || 'split',
     wrap: narrow,
     query,
     hit,
@@ -345,10 +276,9 @@ export function ReviewPage() {
     if (narrow) setTreeOpen(false);
     scrollToFile(path);
   };
-  const open = sendable(comments).length;
 
   return (
-    <Screen title={review.title} back={BACK} testID="review">
+    <Screen title={review.title} back={back} testID="review">
       <div className="flex min-h-0 flex-1 flex-col" data-testid={`review-${review.id}`}>
         <div className="flex shrink-0 flex-col gap-2 border-b border-border px-4 py-3">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
@@ -384,13 +314,11 @@ export function ReviewPage() {
               </select>
             </label>
             {person ? (
-              <div className="ml-auto flex flex-wrap gap-2" data-testid="review-decisions">
-                {decisions(review.state).map((s) => (
-                  <Button key={s} size="sm" variant={s === 'approved' ? 'default' : 'outline'} disabled={!!busy} onClick={() => decide(s)} data-testid={`review-decide-${s}`}>
-                    {REVIEWS.decide[s]}
-                  </Button>
-                ))}
-              </div>
+              shelve.map((s) => (
+                <Button key={s} size="sm" variant="ghost" className="ml-auto" disabled={busy} onClick={() => act(() => api.setReviewState(workspace, id, s), REVIEWS.decided[s])} data-testid={`review-decide-${s}`}>
+                  {REVIEWS.decide[s]}
+                </Button>
+              ))
             ) : (
               <p className="ml-auto text-xs text-muted-foreground" data-testid="review-people-only">{REVIEWS.peopleOnly}</p>
             )}
@@ -401,7 +329,7 @@ export function ReviewPage() {
           <Button variant="outline" size="sm" onClick={() => setTreeOpen((o) => !o)} aria-expanded={narrow ? treeOpen : true} data-testid="review-tree-toggle" className={cn(!narrow && 'hidden')}>
             <PanelLeft className="size-3.5" /> {treeOpen ? REVIEWS.hideFiles : REVIEWS.showFiles}
           </Button>
-          <Segmented label={REVIEWS.layout} testID="review-layout" value={ctx.layout} onChange={setLayout} options={[{ value: 'unified', label: REVIEWS.unified }, { value: 'split', label: REVIEWS.split }]} />
+          {narrow ? null : <Segmented label={REVIEWS.layout} testID="review-layout" value={ctx.layout} onChange={setLayout} options={[{ value: 'unified', label: REVIEWS.unified }, { value: 'split', label: REVIEWS.split }]} />}
           <div className="flex min-w-48 flex-1 items-center gap-1">
             <div className="relative flex-1">
               <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-dim" />
@@ -443,8 +371,9 @@ export function ReviewPage() {
           ) : null}
           <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
             <div className="flex flex-col gap-3 p-3 pb-24">
+              {read.state === 'stale' ? <Stale again={read.again} /> : null}
               {!shownRev || typeof patch !== 'string' ? (
-                <StatePanel busy title={CHAT.loading} />
+                <Unread read={past} />
               ) : (
                 files.map((f) => (
                   <FileSection
@@ -485,16 +414,24 @@ export function ReviewPage() {
 
         {person ? (
           <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-background px-4 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]" data-testid="review-actions">
-            <span className="meta min-w-0 flex-1 truncate text-muted-foreground" data-testid="review-drafts">{batch.length ? REVIEWS.drafts(batch.length) : review.unresolved ? REVIEWS.openComments(review.unresolved) : ''}</span>
-            <Button variant="outline" size="sm" disabled={!review.author_agent || !open || !!busy} title={review.author_agent ? undefined : REVIEWS.noAgent} onClick={() => setSendOpen(true)} data-testid="review-send">
-              <Send className="size-3.5" /> {REVIEWS.sendTitle}
-            </Button>
-            <Button size="sm" disabled={!batch.length || !!busy} onClick={submit} data-testid="review-submit">
-              {REVIEWS.submit}
-            </Button>
+            <span className="min-w-0 flex-1 text-xs text-muted-foreground" data-testid="review-drafts">{batch.length ? REVIEWS.drafts(batch.length) : review.unresolved ? REVIEWS.openComments(review.unresolved) : REVIEWS.how}</span>
+            <Button size="sm" disabled={busy} onClick={() => setFinishing(true)} data-testid="review-finish" className="pointer-coarse:h-11">{REVIEWS.finish}</Button>
           </div>
         ) : null}
-        <SendSheet open={sendOpen} onOpenChange={setSendOpen} comments={comments} onSend={send} />
+        {me ? (
+          <FinishReview
+            open={finishing}
+            onOpenChange={setFinishing}
+            review={review}
+            me={me}
+            drafts={batch}
+            calls={calls}
+            onDone={() => {
+              setFinishing(false);
+              read.again();
+            }}
+          />
+        ) : null}
       </div>
     </Screen>
   );

@@ -63,14 +63,20 @@ function Marked({ text, query }: { text: string; query: string }): ReactNode {
   );
 }
 
+/** On a touch screen a line is high enough to hit; on a phone (Unified) it has one number, not two. */
+const TOUCH_LINE = 'pointer-coarse:min-h-8 pointer-coarse:py-1.5';
+
 /** A line number: a button that opens a draft on the line when it takes a comment and this person may write. */
-function LineNo({ n, anchor, path, onLine, can }: { n: number | null; anchor: Anchor | null; path: string; onLine: (anchor: Anchor) => void; can: boolean }) {
-  if (!n) return <span className="w-10 shrink-0 pr-2 select-none" />;
-  if (!anchor || !can) return <span className="w-10 shrink-0 pr-2 text-right text-dim tabular-nums select-none">{n}</span>;
+function LineNo({ n, anchor, path, onLine, can, className }: { n: number | null; anchor: Anchor | null; path: string; onLine: (anchor: Anchor) => void; can: boolean; className?: string }) {
+  if (!n) return <span className={cn('w-10 shrink-0 pr-2 select-none', className)} />;
+  if (!anchor || !can) return <span className={cn('w-10 shrink-0 pr-2 text-right text-dim tabular-nums select-none', className)}>{n}</span>;
   return (
     <button
       type="button"
-      onClick={() => onLine(anchor)}
+      onClick={(e) => {
+        e.stopPropagation(); // the line under it takes a finger's tap too (`tapLine`)
+        onLine(anchor);
+      }}
       title={REVIEWS.commentOn(anchor.line)}
       aria-label={REVIEWS.commentOn(anchor.line)}
       data-testid={`line-${path}-${anchor.side}-${anchor.line}`}
@@ -123,12 +129,12 @@ function Draft({ anchor, draft, editing, onSave, onEdit, onRemove, onCancel }: {
   if (!editing) {
     return (
       <div className="flex flex-col gap-1 border-y border-dashed border-primary/60 bg-primary/5 px-3 py-2 font-sans text-sm" data-testid="review-draft" data-anchor={anchorKey(anchor)}>
-        <div className="flex items-center gap-2">
+        <div className="tap-row flex items-center gap-2 pointer-coarse:gap-3">
           <Badge variant="warning">{REVIEWS.draft}</Badge>
-          <button type="button" className="link-action ml-auto text-xs" onClick={onEdit} data-testid="review-draft-edit">
+          <button type="button" className="link-action ml-auto text-xs pointer-coarse:min-h-11 pointer-coarse:min-w-11" onClick={onEdit} data-testid="review-draft-edit">
             {CHAT.edit}
           </button>
-          <button type="button" className="link-action text-xs" onClick={onRemove} data-testid="review-draft-remove">
+          <button type="button" className="link-action text-xs pointer-coarse:min-h-11" onClick={onRemove} data-testid="review-draft-remove">
             {REVIEWS.removeDraft}
           </button>
         </div>
@@ -208,6 +214,14 @@ function Under({ anchors, file, revision, ctx }: FileView & { anchors: (LineAnch
   return out.length ? <div className="min-w-0">{out}</div> : null;
 }
 
+/** A finger is wider than a line number: on a touch screen the whole line takes the tap. A mouse keeps selecting text. */
+function tapLine(ctx: DiffContext, anchor: Anchor | null): (() => void) | undefined {
+  if (!anchor || !ctx.canWrite) return undefined;
+  return () => {
+    if (globalThis.matchMedia('(pointer: coarse)').matches && !globalThis.getSelection()?.toString()) ctx.onLine(anchor);
+  };
+}
+
 function Text({ line, query, wrap }: { line: PatchLine; query: string; wrap: boolean }) {
   return (
     <span className={cn('pr-4', wrap ? 'min-w-0 break-all whitespace-pre-wrap' : 'whitespace-pre')}>
@@ -224,9 +238,9 @@ function Unified({ file, revision, ctx }: FileView): ReactNode {
     const current = ctx.hit && ctx.hit.path === file.path && ctx.hit.index === i;
     return (
       <Fragment key={i}>
-        <div className={cn('flex', !ctx.wrap && 'min-w-max', LINE_TONE[l.kind], current && 'outline-2 -outline-offset-2 outline-warning')} data-testid="diff-line" data-kind={l.kind} data-hit={current ? 'current' : undefined}>
-          <LineNo n={l.oldNo} anchor={l.kind === 'del' ? full : null} path={file.path} onLine={ctx.onLine} can={ctx.canWrite} />
-          <LineNo n={l.newNo} anchor={l.kind !== 'del' ? full : null} path={file.path} onLine={ctx.onLine} can={ctx.canWrite} />
+        <div onClick={tapLine(ctx, full)} className={cn('flex', TOUCH_LINE, !ctx.wrap && 'min-w-max', LINE_TONE[l.kind], current && 'outline-2 -outline-offset-2 outline-warning')} data-testid="diff-line" data-kind={l.kind} data-hit={current ? 'current' : undefined}>
+          <LineNo n={l.oldNo} anchor={l.kind === 'del' ? full : null} path={file.path} onLine={ctx.onLine} can={ctx.canWrite} className={l.kind === 'del' ? undefined : 'max-sm:hidden'} />
+          <LineNo n={l.newNo} anchor={l.kind !== 'del' ? full : null} path={file.path} onLine={ctx.onLine} can={ctx.canWrite} className={l.kind === 'del' ? 'max-sm:hidden' : undefined} />
           <span className="w-4 shrink-0 select-none">{SIGN[l.kind] || ' '}</span>
           <Text line={l} query={ctx.query} wrap={ctx.wrap} />
         </div>
@@ -244,7 +258,7 @@ function Cell({ line, file, revision, ctx, index }: FileView & { line: PatchLine
   const n = left ? line.oldNo : line.newNo;
   const current = ctx.hit && ctx.hit.path === file.path && ctx.hit.index === index;
   return (
-    <div className={cn('flex min-w-0 flex-1 basis-0 overflow-hidden', LINE_TONE[line.kind], current && 'outline-2 -outline-offset-2 outline-warning')} data-hit={current ? 'current' : undefined}>
+    <div onClick={tapLine(ctx, full)} className={cn('flex min-w-0 flex-1 basis-0 overflow-hidden', TOUCH_LINE, LINE_TONE[line.kind], current && 'outline-2 -outline-offset-2 outline-warning')} data-hit={current ? 'current' : undefined}>
       <LineNo n={n} anchor={full} path={file.path} onLine={ctx.onLine} can={ctx.canWrite} />
       <span className="w-4 shrink-0 select-none">{SIGN[line.kind] || ' '}</span>
       <span className={cn('min-w-0 pr-2', ctx.wrap ? 'break-all whitespace-pre-wrap' : 'truncate whitespace-pre')}>

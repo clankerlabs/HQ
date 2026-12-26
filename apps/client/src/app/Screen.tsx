@@ -1,12 +1,11 @@
 // src/app/Screen.tsx -- the frame every full-page screen shares (Inbox,
-// Agents, Search, You): the header with its
+// Work, Agents, Search, Settings): the header with its
 // back arrow, the not-ready-yet states, and the readable column.
 //
 // The back arrow is the layout's decision, not the screen's: on a phone a
 // screen replaces the conversation list, so it shows the way back (`back`,
-// the list by default); on a wide screen the list is already beside it. A tab
-// root (Inbox, Agents, You) passes `back={null}`: tabs are roots, nothing is
-// behind them.
+// the list by default); on a wide screen the list is already beside it. The front
+// of a place (Inbox, Work, Agents) passes `back={null}`: nothing is behind it.
 
 import type { ReactNode } from 'react';
 import { ArrowLeft } from 'lucide-react';
@@ -15,7 +14,8 @@ import { Button } from '@clankerlabs/common/ui';
 import { cn } from '@clankerlabs/common/ui';
 import { CHAT } from '@/copy.ts';
 import { useApp } from './AppContext.tsx';
-import { useNarrow } from './hooks.ts';
+import type { ReadSnapshot } from '@/read.machine.ts';
+import { messageOf, useNarrow } from './hooks.ts';
 import { StatePanel } from '@clankerlabs/common/ui';
 
 interface ScreenHeaderProps {
@@ -102,5 +102,21 @@ export function KeyValue({ k, v, tone, testID }: { k: ReactNode; v: ReactNode; t
       <span className="label text-muted-foreground">{k}</span>
       <span className={cn('truncate font-mono text-xs', tone)}>{v}</span>
     </div>
+  );
+}
+
+/** What stands where a read's data would be, until there is some: loading, or why not with a way to try again. */
+export function Unread({ read, testID }: { read: ReadSnapshot<unknown> & { again: () => void }; testID?: string }) {
+  if (read.state !== 'failed' && read.state !== 'missing') return <StatePanel busy title={CHAT.loading} testID={testID} />;
+  return <StatePanel tone="error" title={CHAT.couldNotLoad} detail={messageOf(read.error)} testID={testID ? `${testID}-failed` : 'read-failed'} actions={[{ label: CHAT.tryAgain, onPress: read.again, testID: 'read-again' }]} />;
+}
+
+/** Said over what is shown when the last read of it failed. */
+export function Stale({ again }: { again: () => void }) {
+  return (
+    <p className="flex shrink-0 items-center gap-3 border-b border-border border-l-[3px] border-l-warning bg-card px-4 py-2 text-xs text-warning" role="status" data-testid="stale">
+      {CHAT.outOfDate}
+      <button type="button" className="link-action ml-auto" onClick={again}>{CHAT.tryAgain}</button>
+    </p>
   );
 }

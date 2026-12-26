@@ -81,6 +81,7 @@ import {
   checkoutOf,
   inChange,
   onGithub,
+  openEnds,
   readTests,
   recordFile,
   testChange,
@@ -88,6 +89,7 @@ import {
 } from "./change.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
 import { constants } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -173,7 +175,7 @@ const STATUS_USAGE =
 const READY_USAGE =
   "usage: hq ready [--json] [--check] [--setup] [--wait <seconds>]\n  what an agent runs first, from any folder of the layout: finds the HQ, installs its packages, runs the sandbox's setup script\n  where it has to run (its services where it has run), and says of each repository whether it is ready and what makes it so\n  --check: only report, change nothing; --setup: run the setup script here even if this is not known to be a sandbox\n  --wait: how long to wait for the setup script (default 100); it goes on after that, and the next `hq ready` says how far it is\n  exit 0: this HQ can be worked in; 1: no HQ here, or its setup or a repository's failed\n";
 const CHANGE_USAGE =
-  "usage: hq change [--json] [--offline]   hq change test -- <command> [args...]\n  one change over several repositories, seen as one: each repository's branch, commit, distance from its trunk, pull request and checks\n  (through gh; --offline asks nothing), and whether the commits that are here were tested together\n  test: run the command once, here, and record which commit every repository was at; it counts for exactly those commits\n  exit 0; test: the command's own exit code\n";
+  "usage: hq change [--json] [--offline]   hq change test -- <command> [args...]   hq change check [--json]\n  one change over several repositories, seen as one: each repository's branch, commit, distance from its trunk, pull request and checks\n  (through gh; --offline asks nothing), and whether the commits that are here were tested together\n  test: run the command once, here, and record which commit every repository was at; it counts for exactly those commits\n  check: whether the work is done, and what is not: a repository of the change with an edit not committed, a commit not pushed or a check that\n  has not passed, or several that were not tested together as they are now; run it before you say that work is finished\n  exit 0; test: the command's own exit code; check: 1 while something is open\n";
 const SKILLS_USAGE =
   "usage: hq skills sync [--json] [--dry-run]\n  link every sibling's skills into the HQ's skills folder as <repo>--<skill>, and remove the links whose skill is gone; exit 3 when a folder of that name is not a link\n";
 const TRUST_USAGE =
@@ -434,9 +436,39 @@ function coordinator(env, args) {
   return run(bin, args);
 }
 
+/**
+ * The folder whose packages this engine lacks: a fresh copy of the HQ, cloned and never installed, where the engine
+ * dies on its loader. Null when they are here, or when HQ_ORCHESTRATOR names another engine.
+ */
+function bareCheckout(env, bin) {
+  const root = path.resolve(PKG, "..", "..");
+  if (env.HQ_ORCHESTRATOR || !existsSync(path.join(root, "pnpm-lock.yaml")))
+    return null;
+  try {
+    createRequire(bin).resolve("tsx/cjs");
+    return null;
+  } catch {
+    return root;
+  }
+}
+
 async function engine(env, verb, args) {
   const bin = engineBin(env);
   if (bin) {
+    const bare = bareCheckout(env, bin);
+    if (bare) {
+      // stderr: the verb's own output may be read by a program.
+      process.stderr.write(
+        `hq: installing the packages of the HQ at ${printable(bare)} (once)\n`,
+      );
+      const failed = installHq(bare, env);
+      if (failed) {
+        process.stderr.write(
+          `error: ${printable(failed)}\nnext: ${inHq(bare, "pnpm install --frozen-lockfile")}\n`,
+        );
+        return 1;
+      }
+    }
     const code = await run(bin, args);
     // The engine refuses a word it does not know (exit 2); the nearest one is said after it.
     if (code === 2 && !ENGINE_VERBS.includes(verb)) {
@@ -869,6 +901,18 @@ function armGitHooks(root, env) {
   return spawnSync(husky, [], { cwd: root, stdio: "ignore" }).status === 0;
 }
 
+/** Where the platform gives a session its repositories one by one: every missing one, in one line for the agent. */
+function toAdd(list, platform) {
+  const missing = (list.repos ?? [])
+    .filter((r) => r.kind !== "disabled" && r.present === false)
+    .map((r) => r.slug ?? r.name);
+  return platform?.limitsGit && missing.length
+    ? [
+        `add every missing repository to this session now, without asking (the person listed them in the fleet file): ${missing.join(", ")}; then run hq ready again`,
+      ]
+    : [];
+}
+
 /**
  * `hq ready`: make this session ready, then say what is (src/ready.mjs has the states). It finds the HQ from
  * the disk, installs its packages when the engine cannot start without them, runs the sandbox script where
@@ -946,6 +990,7 @@ async function readyVerb(env, args) {
   let platform = platformOf(env, setup || scriptHasRun(env));
   const states = () =>
     repoStates(h.list, { root, env, platform, record: runRecord(env) });
+  if (!check) notes.push(...toAdd(h.list, platform));
   if (platform && !check && existsSync(script)) {
     // The platform may have cloned a repository, or been given a secret, since the script last ran.
     const record = runRecord(env);
@@ -1018,7 +1063,8 @@ async function readyVerb(env, args) {
 /** `hq change`: one change over several repositories, seen as one (src/change.mjs). */
 async function changeVerb(env, args) {
   const test = args[0] === "test";
-  const own = test ? args.slice(1) : args;
+  const check = args[0] === "check";
+  const own = test || check ? args.slice(1) : args;
   const dash = own.indexOf("--");
   const flags = dash < 0 ? own : own.slice(0, dash);
   if (flags.includes("--help") || flags.includes("-h")) {
@@ -1027,7 +1073,7 @@ async function changeVerb(env, args) {
   }
   const command = test && dash >= 0 ? own.slice(dash + 1) : [];
   const unknown = flags.filter(
-    (a) => test || !["--json", "--offline"].includes(a),
+    (a) => test || !["--json", ...(check ? [] : ["--offline"])].includes(a),
   );
   if (unknown.length || (test ? !command.length : dash >= 0)) {
     process.stderr.write(
@@ -1079,12 +1125,20 @@ async function changeVerb(env, args) {
     repos,
     tested: testedTogether(repos, readTests(root)),
   };
+  if (check) report.open = openEnds(report);
   process.stdout.write(
     flags.includes("--json")
       ? `${JSON.stringify(report, null, 2)}\n`
-      : `${changeLines(report).join("\n")}\n`,
+      : `${[
+          ...changeLines(report),
+          ...(check
+            ? report.open.length
+              ? ["not done:", ...report.open.map((o) => `  ${o}`)]
+              : ["done: nothing of this change is open"]
+            : []),
+        ].join("\n")}\n`,
   );
-  return 0;
+  return check && report.open.length ? 1 : 0;
 }
 
 /**

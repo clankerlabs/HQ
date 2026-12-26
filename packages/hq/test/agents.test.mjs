@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -14,6 +15,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   agentChecks,
   checkoutState,
@@ -524,4 +526,21 @@ test("a platform's own file that differs from a fresh render is stale", () => {
   assert.deepEqual(said(), ["ok"]);
   write(f.hq.dir, adapter, '{"install":"old"}\n');
   assert.deepEqual(said(), ["warn"]);
+});
+
+test("the worker a lead agent starts in each repository is the same in every tool's own file", () => {
+  const top = path.join(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "../../..",
+  );
+  const read = (f) => readFileSync(path.join(top, f), "utf8");
+  const claude = read(".claude/agents/repo-worker.md");
+  assert.equal(read(".agents/agents/repo-worker.md"), claude);
+  const [, description, body] =
+    /^---\nname: repo-worker\ndescription: (.*)\n---\n\n([^]*)$/.exec(claude);
+  assert.equal(
+    read(".codex/agents/repo-worker.toml"),
+    `name = "repo-worker"\ndescription = "${description}"\ndeveloper_instructions = """\n${body}"""\n`,
+  );
+  assert.match(body, /\.agents\/worker\.md/);
 });

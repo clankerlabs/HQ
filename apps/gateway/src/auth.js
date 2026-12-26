@@ -78,6 +78,7 @@ import { webSession } from "./web-session.machine.js";
 import { connection } from "./connection.machine.js";
 import { DONE_MS, KEY_RE, PENDING_MS, idempotency, idempotencyState } from "./idempotency.machine.js";
 import { step } from "../lib/machine-kit.mjs";
+import { PUSH_SCHEMA, pushStoreOp } from "./push.js";
 import { PEERS_SCHEMA, peerNextSweep, peerStoreOp, peerSweep } from "../lib/peers/store.mjs";
 // Re-exported for the modules that read them from here.
 ;
@@ -625,6 +626,7 @@ export class Auth {
       this.sql.exec(SCHEMA);
       this.sql.exec(FRONTENDS_SCHEMA);
       this.sql.exec(PEERS_SCHEMA);
+      this.sql.exec(PUSH_SCHEMA);
       migrateConnections(this.sql);
       migratePeople(this.sql);
       migrateGuests(this.sql);
@@ -1284,6 +1286,8 @@ export class Auth {
       if (op === "revoke_add" || op === "revoke_failed") await this.armSweep(now);
       return Response.json(out);
     }
+    const push = await pushStoreOp(this, op, a, now);
+    if (push) return push;
     const front = await frontendStoreOp(this, op, a, now);
     if (front) return front;
     const peers = await peerStoreOp(this, op, a, now);

@@ -5,6 +5,12 @@ What stays the same between releases, and how a removal is announced, is in
 [docs/stability.md](docs/stability.md). To take a release into a copy you run, see
 [UPGRADING.md](UPGRADING.md).
 
+## v3.9.0 (2026-12-26)
+
+- feat(examples): every example runs the gateway image v3.9.0
+- docs(fleet): a fresh HQ installs its packages by itself
+- docs(gateway): a simpler web app, with alerts on a closed phone
+
 ## v3.7.1 (2026-12-25)
 
 Maintenance and fixes.

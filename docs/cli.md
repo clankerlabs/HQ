@@ -1221,6 +1221,7 @@ repository's failed.
 ```sh
 hq change [--json] [--offline]
 hq change test -- <command> [args...]
+hq change check [--json]
 ```
 
 `change` shows one piece of work that spans repositories as one. For every repository that holds a commit or an edit its trunk does not, it
@@ -1232,6 +1233,10 @@ the state of its checks. GitHub is asked through `gh` with your own sign-in; `--
 whether the commits that are here now were tested together, or which repository moved since. It counts for exactly those commits: a run over
 an edit that is not committed proves nothing about them and is not counted. The record is `hq-change-tests.json` in the HQ checkout's `.git` folder: this
 machine's own, never in a commit. The command is kept in it, so do not put a secret on its command line.
+
+`change check` is the last command of the work. It exits `0` when nothing of the change is open and `1` with a line for each thing that is: an edit
+not committed, a commit not pushed, a check that failed, runs or could not be read, or several repositories that were not tested together as they are now.
+A repository whose commits are on its trunk is no part of the change any more.
 
 ## Status and doctor
 

@@ -39,7 +39,9 @@ function sh(cwd: string, args: string[], env: Record<string, string> = {}) {
 }
 
 /** A fixture repository at one tagged commit. `files` maps path -> content (or {exec, content}, or {link: target}). */
-type FixtureFile = string | { exec?: boolean; content?: string; link?: string };
+type FixtureFile =
+  | string
+  | { exec?: boolean; content?: string | Buffer; link?: string };
 
 function fixture(
   files: Record<string, FixtureFile>,
@@ -134,6 +136,30 @@ test("exports the classified tree: exports carried, excluded left out, templates
       "the executable bit survives",
     );
     assert.match(r.source, /^[0-9a-f]{40}$/);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("an added file that is not text is carried byte for byte", () => {
+  const picture = Buffer.from([0x47, 0x49, 0x46, 0x00, 0xff, 0xfe, 0x80, 0x0a]);
+  const repo = fixture(
+    { ...FILES, "replicas/hq/public/demo.gif": { content: picture } },
+    {
+      ...MANIFEST,
+      add: { ...MANIFEST.add, "demo.gif": "replicas/hq/public/demo.gif" },
+    },
+  );
+  try {
+    const out = tmpOut();
+    exportRevision({
+      cwd: repo,
+      rev: "v1.0.0",
+      owner: "acme",
+      apiOrigin: "https://api.acme.example",
+      out,
+    });
+    assert.deepEqual(readFileSync(path.join(out, "demo.gif")), picture);
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }

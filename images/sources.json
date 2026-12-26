@@ -64,7 +64,11 @@
     "gateway": {
       "github.com": "sign-in with GitHub (OAuth)",
       "api.github.com": "the GitHub App: installation tokens, push access, the people it admits",
-      "token.actions.githubusercontent.com": "the keys that verify a workflow's OIDC token"
+      "token.actions.githubusercontent.com": "the keys that verify a workflow's OIDC token",
+      "*.push.apple.com": "an alert for a closed phone or browser: the push service of the browser's maker (Safari)",
+      "fcm.googleapis.com": "an alert for a closed phone or browser: the push service of the browser's maker (Chrome)",
+      "*.push.services.mozilla.com": "an alert for a closed phone or browser: the push service of the browser's maker (Firefox)",
+      "*.notify.windows.com": "an alert for a closed phone or browser: the push service of the browser's maker (Edge)"
     }
   }
 }

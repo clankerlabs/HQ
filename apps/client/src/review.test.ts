@@ -61,7 +61,7 @@ const FILES = [
   { path: 'config/.env', status: 'M', added: 1, removed: 1 },
 ];
 
-test('the list in three sections: what waits on me, the rest still open, the closed ones; newest change first', () => {
+test('the list in three sections: what waits on me, what is in progress, what is done; newest change first', () => {
   const g = groupReviews([
     { id: 'a', state: 'open', needs_me: false, updated_at: 1 },
     { id: 'b', state: 'open', needs_me: true, updated_at: 5 },
@@ -73,9 +73,9 @@ test('the list in three sections: what waits on me, the rest still open, the clo
     { id: '', state: 'open' },
   ]);
   assert.deepEqual(g.needs.map((r) => r.id), ['d', 'b']);
-  assert.deepEqual(g.open.map((r) => r.id), ['e', 'a'], 'approved and not closed is still open');
-  assert.deepEqual(g.closed.map((r) => r.id), ['c', 'f'], 'a closed one waits on nobody');
-  assert.deepEqual(groupReviews(undefined), { needs: [], open: [], closed: [] });
+  assert.deepEqual(g.open.map((r) => r.id), ['a']);
+  assert.deepEqual(g.done.map((r) => r.id), ['c', 'e', 'f'], 'an approved one is decided, and a closed one waits on nobody');
+  assert.deepEqual(groupReviews(undefined), { needs: [], open: [], done: [] });
 });
 
 test('only a person decides: an agent signed in is offered nothing; each state offers its next steps', () => {

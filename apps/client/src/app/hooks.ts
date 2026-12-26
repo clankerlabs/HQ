@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { boardPath, type BoardPathOptions } from '@/view.ts';
+import { needsHomeScreen } from '@/notify-state.ts';
 import type { AppSettings } from './AppContext.tsx';
 
 /** The address of a board's page (or channel); the app's root while no board is open. */
@@ -136,6 +137,12 @@ export function useCopy(ms = 1500): [boolean, (text: string) => Promise<boolean>
     [ms],
   );
   return [copied, copy];
+}
+
+/** An iPhone or iPad with the app in a browser tab: it gives notifications only from the Home Screen. */
+export function mustInstall(): boolean {
+  const nav = globalThis.navigator as Navigator & { standalone?: boolean };
+  return needsHomeScreen({ userAgent: nav.userAgent, touchPoints: nav.maxTouchPoints || 0, standalone: nav.standalone === true || Boolean(globalThis.matchMedia?.('(display-mode: standalone)').matches) });
 }
 
 /** The browser's notification permission, or 'unsupported'. */

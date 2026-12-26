@@ -6,7 +6,10 @@
 //     the visible part of the screen;
 //   - a long press on a message opens its actions; the + in the composer opens
 //     what else a message can carry; a draft survives leaving the channel;
-//     the thread is its own screen with the message it hangs from pinned.
+//     the thread is its own screen with the message it hangs from pinned;
+//   - every main screen passes the phone audit (e2e/phone-audit.ts), on the smallest iPhone and on a usual one;
+//   - an alert that arrives through the service worker is shown, and a tap on it opens its thread;
+//   - Safari on an iPhone, which has no alerts in a tab, says how to get them.
 //
 // "Keyboard up" is made two ways, because Chromium and iOS differ:
 //   resize   the window is 390x420 (what Android's browser does)
@@ -27,6 +30,7 @@ import type { Browser, BrowserContext, Locator, Page } from 'playwright';
 
 import { launchBrowser, startHarness, CLIENT } from './harness.ts';
 import type { Harness } from './harness.ts';
+import { auditPhone } from './phone-audit.ts';
 import { SERVICE, startService } from './fake-service.ts';
 import type { FakeService } from './fake-service.ts';
 
@@ -358,5 +362,79 @@ test('on a phone: a long press opens the message actions, the + opens what a mes
   await page.locator(id('composer-send')).tap();
   await page.locator(id('msg-body')).filter({ hasText: 'now sent' }).waitFor({ timeout: WAIT });
   assert.equal(await page.locator(id('composer')).inputValue(), '');
+  await context.close();
+});
+
+test('every main screen fits a phone: nothing slides sideways, is too small to tap or makes iOS zoom in', async () => {
+  const board = h.board('ada');
+  const root = await board.post('runs', 'a thread with [a link](https://example.test) and `code`');
+  await board.reply(root.id, 'a reply');
+  const { context, page } = await phone();
+  const wrong: string[] = [];
+  const screens: [string, string][] = [
+    ['/boards/e2e', 'sidebar'],
+    ['/boards/e2e/c/runs', 'thread-row'],
+    [`/boards/e2e/c/runs?thread=${root.id}`, 'thread-composer'],
+    ['/boards/e2e/inbox', 'inbox'],
+    ['/work', 'work'],
+    ['/agents', 'agents'],
+    ['/settings', 'settings'],
+  ];
+  for (const size of [{ width: 375, height: 667 }, PHONE]) {
+    await page.setViewportSize(size);
+    for (const [to, seen] of screens) {
+      await page.goto(`${h.appUrl}${to}`);
+      await page.locator(id(seen)).first().waitFor({ timeout: WAIT });
+      for (const line of await auditPhone(page)) wrong.push(`${to} at ${size.width}: ${line}`);
+    }
+  }
+  assert.deepEqual(wrong, []);
+  await context.close();
+});
+
+test('an alert is shown with the app in the background, and a tap on it opens its thread', async () => {
+  const root = await h.board('ada').post('runs', 'the thread an alert is about');
+  const { context, page } = await phone();
+  await context.grantPermissions(['notifications'], { origin: h.appUrl });
+  await page.goto(`${h.appUrl}/settings`);
+  await page.locator(id('settings')).waitFor({ timeout: WAIT });
+  await page.evaluate(() => navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready));
+  const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker', { timeout: WAIT }));
+  const path = `/boards/e2e/c/runs?thread=${root.id}`;
+  const said = await worker.evaluate(
+    async (note) => {
+      // The worker's own globals: this file is typed for a page.
+      const sw = globalThis as unknown as { registration: ServiceWorkerRegistration; clients: { matchAll: unknown }; dispatchEvent(e: Event): boolean };
+      const make = (name: string, init: object) => new (globalThis as unknown as Record<string, new (type: string, init: object) => Event>)[name === 'push' ? 'PushEvent' : 'NotificationEvent']!(name, init);
+      // As in the background: no window of the app has the focus.
+      sw.clients.matchAll = ((all: (o: object) => Promise<object[]>) => async (o: object) => (await all(o)).map((w) => new Proxy(w, { get: (t, k) => (k === 'focused' ? false : typeof Reflect.get(t, k, t) === 'function' ? Reflect.get(t, k, t).bind(t) : Reflect.get(t, k, t)) })))((sw.clients.matchAll as (o: object) => Promise<object[]>).bind(sw.clients));
+      sw.dispatchEvent(make('push', { data: JSON.stringify({ web_push: 8030, notification: note }) }));
+      let shown: Notification[] = [];
+      for (let i = 0; i < 100 && !shown.length; i += 1) {
+        await new Promise((r) => setTimeout(r, 50));
+        shown = await sw.registration.getNotifications();
+      }
+      const [notification] = shown;
+      if (!notification) return null;
+      const { title, body } = notification;
+      sw.dispatchEvent(make('notificationclick', { notification }));
+      return { title, body };
+    },
+    { title: 'Claude Code wants your OK', body: 'Open to answer', tag: 'x', navigate: `${h.appUrl}${path}` },
+  );
+  assert.deepEqual(said, { title: 'Claude Code wants your OK', body: 'Open to answer' });
+  await page.waitForURL((u) => `${u.pathname}${u.search}` === path, { timeout: WAIT });
+  await page.locator(id('thread-composer')).waitFor({ timeout: WAIT });
+  await context.close();
+});
+
+test('Safari on an iPhone says how to get alerts: from the Home Screen', async () => {
+  const userAgent = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Mobile/15E148 Safari/604.1';
+  const context = await browser.newContext({ viewport: PHONE, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent });
+  await context.addCookies([{ name: 'e2e_user', value: 'ada', url: h.appUrl }]);
+  const page = await context.newPage();
+  await page.goto(`${h.appUrl}/settings`);
+  await page.locator(id('settings')).filter({ hasText: /Add to Home Screen/ }).waitFor({ timeout: WAIT });
+  await shot(page, 'iphone-alerts');
   await context.close();
 });

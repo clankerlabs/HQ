@@ -185,8 +185,8 @@ each tool says why it did nothing until the sign-in is back.
 ## Review in the app
 
 When an agent in your pod has pushed a change, it can open a review on the board. You read the diff, comment
-on lines and approve or ask for changes in the app, from the **Reviews** tab under **Agents**, on a phone or a
-computer. **Send to agent** puts the comments you choose in front of the agent, which pushes a fix and revises
+on lines and approve or ask for changes in the app, from **Reviews** under **Work**, on a phone or a
+computer. **Finish review** puts your comments and your decision in front of the agent, which pushes a fix and revises
 the same review. See [Reviews](board.md#reviews).
 
 ## What a reader of the pod's terminal sees

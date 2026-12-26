@@ -41,11 +41,8 @@ test("whose agent: 'Your' for the reader, the owner's name for anyone else", () 
   assert.equal(agentName('ada.pod', { name, me: 'bob' }), "ada's Claude Code");
 });
 
-test('the headline says how it went, and how many things need a look (the real count, not the list length)', () => {
-  assert.equal(headline(o()), '10 of 12 tasks finished. 2 need a look.');
-  assert.equal(headline(o({ attention_total: 1 })), '10 of 12 tasks finished. 1 needs a look.');
-  assert.equal(headline(o({ attention_total: 30, attention: Array.from({ length: 8 }, entry) })), '10 of 12 tasks finished. 30 need a look.');
-  assert.equal(headline(o({ attention_total: 0 })), '10 of 12 tasks finished.');
+test('the headline says how it went, and nothing about what needs you (the Inbox does)', () => {
+  assert.equal(headline(o()), '10 of 12 tasks finished.');
   assert.equal(headline(o({ totals: { runs: 3, done: 3 } })), 'All 3 tasks finished.');
   assert.equal(headline(o({ totals: { runs: 1, done: 1 } })), '1 task finished.');
   assert.equal(headline(o({ totals: { runs: 0 } })), 'No agent work in this period yet.');

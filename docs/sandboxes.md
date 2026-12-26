@@ -147,7 +147,7 @@ What differs between the cloud sandboxes:
 
 |                         | Claude Code on the web                             | Codex cloud                              | Antigravity remote agents                       |
 | ----------------------- | -------------------------------------------------- | ---------------------------------------- | ----------------------------------------------- |
-| Several repositories    | Selected for the session, or added by the agent    | Selected for the environment             | Added to the project, under one GitHub owner    |
+| Several repositories    | Selected for the session, or added by the agent    | `hq ready` clones what your access opens | Added to the project; `hq ready` clones others  |
 | What runs the setup     | The setup script, cached when it ends within 5 min | The Install script, then the Start skill | `install`, then `terminals`, in a fresh machine |
 | A credential for a host | A network secret; the platform's proxy adds it     | Not held: the token stays a token        | Not held: the token stays a token               |
 | Containers              | An engine is installed; the script starts it       | No daemon: the services run natively     | As the machine has it: the script detects it    |
@@ -161,8 +161,7 @@ through the link `.claude/skills`), and in that folder the siblings' skills as `
 (`hq skills sync`). So a session has to start in the HQ, with the other repositories of the fleet as folders next to
 it (`../<name>`), the layout of a pod; where it cannot, the folder it starts in is given pointer files to the HQ.
 
-1. **Select the HQ for the session.** Two ways, by what the platform's git access allows (it is limited to the
-   repositories selected for the session, and a setup script cannot widen it):
+1. **Select the HQ for the session.** Two ways, and the agent reaches [every repository of the fleet](#every-repository-of-the-fleet) in both:
    - **The HQ alone.** The session starts in the HQ, and every tool reads its rules, skills and hooks from the folder
      it is in. The setup script cannot clone the siblings (their clone is refused: `could not read Username`), so the
      agent's first turn adds each sibling to the session (in Claude Code on the web and in a Claude project thread, the
@@ -216,6 +215,18 @@ a repository for later and goes on.
 A sandbox and a pod on your own host are made from the same files: the dev-container files, their pinned service
 images, their exports and their hooks. Run a pod where you have a host; run the script where the platform gives you a
 sandbox instead.
+
+## Every repository of the fleet
+
+The fleet file lists your repositories once, and an agent works in all of them with the GitHub access its platform already has.
+There is no token to make and nothing to set up in the HQ. `hq ready` clones every repository git can reach and names the rest.
+
+- **Claude Code**: the agent adds the missing repositories to its session, all at once and without asking, then runs `hq ready` again.
+- **Codex cloud**: git has your GitHub permissions, so `hq ready` clones the rest of the fleet. An environment that limits git to its
+  selected repositories (a setting of its network access) reaches only those.
+- **Antigravity**: the project's repositories are cloned with your GitHub sign-in, and `hq ready` clones any other that git reaches.
+
+An agent works with your permissions and can push what you can. If a push to a branch deploys, protect that branch with GitHub's rules.
 
 ## Secrets in a sandbox
 

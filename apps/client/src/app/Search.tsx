@@ -15,15 +15,15 @@ import { plural } from '@/view.ts';
 import { useChat, type BoardThread } from '@/chat/ChatProvider.tsx';
 import { NameOf, Who } from '@/chat/Identity.tsx';
 import { useApp } from './AppContext.tsx';
-import { boardAt, messageOf } from './hooks.ts';
-import { List, Screen } from './Screen.tsx';
+import { boardAt } from './hooks.ts';
+import { List, Screen, Unread } from './Screen.tsx';
+import { useRead } from './useRead.ts';
 import { StatePanel } from '@clankerlabs/common/ui';
 
-/** What a search ran with and found: the threads, or why not. */
+/** What a search ran with and found. */
 interface Ran {
   q: string;
-  results?: BoardThread[];
-  error?: string;
+  results: BoardThread[];
 }
 
 /** The query, marked in a line of text (as text: no markup is built from a message). */
@@ -43,27 +43,17 @@ export function Search() {
   const { state, me, board, actions } = useChat();
   const initial = new URLSearchParams(useSearch()).get('q') || '';
   const [q, setQ] = useState(initial);
-  const [ran, setRan] = useState<Ran | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const run = async (text: string) => {
-    const t = text.trim().slice(0, 200);
-    if (!t || !actions) return;
-    setBusy(true);
-    try {
-      const r = await actions.search(t);
-      // Newest first: the board answers them oldest first.
-      setRan({ q: t, results: ((r && r.threads) || []).filter((x) => x && x.message).reverse() });
-    } catch (e) {
-      setRan({ q: t, error: messageOf(e) });
-    } finally {
-      setBusy(false);
-    }
-  };
-  useEffect(() => {
-    setQ(initial);
-    if (initial) run(initial);
-  }, [initial, actions]);
+  // The address is what is searched for: a new one is a new search, and a slow answer to an old one is dropped.
+  const text = initial.trim().slice(0, 200);
+  const read = useRead(
+    text && actions
+      ? // Newest first: the board answers them oldest first.
+        async (): Promise<Ran> => ({ q: text, results: ((await actions.search(text)).threads || []).filter((x) => x && x.message).reverse() })
+      : null,
+    [text, actions],
+  );
+  const ran = read.data;
+  useEffect(() => setQ(initial), [initial]);
 
   return (
     <Screen title={CHAT.searchTitle} testID="search" back={boardAt(board)}>
@@ -71,14 +61,14 @@ export function Search() {
         className="relative border-b border-border p-3"
         onSubmit={(e) => {
           e.preventDefault();
-          navigate(boardAt(board, { page: 'search', q: q.trim() }), { replace: true });
-          run(q);
+          if (q.trim() === initial.trim()) read.again();
+          else navigate(boardAt(board, { page: 'search', q: q.trim() }), { replace: true });
         }}
       >
         <SearchIcon className="pointer-events-none absolute top-1/2 left-6 size-4 -translate-y-1/2 text-dim" />
         <Input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={CHAT.searchPlaceholder} aria-label={CHAT.searchPlaceholder} data-testid="search-input" enterKeyHint="search" className="pl-9" />
       </form>
-      {ran && ran.results && ran.results.length ? (
+      {ran && ran.results.length ? (
         <List testID="search-results">
           {ran.results.map((t) => {
             const m = t.message;
@@ -116,14 +106,12 @@ export function Search() {
             );
           })}
         </List>
+      ) : ran ? (
+        <StatePanel testID="search-none" title={CHAT.searchNone(ran.q)} actions={[{ label: CHAT.backHome, variant: 'default', testID: 'search-home', onPress: () => navigate(boardAt(board)) }]} />
+      ) : read.state === 'idle' ? (
+        <StatePanel testID="search-hint" title={CHAT.searchTitle} body={CHAT.searchHint} />
       ) : (
-        <StatePanel
-          testID={ran ? 'search-none' : 'search-hint'}
-          busy={busy}
-          title={ran ? (ran.error ? ran.error : CHAT.searchNone(ran.q)) : CHAT.searchTitle}
-          body={ran ? null : CHAT.searchHint}
-          actions={ran ? [{ label: CHAT.backHome, variant: 'default', testID: 'search-home', onPress: () => navigate(boardAt(board)) }] : []}
-        />
+        <Unread read={read} testID="search-reading" />
       )}
     </Screen>
   );

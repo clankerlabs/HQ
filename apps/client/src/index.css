@@ -112,6 +112,55 @@
   }
 }
 
+/*
+ * A finger is wider than a mouse. On a touch screen every control takes a tap over at least 44 by 44
+ * pixels (Apple's smallest target): a button and a field are that high, and one that is drawn small on
+ * purpose (a word that does something, a switch) takes the tap around it. A field is never under 16px
+ * there: iOS zooms the page into one that is. Unlayered, so it wins over a size written on the control.
+ * e2e/phone-audit.ts measures all of it on every screen.
+ */
+@media (pointer: coarse) {
+  [data-slot="button"],
+  [role="radio"],
+  summary,
+  select,
+  input:not([type="checkbox"], [type="radio"], [type="file"]),
+  .tap-row {
+    min-height: 2.75rem;
+  }
+  [data-slot="button"] {
+    min-width: 2.75rem;
+  }
+  summary {
+    align-content: center;
+  }
+  select,
+  textarea,
+  input:not([type="checkbox"], [type="radio"], [type="file"]) {
+    font-size: 1rem;
+  }
+  input[type="checkbox"] {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+  .link-action,
+  .tap,
+  [data-slot="switch"] {
+    position: relative;
+  }
+  .link-action::after,
+  .tap::after,
+  [data-slot="switch"]::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, 2.75rem);
+    height: 2.75rem;
+    transform: translate(-50%, -50%);
+  }
+}
+
 /* The two sizes written in pixels beside them (messages, rows): the same two steps. */
 .text-\[15px\] {
   font-size: 1rem;

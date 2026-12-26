@@ -949,6 +949,23 @@ maybe("fleet run", () => {
     ).toBe("# Rules\n\na\n\n# Task\n\nb\n");
   });
 
+  it("finds the rules and the skills at the root of a repository that keeps them there, as a copy of `hq` does", async () => {
+    const run = () =>
+      cli(
+        ...["fleet", "run", "--fleet", file, "--task", task],
+        ...["--skill", "checklist", "--dry-run"],
+      );
+    const inside = await run();
+    fs.renameSync(
+      path.join(hqDir, ".agents"),
+      path.join(hqDir, "..", ".agents"),
+    );
+    const around = await run();
+    expect(around.err).toBe("");
+    expect(around.code).toBe(0);
+    expect(around.out).toBe(inside.out);
+  });
+
   it("starts each sibling's worker in its checkout with the prompt as text or as a file, nothing on standard input, and keeps prompt and log", async () => {
     const r = await cli(
       "fleet",

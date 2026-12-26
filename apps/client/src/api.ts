@@ -516,6 +516,11 @@ function createApi({ fetch: f }: { fetch?: FetchLike } = {}) {
     hooks: (ws: string) => get<{ hooks?: Hook[] }>(w(ws, '/hooks')),
     createHook: (ws: string, { channel, name }: { channel: string; name: string }) => post<Hook & { url: string }>(w(ws, '/hooks'), { channel, name }),
     revokeHook: (ws: string, id: string) => del(w(ws, `/hooks/${enc(id)}`)),
+    // Alerts on this device with the app closed (src/app/push.ts): the key to subscribe with, and this device
+    // added or taken away.
+    pushKey: (ws: string) => get<{ key: string }>(w(ws, '/push')),
+    pushAdd: (ws: string, subscription: PushSubscriptionJSON, app: string) => post(w(ws, '/push'), { subscription, app }),
+    pushDrop: async (ws: string, endpoint: string) => (await call('DELETE', w(ws, '/push'), { endpoint })).data,
     // Signing MY agents in: the code the sign-in page showed, handed to the
     // gateway for the agent to read once. `ask` is the id of the board message
     // that asked. The code goes nowhere else: never into a board message.

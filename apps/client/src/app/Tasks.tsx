@@ -1,4 +1,4 @@
-// src/app/Tasks.tsx -- a board's tasks: a thread with a state, taken for a while by
+// src/app/Tasks.tsx -- Work's Tasks view, a board's tasks: a thread with a state, taken for a while by
 // one person or agent and finished or given back. Three lists (Open, Mine, Done);
 // a row says where the task is and what its person may do with it; a tap on the
 // words opens the thread. The rules of who may do what, and the claims this tab
@@ -8,7 +8,7 @@
 // Finishing and adding take text, so they are a full-screen page on a phone and
 // a dialog on a wide screen (components/ui/responsive-sheet.tsx).
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { Plus } from 'lucide-react';
 
 import { Button } from '@clankerlabs/common/ui';
@@ -22,10 +22,12 @@ import * as store from '@/chat-store.ts';
 import { TASKS } from '@/copy.ts';
 import { listFor, rowOf, type TaskRow, type TaskView } from '@/tasks.ts';
 import { duration } from '@/view.ts';
-import { useChat, type ChatActions } from '@/chat/ChatProvider.tsx';
+import { opened, useChat, type ChatActions } from '@/chat/ChatProvider.tsx';
 import { useApp } from './AppContext.tsx';
-import { boardAt, messageOf } from './hooks.ts';
-import { Screen } from './Screen.tsx';
+import { boardAt, useNow } from './hooks.ts';
+import { Stale, Unread } from './Screen.tsx';
+import { useRead } from './useRead.ts';
+import { useSubmit } from './useSubmit.ts';
 
 const VIEWS: readonly TaskView[] = ['open', 'mine', 'done'];
 const STATE_WORDS: Readonly<Record<string, string | undefined>> = TASKS.state;
@@ -35,28 +37,17 @@ function FinishForm({ row, onDone }: { row: TaskRow; onDone: () => void }) {
   const { actions } = useChat();
   const [outcome, setOutcome] = useState<'done' | 'failed'>('done');
   const [text, setText] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const failing = outcome === 'failed';
   const epoch = row.held ? row.held.epoch : 0;
+  const { busy, error, run, edited } = useSubmit();
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (busy) return;
-    if (failing && !text.trim()) {
-      setError(TASKS.reasonNeeded);
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      if (!actions) throw new Error('no board');
-      if (failing) await actions.failTask(row.id, epoch, text.trim());
-      else await actions.finishTask(row.id, epoch, text.trim() || undefined);
-      onDone();
-    } catch (err) {
-      setError(messageOf(err));
-      setBusy(false);
-    }
+    const went = await run(async () => {
+      if (failing && !text.trim()) throw new Error(TASKS.reasonNeeded);
+      if (failing) await opened(actions).failTask(row.id, epoch, text.trim());
+      else await opened(actions).finishTask(row.id, epoch, text.trim() || undefined);
+    });
+    if (went) onDone();
   };
   return (
     <form id="finish-form" onSubmit={submit} className="flex min-h-0 flex-col gap-4" data-testid="finish-task">
@@ -67,7 +58,7 @@ function FinishForm({ row, onDone }: { row: TaskRow; onDone: () => void }) {
         value={outcome}
         onChange={(v) => {
           setOutcome(v);
-          setError(null);
+          edited();
         }}
         options={[
           { value: 'done', label: TASKS.done },
@@ -91,22 +82,11 @@ function NewTaskForm({ onDone }: { onDone: () => void }) {
   const channels = sb.channels.map((c) => c.path);
   const [channel, setChannel] = useState(channels[0] || '');
   const [text, setText] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const ready = !!channel && !!text.trim();
+  const { busy, error, run } = useSubmit();
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (busy || !ready) return;
-    setBusy(true);
-    setError(null);
-    try {
-      if (!actions) throw new Error('no board');
-      await actions.createTask(channel, text.trim());
-      onDone();
-    } catch (err) {
-      setError(messageOf(err));
-      setBusy(false);
-    }
+    if (ready && (await run(() => opened(actions).createTask(channel, text.trim())))) onDone();
   };
   return (
     <form id="new-task-form" onSubmit={submit} className="flex min-h-0 flex-col gap-4" data-testid="new-task">
@@ -139,16 +119,18 @@ function NewTaskForm({ onDone }: { onDone: () => void }) {
 interface RowProps {
   row: TaskRow;
   now: number;
-  busy: boolean;
-  problem: string | null;
   onOpen: () => void;
-  onTake: () => void;
   onFinish: () => void;
-  onGiveBack: () => void;
+  /** A call was refused: the board may have moved on (someone took it first), so the list is read again. */
+  onRefused: () => void;
 }
 
-function Row({ row, now, busy, problem, onOpen, onTake, onFinish, onGiveBack }: RowProps) {
-  const { state } = useChat();
+function Row({ row, now, onOpen, onFinish, onRefused }: RowProps) {
+  const { state, actions } = useChat();
+  const { busy, error: problem, run } = useSubmit();
+  const call = async (what: (a: ChatActions) => Promise<unknown>) => {
+    if (!(await run(() => what(opened(actions))))) onRefused();
+  };
   const holder = row.holder ? store.nameOf(state, store.handleOfActor(row.holder)) : '';
   const left = row.until ? duration(Math.max(0, Date.parse(row.until) - now)) : '';
   const detail = row.state === 'claimed' ? (row.mine ? TASKS.yoursFor(left) : TASKS.takenBy(holder)) : row.needs && row.state === 'waiting' ? TASKS.waitsFor(row.needs) : null;
@@ -168,13 +150,13 @@ function Row({ row, now, busy, problem, onOpen, onTake, onFinish, onGiveBack }: 
       {row.actions.some((a) => a !== 'lost') ? (
         <span className="flex flex-wrap gap-2">
           {row.actions.includes('take') ? (
-            <Button size="sm" disabled={busy} onClick={onTake} data-testid={`task-take-${row.id}`} className="pointer-coarse:h-11">{TASKS.take}</Button>
+            <Button size="sm" disabled={busy} onClick={() => call((a) => a.takeTask(row.id))} data-testid={`task-take-${row.id}`} className="pointer-coarse:h-11">{TASKS.take}</Button>
           ) : null}
           {row.actions.includes('finish') ? (
             <Button size="sm" disabled={busy} onClick={onFinish} data-testid={`task-finish-${row.id}`} className="pointer-coarse:h-11">{TASKS.finish}</Button>
           ) : null}
           {row.actions.includes('giveBack') ? (
-            <Button size="sm" variant="ghost" disabled={busy} onClick={onGiveBack} data-testid={`task-give-${row.id}`} className="pointer-coarse:h-11">{TASKS.giveBack}</Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => call((a) => a.giveBackTask(row.id, row.held ? row.held.epoch : 0))} data-testid={`task-give-${row.id}`} className="pointer-coarse:h-11">{TASKS.giveBack}</Button>
           ) : null}
         </span>
       ) : null}
@@ -187,68 +169,26 @@ export function Tasks() {
   const { navigate } = useApp();
   const { state, board, actions } = useChat();
   const [view, setView] = useState<TaskView>('open');
-  const [phase, setPhase] = useState<{ loading: boolean; error: string | null }>({ loading: true, error: null });
-  const [now, setNow] = useState(() => Date.now());
+  const now = useNow(15000); // a lease runs out while the page is open: the row says so without a reload
   const [finishing, setFinishing] = useState<TaskRow | null>(null);
   const [adding, setAdding] = useState(false);
-  const [busy, setBusy] = useState<string | null>(null); // the id of a task with a call out
-  const [problem, setProblem] = useState<{ id: string; text: string } | null>(null);
   const everything = view === 'done';
   const actor = state.me ? state.me.actor : null;
 
-  useEffect(() => {
-    if (!actions) return undefined;
-    let live = true;
-    setPhase({ loading: true, error: null });
-    actions
-      .loadTasks(everything)
-      .then(() => live && setPhase({ loading: false, error: null }))
-      .catch((e: unknown) => live && setPhase({ loading: false, error: messageOf(e) }));
-    return () => {
-      live = false;
-    };
-  }, [actions, everything]);
-
-  // A lease runs out while the page is open: the row says so without a reload.
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 15000);
-    return () => clearInterval(t);
-  }, []);
-
+  // The tasks land in the store; what is read here is only how the reading went.
+  const read = useRead(actions ? () => actions.loadTasks(everything) : null, [actions, everything]);
   const rows = listFor(state.messages, view, { me: actor, now }).map((m) => rowOf(m, { me: actor, claims: actions ? actions.taskClaims : null, now }));
 
-  const run = async (row: TaskRow, call: (a: ChatActions) => Promise<unknown>) => {
-    setBusy(row.id);
-    setProblem(null);
-    try {
-      if (!actions) throw new Error('no board');
-      await call(actions);
-    } catch (e) {
-      setProblem({ id: row.id, text: messageOf(e) });
-      // The board may have moved on (someone took it first): read it again.
-      actions?.loadTasks(everything).catch(() => {});
-    } finally {
-      setBusy(null);
-    }
-  };
-  const epochOf = (row: TaskRow) => (row.held ? row.held.epoch : 0);
-
   return (
-    <Screen
-      title={TASKS.title}
-      testID="tasks"
-      back={boardAt(board)}
-      loading={phase.loading && !rows.length}
-      error={phase.error && !rows.length ? phase.error : null}
-      actions={
-        <Button variant="ghost" size="icon" onClick={() => setAdding(true)} aria-label={TASKS.newTask} title={TASKS.newTask} data-testid="task-new">
-          <Plus className="size-5" />
+    <>
+      <div className="flex shrink-0 items-center justify-between gap-3 px-4 pb-3">
+        <Segmented label={TASKS.title} testID="tasks-tabs" value={view} onChange={setView} options={VIEWS.map((v) => ({ value: v, label: TASKS.tabs[v] }))} />
+        <Button variant="outline" size="sm" onClick={() => setAdding(true)} data-testid="task-new" className="pointer-coarse:h-11">
+          <Plus />
+          {TASKS.newTask}
         </Button>
-      }
-    >
-      <div className="shrink-0 px-4 py-3">
-        <Segmented grid label={TASKS.title} testID="tasks-tabs" value={view} onChange={setView} options={VIEWS.map((v) => ({ value: v, label: TASKS.tabs[v] }))} />
       </div>
+      {read.state === 'failed' && rows.length ? <Stale again={read.again} /> : null}
       {rows.length ? (
         <ul className="flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]" data-testid="task-list">
           {rows.map((row) => (
@@ -256,15 +196,14 @@ export function Tasks() {
               key={row.id}
               row={row}
               now={now}
-              busy={busy === row.id}
-              problem={problem && problem.id === row.id ? problem.text : null}
               onOpen={() => navigate(boardAt(board, { channel: row.channel, thread: row.id }))}
-              onTake={() => run(row, (a) => a.takeTask(row.id))}
               onFinish={() => setFinishing(row)}
-              onGiveBack={() => run(row, (a) => a.giveBackTask(row.id, epochOf(row)))}
+              onRefused={read.again}
             />
           ))}
         </ul>
+      ) : read.state !== 'ready' ? (
+        <Unread read={read} />
       ) : (
         <StatePanel testID="tasks-empty" title={TASKS.empty[view]} />
       )}
@@ -285,6 +224,6 @@ export function Tasks() {
           }}
         />
       </ResponsiveSheet>
-    </Screen>
+    </>
   );
 }

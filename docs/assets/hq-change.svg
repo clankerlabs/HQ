@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 664" width="1040" height="664" role="img" aria-label="A recording of hq ready and hq change in a terminal, over two repositories">
+<style>text{font:13px ui-monospace,SFMono-Regular,Menlo,Consolas,"DejaVu Sans Mono",monospace;fill:#d7dde5}.c{fill:#fff;font-weight:600}.g{fill:#4ade80}.d{fill:#8b98a9}.a{fill:#fbbf24}
+@keyframes l0{0%,0.00%{opacity:0}0.01%,100%{opacity:1}}#l0{animation:l0 28.7s linear infinite}
+@keyframes l1{0%,9.77%{opacity:0}9.78%,100%{opacity:1}}#l1{animation:l1 28.7s linear infinite}
+@keyframes l2{0%,9.94%{opacity:0}9.95%,100%{opacity:1}}#l2{animation:l2 28.7s linear infinite}
+@keyframes l3{0%,10.12%{opacity:0}10.13%,100%{opacity:1}}#l3{animation:l3 28.7s linear infinite}
+@keyframes l5{0%,17.09%{opacity:0}17.10%,100%{opacity:1}}#l5{animation:l5 28.7s linear infinite}
+@keyframes l6{0%,26.86%{opacity:0}26.87%,100%{opacity:1}}#l6{animation:l6 28.7s linear infinite}
+@keyframes l7{0%,27.04%{opacity:0}27.05%,100%{opacity:1}}#l7{animation:l7 28.7s linear infinite}
+@keyframes l8{0%,27.21%{opacity:0}27.22%,100%{opacity:1}}#l8{animation:l8 28.7s linear infinite}
+@keyframes l9{0%,27.39%{opacity:0}27.40%,100%{opacity:1}}#l9{animation:l9 28.7s linear infinite}
+@keyframes l10{0%,27.56%{opacity:0}27.57%,100%{opacity:1}}#l10{animation:l10 28.7s linear infinite}
+@keyframes l11{0%,27.74%{opacity:0}27.75%,100%{opacity:1}}#l11{animation:l11 28.7s linear infinite}
+@keyframes l12{0%,27.91%{opacity:0}27.92%,100%{opacity:1}}#l12{animation:l12 28.7s linear infinite}
+@keyframes l13{0%,28.08%{opacity:0}28.09%,100%{opacity:1}}#l13{animation:l13 28.7s linear infinite}
+@keyframes l14{0%,28.26%{opacity:0}28.27%,100%{opacity:1}}#l14{animation:l14 28.7s linear infinite}
+@keyframes l16{0%,42.21%{opacity:0}42.22%,100%{opacity:1}}#l16{animation:l16 28.7s linear infinite}
+@keyframes l17{0%,51.98%{opacity:0}51.99%,100%{opacity:1}}#l17{animation:l17 28.7s linear infinite}
+@keyframes l18{0%,52.16%{opacity:0}52.17%,100%{opacity:1}}#l18{animation:l18 28.7s linear infinite}
+@keyframes l19{0%,52.33%{opacity:0}52.34%,100%{opacity:1}}#l19{animation:l19 28.7s linear infinite}
+@keyframes l20{0%,52.51%{opacity:0}52.52%,100%{opacity:1}}#l20{animation:l20 28.7s linear infinite}
+@keyframes l21{0%,52.68%{opacity:0}52.69%,100%{opacity:1}}#l21{animation:l21 28.7s linear infinite}
+@keyframes l22{0%,53.95%{opacity:0}53.96%,100%{opacity:1}}#l22{animation:l22 28.7s linear infinite}
+@keyframes l24{0%,60.93%{opacity:0}60.94%,100%{opacity:1}}#l24{animation:l24 28.7s linear infinite}
+@keyframes l26{0%,66.86%{opacity:0}66.87%,100%{opacity:1}}#l26{animation:l26 28.7s linear infinite}
+@keyframes l27{0%,76.63%{opacity:0}76.64%,100%{opacity:1}}#l27{animation:l27 28.7s linear infinite}
+@keyframes l28{0%,76.80%{opacity:0}76.81%,100%{opacity:1}}#l28{animation:l28 28.7s linear infinite}
+@keyframes l29{0%,76.97%{opacity:0}76.98%,100%{opacity:1}}#l29{animation:l29 28.7s linear infinite}
+@media (prefers-reduced-motion:reduce){text{animation:none!important}}</style>
+<rect width="1040" height="664" rx="10" fill="#0f1720"/><circle cx="22" cy="20" r="5" fill="#3b4757"/><circle cx="40" cy="20" r="5" fill="#3b4757"/><circle cx="58" cy="20" r="5" fill="#3b4757"/>
+<text id="l0" class="c" x="20" y="58" xml:space="preserve"><tspan class="g">$</tspan> hq ready</text>
+<text id="l1" class="g" x="20" y="78" xml:space="preserve">api  ready</text>
+<text id="l2" class="g" x="20" y="98" xml:space="preserve">web  ready</text>
+<text id="l3" class="g" x="20" y="118" xml:space="preserve">ready: every repository</text>
+<text id="l5" class="c" x="20" y="158" xml:space="preserve"><tspan class="g">$</tspan> hq change check</text>
+<text id="l6" class="n" x="20" y="178" xml:space="preserve">api  main 530b830 feat: an order starts open</text>
+<text id="l7" class="d" x="20" y="198" xml:space="preserve">     1 ahead, 0 behind origin/main; not pushed</text>
+<text id="l8" class="n" x="20" y="218" xml:space="preserve">web  main 856637e feat: an order starts open</text>
+<text id="l9" class="d" x="20" y="238" xml:space="preserve">     1 ahead, 0 behind origin/main; not pushed</text>
+<text id="l10" class="n" x="20" y="258" xml:space="preserve">tested together: never (hq change test -- &lt;command&gt;)</text>
+<text id="l11" class="a" x="20" y="278" xml:space="preserve">not done:</text>
+<text id="l12" class="a" x="20" y="298" xml:space="preserve">  api: 530b830 is not pushed</text>
+<text id="l13" class="a" x="20" y="318" xml:space="preserve">  web: 856637e is not pushed</text>
+<text id="l14" class="n" x="20" y="338" xml:space="preserve">  tested together: never (hq change test -- &lt;command&gt;)</text>
+<text id="l16" class="c" x="20" y="378" xml:space="preserve"><tspan class="g">$</tspan> hq change test -- node --test --test-reporter=spec ../api/test/*.js ../web/test/*.js</text>
+<text id="l17" class="g" x="20" y="398" xml:space="preserve">✔ api: an order starts open (0.444812ms)</text>
+<text id="l18" class="g" x="20" y="418" xml:space="preserve">✔ web: shows the order the api makes (0.556002ms)</text>
+<text id="l19" class="n" x="20" y="438" xml:space="preserve">ℹ tests 2</text>
+<text id="l20" class="g" x="20" y="458" xml:space="preserve">ℹ pass 2</text>
+<text id="l21" class="n" x="20" y="478" xml:space="preserve">ℹ fail 0</text>
+<text id="l22" class="g" x="20" y="498" xml:space="preserve">hq change: passed, recorded with every repository's commit</text>
+<text id="l24" class="c" x="20" y="538" xml:space="preserve"><tspan class="g">$</tspan> git -C ../api push -q origin main &amp;&amp; git -C ../web push -q origin main</text>
+<text id="l26" class="c" x="20" y="578" xml:space="preserve"><tspan class="g">$</tspan> hq change check</text>
+<text id="l27" class="n" x="20" y="598" xml:space="preserve">no change: every checkout is at its trunk</text>
+<text id="l28" class="n" x="20" y="618" xml:space="preserve">not in the change: api, web</text>
+<text id="l29" class="g" x="20" y="638" xml:space="preserve">done: nothing of this change is open</text>
+</svg>

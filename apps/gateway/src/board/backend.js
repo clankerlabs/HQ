@@ -520,7 +520,7 @@ export function createBoardBackend(seam, options = {}) {
     );
     input.along?.(posted);
     const message = t.message(posted.index);
-    if (input.importedBy === undefined) options.posted?.({ channel, text: input.text, by: identity.author });
+    if (input.importedBy === undefined) options.posted?.({ id: message.id, root: re ?? message.id, channel, text: input.text, labels: input.labels ?? {}, by: identity.author, name: identity.actor.handle });
     return shownTo(view(message, actorMap(authorsOf([message])), readerFor(identity.principal.access, [message])), identity.principal.access, sent);
   }
 
@@ -626,6 +626,7 @@ export function createBoardBackend(seam, options = {}) {
     }
     recordSeen(identity);
     append("labels.changed", { id: message.id, thread: message.thread, set: set ?? {}, unset: unset ?? [], by: identity.author });
+    options.labelled?.({ id: message.id, root: message.re ?? message.id, channel: message.channel, labels: message.labels, by: message.by, startedAt: Date.parse(message.createdAt) }, set ?? {});
   }
 
   function writeChannel(identity, path) {
@@ -1258,6 +1259,8 @@ export function createBoardBackend(seam, options = {}) {
       }
       await watch.kick();
     },
+    /** What a principal may do now, by the board's grants: asked where no request of theirs is at hand. */
+    accessNow: (principal) => binding.accessNow(principal),
     /** Sets the alarm to the earliest timer the board holds: what a freshly built object calls. */
     rearm,
     /** Matches the events that landed since watchers were last run: what a freshly built object calls. */

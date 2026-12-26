@@ -7,18 +7,18 @@
 // An agent's own channel (`agents/<owner>/<agent>`) is a channel like any
 // other; whatever is written there is addressed to that agent.
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { ArrowLeft, Hash, MessageSquareReply, Settings, WifiOff, X } from 'lucide-react';
 
 import { Button } from '@clankerlabs/common/ui';
 import { cn } from '@clankerlabs/common/ui';
 import * as store from '@/chat-store.ts';
 import { rows } from '@/chat-view.ts';
-import { openFailure } from '@/open-state.ts';
 import { CHAT, SHARING } from '@/copy.ts';
 import { boardPath, plural, type BoardPathOptions } from '@/view.ts';
 import { useApp } from '@/app/AppContext.tsx';
 import { useNarrow } from '@/app/hooks.ts';
+import { useRead } from '@/app/useRead.ts';
 import { StatePanel } from '@clankerlabs/common/ui';
 import { opened, useChat } from './ChatProvider.tsx';
 import { Composer } from './Composer.tsx';
@@ -103,14 +103,9 @@ function ThreadPane({ channel, id }: { channel: string; id: string }) {
   const narrow = useNarrow();
   const { state, me, actions, board } = useChat();
   const { navigate } = useApp();
-  const [missing, setMissing] = useState<unknown>(null); // what was thrown opening it
-  const [attempt, setAttempt] = useState(0);
+  const read = useRead(actions ? () => actions.openThread(id) : null, [id, actions]);
   const known = state.messages[id];
   const root = known && known.re ? known.re : id;
-  useEffect(() => {
-    setMissing(null);
-    if (actions) actions.openThread(id).catch((e: unknown) => setMissing(e || new Error('')));
-  }, [id, actions, attempt]);
   const list = store.thread(state, root);
   const newest = list.at(-1)?.id ?? null;
   // Read up to its newest message, while I am looking (the inbox's read position).
@@ -125,14 +120,11 @@ function ThreadPane({ channel, id }: { channel: string; id: string }) {
   const first = list[0];
   const pinned = narrow && first && first.id === root ? first : null;
   const shown = pinned ? list.slice(1) : list;
-  if (missing && !list.length) {
+  if (!list.length) {
     const back = { label: CHAT.back, onPress: () => navigate(boardTo(board, { channel }), { replace: true }) };
     // Not there is final; a failed read has a way to try again.
-    return openFailure(missing) === 'retry' ? (
-      <StatePanel tone="warning" title={CHAT.couldNotLoad} detail={messageOf(missing)} testID="thread-retry" actions={[{ label: CHAT.tryAgain, onPress: () => setAttempt((n) => n + 1) }, back]} />
-    ) : (
-      <StatePanel tone="warning" title={CHAT.notHere} detail={messageOf(missing)} testID="thread-missing" actions={[back]} />
-    );
+    if (read.state === 'failed') return <StatePanel tone="warning" title={CHAT.couldNotLoad} detail={messageOf(read.error)} testID="thread-retry" actions={[{ label: CHAT.tryAgain, onPress: read.again }, back]} />;
+    if (read.state === 'missing') return <StatePanel tone="warning" title={CHAT.notHere} detail={messageOf(read.error)} testID="thread-missing" actions={[back]} />;
   }
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -157,8 +149,7 @@ export function Channel({ channel, thread }: { channel: string; thread?: string 
   const { remember, navigate } = useApp();
   const { state, me, board, actions, live, feed, side } = useChat();
   const list = state.lists[channel];
-  const [error, setError] = useState<unknown>(null); // what was thrown opening it
-  const [attempt, setAttempt] = useState(0);
+  const read = useRead(actions && board ? () => actions.openChannel(channel) : null, [channel, board, actions]);
 
   useEffect(() => {
     if (!actions) return undefined;
@@ -167,12 +158,8 @@ export function Channel({ channel, thread }: { channel: string; thread?: string 
   }, [channel, thread, actions]);
 
   useEffect(() => {
-    if (!actions) return;
-    if (!board) return;
-    remember({ board, last: boardPath(board, { channel }) }).catch(() => {});
-    setError(null);
-    actions.openChannel(channel).catch((e: unknown) => setError(e || new Error('')));
-  }, [channel, board, actions, attempt]);
+    if (actions && board) remember({ board, last: boardPath(board, { channel }) }).catch(() => {});
+  }, [channel, board, actions]);
 
   // On a phone a thread covers the channel; it is not being read then.
   const covered = narrow && !!thread;
@@ -210,16 +197,13 @@ export function Channel({ channel, thread }: { channel: string; thread?: string 
     return <StatePanel tone="warning" title={CHAT.noAccessTitle} detail={feed.fatal.message} testID="feed-fatal" actions={[{ label: CHAT.reload, onPress: () => globalThis.location.reload() }]} />;
   }
 
-  if (error && !loaded) {
+  if (!loaded) {
     const back = { label: CHAT.back, onPress: () => navigate(boardTo(board), { replace: true }) };
     // "Not here" is for a channel the board does not have; a network that failed is "could not load", with a retry.
-    return openFailure(error) === 'retry' ? (
-      <StatePanel tone="warning" title={CHAT.couldNotLoad} detail={messageOf(error)} testID="channel-retry" actions={[{ label: CHAT.tryAgain, onPress: () => setAttempt((n) => n + 1) }, back]} />
-    ) : (
-      <StatePanel tone="warning" title={CHAT.notHere} detail={messageOf(error)} testID="channel-missing" actions={[back]} />
-    );
+    if (read.state === 'failed') return <StatePanel tone="warning" title={CHAT.couldNotLoad} detail={messageOf(read.error)} testID="channel-retry" actions={[{ label: CHAT.tryAgain, onPress: read.again }, back]} />;
+    if (read.state === 'missing') return <StatePanel tone="warning" title={CHAT.notHere} detail={messageOf(read.error)} testID="channel-missing" actions={[back]} />;
+    return <StatePanel busy title={CHAT.opening} testID="channel-loading" />;
   }
-  if (!loaded) return <StatePanel busy title={CHAT.opening} testID="channel-loading" />;
 
   const title = store.titleOf(state, channel);
   const agent = store.channelAgent(channel);

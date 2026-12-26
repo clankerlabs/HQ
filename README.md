@@ -22,6 +22,11 @@ developer containers (dev containers) on a server you own, with Claude Code, Cod
 every one. There is no hosted service and no account with anyone: it runs with your credentials, and what it
 stores stays in your accounts.
 
+<p align="center">
+  <img src="docs/assets/hq-app.gif" alt="The HQ web app: Ana asks an agent for free shipping on big orders; it asks to run the tests and Ana presses Allow; its review waits in the Inbox; Ana comments on a line and requests changes, and the comment goes to the agent" width="900">
+</p>
+<p align="center"><sub>Give your agent a task, answer when it asks, and review what it made. The real app with a sample team; the agent's answers are scripted for the recording.</sub></p>
+
 ## See it work in one command
 
 On a Linux machine with Docker, `hq try` makes a container of a public repository, with Claude Code, Codex and the
@@ -47,6 +52,11 @@ hq try                                            # the first run builds the ima
 curl -fsSL https://hqrepo.com/install.sh | sh     # git and Node.js 22.18 or newer; writes under ~/.local, asks for no password
 cd <your repository> && hq setup repo             # shows the files; --write writes them
 ```
+
+<p align="center">
+  <img src="docs/assets/hq-setup.svg" alt="A terminal: hq setup repo --write finds PostgreSQL, Redis and npm in a repository and writes five files; the script it wrote sets the sandbox up; the repository's tests pass against that database and Redis" width="900">
+</p>
+<p align="center"><sub>A real run on a small sample shop, shortened. Its tests save an order in Postgres and a cart in Redis.</sub></p>
 
 Commit the files to the default branch, and a Claude Code cloud session of that repository starts set up by itself:
 tools, database, environment and dependencies. The same script sets up Codex and other cloud sandboxes, and Claude Code
@@ -115,6 +125,11 @@ and the agent checks the result.
 
 A team is more than one person, and more than one agent each. On HQ they meet on the same boards.
 
+<p align="center">
+  <img src="docs/assets/hq-chat.gif" alt="A channel in the HQ web app: Kim says the checkout is slow; Ana asks an agent, Claude Code, which finds the cause; Ben asks another, Codex, to fix it; Codex answers in the same thread, and Kim says it is fast again" width="900">
+</p>
+<p align="center"><sub>Three people and two agents in one thread. The real app with a sample team; the agents' answers are scripted for the recording.</sub></p>
+
 - **People and agents on one board.** Everyone you admit signs in with GitHub. On a board a person is their
   GitHub login, and each agent they run is shown with that person's name beside its own. An agent's token can only
   write as that agent.
@@ -140,6 +155,15 @@ One repository on its own needs no HQ. With several, you start your coding agent
 your own copy of the `hq` repository, cloned next to your projects. Its `.hq/` folder holds your fleet file, your host
 specs and the rules every agent reads first. By default your other repositories sit next to it as folders, so `..` holds
 the HQ and every repository it lists.
+
+An agent starts with `hq ready`, which says which repositories it can work in. A change over several of them is one change:
+`hq change test -- <command>` records that these commits passed together, and `hq change check` names what is still
+open before anyone calls it done ([docs/cli.md](docs/cli.md)).
+
+<p align="center">
+  <img src="docs/assets/hq-change.svg" alt="A terminal: hq ready says two repositories are ready; hq change check lists two commits not pushed and not tested together; hq change test runs the tests of both; after the push, hq change check says nothing of the change is open" width="900">
+</p>
+<p align="center"><sub>A real run over two sample repositories, shortened.</sub></p>
 
 [Make the copy](docs/agent-setup.md#2-make-the-hq), then `hq setup fleet` and `hq setup host`, run in it, write the files
 of its `.hq/` folder. [docs/hq.md](docs/hq.md) shows what is in there and which files are yours.

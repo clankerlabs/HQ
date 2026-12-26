@@ -311,7 +311,7 @@ export function Composer({ channel, re = null, placeholder, autoFocus, testID = 
       if (running) opened(actions).stop(running.id).catch(() => {});
       else toast(CHAT.notWorking(store.nameOf(state, myAgent ?? '')));
     } else if (c === 'status') {
-      navigate('/pod');
+      navigate('/agents');
     } else if (c === 'select') {
       // The runner answers it: what the dev URL shows and what it can show.
       opened(actions).send({ channel, re, text: '/select' });
@@ -405,7 +405,7 @@ export function Composer({ channel, re = null, placeholder, autoFocus, testID = 
               data-testid={mode === 'slash' ? `slash-${opt}` : `mention-${opt}`}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => choose(opt)}
-              className={cn('flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm', i === pick && 'bg-accent')}
+              className={cn('flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm pointer-coarse:min-h-11', i === pick && 'bg-accent')}
             >
               {mode === 'slash' ? (
                 <>
@@ -440,11 +440,11 @@ export function Composer({ channel, re = null, placeholder, autoFocus, testID = 
               <span className="min-w-0 flex-1 truncate font-mono text-[11px]">{p.status === 'failed' ? `${CHAT.fileFailed}: ${p.error || p.name}` : p.label || p.name}</span>
               {p.status === 'uploading' ? <LoaderCircle className="size-3.5 shrink-0 animate-spin text-muted-foreground" /> : null}
               {p.status === 'failed' && p.blob ? (
-                <button type="button" onClick={() => retryFile(p)} data-testid={`pending-retry-${p.name}`} className="shrink-0 font-mono text-[11px] underline">
+                <button type="button" onClick={() => retryFile(p)} data-testid={`pending-retry-${p.name}`} className="tap shrink-0 font-mono text-[11px] underline">
                   {CHAT.fileRetry}
                 </button>
               ) : null}
-              <button type="button" onClick={() => dropPending(p.key)} aria-label={CHAT.fileRemove} data-testid={`pending-remove-${p.name}`} className="shrink-0 text-muted-foreground hover:text-foreground">
+              <button type="button" onClick={() => dropPending(p.key)} aria-label={CHAT.fileRemove} data-testid={`pending-remove-${p.name}`} className="tap shrink-0 text-muted-foreground hover:text-foreground">
                 <X className="size-3.5" />
               </button>
             </div>

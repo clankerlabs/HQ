@@ -24,9 +24,12 @@ import { CLIENT, launchBrowser, startHarness } from './harness.ts';
 import type { Harness } from './harness.ts';
 import { SERVICE, startService } from './fake-service.ts';
 import { refuse, servers, startIssuer } from './issuer.ts';
+import { auditPhone } from './phone-audit.ts';
 
-const PHONE = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true };
-const KEYBOARD = { width: 390, height: 420 }; // the visible height with the keyboard up
+// SCREENS_SIZE=375x667 takes the set on another phone.
+const [WIDTH, HEIGHT] = (process.env.SCREENS_SIZE || '390x844').split('x').map(Number) as [number, number];
+const PHONE = { viewport: { width: WIDTH, height: HEIGHT }, deviceScaleFactor: 2, hasTouch: true, isMobile: true };
+const KEYBOARD = { width: WIDTH, height: HEIGHT - 424 }; // the visible height with the keyboard up
 const OUT = path.resolve(CLIENT, '..', '..', '.local', 'screens', process.argv[2] || 'after');
 const HOME = 'agents/ada/pod';
 const KEYS = { GATEWAY_CONNECT_KEY: '00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff' };
@@ -43,7 +46,7 @@ mkdirSync(OUT, { recursive: true });
 // The order of the set, whichever harness takes a shot first. Flow numbers are
 // the owner's list: 1 sign in and the first channel, 2 an agent that asks (thread,
 // inbox and its badge), 3 signing an agent in, 4 (retired: the working-tree changes),
-// 5 a thread, 6 the + sheet, 7 run a workflow, 8 the board menu, 9 permissions (the card on You, the line on Agents),
+// 5 a thread, 6 the + sheet, 7 run a workflow, 8 the board menu, 9 connected services (the card in Settings, the line on Agents),
 // 10 reconnecting / not there / signed out, 11 the computer, 12 search, 13 notifications.
 const ORDER = [
   'f01-sign-in', 'f01-home-empty', 'f01-new-channel-keyboard', 'f01-first-post',
@@ -56,14 +59,15 @@ const ORDER = [
   'f08-board-menu', 'f08-second-board',
   'f09-permissions-card', 'f09-permissions-half', 'f09-permissions-manage', 'f09-permissions-refused', 'f09-agents-line',
   'f10-reconnecting', 'f10-not-here', 'f10-signed-out',
-  'f11-agents-now', 'f11-computer-details',
-  'agents-history',
+  'f11-agents', 'f11-computer-details',
+  'work-reviews', 'review-page', 'review-finish', 'work-tasks', 'work-history', 'inbox-review',
   'f12-search-results',
   'f13-notify-offer',
-  'you-settings', 'settings-details',
+  'settings', 'settings-details',
 ];
 const done: string[] = [];
 const skipped: string[] = [];
+const wrong: string[] = [];
 
 async function until<T>(fn: () => Promise<T>, what: string, ms = 20000): Promise<NonNullable<T>> {
   const end = Date.now() + ms;
@@ -85,6 +89,7 @@ async function shot(page: Page, name: string, prepare: (() => Promise<unknown>) 
     await sleep(500); // transitions and fonts
     await page.screenshot({ path: path.join(OUT, file) });
     done.push(file);
+    for (const line of await auditPhone(page)) wrong.push(`${name}: ${line}`);
   } catch (e) {
     skipped.push(`${file}: ${messageOf(e).split('\n')[0]}`);
   }
@@ -155,7 +160,7 @@ async function connected(browser: Browser) {
     });
     // Agents holds only a line: the agents cannot use the service yet, and where to allow it.
     await shot(page, 'f09-agents-line', async () => {
-      await page.goto(`${h.appUrl}/agents?tab=now`);
+      await page.goto(`${h.appUrl}/agents`);
       await page.locator(id('connections-need')).waitFor({ timeout: 30000 });
     });
     refuse.code = null;
@@ -163,7 +168,7 @@ async function connected(browser: Browser) {
       await page.goto(`${h.appUrl}/boards/e2e/inbox`);
       await page.locator(id('notify-offer')).waitFor({ timeout: 15000 });
     });
-    await shot(page, 'you-settings', async () => {
+    await shot(page, 'settings', async () => {
       await page.goto(`${h.appUrl}/settings`);
       await page.locator(id('settings')).waitFor({ timeout: 10000 });
     });
@@ -336,17 +341,45 @@ async function board(browser: Browser) {
       await page.locator('[data-testid^="run-"]').first().waitFor({ timeout: 15000 });
     });
 
-    await shot(page, 'f11-agents-now', async () => {
-      await page.goto(`${h.appUrl}/agents?tab=now`);
+    await shot(page, 'f11-agents', async () => {
+      await page.goto(`${h.appUrl}/agents`);
       await page.locator(id('pod-agent-ada.pod')).waitFor({ timeout: 20000 });
     });
     await shot(page, 'f11-computer-details', async () => {
-      await page.locator(`${id('pod-details')} > summary`).tap();
+      await page.locator(`${id('agent-details-ada.pod')} > summary`).tap();
       await page.locator(id('pod-devurl-ada.pod')).waitFor({ timeout: 15000 });
-      await page.locator(id('pod-details')).evaluate((el) => el.scrollIntoView({ block: 'start' }));
+      await page.locator(id('agent-details-ada.pod')).evaluate((el) => el.scrollIntoView({ block: 'start' }));
     });
-    await shot(page, 'agents-history', async () => {
-      await page.goto(`${h.appUrl}/agents?tab=history`);
+    // A review ada's agent asks for: in the Inbox, in Work, read and finished.
+    const patch = ['diff --git a/src/start.js b/src/start.js', '--- a/src/start.js', '+++ b/src/start.js', '@@ -1,4 +1,5 @@', ' export function start() {', '-  loadEverything();', "+  loadFirst('board');", "+  later(() => load('rest'));", '   return ready();', ' }', ''].join('\n');
+    const made = await h.as('ada.pod')('POST', '/reviews', { repo: 'web', title: 'Open the board faster', base: 'main', head: 'a'.repeat(40), patch, files: [{ path: 'src/start.js', status: 'M', added: 2, removed: 1 }] });
+    await shot(page, 'inbox-review', async () => {
+      await page.goto(`${h.appUrl}/boards/e2e/inbox`);
+      await page.locator(id(`inbox-review:${made.data.id}`)).waitFor({ timeout: 15000 });
+    });
+    await shot(page, 'work-reviews', async () => {
+      await page.goto(`${h.appUrl}/work`);
+      await page.locator(id(`review-row-${made.data.id}`)).waitFor({ timeout: 15000 });
+    });
+    await shot(page, 'review-page', async () => {
+      await page.locator(id(`review-row-${made.data.id}`)).tap();
+      await page.locator(id('line-src/start.js-new-3')).tap();
+      await page.locator(id('review-draft-input')).fill('What loads the rest when this fails?');
+      await page.locator(id('review-draft-save')).tap();
+      await page.locator(id('review-draft')).waitFor();
+    });
+    await shot(page, 'review-finish', async () => {
+      await page.locator(id('review-finish')).tap();
+      await page.locator(id('review-finish-sheet')).waitFor();
+    });
+    await page.keyboard.press('Escape');
+    await h.board('ada')('POST', '/tasks', { channel: 'team', text: 'Write the release notes' });
+    await shot(page, 'work-tasks', async () => {
+      await page.goto(`${h.appUrl}/boards/e2e/tasks`);
+      await page.locator(id('task-list')).waitFor({ timeout: 15000 });
+    });
+    await shot(page, 'work-history', async () => {
+      await page.goto(`${h.appUrl}/work?tab=history`);
       await page.locator('[data-testid^="activity-"]').first().waitFor({ timeout: 20000 });
     });
     await shot(page, 'f12-search-results', async () => {
@@ -408,4 +441,8 @@ for (const f of done.sort()) console.log(`  ${f}`);
 if (skipped.length) {
   console.log('not taken:');
   for (const s of skipped) console.log(`  ${s}`);
+}
+if (wrong.length) {
+  console.log('wrong on a phone:');
+  for (const w of wrong.sort()) console.log(`  ${w}`);
 }

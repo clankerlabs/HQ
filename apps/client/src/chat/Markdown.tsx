@@ -47,7 +47,7 @@ function CodeBlock({ block }: { block: Extract<Block, { type: 'code' }> }) {
     <div className="my-1 border border-border bg-code text-foreground">
       <div className="flex items-center justify-between border-b border-border meta px-3 py-1 text-muted-foreground">
         <span>{block.lang || 'code'}</span>
-        <button type="button" onClick={copy} className="flex items-center gap-1 hover:text-foreground" aria-label="Copy code">
+        <button type="button" onClick={copy} className="tap flex items-center gap-1 hover:text-foreground" aria-label="Copy code">
           {copied ? <Check className="size-3.5 text-success" /> : <Copy className="size-3.5" />}
           {copied ? CHAT.copied : CHAT.copy}
         </button>

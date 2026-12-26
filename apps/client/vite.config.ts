@@ -50,6 +50,8 @@ function brandPlugin({ name, description, themeColor }: Brand): Plugin {
     },
     generateBundle() {
       this.emitFile({ type: 'asset', fileName: 'manifest.webmanifest', source: manifest });
+      // Served from / under one name for good: a browser finds a new version of it by its address.
+      this.emitFile({ type: 'asset', fileName: 'sw.js', source: fs.readFileSync(path.join(here, 'src', 'sw.js'), 'utf8') });
     },
   };
 }

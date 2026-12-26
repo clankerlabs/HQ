@@ -11,22 +11,22 @@
 //   /boards/:board/search      words in its messages (?q=)
 //   /boards/:board/tasks       its tasks: take one, finish it, give it back (src/tasks.ts)
 //   /boards/:board/access?of=<channel>   who can read a channel, and the apps that post in it
-//   /agents                    the agents: ?tab=now (default), reviews, history
+//   /work                      what is being made: ?tab=reviews (default) or history; its third view, the
+//                              tasks, is a board's: /boards/:board/tasks
 //   /reviews/:id               one review: its files, its comments, its decision (src/review/Review.tsx)
-//   /settings                  You: the account, the permissions (one card per service your agents and
-//                              this app use; `?connected=` / `?connect_error=`, where the service's
-//                              consent page returns, land here), notifications, appearance, the state
-//   /pod /overview /review /activity   the old addresses of /agents (now / now / reviews / history)
+//   /agents                    who works here, what each is doing, and the computer it runs on
+//   /settings                  Settings, behind your name: the account, the connected services (one card per
+//                              service; `?connected=` / `?connect_error=`, where the service's consent page
+//                              returns, land here), notifications, appearance, the state
+//   /pod /overview /review /activity, /agents?tab=   earlier addresses: src/places.ts `movedTo`
 //
 // A board's pages are under `/boards`, never `/b`: that prefix is the boards'
 // API, which the app's worker forwards (apps/client/pages/_worker.js).
 //
-// The four places are Home (a board's list), Inbox, Agents and You: a bar along
-// the bottom on a phone (src/app/Tabs.tsx), the foot of the channel list on a
-// wide screen. A channel, a thread and a search are full screen on a phone and
-// hide the bar.
+// Which of the four places (Home, Inbox, Work, Agents) an address is in, and whether the phone's bar shows
+// there, is one table: src/places.ts. The map for people is docs/app.md.
 
-import { StrictMode, Suspense, lazy, useEffect, type ComponentType } from 'react';
+import { StrictMode, Suspense, lazy, useEffect, type ComponentType, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Redirect, Route, Switch, useLocation, useSearch } from 'wouter';
 import { MessagesSquare } from 'lucide-react';
@@ -35,7 +35,6 @@ import './index.css';
 import './app/theme.ts';
 import { Toaster } from '@clankerlabs/common/ui';
 import { AppProvider, useApp } from '@/app/AppContext.tsx';
-import { GatewaysProvider } from '@/app/Gateways.tsx';
 import { isGatewayId } from '@/gateways.ts';
 import { ChatGate } from '@/app/Gate.tsx';
 import { Login } from '@/app/Login.tsx';
@@ -48,7 +47,10 @@ import { FirstRun } from '@/chat/FirstRun.tsx';
 import { Sidebar } from '@/chat/Sidebar.tsx';
 import { PhoneTabs } from '@/app/Tabs.tsx';
 import * as store from '@/chat-store.ts';
-import { attention } from '@/inbox.ts';
+import { GatewaysProvider, useManyBoards } from '@/app/Gateways.tsx';
+import { usePush } from '@/app/push.ts';
+import { useWaiting } from '@/app/useWaiting.ts';
+import { movedTo, workView } from '@/places.ts';
 import { boardPath, parseBoardPath } from '@/view.ts';
 import { APP_NAME, CHAT, LOGIN, LOGIN_PATH, TITLES } from '@/copy.ts';
 
@@ -62,16 +64,15 @@ const Inbox = named(() => import('@/app/Inbox.tsx'), 'Inbox');
 const Agents = named(() => import('@/app/Agents.tsx'), 'Agents');
 const ReviewPage = named(() => import('@/review/Review.tsx'), 'ReviewPage');
 const Search = named(() => import('@/app/Search.tsx'), 'Search');
-const Tasks = named(() => import('@/app/Tasks.tsx'), 'Tasks');
+const Work = named(() => import('@/app/Work.tsx'), 'Work');
 const ChannelSettings = named(() => import('@/app/ChannelSettings.tsx'), 'ChannelSettings');
 
-// The tab's title: the screen, and in front the count of what wants you --
-// the questions waiting and the mentions not read (inbox.ts `attention`) -- so
-// a background tab says so.
+// The tab's title: the screen, and in front the count of what wants you (the Inbox's own count,
+// src/app/useWaiting.ts), so a background tab says so.
 function useDocumentTitle() {
   const [path] = useLocation();
   const { state } = useChat();
-  const count = attention(state);
+  const { count } = useWaiting();
   const at = parseBoardPath(path);
   const titles: Readonly<Record<string, string | undefined>> = TITLES;
   const leaf = at ? (at.channel ? store.titleOf(state, at.channel) : titles[`/${at.page || ''}`] || at.board) : titles[path] || null;
@@ -79,19 +80,23 @@ function useDocumentTitle() {
     const base = leaf ? `${leaf} · ${APP_NAME}` : APP_NAME;
     document.title = count ? `(${count}) ${base}` : base;
   }, [leaf, count]);
+  // The same count on the app's icon, where the phone or computer shows one.
+  useEffect(() => {
+    navigator.setAppBadge?.(count)?.catch(() => {});
+  }, [count]);
 }
 
-// The Agents screen, but the consent page's return (`?connected=<name>`, `?connect_error=<code>`) is
-// about the permissions, which are on You: an old address with that query is sent there.
-function AgentsRoute() {
-  const search = useSearch();
-  const p = new URLSearchParams(search);
-  if (p.has('connected') || p.has('connect_error')) return <Redirect to={`/settings?${search}`} replace />;
-  return (
-    <ChatGate>
-      <Agents />
-    </ChatGate>
-  );
+// An address of an earlier version goes where the thing is now; a current one shows its screen.
+function Current({ children }: { children?: ReactNode }) {
+  const [path] = useLocation();
+  const to = movedTo(path, useSearch());
+  return to ? <Redirect to={to} replace /> : <ChatGate>{children}</ChatGate>;
+}
+
+// Work's three views have three addresses; the tasks are the open board's.
+function WorkRoute() {
+  const view = workView(useSearch());
+  return view === 'tasks' ? <ToBoard page="tasks" /> : <Work view={view} />;
 }
 
 function NotFound() {
@@ -101,11 +106,11 @@ function NotFound() {
 
 type BoardPage = NonNullable<Parameters<typeof boardPath>[1]>['page'];
 
-// `/`, and the old addresses of the inbox and search: the board this browser shows.
+// `/`, and the addresses of the inbox, search and tasks that name no board: the board this browser shows.
 function ToBoard({ page = null }: { page?: BoardPage }) {
   const { board, setCreating } = useChat();
   const search = useSearch();
-  if (board) return <Redirect to={`${boardPath(board, { page })}${page && search ? `?${search}` : ''}`} replace />;
+  if (board) return <Redirect to={`${boardPath(board, { page })}${page === 'search' && search ? `?${search}` : ''}`} replace />;
   return <StatePanel testID="no-board" icon={<MessagesSquare className="size-10 text-primary" />} title={CHAT.noBoardTitle} body={CHAT.noBoardBody} actions={[{ label: CHAT.newBoard, variant: 'default', testID: 'no-board-new', onPress: () => setCreating('board') }]} />;
 }
 
@@ -127,12 +132,11 @@ function BoardHome() {
 function BoardRoute() {
   const [path] = useLocation();
   const { navigate } = useApp();
-  const { board, missing, defaultBoard, boards, createBoard } = useChat();
+  const { board, phase, defaultBoard, boards, createBoard } = useChat();
   const params = new URLSearchParams(useSearch());
   const at = parseBoardPath(path);
   if (!at) return <NotFound />;
-  // `missing` holds only for a named board.
-  if (missing && board) {
+  if (phase === 'missing' && board) {
     // No such board. The team's own can be made here; any other is a wrong address.
     const own = board === defaultBoard;
     const actions: StatePanelAction[] = [];
@@ -143,7 +147,7 @@ function BoardRoute() {
   if (at.channel) return <Channel channel={at.channel} thread={params.get('thread') || null} />;
   if (at.page === 'inbox') return <Inbox />;
   if (at.page === 'search') return <Search />;
-  if (at.page === 'tasks') return <Tasks />;
+  if (at.page === 'tasks') return <Work view="tasks" />;
   if (at.page === 'access') {
     const of = params.get('of');
     return of ? <ChannelSettings channel={of} /> : <NotFound />;
@@ -155,8 +159,10 @@ function BoardRoute() {
 function Shell({ login }: { login: boolean }) {
   useViewportHeight();
   useDocumentTitle();
+  usePush();
   const { authReady, navigate } = useApp();
-  const { ready, board, creating, setCreating } = useChat();
+  const { ready, board, boards, creating, setCreating } = useChat();
+  useManyBoards(!!boards && boards.length > 1);
   const narrow = useNarrow();
   if (login) return <Login />;
   if (!authReady) {
@@ -170,12 +176,13 @@ function Shell({ login }: { login: boolean }) {
           <Suspense fallback={<StatePanel busy title={CHAT.loading} />}>
             <Switch>
               <Route path="/settings"><Settings /></Route>
-              <Route path="/agents"><AgentsRoute /></Route>
-              <Route path="/pod"><Redirect to="/agents?tab=now" replace /></Route>
-              <Route path="/overview"><Redirect to="/agents?tab=now" replace /></Route>
-              <Route path="/review"><Redirect to="/agents?tab=reviews" replace /></Route>
+              <Route path="/agents"><Current><Agents /></Current></Route>
+              <Route path="/work"><ChatGate><WorkRoute /></ChatGate></Route>
               <Route path="/reviews/:id"><ChatGate><ReviewPage /></ChatGate></Route>
-              <Route path="/activity"><Redirect to="/agents?tab=history" replace /></Route>
+              <Route path="/pod"><Current /></Route>
+              <Route path="/overview"><Current /></Route>
+              <Route path="/review"><Current /></Route>
+              <Route path="/activity"><Current /></Route>
               <Route path="/inbox"><ChatGate><ToBoard page="inbox" /></ChatGate></Route>
               <Route path="/search"><ChatGate><ToBoard page="search" /></ChatGate></Route>
               <Route path="/boards/*"><ChatGate><BoardRoute /></ChatGate></Route>

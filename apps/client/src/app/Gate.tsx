@@ -41,15 +41,11 @@ function Fatal({ error, denied }: FatalProps) {
  * is a banner in the channel, never a blank screen.
  */
 export function ChatGate({ children }: { children?: ReactNode }) {
-  const { session, workspace, config } = useApp();
-  const { live, ready, loadError } = useChat();
-  if (session && session.state === 'error') return <Fatal error={session.error} denied={session.denied} />;
-  if (!config) return <Loading />;
-  if (!workspace) return <Fatal error={config.error || SERVER.noWorkspace} />;
-  if (!ready) {
-    if (live.fatal) return <Fatal error={live.error} denied={live.httpStatus === 403} />;
-    if (loadError) return <Fatal error={loadError} />;
-    return <Loading />;
-  }
+  const { session, config } = useApp();
+  const { phase, live, loadError } = useChat();
+  const why = session && session.state === 'error' ? session.error : live.error || loadError || (config && config.error);
+  if (phase === 'refused' || phase === 'unreachable') return <Fatal error={why} denied={phase === 'refused'} />;
+  if (phase === 'unset') return <Fatal error={SERVER.noWorkspace} />;
+  if (phase === 'loading') return <Loading />;
   return children;
 }

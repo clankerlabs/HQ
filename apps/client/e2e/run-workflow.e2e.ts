@@ -188,7 +188,7 @@ test('Run on the service: Connect first, then the list, the input, the run, and 
   await page.locator(id('channel-title')).filter({ hasText: '#runs' }).waitFor({ timeout: WAIT });
 
   // The action is there (the server offers `clanker-chat`); not connected,
-  // the sheet sends the person to You, under Permissions, where the one card
+  // the sheet sends the person to Settings, under Connected services, where the one card
   // is, and nothing has been asked of the service's API.
   const action = page.locator(id('composer-run-workflow'));
   await action.waitFor({ timeout: WAIT });
@@ -197,11 +197,11 @@ test('Run on the service: Connect first, then the list, the input, the run, and 
   await page.locator(id('run-connect')).waitFor({ timeout: WAIT });
   const link = page.locator(id('run-connect-link'));
   assert.equal(await link.getAttribute('href'), '/settings');
-  assert.match(await page.locator(id('run-connect')).innerText(), /under Permissions/);
+  assert.match(await page.locator(id('run-connect')).innerText(), /under Connected services/);
   assert.equal(svc.seen.api.length, 0);
 
-  // The link opens You and its Permissions card; Connect there goes out to the
-  // consent page, back to gateway's callback, back to You.
+  // The link opens Settings and its Connected services card; Connect there goes out to the
+  // consent page, back to gateway's callback, back to Settings.
   await link.click();
   await page.waitForURL((u) => u.pathname === '/settings', { timeout: WAIT });
   await page.locator(id('connected-services')).waitFor({ timeout: WAIT });

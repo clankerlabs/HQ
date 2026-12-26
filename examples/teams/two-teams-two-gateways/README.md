@@ -80,7 +80,7 @@ Alice signs in to each gateway once; every sign-in is kept for its own server an
 ]
 ```
 
-Under **You**, once Alice is signed in to the app's own gateway, the list shows the other one with **Sign in**,
+In **Settings**, once Alice is signed in to the app's own gateway, the list shows the other one with **Sign in**,
 **Open** and **Sign out**. With both signed in, the board menu lists every gateway's boards and the Inbox lists what
 waits on her in both. A gateway can be added to an app only when that gateway's web app address is the app's address.
 

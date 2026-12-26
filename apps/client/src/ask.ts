@@ -3,7 +3,7 @@
 //
 // A draft is only text in the person's own composer. They read and edit it, and
 // they are the one who sends it, so nothing here reaches an agent by itself.
-// It names things (a figure, a repository, a path) and quotes only what the
+// It names things (a repository, a path) and quotes only what the
 // screen already shows; file contents and diffs are never copied in, the agent
 // reads its own tree.
 
@@ -15,21 +15,9 @@ export function quote(text: unknown): string {
   return `> ${t.length > QUOTE_MAX ? `${t.slice(0, QUOTE_MAX - 1)}…` : t}`;
 }
 
-const draft = (intro: string, quoted: string, ask = ''): string => `${intro}\n${quoted}\n\n${ask}`;
+const draft = (intro: string, quoted: string, ask: string): string => `${intro}\n${quoted}\n\n${ask}`;
 
-/** A figure of the Overview (what `numbers` makes): its label, its value and the line under it. */
-export interface Figure {
-  readonly label: string;
-  readonly value: string;
-  readonly sub: string;
-}
-
-/** A figure in the figures. */
-export function figureDraft(n: Figure, period: string): string {
-  return draft(`About "${n.label}" on my Overview (${period}):`, quote(`${n.value} · ${n.sub}`));
-}
-
-/** A row of the Overview's "Needs a look" as far as a draft reads it (the line `attentionLine` made). */
+/** What a draft reads of a repository or a run that is amiss (the line `attentionLine` made). */
 export interface AttentionRow {
   readonly kind: string;
   readonly repo?: string;
@@ -37,7 +25,7 @@ export interface AttentionRow {
   readonly detail?: string | null;
 }
 
-/** A row of the Overview's "Needs a look" (the line `attentionLine` made). */
+/** "Ask about this" on such a row. */
 export function attentionDraft(a: AttentionRow): string {
   const ask = a.kind === 'behind' ? `Please bring ${a.repo} up to date with the shared copy.` : a.kind === 'diverged' ? `Please bring ${a.repo} back in step with the shared copy.` : '';
   return draft('About this on my Agents screen:', quote([a.title, a.detail].filter(Boolean).join(' ')), ask);

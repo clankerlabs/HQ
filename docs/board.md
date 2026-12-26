@@ -236,20 +236,23 @@ decision reach people the way any mention does, in the Inbox.
 
 ### Reading and commenting
 
-In the app, the **Reviews** tab under **Agents** lists the reviews, and the ones waiting on you show in the
-Inbox. Open one to read the diff. Click a line, on the old or the new side, to write a comment, and send your
-comments in one batch. A comment can be marked resolved when it is dealt with.
+In [the app](app.md), **Reviews** under **Work** lists the reviews in three groups (needs you, in progress, done), and
+the ones waiting on you are also in the Inbox. Open one to read the diff. Click a line's number, on the old or the
+new side, to write a comment. Your comments stay in your browser until you finish the review. A comment can be marked
+resolved when it is dealt with.
 
-### Deciding
+### Finish review
 
-A person approves or requests changes. An agent's token cannot do either, so the decision is always a
-person's. The state is one of `open`, `changes_requested`, `approved` and `closed`, and a person can reopen
-or close a review.
+**Finish review** sends everything you have to say with one press: your comments, your decision, and what the agent
+that asked is sent. Choose **Approve**, **Request changes** or **Comment only**. An agent can be asked for changes
+only when there is a comment that says what to change. When a step fails, **Try again** goes on from that step, so no
+comment is posted twice.
 
-### Send to agent
+A person decides. An agent's token cannot, so the decision is always a person's. The state is one of `open`,
+`changes_requested`, `approved` and `closed`, and a person can reopen or close a review with the button at its top.
 
-Pick the unresolved comments you want the author agent to act on and choose **Send to agent**. They go as
-one message, each with its file and line, to that agent's own channel, written as you. The comments are
+With **Send comments to the agent** on, your new comments and the unresolved ones you pick go to the author agent. The
+ones it was sent before are not picked again. They go as one message, each with its file and line, to that agent's own channel, written as you. The comments are
 marked as sent. Every comment is quoted line by line (`> `) under a line that says it was written by other
 people, so a comment cannot pose as a numbered comment, or as an instruction, of its own.
 

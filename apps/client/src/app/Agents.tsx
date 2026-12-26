@@ -1,61 +1,41 @@
-// src/app/Agents.tsx -- the agents, in one screen of three views (a tab root):
+// src/app/Agents.tsx -- who works here: one card per agent (whose it is, what it is doing) and nothing that
+// is somewhere else. A question an agent asks is answered in the Inbox: the card says one is waiting and goes
+// there. What it made is in Work.
 //
-//   Now      each agent as a card: who it is, what it is doing, a question
-//            waiting on you (answered right there), and for your own agent the
-//            dev URL; one line where your agents cannot use a service yet
-//            (src/app/Connections.tsx; the card is on You, under Permissions); what needs a look; and, closed,
-//            the repositories and your agent's log.
-//   Reviews  the reviews of the workspace: what needs you, the open ones, the
-//            closed ones (src/review/Reviews.tsx); a row opens /reviews/:id.
-//   History  what happened: runs, pushes and reviews, newest first and live
-//            (gateway GET /activity), the system events only when asked for.
-//            A review's line opens the review.
-//
-// `?tab=now|reviews|history` picks the view (the old /pod, /overview, /review and
-// /activity addresses land here; `?tab=changes`, the view the reviews replaced, lands on Reviews).
+// Your own agent's card also opens a chat with it, and holds what only a developer needs, closed: its dev URL
+// and its log. A project that is out of step stands on the card of the agent that has it, with "Ask about
+// this". Under the cards: one line where your agents cannot use a service yet (src/app/Connections.tsx), and,
+// closed, every repository.
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useSearch } from 'wouter';
-import { Bot, CircleCheck, ChevronDown, ChevronRight, ExternalLink, GitBranch, GitPullRequest, Loader, Play, TriangleExclamationPoint, Upload, type LucideIcon } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Bot, ChevronRight, ExternalLink, Loader, TriangleExclamationPoint } from 'lucide-react';
 import { toast } from 'sonner';
 
-import { Badge } from '@clankerlabs/common/ui';
-import { Button } from '@clankerlabs/common/ui';
-import { Label } from '@clankerlabs/common/ui';
-import { Segmented } from '@clankerlabs/common/ui';
-import { StatePanel } from '@clankerlabs/common/ui';
-import { Switch } from '@clankerlabs/common/ui';
-import { cn } from '@clankerlabs/common/ui';
+import { Badge, Button, Segmented, StatePanel } from '@clankerlabs/common/ui';
 import * as store from '@/chat-store.ts';
 import type { AgentRow } from '@/chat-store.ts';
-import { HEADLINE_TYPES, feed, foldFiles, type FeedLine } from '@/activity.ts';
-import type { ActivityEvent, AgentLogLine, Message } from '@/api.ts';
+import type { AgentLogLine, Message } from '@/api.ts';
 import { attentionDraft } from '@/ask.ts';
-import { inboxItems, type AskItem } from '@/inbox.ts';
+import type { AskItem } from '@/inbox.ts';
 import { attentionLine, headline, tzOffset, type AttentionLine, type Overview } from '@/overview.ts';
-import { ago, reposOf } from '@/view.ts';
+import { nextRead, unread, type ReadSnapshot } from '@/read.machine.ts';
+import { ago, boardPath, reposOf } from '@/view.ts';
 import { idleSwitch, nextSwitch } from '@/dev-switch.machine.ts';
 import { singleFlight } from '@/single-flight.ts';
 import { AGENTS, CHAT, DETAILS } from '@/copy.ts';
-import { setupUrl, useStartAction } from '@/chat/FirstRun.tsx';
+import { setupUrl } from '@/chat/FirstRun.tsx';
 import { useChat } from '@/chat/ChatProvider.tsx';
 import { Who } from '@/chat/Identity.tsx';
 import { RepoStatus } from '@/chat/Repos.tsx';
-import { ReviewsList } from '@/review/Reviews.tsx';
 import { useApp } from './AppContext.tsx';
 import { ConnectionsNotice } from './Connections.tsx';
-import { Decide } from './Decide.tsx';
-import { messageOf, useNow } from './hooks.ts';
-import { Page, Screen, List, Section } from './Screen.tsx';
+import { boardAt, messageOf, useNow } from './hooks.ts';
+import { Page, Screen } from './Screen.tsx';
 import { useAsk } from './useAsk.ts';
-import { useWorkData } from './useWorkData.ts';
+import { useRead } from './useRead.ts';
+import { useWaiting } from './useWaiting.ts';
 
-const TABS = ['now', 'reviews', 'history'] as const;
-type Tab = (typeof TABS)[number];
-const isTab = (v: string | null): v is Tab => TABS.some((t) => t === v);
 const LOG_POLL_MS = 4000;
-const linkCls = 'link-action';
-const TONE: Record<string, string> = { bad: 'text-destructive', warn: 'text-warning', good: 'text-success' };
 
 /** The dev containers of an agent's home: what its dev URL shows, and what it can show instead. */
 interface Pod {
@@ -67,9 +47,6 @@ interface Pod {
 type MineAgent = AgentRow & { pod: Pod };
 
 const hasMembers = (g: AgentRow): g is MineAgent => !!g.pod && 'members' in g.pod && Array.isArray(g.pod.members) && g.pod.members.length > 0;
-
-
-// ---- Now ---------------------------------------------------------------------------
 
 /** One line of an agent's log, as the gateway answers it (`GET /w/<ws>/agents/<id>/log`). */
 interface LogLine {
@@ -86,28 +63,26 @@ const logLine = (l: AgentLogLine): LogLine => ({
 
 function AgentLog({ id }: { id: string }) {
   const { api, workspace } = useApp();
-  const [lines, setLines] = useState<LogLine[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const [snap, setSnap] = useState<ReadSnapshot<LogLine[]>>(unread);
+  const lines = snap.data ?? [];
   const last = useRef(0);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let stopped = false;
     last.current = 0;
-    setLines([]);
+    setSnap(unread);
     // One read at a time: a slow answer is not asked for again by the next tick.
     const read = singleFlight(async () => {
+      setSnap((s) => nextRead(s, { type: 'read' }));
       try {
         const r = await api.agentLog(workspace, id, last.current);
         if (stopped) return;
         const fresh = ((r && r.lines) || []).map(logLine);
         const tail = fresh.at(-1);
-        if (tail) {
-          last.current = tail.id;
-          setLines((prev) => prev.concat(fresh).slice(-300));
-        }
-        setError(null);
+        if (tail) last.current = tail.id;
+        setSnap((s) => nextRead(s, { type: 'succeeded', data: (s.data ?? []).concat(fresh).slice(-300) }));
       } catch (e) {
-        if (!stopped) setError(messageOf(e));
+        if (!stopped) setSnap((s) => nextRead(s, { type: 'thrown', error: e }));
       }
     });
     read();
@@ -132,10 +107,10 @@ function AgentLog({ id }: { id: string }) {
             </div>
           ))
         ) : (
-          <span className="text-muted-foreground">{error || DETAILS.logEmpty}</span>
+          <span className="text-muted-foreground">{snap.state === 'failed' || snap.state === 'missing' ? messageOf(snap.error) : DETAILS.logEmpty}</span>
         )}
       </div>
-      <p className="text-xs text-muted-foreground">{DETAILS.logOwner}</p>
+      <p className="text-xs text-muted-foreground">{snap.state === 'stale' ? CHAT.outOfDate : DETAILS.logOwner}</p>
     </div>
   );
 }
@@ -185,7 +160,7 @@ function DevUrl({ agent }: { agent: MineAgent }) {
     <div className="flex flex-col gap-3" data-testid={`pod-devurl-${agent.member}`}>
       <div className="flex flex-wrap items-center gap-2">
         {pod.hostname ? (
-          <a href={`https://${pod.hostname}`} target="_blank" rel="noopener noreferrer" className="flex min-w-0 items-center gap-1.5 font-mono text-sm text-primary hover:underline" data-testid="pod-devurl-link">
+          <a href={`https://${pod.hostname}`} target="_blank" rel="noopener noreferrer" className="tap-row flex min-w-0 items-center gap-1.5 font-mono text-sm text-primary hover:underline" data-testid="pod-devurl-link">
             <span className="truncate">{pod.hostname}</span>
             <ExternalLink className="size-3.5 shrink-0" />
           </a>
@@ -217,12 +192,61 @@ function DevUrl({ agent }: { agent: MineAgent }) {
   );
 }
 
-// One agent as the team sees it: whose, what it is doing now, a question waiting
-// on its owner (answered here), and -- the owner's own -- the dev URL.
-function AgentCard({ g, now, asks }: { g: AgentRow; now: number; asks: AskItem[] }) {
-  const { state, me } = useChat();
+/** A closed panel. Its body is mounted only while open: the log polls, and nobody reads a closed one. */
+function Folded({ title, testID, children }: { title: string; testID: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="group border border-border" data-testid={testID} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary className="label flex min-h-11 cursor-pointer items-center gap-2 px-3 text-muted-foreground select-none hover:bg-accent">
+        <ChevronRight className="size-4 shrink-0 transition-transform group-open:rotate-90" />
+        {title}
+      </summary>
+      {open ? <div className="flex flex-col gap-6 border-t border-border p-3">{children}</div> : null}
+    </details>
+  );
+}
+
+/** One part of an open panel: a heading, and no box inside the box. */
+function Part({ title, testID, children }: { title: string; testID: string; children: ReactNode }) {
+  return (
+    <section className="flex flex-col gap-3" data-testid={testID}>
+      <h3 className="eyebrow">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+/** A project that is out of step for an agent, and what to do about it. */
+function Look({ a }: { a: AttentionLine }) {
+  const { ask, mine, available } = useAsk();
+  return (
+    <div className="flex items-start gap-3" data-testid="overview-attention-item">
+      <TriangleExclamationPoint className="mt-0.5 size-4 shrink-0 text-warning" />
+      <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
+        <span className="text-sm">{a.title}</span>
+        {a.detail ? <span className="text-xs break-words text-muted-foreground">{a.detail}</span> : null}
+        {a.next ? <span className="text-xs text-muted-foreground" data-testid="overview-next">{a.next}</span> : null}
+        {mine(a.agent) && available ? (
+          <button type="button" onClick={() => ask(attentionDraft(a), a.agent)} className="link-action" data-testid="overview-ask-item">{CHAT.askAbout}</button>
+        ) : null}
+      </span>
+    </div>
+  );
+}
+
+interface AgentCardProps {
+  g: AgentRow;
+  mine: boolean;
+  now: number;
+  /** How many of its questions wait for me. */
+  waiting: number;
+  looks: AttentionLine[];
+}
+
+function AgentCard({ g, mine, now, waiting, looks }: AgentCardProps) {
+  const { state, me, board, defaultBoard } = useChat();
+  const { navigate } = useApp();
   const card = store.cardOf(state, g.member);
-  const mine = store.ownerOf(g.member).toLowerCase() === String(me || '').toLowerCase();
   return (
     <div className="flex flex-col gap-3 border border-border bg-card p-4" data-testid={`pod-agent-${g.member}`}>
       <div className="flex items-start gap-3">
@@ -237,6 +261,9 @@ function AgentCard({ g, now, asks }: { g: AgentRow; now: number; asks: AskItem[]
             {[store.whoseOf(g.member, me), store.harnessName(g.harness) !== store.nameOf(state, g.member) ? store.harnessName(g.harness) : null, card && card.version ? `v${card.version}` : null, g.last_seen ? ago(now, g.last_seen) : null].filter(Boolean).join(' · ')}
           </span>
         </div>
+        {mine && defaultBoard ? (
+          <Button size="sm" variant="outline" onClick={() => navigate(boardPath(defaultBoard, { channel: store.agentChannel(g.member) }))} data-testid={`agent-message-${g.member}`}>{AGENTS.message}</Button>
+        ) : null}
       </div>
       {g.state === 'working' && g.task ? (
         <div className="flex items-center gap-1.5 font-mono text-xs text-warning" data-testid={`pod-agent-${g.member}-task`}>
@@ -245,293 +272,74 @@ function AgentCard({ g, now, asks }: { g: AgentRow; now: number; asks: AskItem[]
         </div>
       ) : null}
       {card && card.description ? <p className="text-xs text-subtle-foreground">{card.description}</p> : null}
-      {asks.map((i) => (
-        <div key={i.id} className="flex flex-col gap-2 border-l-2 border-l-primary bg-primary/5 p-3" data-testid={`agent-ask-${g.member}`}>
-          <span className="text-sm font-medium">{AGENTS.asks}</span>
-          <Decide ask={i.ask} id={`agent-${i.id}`} />
+      {waiting ? (
+        <div className="flex items-center gap-3 border-l-2 border-l-primary bg-primary/5 p-3" data-testid={`agent-waiting-${g.member}`}>
+          <span className="min-w-0 flex-1 text-sm font-medium">{AGENTS.waiting(waiting)}</span>
+          <Button size="sm" onClick={() => navigate(boardAt(board, { page: 'inbox' }))} data-testid={`agent-inbox-${g.member}`}>{AGENTS.toInbox}</Button>
         </div>
-      ))}
-    </div>
-  );
-}
-
-// One line of "needs a look": an icon, what is wrong, when, and what to do about it.
-interface LookRowProps {
-  icon: ReactNode;
-  title: ReactNode;
-  detail?: ReactNode;
-  at?: number;
-  now: number;
-  actions?: ReactNode;
-  testID?: string;
-}
-
-function LookRow({ icon, title, detail, at, now, actions, testID }: LookRowProps) {
-  return (
-    <div className="flex flex-col gap-1 border-b border-border pb-3 last:border-b-0 last:pb-0" data-testid={testID}>
-      <div className="flex items-start gap-3 text-left">
-        {icon}
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="text-sm">{title}</span>
-          {detail ? <span className="text-xs break-words text-muted-foreground">{detail}</span> : null}
-        </span>
-        <time className="meta shrink-0 text-muted-foreground">{ago(now, at)}</time>
-      </div>
-      {actions ? <div className="pl-7">{actions}</div> : null}
-    </div>
-  );
-}
-
-function Now() {
-  const { api, workspace } = useApp();
-  const { state, me, snapshot, sidebar } = useChat();
-  const { ask, mine, available } = useAsk();
-  const now = useNow(15000);
-  const [detailsOpen, setDetailsOpen] = useState(false);
-  const [logOf, setLogOf] = useState<string | null>(null);
-  // The gateway's numbers, read field by field by src/overview.ts: the answer is that module's `Overview`.
-  const overview = useWorkData(async () => (await api.overview(workspace, { days: 7, tz: tzOffset() })) as Overview, [api, workspace]).data;
-  const mineAgents = sidebar.myAgents;
-  // Mine first, then whoever is working, then online, then the rest.
-  const rank = (g: AgentRow) => (store.ownerOf(g.member).toLowerCase() === String(me || '').toLowerCase() ? 0 : g.state === 'working' ? 1 : g.state === 'offline' ? 3 : 2);
-  const team = Object.values(state.agents).filter((g) => store.isAgent(g.member)).sort((a, b) => rank(a) - rank(b) || a.member.localeCompare(b.member));
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const waiting = useMemo(() => inboxItems(state, now).filter((i): i is AskItem => i.kind === 'ask'), [state.me, state.messages, state.summaries, state.mentions, state.agents, now]);
-  const shown = logOf || mineAgents[0]?.member || null;
-  const repos = reposOf(snapshot);
-  const opts = { name: (id: string) => store.nameOf(state, id), me };
-  const attention = overview ? (overview.attention ?? []).map((a) => attentionLine(a, opts)).filter((a): a is AttentionLine => a !== null) : [];
-
-  return (
-    <Page>
-      {overview && overview.totals && overview.totals.runs ? <p className="text-sm text-muted-foreground" data-testid="agents-headline">{headline(overview)}</p> : null}
-
-      <div className="flex flex-col gap-3" data-testid="pod-agents">
-        {team.length ? (
-          team.map((g) => <AgentCard key={g.member} g={g} now={now} asks={waiting.filter((i) => store.handleOf(i.agent) === store.handleOf(g.member))} />)
-        ) : (
-          <StatePanel
-            testID="agents-now-empty"
-            className="h-auto flex-none py-8"
-            icon={<Bot className="size-8 text-muted-foreground" />}
-            title={AGENTS.nowEmpty}
-            body={AGENTS.nowEmptyBody}
-            actions={setupUrl() ? [{ label: CHAT.startPod, variant: 'default', testID: 'agents-setup', onPress: () => globalThis.open(setupUrl(), '_blank', 'noopener') }] : []}
-          />
-        )}
-      </div>
-
-      {me ? <ConnectionsNotice /> : null}
-
-      {attention.length ? (
-        <Section title={CHAT.overviewAttention} testID="overview-attention">
-          {attention.map((a) => (
-            <LookRow
-              key={a.key}
-              testID="overview-attention-item"
-              icon={<TriangleExclamationPoint className={cn('mt-0.5 size-4 shrink-0', TONE[a.tone])} />}
-              title={a.title}
-              detail={a.detail}
-              at={a.at}
-              now={now}
-              actions={
-                a.next || mine(a.agent) ? (
-                  <span className="mt-1 flex flex-col items-start gap-1">
-                    {a.next ? <span className="text-xs text-muted-foreground" data-testid="overview-next">{a.next}</span> : null}
-                    {mine(a.agent) && available ? (
-                      <button type="button" onClick={() => ask(attentionDraft(a), a.agent)} className={linkCls} data-testid="overview-ask-item">{CHAT.askAbout}</button>
-                    ) : null}
-                  </span>
-                ) : null
-              }
-            />
-          ))}
-        </Section>
       ) : null}
-
-      {/* Mounted only while open: the log polls, and nobody reads a closed panel. */}
-      <details className="border border-border" data-testid="pod-details" onToggle={(e) => setDetailsOpen(e.currentTarget.open)}>
-        <summary className="label flex min-h-11 cursor-pointer items-center px-3 text-muted-foreground select-none hover:bg-accent">{DETAILS.title}</summary>
-        {detailsOpen ? (
-          <div className="flex flex-col gap-6 border-t border-border p-3">
-            {mineAgents.filter(hasMembers).map((g) => (
-              <Section key={g.member} title={DETAILS.devUrl} testID="pod-devurl">
-                <DevUrl agent={g} />
-              </Section>
-            ))}
-            <Section title={DETAILS.repos} testID="pod-repos">
-              {repos.length ? repos.map((r) => <RepoStatus key={r.name} r={r} testID={`pod-repo-${r.name}`} />) : <p className="text-sm text-muted-foreground">{DETAILS.noRepos}</p>}
-            </Section>
-            {!shown ? <p className="text-sm text-muted-foreground">{DETAILS.logNone}</p> : null}
-            {shown ? (
-              <Section title={DETAILS.log} testID="pod-log">
-                {mineAgents.length > 1 ? <Segmented label={DETAILS.log} value={shown} onChange={setLogOf} options={mineAgents.map((g) => ({ value: g.member, label: store.nameOf(state, g.member) }))} /> : null}
-                <AgentLog id={shown} />
-              </Section>
-            ) : null}
-          </div>
-        ) : null}
-      </details>
-    </Page>
-  );
-}
-
-// ---- History -----------------------------------------------------------------------
-
-const ICON: Record<string, LucideIcon> = { run: Play, done: CircleCheck, failed: TriangleExclamationPoint, push: Upload, repo: GitBranch, agent: Bot, review: GitPullRequest };
-const ICON_TONE: Record<string, string> = { run: 'text-warning', done: 'text-success', failed: 'text-destructive', review: 'text-primary' };
-const CHIPS = 12;
-
-// A line's files: each as a chip, a crowded folder as one chip with its count that opens.
-function FileChips({ line }: { line: FeedLine }) {
-  const rows = useMemo(() => foldFiles(line.files), [line.files]);
-  const [all, setAll] = useState(false);
-  const [openFolders, setOpenFolders] = useState(() => new Set<string>());
-  if (!rows.length) return null;
-  const shown = all ? rows : rows.slice(0, CHIPS);
-  const chip = 'meta border border-border px-1.5 text-muted-foreground';
-  return (
-    <div className="flex flex-wrap gap-1">
-      {shown.map((r) =>
-        r.folder ? (
-          <span key={`dir-${r.folder}`} className="flex flex-wrap gap-1" data-testid="activity-folder">
-            <button
-              type="button"
-              aria-expanded={openFolders.has(r.folder)}
-              onClick={() => setOpenFolders((s) => (s.has(r.folder) ? new Set([...s].filter((f) => f !== r.folder)) : new Set(s).add(r.folder)))}
-              className={cn(chip, 'flex items-center gap-1 hover:bg-accent')}
-            >
-              {openFolders.has(r.folder) ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
-              {AGENTS.folderOpen(`${r.folder}/`, r.items.length)}
-            </button>
-            {openFolders.has(r.folder)
-              ? r.items.slice(0, 200).map((f) => (
-                  <span key={f} className={chip} data-testid="activity-file">{f}</span>
-                ))
-              : null}
-          </span>
-        ) : (
-          <span key={r.file} className={chip} data-testid="activity-file">
-            {r.file}
-          </span>
-        ),
-      )}
-      {!all && rows.length > CHIPS ? (
-        <button type="button" onClick={() => setAll(true)} className="meta border border-border px-1.5 text-primary" data-testid="activity-files-more">{`+${rows.length - CHIPS}`}</button>
-      ) : null}
-    </div>
-  );
-}
-
-function History() {
-  const { api, workspace, navigate } = useApp();
-  const { state, me, workTick, reviewTick } = useChat();
-  const now = useNow(30000);
-  const start = useStartAction();
-  const [events, setEvents] = useState<ActivityEvent[] | null>(null);
-  const [more, setMore] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [system, setSystem] = useState(false);
-
-  // The newest page, merged over what is shown (older pages stay): by seq,
-  // newest first, each event once.
-  const types = system ? '' : HEADLINE_TYPES;
-  const loadNewest = useCallback(async () => {
-    const r = await api.activity(workspace, 0, 50, types);
-    const fresh = r.events || [];
-    setEvents((prev) => {
-      if (!prev) {
-        setMore(!!r.more);
-        return fresh;
-      }
-      const bySeq = new Map([...prev, ...fresh].map((e) => [e.seq, e]));
-      return [...bySeq.values()].sort((a, b) => b.seq - a.seq);
-    });
-    setError(null);
-  }, [api, workspace, types]);
-
-  useEffect(() => {
-    loadNewest().catch((e: unknown) => setError(messageOf(e)));
-  }, [loadNewest, workTick, reviewTick]);
-
-  const loadOlder = async () => {
-    const last = events && events.at(-1);
-    if (!last) return;
-    try {
-      const r = await api.activity(workspace, last.seq, 50, types);
-      setEvents((prev) => [...(prev ?? []), ...(r.events || [])]);
-      setMore(!!r.more);
-    } catch (e) {
-      setError(messageOf(e));
-    }
-  };
-
-  const lines = feed(events || [], { name: (id) => store.nameOf(state, id), me });
-  return (
-    <>
-      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-2.5">
-        <Label htmlFor="activity-system" className="font-normal">{CHAT.activityPlumbing}</Label>
-        <Switch id="activity-system" data-testid="activity-plumbing" checked={system} onCheckedChange={(on) => (setEvents(null), setSystem(on))} />
-      </div>
-      {events === null ? (
-        error ? <StatePanel tone="error" title={error} /> : <StatePanel busy title={CHAT.loading} />
-      ) : !lines.length ? (
-        <StatePanel testID="activity-empty" title={CHAT.activityEmpty} body={AGENTS.historyEmptyBody} actions={[start]} />
-      ) : (
-        <List testID="activity">
-          {lines.map((l) => {
-            const Icon = ICON[l.icon] || Bot;
-            const { link } = l;
-            return (
-              <li key={l.id} className="flex gap-3 border-b border-border px-4 py-3" data-testid={`activity-${l.icon}`}>
-                <div className="relative shrink-0">
-                  {l.who ? <Who id={l.who} size="size-8" /> : <div className="size-8 border border-border" />}
-                  <Icon className={cn('absolute -right-1.5 -bottom-1.5 size-4 border border-border bg-background p-0.5', ICON_TONE[l.icon] || 'text-muted-foreground')} />
-                </div>
-                <div className="flex min-w-0 flex-1 flex-col gap-1">
-                  <div className="flex items-baseline gap-2">
-                    {link ? (
-                      <button type="button" onClick={() => navigate(link)} className="min-w-0 flex-1 text-left text-sm hover:underline" data-testid="activity-link">{l.text}</button>
-                    ) : (
-                      <span className="min-w-0 flex-1 text-sm">{l.text}</span>
-                    )}
-                    <time className="meta shrink-0 text-muted-foreground">{ago(now, l.at)}</time>
-                  </div>
-                  {l.detail ? <p className="font-mono text-[11px] leading-5 whitespace-pre-line text-subtle-foreground">{l.detail}</p> : null}
-                  <FileChips line={l} />
-                </div>
-              </li>
-            );
-          })}
-          {more ? (
-            <li className="flex justify-center p-4">
-              <Button variant="outline" size="sm" onClick={loadOlder} data-testid="activity-more">{CHAT.activityMore}</Button>
-            </li>
+      {looks.map((a) => <Look key={a.key} a={a} />)}
+      {mine ? (
+        <Folded title={DETAILS.title} testID={`agent-details-${g.member}`}>
+          {hasMembers(g) ? (
+            <Part title={DETAILS.devUrl} testID="pod-devurl">
+              <DevUrl agent={g} />
+            </Part>
           ) : null}
-        </List>
-      )}
-    </>
+          <Part title={DETAILS.log} testID="pod-log">
+            <AgentLog id={g.member} />
+          </Part>
+        </Folded>
+      ) : null}
+    </div>
   );
 }
 
-// ---- the screen --------------------------------------------------------------------
+const isAsk = (i: { kind: string }): i is AskItem => i.kind === 'ask' || i.kind === 'login';
 
 export function Agents() {
-  const { navigate } = useApp();
-  const param = new URLSearchParams(useSearch()).get('tab');
-  const tab: Tab = isTab(param) ? param : 'now';
-  // The Changes view is gone; the reviews replaced it: an address that still names it lands there, and says so in the address.
-  useEffect(() => {
-    if (param === 'changes') navigate('/agents?tab=reviews', { replace: true });
-  }, [param, navigate]);
+  const { api, workspace } = useApp();
+  const { state, me, snapshot, workTick } = useChat();
+  const { mine } = useAsk();
+  const now = useNow(15000);
+  const asks = useWaiting().here.filter(isAsk);
+  // The gateway's numbers, read field by field by src/overview.ts: the answer is that module's `Overview`.
+  const overview = useRead(async () => (await api.overview(workspace, { days: 7, tz: tzOffset() })) as Overview, [api, workspace], [workTick]).data;
+  // Mine first, then whoever is working, then online, then the rest.
+  const rank = (g: AgentRow) => (mine(g.member) ? 0 : g.state === 'working' ? 1 : g.state === 'offline' ? 3 : 2);
+  const team = Object.values(state.agents).filter((g) => store.isAgent(g.member)).sort((a, b) => rank(a) - rank(b) || a.member.localeCompare(b.member));
+  const repos = reposOf(snapshot);
+  // A run that failed is in the Inbox and in History: here only what is about an agent's projects.
+  const looks = ((overview && overview.attention) || []).filter((a) => a.kind !== 'failed').map((a) => attentionLine(a, { name: (id) => store.nameOf(state, id), me })).filter((a): a is AttentionLine => a !== null);
+  const of = (agent: string, member: string) => store.handleOf(agent) === store.handleOf(member);
+  const elsewhere = looks.filter((a) => !team.some((g) => of(a.agent, g.member)));
+
   return (
     <Screen title={AGENTS.title} back={null} testID="agents">
-      <div className="shrink-0 px-4 py-3">
-        <Segmented grid label={AGENTS.tabsLabel} testID="agents-tabs" value={tab} onChange={(t) => navigate(`/agents?tab=${t}`, { replace: true })} options={TABS.map((t) => ({ value: t, label: AGENTS[t] }))} />
-      </div>
-      <div className="flex min-h-0 flex-1 flex-col" data-testid={`agents-${tab}`}>
-        {tab === 'now' ? <Now /> : tab === 'reviews' ? <ReviewsList /> : <History />}
-      </div>
+      <Page>
+        {overview && overview.totals && overview.totals.runs ? <p className="text-sm text-muted-foreground" data-testid="agents-headline">{headline(overview)}</p> : null}
+        <div className="flex flex-col gap-3" data-testid="pod-agents">
+          {team.length ? (
+            team.map((g) => <AgentCard key={g.member} g={g} mine={mine(g.member)} now={now} waiting={asks.filter((i) => of(i.agent, g.member)).length} looks={looks.filter((a) => of(a.agent, g.member))} />)
+          ) : (
+            <StatePanel
+              testID="agents-empty"
+              className="h-auto flex-none py-8"
+              icon={<Bot className="size-8 text-muted-foreground" />}
+              title={AGENTS.empty}
+              body={AGENTS.emptyBody}
+              actions={setupUrl() ? [{ label: CHAT.startPod, variant: 'default', testID: 'agents-setup', onPress: () => globalThis.open(setupUrl(), '_blank', 'noopener') }] : []}
+            />
+          )}
+        </div>
+        {me ? <ConnectionsNotice /> : null}
+        {elsewhere.map((a) => <Look key={a.key} a={a} />)}
+        <Folded title={`${DETAILS.repos}${repos.length ? ` [ ${repos.length} ]` : ''}`} testID="repos-details">
+          <div className="flex flex-col gap-4" data-testid="pod-repos">
+            {repos.length ? repos.map((r) => <RepoStatus key={r.name} r={r} testID={`pod-repo-${r.name}`} />) : <p className="text-sm text-muted-foreground">{DETAILS.noRepos}</p>}
+          </div>
+        </Folded>
+      </Page>
     </Screen>
   );
 }

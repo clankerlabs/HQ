@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fillWorkerSlots } from "../schema/safe.js";
 import { HQ_ENV, missingNote, resultCell } from "./exec.js";
+import { FLEET_DIR } from "./fleet-file.js";
 import { hqRelative } from "./hq.js";
 import {
   renderTable,
@@ -59,6 +60,19 @@ export function skillBody(text: string): string {
   return m ? text.slice(m[0].length) : text;
 }
 
+/**
+ * The folder an agent file of the HQ is in: the HQ folder, or, for a `.hq/` that does not hold it, the
+ * repository around it. An HQ that is a copy of the `hq` repository keeps its rules and skills at its root.
+ */
+function agentFilesRoot(root: string, file: string): string {
+  const around = path.dirname(root);
+  return path.basename(root) === FLEET_DIR &&
+    !fs.existsSync(path.join(root, file)) &&
+    fs.existsSync(path.join(around, file))
+    ? around
+    : root;
+}
+
 /** The skills the HQ has, by folder name, sorted. */
 function listSkills(root: string): string[] {
   const dir = path.join(root, SKILLS_DIR);
@@ -80,7 +94,7 @@ function readPromptParts(
 ): PromptPart[] {
   const root = loaded.hq.root;
   const agents = loaded.fleet.agents!;
-  const rulesPath = path.join(root, agents.rules);
+  const rulesPath = path.join(agentFilesRoot(root, agents.rules), agents.rules);
   const read = (p: string): string | null => {
     try {
       return fs.readFileSync(p, "utf8");
@@ -98,7 +112,8 @@ function readPromptParts(
     { part: "rules", heading: "Rules", source: agents.rules, text: rules },
   ];
   if (opts.skill !== undefined) {
-    const skills = listSkills(root);
+    const skillsRoot = agentFilesRoot(root, SKILLS_DIR);
+    const skills = listSkills(skillsRoot);
     if (!skills.includes(opts.skill))
       throw new FleetRunError(
         `no skill \`${opts.skill}\` in ${SKILLS_DIR}: ${skills.length ? `the skills there are ${skills.join(", ")}` : "the folder holds no skill"}`,
@@ -109,7 +124,7 @@ function readPromptParts(
       part: "skill",
       heading: `Skill: ${opts.skill}`,
       source,
-      text: skillBody(read(path.join(root, source)) ?? ""),
+      text: skillBody(read(path.join(skillsRoot, source)) ?? ""),
     });
   }
   const taskPath = path.resolve(opts.task);

@@ -8,6 +8,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { ArrowDown, LoaderCircle } from 'lucide-react';
 
 import { Button } from '@clankerlabs/common/ui';
+import { useSubmit } from '@/app/useSubmit.ts';
 import { CHAT } from '@/copy.ts';
 
 const NEAR = 64;
@@ -34,7 +35,8 @@ export function Timeline({ children, more = false, onOlder, moreLabel = CHAT.loa
   const content = useRef<HTMLDivElement | null>(null);
   const view = useRef<{ atBottom: boolean; prepend: Prepend | null }>({ atBottom: true, prepend: null });
   const [atBottom, setAtBottom] = useState(true);
-  const [loading, setLoading] = useState(false);
+  const page = useSubmit(); // when a page does not come, the button stays to try again
+  const loading = page.busy;
 
   const toBottom = (smooth: boolean) => {
     const el = scroller.current;
@@ -43,18 +45,11 @@ export function Timeline({ children, more = false, onOlder, moreLabel = CHAT.loa
 
   const older = async () => {
     if (loading || !more || !onOlder) return;
-    setLoading(true);
     const el = scroller.current;
     view.current.prepend = el ? { height: el.scrollHeight, top: el.scrollTop } : null;
-    try {
-      await onOlder();
-    } catch (e) {
-      /* the button stays to try again */
-    } finally {
-      setLoading(false);
-      // A page that brought nothing leaves nothing to hold still.
-      requestAnimationFrame(() => requestAnimationFrame(() => { view.current.prepend = null; }));
-    }
+    await page.run(async () => onOlder());
+    // A page that brought nothing leaves nothing to hold still.
+    requestAnimationFrame(() => requestAnimationFrame(() => { view.current.prepend = null; }));
   };
 
   const onScroll = () => {

@@ -513,17 +513,18 @@ warning naming `app.<zone>`.
 
 Once a pod is provisioned and the app answers, this is what a new engineer does, in order:
 
-1. **Open the app on your phone** at `https://app.<zone>` and tap **Continue with GitHub**. Add it to the home
-   screen to get notifications.
+1. **Open the app on your phone** at `https://app.<zone>` and tap **Continue with GitHub**. Then add
+   it to the Home Screen, open it from there and turn on **Notifications** in Settings, so that it alerts you while
+   it is closed ([On a phone](app.md#on-a-phone)).
 2. **Start a channel** with the **+** beside Channels. A channel is a place for one subject.
 3. **Message your agent.** Your agents are listed above the channels; open one and write what you want done.
    It answers in a thread and asks you before it acts.
 4. **Answer its question.** A waiting question shows in the **Inbox** tab and in the thread. Allow it, allow it
    for the session, or deny it. Only you can answer for your own agent.
-5. **See what it did** in the **Agents** tab: what it is doing now, and under History what it finished.
-6. **Review what it pushed.** When an agent opens a review, it shows in the **Reviews** tab under **Agents**
-   and in the Inbox. Comment on lines, approve or ask for changes, and send comments back to the agent
-   ([Reviews](board.md#reviews)).
+5. **See what it did.** **Agents** says what it is doing now, and **History** under **Work** what it finished.
+6. **Review what it pushed.** When an agent opens a review, it shows in the Inbox and in **Reviews**
+   under **Work**. Tap line numbers to comment, then **Finish review** sends your comments and your decision to the
+   agent ([Reviews](board.md#reviews)). [The app](app.md) is the map of every screen.
 
 On a computer, `hq login` signs the command line in, and `hq board` posts and reads from a terminal.
 Where `hq` is not installed, the command is `npx @clankerlabs/hq login --server <your gateway's URL>`:
@@ -536,7 +537,7 @@ command line use both. A sign-in belongs to the gateway that gave it and is sent
 
 **In the app.** Whoever runs the app lists the other gateways in its `GATEWAYS` variable, a JSON array such as
 `[{"id":"beta","label":"Beta team","origin":"https://api.beta.example"}]` (`GATEWAY_LABEL` names the app's own gateway).
-An id is lower case letters, digits and dashes; the origin is a scheme and a host with no path. Under **You**, once you
+An id is lower case letters, digits and dashes; the origin is a scheme and a host with no path. In **Settings**, once you
 are signed in to the app's own gateway, the list shows each gateway with **Sign in**, **Open** and **Sign out**. Signing
 out of one leaves the others. A gateway sends people back to its own web app after GitHub, so a gateway can be added to an app
 only when that gateway's web app address is this app's address. With two or more signed in, the board menu lists every

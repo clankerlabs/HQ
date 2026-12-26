@@ -24,6 +24,7 @@ import { LOGIN, LOGIN_PATH } from '@/copy.ts';
 import { safeNext } from '@/safe-next.ts';
 import { createSession, type SessionControl, type SessionSnapshot } from '@/session-control.ts';
 import { messageOf } from './hooks.ts';
+import { dropPush } from './push.ts';
 
 /** Who is signed in, as the server's who-am-I answers. */
 export type Me = WhoAmI;
@@ -219,9 +220,11 @@ export function AppProvider({ children, paused = false, gateway = '' }: Provider
 
   const signOut = useCallback(async () => {
     leaving.current = true;
+    // This device hears nothing more of the person's agents; a slow network does not hold the sign-out.
+    if (!gateway) await Promise.race([dropPush(api, workspace), new Promise((done) => setTimeout(done, 2000))]);
     const r = await sc.signOut();
     if (r === 'signed_out') {
-      // Signing out of another gateway leaves the others as they are: back to You, where it is listed.
+      // Signing out of another gateway leaves the others as they are: back to Settings, where it is listed.
       globalThis.location.replace(gateway ? '/settings' : LOGIN_PATH);
       return;
     }
@@ -229,7 +232,7 @@ export function AppProvider({ children, paused = false, gateway = '' }: Provider
     leaving.current = false;
     const why = sc.snapshot().signOutError;
     toast((why && LOGIN.signOutErrors[why]) || LOGIN.signOutErrors.failed);
-  }, [sc, gateway]);
+  }, [sc, gateway, api, workspace]);
 
   // What the screens that read `session` know of it (the gate's fatal panel, the login route).
   const state = snap.state;

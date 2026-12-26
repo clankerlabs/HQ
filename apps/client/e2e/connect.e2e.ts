@@ -1,4 +1,4 @@
-// apps/client/e2e/connect.e2e.ts -- the Permissions card of the You screen
+// apps/client/e2e/connect.e2e.ts -- the Connected services card of Settings
 // in a real browser, against a real gateway and a FAKE ISSUER this test starts
 // (issuer.ts): ONE card for the service, whose one Connect runs both approvals
 // (the agents' key, then the app's own) in a row; stopping in the middle says
@@ -95,7 +95,7 @@ async function signIn(harness: Harness, user: string, viewport = WIDE) {
 
 const id = (t: string) => `[data-testid="${t}"]`;
 const you = (harness: Harness) => `${harness.appUrl}/settings`;
-const agentsNow = (harness: Harness) => `${harness.appUrl}/agents?tab=now`;
+const agentsNow = (harness: Harness) => `${harness.appUrl}/agents`;
 // The Agents screen once its one read of the connections has come back.
 async function openAgents(page: Page, harness: Harness) {
   await Promise.all([page.waitForResponse((r) => r.url() === `${harness.appUrl}/connect` && r.request().method() === 'GET', { timeout: WAIT }), page.goto(agentsNow(harness))]);
@@ -104,7 +104,7 @@ async function openAgents(page: Page, harness: Harness) {
 }
 const cards = (page: Page) => page.locator('[data-testid^="connect-card-"]');
 
-test('the service is ONE card on You under Permissions, named by its display name; one Connect runs both approvals; Manage turns each off on its own; Agents holds only a line', async () => {
+test('the service is ONE card in Settings under Connected services, named by its display name; one Connect runs both approvals; Manage turns each off on its own; Agents holds only a line', async () => {
   const ada = await signIn(h, 'ada');
   await ada.page.goto(you(h));
   await ada.page.locator(id('connected-services')).waitFor({ timeout: WAIT });
@@ -120,13 +120,13 @@ test('the service is ONE card on You under Permissions, named by its display nam
   assert.match(text, new RegExp(`^${SERVICE}\\s+NOT CONNECTED\\s+${about.replace(/[.]/g, '\\.')}\\s+Not connected\\s+Your agents can use it\\s+Start its workflows from a channel\\s+CONNECT`, 'i'));
   // No server id anywhere on the screen.
   assert.ok(!/service-app/.test(await ada.page.locator(id('connected-services')).innerText()));
-  assert.equal(await ada.page.locator(`${id('connected-services')} h2, ${id('connected-services')} h3`).first().innerText().then((t) => t.trim().toLowerCase()), 'permissions', 'the section is headed Permissions');
-  // The Agents screen holds no card: one line, and a button that opens the card on You.
+  assert.equal(await ada.page.locator(`${id('connected-services')} h2, ${id('connected-services')} h3`).first().innerText().then((t) => t.trim().toLowerCase()), 'connected services', 'the section is headed Connected services');
+  // The Agents screen holds no card: one line, and a button that opens the card in Settings.
   await openAgents(ada.page, h);
   assert.equal(await ada.page.locator(id('connected-services')).count(), 0);
   assert.equal(await cards(ada.page).count(), 0);
   assert.equal(await ada.page.locator(id('connections-need')).count(), 1);
-  assert.match((await ada.page.locator(id('connections-need')).innerText()).replace(/\s+/g, ' '), new RegExp(`^Your agents cannot use ${SERVICE} yet\\. Allow it in You, under Permissions\\. Open Permissions$`, 'i'));
+  assert.match((await ada.page.locator(id('connections-need')).innerText()).replace(/\s+/g, ' '), new RegExp(`^Your agents cannot use ${SERVICE} yet\\. Allow it in Settings, under Connected services\\. Open Settings$`, 'i'));
   await ada.page.locator(id('connections-open')).click();
   await ada.page.waitForURL((u) => u.pathname === '/settings', { timeout: WAIT });
   await ada.page.locator(id('connected-services')).waitFor({ timeout: WAIT });
@@ -244,7 +244,7 @@ test('stopping after the first approval leaves it connected and says what is mis
   assert.equal((await ada.page.locator(id(`connect-${APP}`)).textContent())?.trim(), 'Finish connecting');
 
   // The consent page refusing: the code is worded where the card is. /settings?connect_error=
-  // is where the worker sends the browser: You, and nowhere else.
+  // is where the worker sends the browser: Settings, and nowhere else.
   await ada.page.goto(`${h.appUrl}/settings?connect_error=denied`);
   await ada.page.locator(id('connect-error')).waitFor({ timeout: WAIT });
   assert.equal(await ada.page.locator(id('connect-error')).innerText(), 'You did not allow it on the service.');
@@ -306,11 +306,11 @@ test('a team whose repository declares no such connection sees no card and no em
   await openAgents(ada.page, none);
   assert.equal(await ada.page.locator(id('connected-services')).count(), 0);
   assert.equal(await ada.page.locator(id('connections-notice')).count(), 0, 'no line either');
-  assert.doesNotMatch(await ada.page.locator(id('agents')).innerText(), /Permissions|Connected/);
+  assert.doesNotMatch(await ada.page.locator(id('agents')).innerText(), /Connected services|Connected/);
   await ada.page.goto(you(none));
   await ada.page.locator(id('settings')).waitFor({ timeout: WAIT });
   assert.equal(await ada.page.locator(id('connected-services')).count(), 0);
   assert.equal(await cards(ada.page).count(), 0);
-  assert.doesNotMatch(await ada.page.locator(id('settings')).innerText(), /Permissions/);
+  assert.doesNotMatch(await ada.page.locator(id('settings')).innerText(), /Connected services/);
   await ada.context.close();
 });

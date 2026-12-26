@@ -9,6 +9,8 @@ const CLAUDE_CODE_CLOUD = {
   marker: "CLAUDE_CODE_REMOTE",
   /** A setup script that takes longer is not kept in the environment's snapshot. */
   setupWindowSeconds: 300,
+  /** A session's git reaches the repositories that were added to it, and the agent can add one. */
+  limitsGit: true,
   beforeClone: (repos) =>
     `first: add ${repos} to this session (the platform's add-repository tool; neither a setup script nor hq can widen git access)`,
 };

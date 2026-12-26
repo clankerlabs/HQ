@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import * as S from './chat-store.ts';
 import type { BoardThread, Message } from './api.ts';
 import type { Gateway } from './gateways.ts';
+import type { ReviewSummary } from './review/shared.ts';
 import { elsewhere, readGateway, readRoster, rowsOf, snapshotOf, type RosterApi } from './roster.ts';
 
 const NOW = Date.parse('2026-12-01T12:00:00.000Z');
@@ -28,7 +29,7 @@ interface FakeBoard {
 type FakeApi = RosterApi & { calls: string[] };
 
 /** A gateway as the app's api sees it: who it knows, its workspace, and its boards (each with what waits there). */
-function fakeApi({ login = 'ada', workspace, boards, signedIn = true, down = false }: { login?: string; workspace: string; boards: Record<string, FakeBoard>; signedIn?: boolean; down?: boolean }): FakeApi {
+function fakeApi({ login = 'ada', workspace, boards, reviews = [], signedIn = true, down = false }: { login?: string; workspace: string; boards: Record<string, FakeBoard>; reviews?: ReviewSummary[]; signedIn?: boolean; down?: boolean }): FakeApi {
   const calls: string[] = [];
   const gate = <A extends unknown[], R>(name: string, fn: (...args: A) => Promise<R>) => async (...args: A): Promise<R> => {
     calls.push(name);
@@ -42,6 +43,7 @@ function fakeApi({ login = 'ada', workspace, boards, signedIn = true, down = fal
     config: gate('config', async () => ({ workspace })),
     state: gate('state', async () => ({ agents: [{ id: 'ada.pod', online: true, info: {} }] })),
     boards: gate('boards', async () => ({ boards: Object.keys(boards).map((name) => ({ name })) })),
+    reviews: gate('reviews', async () => ({ reviews })),
     boardMe: gate('boardMe', async () => ({ actor: S.actorOf(login), principal: S.principalOf(login), handle: login })),
     actors: gate('actors', async () => ({ actors: [] })),
     threads: gate('threads', async (board: string) => ({ threads: boards[board]?.mentions || [] })),
@@ -140,4 +142,17 @@ test('readGateway names its state and never throws for a gateway that refuses', 
   const e = await readGateway({ gateway: BETA, api: fakeApi({ workspace: 'b', boards: {}, signedIn: false }), now: NOW });
   assert.equal(e.state, 'signed_out');
   assert.deepEqual(snapshotOf([e]).rows, []);
+});
+
+test('a review that needs me in another team is one row of that team, not one for its thread too', async () => {
+  const rv: ReviewSummary = { id: 'rv_1', repo: 'web', title: 'Add a button', author: 'bob', author_agent: 'bob/pod', pr_url: null, state: 'open', revision: 1, base: null, head: null, unresolved: 0, created_at: 1, updated_at: NOW - 1000, needs_me: true };
+  const thread = mention(7);
+  const about: BoardThread = { ...thread, message: { ...thread.message, labels: { review: 'rv_1' } } };
+  const apis = { '': fakeApi({ workspace: 'acme', boards: { acme: {} }, reviews: [rv] }), beta: fakeApi({ workspace: 'beta', boards: { beta: { mentions: [about, mention(8)] } }, reviews: [rv, { ...rv, id: 'rv_2', state: 'closed' }] }) };
+  const snap = await readRoster({ gateways: [ACME, BETA], apiFor: apiFor(apis), now: NOW });
+  // The open team's own reviews are live on the page: only the other team's are listed here.
+  assert.deepEqual(elsewhere(snap, { gateway: '', board: 'acme' }).map((i) => [i.id, i.board, i.path]), [
+    ['beta~review:rv_1', null, '/reviews/rv_1'],
+    ['beta~beta~mention:8', 'beta', '/boards/beta/c/ops?thread=8'],
+  ]);
 });

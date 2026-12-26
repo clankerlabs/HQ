@@ -27,6 +27,18 @@ the engine, the image sources, the actions) are the ones a release changes. Keep
 `.devcontainer/`, `orchestrator.config.ts`) out of the orchestrator's directories so a merge never
 has to touch them.
 
+## 3.9.0: a simpler web app, with alerts on a closed phone
+
+Nothing in your files has to change. To get the new web app on your host, move the engine pin (`hq fleet bump`), let
+your `Images` workflow build the images, then set the host spec's `gateway.imageTag` to `v3.9.0`.
+
+- **Four places.** The web app has Home, Inbox, Work and Agents, and Settings is behind your name. Finishing a review
+  is one step. Addresses you saved still open the right page.
+- **Alerts reach a closed phone.** Turn them on in the app ([The web app](docs/app.md)). The gateway makes its own key, so
+  there is no setting. A gateway behind a firewall must reach four more hosts over HTTPS: `hq egress hosts --host <id>`
+  lists them.
+- **A fresh HQ needs no install step.** The first engine command in a new clone installs what it needs by itself.
+
 ## 3.0.0: the host spec says machine, runtime and transport
 
 This release breaks the host spec and a few names around it, so it is a new major version. Nothing keeps the old

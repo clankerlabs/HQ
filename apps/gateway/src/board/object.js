@@ -15,6 +15,7 @@ import { step } from "../../lib/machine-kit.mjs";
 import { createBoardBackend } from "./backend.js";
 import { creatorAdmitted } from "./admission.js";
 import { authCall } from "../auth.js";
+import { labelledNews, newsPath, postedNews } from "../push-news.js";
 
 /** The header the Worker states the verified caller in: `{ login }` as base64url JSON. */
 export const CALLER_HEADER = "x-gateway-caller";
@@ -167,7 +168,10 @@ export class BoardObject {
     this.env = env;
     // A scheduled send asks the object whether its creator is still admitted (src/board/admission.js): the same
     // admission the Worker applies to a live request, which the alarm never passes.
-    this.backend = createBoardBackend(doSeam(ctx), { admit: (principal, token) => this.admit(principal, token), posted: (message) => this.asked(message) });
+    this.backend = createBoardBackend(doSeam(ctx), { admit: (principal, token) => this.admit(principal, token), posted: (message) => {
+        this.asked(message);
+        this.tell(postedNews(message));
+      }, labelled: (message, set) => this.tell(labelledNews(message, set, Date.now())) });
     this.server = null;
     this.origin = null;
     this.name = null;
@@ -227,6 +231,28 @@ export class BoardObject {
   asked(message) {
     const login = agentAskedBy(message);
     if (login) void authCall(this.env, { op: "asked_put", login }).catch((error) => console.warn("[board] a message to an agent was not noted:", error?.message ?? error));
+  }
+
+  /**
+   * Sends what is news to the devices of the people it is news to (src/push.js). Each is asked about first, as a live
+   * request of theirs would be: still admitted to this board, and able to read the channel. Best effort, never the
+   * post's to wait for.
+   */
+  tell(items) {
+    for (const item of items) {
+      this.ctx.waitUntil(
+        this.tellOne(item).catch((error) => console.warn("[board] an alert was not sent:", error?.message ?? error)),
+      );
+    }
+  }
+
+  async tellOne({ login, kind, channel, root, title, body }) {
+    if (!(await authCall(this.env, { op: "push_any", login })).any) return;
+    const person = { id: principalId(login), kind: "person", handle: login };
+    if (!(await this.admit(person, null)).ok) return;
+    const access = await this.backend.accessNow(person);
+    if (!access?.readable(channel)) return;
+    await authCall(this.env, { op: "push_send", login, note: { title, body, path: newsPath(this.name, { channel, root }), tag: `${kind}:${this.name}:${root}` } });
   }
 
   /** Makes the board ready for the creator the registry names: its grants, once; safe to ask again. */

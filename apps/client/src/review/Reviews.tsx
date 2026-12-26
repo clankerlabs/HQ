@@ -1,51 +1,30 @@
-// src/review/Reviews.tsx -- the reviews of the workspace (gateway GET /w/:ws/reviews), read again when a
-// review.* event arrives (the provider's `reviewTick`):
-//
-//   ReviewsList    the Agents screen's Reviews view: "Needs you", "Open", "Closed" (src/review.ts `groupReviews`)
-//   InboxReviews   the block at the top of the Inbox: the reviews that need me (read by the Inbox), each one tap away
+// src/review/Reviews.tsx -- Work's Reviews view: the reviews of the workspace (gateway GET /w/:ws/reviews),
+// read again when a review.* event arrives (the provider's `reviewTick`), in three groups: what needs you,
+// what is in progress, what is done (src/review.ts `groupReviews`). The ones that need you are also in the
+// Inbox, as rows of its one list.
 //
 // A row says what the review is (title, repository), who asked (an agent or a person), its revision, its
 // state, how many comments nobody resolved and when it last changed.
 
-import { useEffect, useState, type ComponentProps } from 'react';
+import type { ComponentProps } from 'react';
 import { Bot, GitPullRequest, MessageSquare, User } from 'lucide-react';
 
 import { Badge, StatePanel, cn } from '@clankerlabs/common/ui';
 import * as store from '@/chat-store.ts';
 import { groupReviews, reviewPath } from '@/review.ts';
 import { ago } from '@/view.ts';
-import { CHAT, REVIEWS } from '@/copy.ts';
+import { REVIEWS } from '@/copy.ts';
 import { useApp } from '@/app/AppContext.tsx';
 import { useNow } from '@/app/hooks.ts';
-import { List } from '@/app/Screen.tsx';
+import { List, Stale, Unread } from '@/app/Screen.tsx';
+import { useRead } from '@/app/useRead.ts';
 import { useChat } from '@/chat/ChatProvider.tsx';
 import { Who } from '@/chat/Identity.tsx';
-import { failureOf, type ReviewState, type ReviewSummary } from './shared.ts';
+import type { ReviewState, ReviewSummary } from './shared.ts';
 
 type BadgeVariant = NonNullable<ComponentProps<typeof Badge>['variant']>;
 
 const STATE_TONE: Record<ReviewState, BadgeVariant> = { open: 'outline', changes_requested: 'warning', approved: 'success', closed: 'secondary' };
-
-/** The workspace's reviews ({reviews} or null while the first read is out), read again on review news. */
-export function useReviews(query: { state?: string; needs?: string; limit?: number } = {}) {
-  const { api, workspace } = useApp();
-  const { reviewTick } = useChat();
-  const [data, setData] = useState<ReviewSummary[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const key = JSON.stringify(query);
-  useEffect(() => {
-    if (!api || !workspace) return undefined;
-    let stale = false;
-    api.reviews(workspace, JSON.parse(key)).then(
-      (r) => !stale && (setData((r && r.reviews) || []), setError(null)),
-      (e: unknown) => !stale && setError(failureOf(e).message),
-    );
-    return () => {
-      stale = true;
-    };
-  }, [api, workspace, key, reviewTick]);
-  return { reviews: data, error };
-}
 
 export function StateBadge({ state, testID }: { state: ReviewState; testID?: string }) {
   return (
@@ -110,34 +89,22 @@ function Group({ title, list, now, testID }: { title: string; list: ReviewSummar
   );
 }
 
-/** The Agents screen's Reviews view. */
 export function ReviewsList() {
+  const { api, workspace } = useApp();
+  const { reviewTick } = useChat();
   const now = useNow(30000);
-  const { reviews, error } = useReviews({ limit: 200 });
-  if (reviews === null) return error ? <StatePanel tone="error" title={error} /> : <StatePanel busy title={CHAT.loading} />;
-  if (!reviews.length) return <StatePanel testID="reviews-empty" icon={<GitPullRequest className="size-8 text-muted-foreground" />} title={REVIEWS.empty} body={REVIEWS.emptyBody} />;
-  const g = groupReviews(reviews);
+  const read = useRead(async () => (await api.reviews(workspace, { limit: 200 })).reviews || [], [api, workspace], [reviewTick]);
+  if (!read.data) return <Unread read={read} />;
+  if (!read.data.length) return <StatePanel testID="reviews-empty" icon={<GitPullRequest className="size-8 text-muted-foreground" />} title={REVIEWS.empty} body={REVIEWS.emptyBody} />;
+  const g = groupReviews(read.data);
   return (
-    <List testID="reviews">
-      <Group title={REVIEWS.needs} list={g.needs} now={now} testID="reviews-needs" />
-      <Group title={REVIEWS.open} list={g.open} now={now} testID="reviews-open" />
-      <Group title={REVIEWS.closed} list={g.closed} now={now} testID="reviews-closed" />
-    </List>
-  );
-}
-
-/** At the top of the Inbox: the reviews that wait on me (`useReviews({needs: 'me'})`). Nothing when none does. */
-export function InboxReviews({ list }: { list?: ReviewSummary[] | null }) {
-  const now = useNow(30000);
-  if (!list || !list.length) return null;
-  return (
-    <section data-testid="inbox-reviews" aria-label={REVIEWS.inboxTitle} className="shrink-0">
-      <h2 className="label border-b border-border px-4 py-2 text-muted-foreground">{REVIEWS.inboxTitle}</h2>
-      <ul>
-        {list.map((r) => (
-          <ReviewRow key={r.id} r={r} now={now} />
-        ))}
-      </ul>
-    </section>
+    <>
+      {read.state === 'stale' ? <Stale again={read.again} /> : null}
+      <List testID="reviews">
+        <Group title={REVIEWS.needs} list={g.needs} now={now} testID="reviews-needs" />
+        <Group title={REVIEWS.open} list={g.open} now={now} testID="reviews-open" />
+        <Group title={REVIEWS.done} list={g.done} now={now} testID="reviews-done" />
+      </List>
+    </>
   );
 }

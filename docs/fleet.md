@@ -339,11 +339,11 @@ repos:
     access: { github: { org: acme } }
 ```
 
-| Key       | Type                         | Default             | Meaning                                                                                                                                                                                             |
-| --------- | ---------------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `default` | worker name                  | (**required**)      | The worker a repository gets unless its entry names another. Must be a key of `workers`                                                                                                             |
-| `workers` | map of name to argument list | (at least one)      | The workers. A name is lowercase letters, digits, `-` and `_`. The engine knows no worker by name: whatever the list says is what runs                                                              |
-| `rules`   | file path in this repository | `.agents/worker.md` | The file whose text opens every worker's prompt: the rules a worker follows. Relative to the fleet file, never outside the repository. `fleet run` fails naming the path when the file is not there |
+| Key       | Type                         | Default             | Meaning                                                                                                                                                                                                                                                                              |
+| --------- | ---------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `default` | worker name                  | (**required**)      | The worker a repository gets unless its entry names another. Must be a key of `workers`                                                                                                                                                                                              |
+| `workers` | map of name to argument list | (at least one)      | The workers. A name is lowercase letters, digits, `-` and `_`. The engine knows no worker by name: whatever the list says is what runs                                                                                                                                               |
+| `rules`   | file path in this repository | `.agents/worker.md` | The file whose text opens every worker's prompt: the rules a worker follows. Read from the HQ folder, else from the root of the repository that holds it (a copy of `hq` keeps it there); never outside the repository. `fleet run` fails naming the path when the file is not there |
 
 A worker is an **argument list, never a command line**: the first item is the
 program (a name found on the `PATH`, or a path), every other item is one

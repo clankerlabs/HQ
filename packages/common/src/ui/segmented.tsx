@@ -37,13 +37,13 @@ export function Segmented<V extends string = string>({
   return (
     <div
       className={cn(
-        "border border-border",
+        "overflow-hidden rounded-(--radius-control) border border-border",
         grid ? "grid" : "flex flex-wrap self-start",
       )}
       style={
         grid
           ? {
-              gridTemplateColumns: `repeat(${Math.min(options.length, 3)}, minmax(0, 1fr))`,
+              gridTemplateColumns: `repeat(${Math.min(options.length, 4)}, minmax(0, 1fr))`,
             }
           : undefined
       }
@@ -67,7 +67,9 @@ export function Segmented<V extends string = string>({
             }
             onClick={() => onChange(o.value)}
             className={cn(
-              "flex items-center justify-center gap-1.5 truncate border-r border-border label px-3 py-2.5 transition-colors last:border-r-0 disabled:opacity-50",
+              "flex items-center justify-center gap-1.5 truncate border-r border-border label py-2.5 transition-colors last:border-r-0 disabled:opacity-50",
+              // Four across a phone: the words need the room the padding takes.
+              grid && options.length > 3 ? "px-1.5" : "px-3",
               Icon && "flex-col",
               on
                 ? "bg-primary text-primary-foreground"

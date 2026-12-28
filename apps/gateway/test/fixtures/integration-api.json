@@ -1,0 +1,323 @@
+{
+  "context": {
+    "organization": "ws-1",
+    "slug": "slug-of-ws-1",
+    "role": "owner",
+    "gitOrigins": ["https://integration.example.com"]
+  },
+  "catalog": [
+    {
+      "id": "github",
+      "package": "github",
+      "name": "GitHub",
+      "description": "Connect your GitHub account",
+      "auth": [
+        {
+          "method": "oauth",
+          "kind": "oauth2"
+        }
+      ],
+      "icons": []
+    },
+    {
+      "id": "notion_db",
+      "package": "notion_db",
+      "name": "Notion",
+      "description": "Connect your Notion account",
+      "auth": [
+        {
+          "method": "oauth",
+          "kind": "oauth2"
+        }
+      ],
+      "icons": []
+    },
+    {
+      "id": "weather",
+      "package": "weather",
+      "name": "Weather",
+      "description": "Connect your Weather account",
+      "auth": [
+        {
+          "method": "apiKey",
+          "kind": "secrets"
+        }
+      ],
+      "icons": []
+    }
+  ],
+  "install": {
+    "id": "app_connector.github",
+    "slug": "github",
+    "code": "code_github",
+    "repository": null,
+    "owner": "organization:ws-1",
+    "name": "GitHub",
+    "activeVersion": "dpl_1",
+    "activeDeployment": "dpl_1",
+    "copiedFrom": null,
+    "requirements": {
+      "accounts": {
+        "account": {
+          "scope": "app",
+          "provider": "prv_github",
+          "definition": {
+            "name": "GitHub",
+            "auth": {}
+          },
+          "cardinality": "one"
+        }
+      }
+    },
+    "createdAt": "2026-01-02T03:04:05.000Z"
+  },
+  "connect": {
+    "id": "con_7f8b1c9e-0000-4000-8000-000000000001",
+    "owner": "organization:ws-1",
+    "provider": {
+      "id": "prv_github",
+      "definition": {
+        "name": "GitHub",
+        "auth": {}
+      }
+    },
+    "reconnectAccount": null,
+    "target": {
+      "app": "app_connector.github",
+      "requirement": "account",
+      "name": "GitHub"
+    },
+    "createdAt": "2026-01-04T00:00:00.000Z",
+    "expiresAt": "2026-01-04T00:30:00.000Z",
+    "state": {
+      "status": "pending"
+    },
+    "url": "https://connect.example/session",
+    "redirectUri": "https://integration.example.com/"
+  },
+  "connectionPending": {
+    "id": "con_7f8b1c9e-0000-4000-8000-000000000001",
+    "owner": "organization:ws-1",
+    "provider": {
+      "id": "prv_github",
+      "definition": {
+        "name": "GitHub",
+        "auth": {}
+      }
+    },
+    "reconnectAccount": null,
+    "target": {
+      "app": "app_connector.github",
+      "requirement": "account",
+      "name": "GitHub"
+    },
+    "createdAt": "2026-01-04T00:00:00.000Z",
+    "expiresAt": "2026-01-04T00:30:00.000Z",
+    "state": {
+      "status": "pending"
+    },
+    "url": "https://connect.example/session",
+    "redirectUri": "https://integration.example.com/",
+    "checkable": false
+  },
+  "connectionCompleted": {
+    "id": "con_7f8b1c9e-0000-4000-8000-000000000001",
+    "owner": "organization:ws-1",
+    "provider": {
+      "id": "prv_github",
+      "definition": {
+        "name": "GitHub",
+        "auth": {}
+      }
+    },
+    "reconnectAccount": null,
+    "target": {
+      "app": "app_connector.github",
+      "requirement": "account",
+      "name": "GitHub"
+    },
+    "createdAt": "2026-01-04T00:00:00.000Z",
+    "expiresAt": "2026-01-04T00:30:00.000Z",
+    "state": {
+      "status": "completed",
+      "account": {
+        "id": "acc_github",
+        "provider": "prv_github",
+        "method": "oauth",
+        "label": "octo",
+        "description": null,
+        "owner": "organization:ws-1",
+        "createdAt": "2026-01-03T10:00:00.000Z"
+      }
+    },
+    "url": "https://connect.example/session",
+    "redirectUri": "https://integration.example.com/",
+    "checkable": false
+  },
+  "inventory": {
+    "links": [],
+    "appLinks": [
+      {
+        "app": "app_connector.github",
+        "requirement": "account",
+        "account": "acc_github",
+        "provider": "prv_github",
+        "label": "octo"
+      }
+    ],
+    "apps": [
+      {
+        "id": "app_workflows",
+        "slug": "workflows",
+        "code": "code_workflows",
+        "repository": null,
+        "owner": "organization:ws-1",
+        "name": "Workflows",
+        "activeVersion": "dpl_1",
+        "activeDeployment": "dpl_1",
+        "copiedFrom": null,
+        "requirements": {
+          "accounts": {}
+        },
+        "createdAt": "2026-01-02T03:04:05.000Z"
+      },
+      {
+        "id": "app_connector.github",
+        "slug": "github",
+        "code": "code_github",
+        "repository": null,
+        "owner": "organization:ws-1",
+        "name": "GitHub",
+        "activeVersion": "dpl_1",
+        "activeDeployment": "dpl_1",
+        "copiedFrom": null,
+        "requirements": {
+          "accounts": {
+            "account": {
+              "scope": "app",
+              "provider": "prv_github",
+              "definition": {
+                "name": "GitHub",
+                "auth": {}
+              },
+              "cardinality": "one"
+            }
+          }
+        },
+        "createdAt": "2026-01-02T03:04:05.000Z"
+      }
+    ],
+    "accounts": [
+      {
+        "id": "acc_github",
+        "provider": "prv_github",
+        "method": "oauth",
+        "label": "octo",
+        "description": null,
+        "owner": "organization:ws-1",
+        "createdAt": "2026-01-03T10:00:00.000Z"
+      }
+    ],
+    "accountSetup": {
+      "redirectUri": "https://integration.example.com/"
+    }
+  },
+  "app": {
+    "id": "app_workflows",
+    "slug": "workflows",
+    "code": "code_workflows",
+    "repository": null,
+    "owner": "organization:ws-1",
+    "name": "Workflows",
+    "activeVersion": "dpl_1",
+    "activeDeployment": "dpl_1",
+    "copiedFrom": null,
+    "requirements": {
+      "accounts": {}
+    },
+    "createdAt": "2026-01-02T03:04:05.000Z"
+  },
+  "workflows": [
+    {
+      "name": "triage",
+      "description": "Sorts new issues",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "type": "string"
+          }
+        },
+        "required": ["repo"]
+      }
+    }
+  ],
+  "start": {
+    "id": "run-1",
+    "app": "app_workflows",
+    "version": "dpl_1",
+    "deployment": "dpl_1",
+    "workflow": "triage",
+    "createdAt": "2026-01-03T00:01:00.000Z",
+    "status": "running"
+  },
+  "runs": {
+    "items": [
+      {
+        "id": "run-4",
+        "app": "app_workflows",
+        "version": "dpl_1",
+        "deployment": "dpl_1",
+        "workflow": "triage",
+        "createdAt": "2026-01-03T00:04:00.000Z",
+        "status": "paused"
+      },
+      {
+        "id": "run-3",
+        "app": "app_workflows",
+        "version": "dpl_1",
+        "deployment": "dpl_1",
+        "workflow": "triage",
+        "createdAt": "2026-01-03T00:03:00.000Z",
+        "status": "errored",
+        "error": "execution",
+        "failure": {
+          "message": "No such repository"
+        }
+      },
+      {
+        "id": "run-2",
+        "app": "app_workflows",
+        "version": "dpl_1",
+        "deployment": "dpl_1",
+        "workflow": "triage",
+        "createdAt": "2026-01-03T00:02:00.000Z",
+        "status": "complete",
+        "output": {
+          "sorted": 3
+        }
+      },
+      {
+        "id": "run-1",
+        "app": "app_workflows",
+        "version": "dpl_1",
+        "deployment": "dpl_1",
+        "workflow": "triage",
+        "createdAt": "2026-01-03T00:01:00.000Z",
+        "status": "running"
+      }
+    ]
+  },
+  "terminate": {
+    "id": "run-1",
+    "app": "app_workflows",
+    "version": "dpl_1",
+    "deployment": "dpl_1",
+    "workflow": "triage",
+    "createdAt": "2026-01-03T00:01:00.000Z",
+    "status": "terminated"
+  },
+  "disconnect": {
+    "account": "acc_github"
+  }
+}

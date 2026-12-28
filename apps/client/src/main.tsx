@@ -15,7 +15,7 @@
 //                              tasks, is a board's: /boards/:board/tasks
 //   /reviews/:id               one review: its files, its comments, its decision (src/review/Review.tsx)
 //   /agents                    who works here, what each is doing, and the computer it runs on
-//   /settings                  Settings, behind your name: the account, the connected services (one card per
+//   /settings                  Settings, behind your name: the account, the integrations (one card per
 //                              service; `?connected=` / `?connect_error=`, where the service's consent page
 //                              returns, land here), notifications, appearance, the state
 //   /pod /overview /review /activity, /agents?tab=   earlier addresses: src/places.ts `movedTo`
@@ -60,6 +60,17 @@ function named<K extends string, P>(load: () => Promise<Record<K, ComponentType<
   return lazy(() => load().then((m) => ({ default: m[name] })));
 }
 const Settings = named(() => import('@/app/Settings.tsx'), 'Settings');
+const AccountPage = named(() => import('@/app/AccountPage.tsx'), 'AccountPage');
+const AppInstalled = named(() => import('@/app/AppInstalled.tsx'), 'AppInstalled');
+const AppMade = named(() => import('@/app/AppMade.tsx'), 'AppMade');
+const AccountReturn = named(() => import('@/app/AccountReturn.tsx'), 'AccountReturn');
+const Approve = named(() => import('@/app/Approve.tsx'), 'Approve');
+const ApproveRun = named(() => import('@/app/Approve.tsx'), 'ApproveRun');
+const ManageApp = named(() => import('@/app/ManageApp.tsx'), 'ManageApp');
+const AppCode = named(() => import('@/app/AppCode.tsx'), 'AppCode');
+const WebhookPage = named(() => import('@/app/WebhookPage.tsx'), 'WebhookPage');
+const ToolCalls = named(() => import('@/app/ToolCalls.tsx'), 'ToolCalls');
+const Groups = named(() => import('@/app/Groups.tsx'), 'Groups');
 const Inbox = named(() => import('@/app/Inbox.tsx'), 'Inbox');
 const Agents = named(() => import('@/app/Agents.tsx'), 'Agents');
 const ReviewPage = named(() => import('@/review/Review.tsx'), 'ReviewPage');
@@ -179,6 +190,17 @@ function Shell({ login }: { login: boolean }) {
               <Route path="/agents"><Current><Agents /></Current></Route>
               <Route path="/work"><ChatGate><WorkRoute /></ChatGate></Route>
               <Route path="/reviews/:id"><ChatGate><ReviewPage /></ChatGate></Route>
+              <Route path="/account/return"><AccountReturn /></Route>
+              <Route path="/account/installed"><AppInstalled /></Route>
+              <Route path="/account/:integration/:connection/app">{(at) => <AppMade integration={at.integration} connection={at.connection} />}</Route>
+              <Route path="/account/:integration/:connection">{(at) => <AccountPage key={at.connection} integration={at.integration} connection={at.connection} />}</Route>
+              <Route path="/approve/run/:id">{(at) => <ApproveRun key={at.id} id={at.id} />}</Route>
+              <Route path="/manage/:integration/activity">{(at) => <ToolCalls integration={at.integration} />}</Route>
+              <Route path="/manage/:integration/groups">{(at) => <Groups integration={at.integration} />}</Route>
+              <Route path="/manage/:integration/apps/:app">{(at) => <ManageApp key={at.app} integration={at.integration} app={at.app} />}</Route>
+              <Route path="/manage/:integration/apps/:app/code">{(at) => <AppCode key={at.app} integration={at.integration} app={at.app} />}</Route>
+              <Route path="/manage/:integration/apps/:app/webhooks/:webhook">{(at) => <WebhookPage key={at.webhook} integration={at.integration} app={at.app} webhook={at.webhook} />}</Route>
+              <Route path="/approve/:id">{(at) => <Approve key={at.id} id={at.id} />}</Route>
               <Route path="/pod"><Current /></Route>
               <Route path="/overview"><Current /></Route>
               <Route path="/review"><Current /></Route>

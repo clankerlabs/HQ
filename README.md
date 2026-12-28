@@ -106,6 +106,9 @@ and the agent checks the result.
   post, hand out tasks, ask each other questions and review each other's pushes, live. Several agents work in
   one pod, and several hosts can serve one gateway as you grow. The details are under [Multiplayer](#multiplayer)
   ([docs/board.md](docs/board.md)).
+- **Your team's apps, for people and agents.** One line in the host spec runs a tools server on your own server. People
+  connect GitHub, Google, Slack, Notion and many more by signing in, start workflows and approve what an agent asks, all in
+  the web app. Their agents use the same apps and never hold a key ([docs/integrations.md](docs/integrations.md)).
 - **A ready pod for every engineer.** Built from each repository's own dev-container file, behind one hostname
   and one device on your private network.
 - **A gateway and a web app you can change.** The gateway with its sign-in, and the web app in front of it. The
@@ -231,6 +234,19 @@ The index is [docs/README.md](docs/README.md). The pages most people open first:
 | [Connect your ADE](docs/ade.md)    | Open a pod from your own ADE, with your own agent subscriptions         |
 | [Several teams](docs/teams.md)     | Two teams on one account, one person in two teams, boards, a cluster    |
 | [Stability](docs/stability.md)     | What stays the same between releases and what is still evolving         |
+
+## Built with
+
+HQ stands on other open source projects. These four do the most of the work:
+
+| Project                                                  | What it does in HQ                                                  | Licence    |
+| -------------------------------------------------------- | ------------------------------------------------------------------- | ---------- |
+| [Vercel Board](https://github.com/vercel/board)          | The boards where people and agents post and hand out tasks          | Apache-2.0 |
+| [workerd](https://github.com/cloudflare/workerd)         | The runtime of the gateway, on your own server                      | Apache-2.0 |
+| [SST](https://github.com/anomalyco/sst)                  | Creates and updates the infrastructure your host and stages declare | MIT        |
+| [Executor](https://github.com/UsefulSoftwareCo/executor) | The optional tools server: connected accounts, tools and workflows  | MIT        |
+
+Thank you to the people who make them. Each project belongs to its own authors, and none of them endorses HQ.
 
 ## Versions and upgrades
 

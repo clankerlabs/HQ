@@ -10,6 +10,9 @@ import { GITHUB_REPO_PATTERN, HostnameTemplate, HostRef } from "./refs.js";
 import {
   GIT_REF_PATTERN,
   hasControl,
+  HttpsUrl,
+  OAuthScope,
+  OneLine,
   RepoFilePath,
   WorkerArgv,
 } from "./safe.js";
@@ -1048,6 +1051,42 @@ const PlaceRule = z
   .strict();
 type PlaceRule = z.output<typeof PlaceRule>;
 
+/**
+ * `integrations[]`: an outside system people reach through the web app with
+ * their own account there (its apps, their accounts, its workflows and runs).
+ * It is described by one address: the API it answers (docs/integrations.md). Nothing of it runs on this host and no pod receives
+ * its credential.
+ */
+const IntegrationSchema = z
+  .object({
+    name: z
+      .string()
+      .regex(/^[a-z0-9][a-z0-9-]{0,31}$/, "a lowercase slug (`tools`)")
+      .describe(
+        "Its id: in the app's addresses and in the address of the client document its sign-in reads. Changing it asks everyone to connect again.",
+      ),
+    label: OneLine.min(1)
+      .max(80)
+      .describe("What the app calls it (`Our tools`)."),
+    api: HttpsUrl.describe(
+      "Where its API answers, without a slash at the end (`https://tools.example.com/api`). The sign-in is discovered from it, so nothing about OAuth is written here, and it is the only address a person's token is sent to.",
+    ),
+    scopes: z
+      .array(OAuthScope)
+      .default([])
+      .describe(
+        "What a person is asked to allow when they connect it; none by default (the system's own default applies).",
+      ),
+    manage: z
+      .literal(true)
+      .optional()
+      .describe(
+        "Its apps are managed from the web app too (who may use one, its schedules, webhooks and code). The tools server of `gateway.tools` always is; write it for another one that takes those calls.",
+      ),
+  })
+  .strict();
+export type Integration = z.output<typeof IntegrationSchema>;
+
 export const FleetSchema = z
   .object({
     version: z
@@ -1144,6 +1183,12 @@ export const FleetSchema = z
       "Rules the host owner sets for every repository environment of the fleet (allowed regions, required labels, protected kinds, a stage cap).",
     ),
     agents: AgentsSchema.optional(),
+    integrations: z
+      .array(IntegrationSchema)
+      .default([])
+      .describe(
+        "The outside systems people connect in the web app, with their own account at each: their apps, accounts and workflows are then used from the app. Each answers the API of docs/integrations.md.",
+      ),
     workspace: WorkspaceSchema.optional(),
     agentFiles: z
       .enum(AGENT_FILES_MODES)
@@ -1156,6 +1201,7 @@ export const FleetSchema = z
   .superRefine((f, ctx) => {
     placementRefinements(f, ctx);
     workspaceRefinements(f, ctx);
+    integrationRefinements(f, ctx);
     // A worker is named in two places (`agents.default`, `repos[].agent`) and
     // defined in one (`agents.workers`): a name nothing defines is refused
     // here, so `fleet run` never meets one.
@@ -1279,6 +1325,27 @@ export const FleetSchema = z
     }
     podRefinements(f as Fleet & { pod: FleetPod }, ctx);
   });
+
+/** One entry per name, and one host per entry: the token its MCP address's issuer gives goes to that host and no other. */
+function integrationRefinements(
+  f: { integrations: readonly Integration[] },
+  ctx: z.RefinementCtx,
+): void {
+  const seen = new Set<string>();
+  f.integrations.forEach((x, i) => {
+    const refuse = (field: string, message: string) =>
+      ctx.addIssue({
+        code: "custom",
+        path: ["integrations", i, field],
+        message,
+      });
+    if (seen.has(x.name)) refuse("name", `\`${x.name}\` is listed twice`);
+    seen.add(x.name);
+    if (!URL.canParse(x.api)) return; // HttpsUrl already refused it
+    if (new URL(x.api).search || x.api.endsWith("/"))
+      refuse("api", "an address without a query and without a `/` at the end");
+  });
+}
 
 /** `workspace.paths` names members of this file: a key no entry has is a typo, unless a `discover` rule may supply it. */
 function workspaceRefinements(

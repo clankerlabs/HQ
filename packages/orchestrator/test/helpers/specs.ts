@@ -38,6 +38,7 @@ export const TEST_SECRETS: Record<string, string> = {
   gatewayInternalSecret: "gateway-internal-LEAK-CANARY",
   gatewayHookSecret: "gateway-hook-LEAK-CANARY",
   gatewayConnectKey: "gateway-connect-key-LEAK-CANARY",
+  gatewayToolsSecret: "gateway-tools-LEAK-CANARY",
 };
 
 /** The values that must NEVER appear in cloud-init, an output or an argv. */

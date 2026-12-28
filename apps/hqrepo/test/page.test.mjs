@@ -52,6 +52,7 @@ test("the copy talks about versions, never history, and invites issues but no pu
   assert.match(copy, /Pull requests are off/);
   assert.match(copy, /Open an issue/);
   assert.doesNotMatch(copy, /—|--/);
+  assert.doesNotMatch(copy, /\bexecutor\b/i, "the page says what HQ does, not what it is built from (the README credits that)");
   assert.doesNotMatch(copy, /seamless|unlock|empower|ecosystem|at scale|AI-powered|revolution|supercharge|game[- ]?chang|next[- ]gen|cutting[- ]edge|blazing|magic/i);
   assert.doesNotMatch(copy, /\b(?:based|deployed) mode\b/i, "the page names no mode");
   // The page speaks about hq and to the reader. Who made it is the one line of data, never a voice.
@@ -192,7 +193,7 @@ test("the path: four steps in order, each with what it gives, what it needs and 
   assert.match(page, /curl -fsSL \$\{new URL\("\/install\.sh", __SITE_ORIGIN__ \|\| window\.location\.href\)\.href\} \| sh/, "the installer is this site's own");
   assert.match(page, /Start alone, with one repository\./);
   // The sections are numbered in order.
-  assert.deepEqual([...page.matchAll(/<Heading n="(\d+)"/g)].map(m => Number(m[1])), [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual([...page.matchAll(/<Heading n="(\d+)"/g)].map(m => Number(m[1])), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
 });
 
 test("telling your agent to set it up is a feature of HQ, named on this page", async () => {

@@ -5,7 +5,7 @@ import { cn } from "./utils.js";
 
 // A status set as a label (the theme's label tokens); colour is the signal.
 const badgeVariants = cva(
-  "inline-flex w-fit shrink-0 items-center justify-center gap-1 overflow-hidden border px-1.5 py-px font-label text-[11px] font-semibold tracking-(--label-tracking) whitespace-nowrap [text-transform:var(--label-case)] [&>svg]:pointer-events-none [&>svg]:size-3",
+  "inline-flex w-fit shrink-0 items-center justify-center gap-1 overflow-hidden rounded-(--radius-control) border px-1.5 py-px font-label text-[11px] font-semibold tracking-(--label-tracking) whitespace-nowrap [text-transform:var(--label-case)] [&>svg]:pointer-events-none [&>svg]:size-3",
   {
     variants: {
       variant: {

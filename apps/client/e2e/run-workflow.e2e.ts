@@ -1,151 +1,43 @@
-// apps/client/e2e/run-workflow.e2e.ts -- "Run on <service>…" in a real browser,
-// against a real gateway and a FAKE SERVICE this test starts: the composer
-// offers the action, the sheet sends a person who has not connected to the
-// same place the permissions are (You), and once connected it lists their
-// workflows, asks for the chosen one's input and runs it; gateway posts
-// "Started …" with the run's link on the workspace's BOARD, as the person, in
-// the channel the sheet was opened from (or as a reply in the thread), and it
-// arrives through the board's feed like any other message.
+// apps/client/e2e/run-workflow.e2e.ts -- a connected integration in a real browser,
+// against a real gateway and the FAKE integration of gateway's own suite
+// (integration.ts): the composer offers "Run on <integration>…", the sheet sends a
+// person who has not connected to Settings, and once connected it lists the
+// workflows, asks for the chosen one's input and runs it; gateway posts "Started …"
+// on the workspace's BOARD, as the person, in the channel the sheet was opened from
+// (or as a reply in the thread), with a link to Work, where the run is followed and
+// stopped. Then its apps, in Settings: found in the catalog, an account connected in the app or at
+// the integration's own page, and disconnected. Last, what an agent asks its person.
 //
 //   pnpm run build && pnpm run test:e2e
-//
-// The service is ONE loopback http server (the issuer and the API on one
-// host, as the unit suite's fake service in apps/gateway/test has it;
-// connect.e2e.ts proves discovery across two hosts). GATEWAY_CONNECT_SERVERS
-// declares only the app-only `clanker-chat` connection: its MCP url (whose
-// ORIGIN is the one host the person's token may go to), its scopes and the
-// service's app origin for the run's link. gateway discovers the issuer
-// (RFC 9728, then RFC 8414), sends the browser to `/as/authorize` -- which
-// consents at once and comes straight back with a code -- and exchanges the
-// code (PKCE) for an access token AND a refresh token, which it keeps; no
-// key is minted for an app-only connection. The API answers the two calls
-// gateway makes, `GET /api/v1/workflows/definitions` and `POST
-// /api/v1/workflows/:slug/launch`, and records each with its bearer and body.
 
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import http from 'node:http';
-import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright';
 import type { Browser, Page } from 'playwright';
 
-import { launchBrowser, startHarness, portOf, CLIENT } from './harness.ts';
+import { launchBrowser, startHarness, CLIENT } from './harness.ts';
 import type { Harness } from './harness.ts';
+import { ASK, WAYS, LABEL, MADE, NAME, declared, pick, startFakeIntegration, started } from './integration.ts';
+import type { FakeIntegration } from './integration.ts';
 
 const WIDE = { width: 1280, height: 860 };
-// A hop through gateway (a cold Auth object on first use) and the service.
+// A hop through gateway (a cold Auth object on first use) and the integration.
 const WAIT = 30000;
-const NAME = 'clanker-chat';
-const LABEL = 'Shared workspace';
-const SCOPES = ['library:read', 'workflow:run', 'offline_access'];
-const ACCESS = 'at-run-e2e-secret';
-const REFRESH = 'rt-run-e2e-secret';
 let h: Harness;
 let browser: Browser;
-let svc: RunService;
-
-// One call the fake service's API took, as it was sent.
-interface ApiCall {
-  method: string | undefined;
-  path: string;
-  authorization: string | null;
-  workspace: string | string[] | null;
-  body: unknown;
-}
-interface RunService {
-  server: http.Server;
-  seen: { authorize: Record<string, string>[]; token: (string | undefined)[]; api: ApiCall[] };
-  url: string;
-  close(): Promise<void>;
-}
-
-// The fake service: discovery, a consent page that agrees at once, a token
-// endpoint, and the two workflow routes -- recording what each was sent.
-async function startService(): Promise<RunService> {
-  const seen: RunService['seen'] = { authorize: [], token: [], api: [] };
-  const codes = new Map<string, string | null>(); // code -> code_challenge
-  let n = 0;
-  const server = http.createServer((req, res) => {
-    let raw = '';
-    req.on('data', (d) => (raw += d));
-    req.on('end', () => {
-      const url = new URL(req.url ?? '', 'http://x');
-      const send = (status: number, body: unknown) => {
-        res.writeHead(status, { 'content-type': 'application/json' });
-        res.end(JSON.stringify(body));
-      };
-      if (req.method === 'GET' && url.pathname === '/.well-known/oauth-protected-resource/mcp') {
-        return send(200, { resource: `${svc.url}/mcp/`, authorization_servers: [`${svc.url}/as`] });
-      }
-      if (req.method === 'GET' && url.pathname === '/.well-known/oauth-authorization-server/as') {
-        return send(200, {
-          issuer: `${svc.url}/as`,
-          authorization_endpoint: `${svc.url}/as/authorize`,
-          token_endpoint: `${svc.url}/as/token`,
-          code_challenge_methods_supported: ['S256'],
-          client_id_metadata_document_supported: true,
-        });
-      }
-      if (req.method === 'GET' && url.pathname === '/as/authorize') {
-        const p = url.searchParams;
-        seen.authorize.push(Object.fromEntries(p));
-        const code = `code-${++n}`;
-        codes.set(code, p.get('code_challenge'));
-        const back = new URL(p.get('redirect_uri') ?? '');
-        back.searchParams.set('code', code);
-        back.searchParams.set('state', p.get('state') || '');
-        res.writeHead(302, { location: back.toString() });
-        return res.end();
-      }
-      if (req.method === 'POST' && url.pathname === '/as/token') {
-        const form: Record<string, string> = Object.fromEntries(new URLSearchParams(raw));
-        seen.token.push(form.grant_type);
-        const challenge = codes.get(form.code ?? '');
-        const s256 = createHash('sha256').update(form.code_verifier || '').digest('base64url');
-        if (form.grant_type !== 'authorization_code' || !challenge || challenge !== s256) return send(400, { error: 'invalid_grant' });
-        codes.delete(form.code ?? ''); // one use
-        return send(200, { access_token: ACCESS, token_type: 'bearer', expires_in: 3600, refresh_token: REFRESH, scope: SCOPES.join(' ') });
-      }
-      if (url.pathname.startsWith('/api/v1/')) {
-        seen.api.push({ method: req.method, path: url.pathname, authorization: req.headers.authorization || null, workspace: req.headers['x-workspace-id'] || null, body: raw ? JSON.parse(raw) : null });
-        if (req.headers.authorization !== `Bearer ${ACCESS}`) return send(401, { error: { code: 'UNAUTHORIZED', message: 'no' } });
-        if (req.method === 'GET' && url.pathname === '/api/v1/workflows/definitions') {
-          return send(200, {
-            workflows: [
-              {
-                slug: 'pr-review',
-                name: 'PR review',
-                description: 'Review a pull request and post notes',
-                category: 'dev',
-                inputSchema: { type: 'object', properties: { url: { type: 'string', description: 'The pull request' }, deep: { type: 'boolean' } }, required: ['url'] },
-              },
-              { slug: 'nightly', name: 'Nightly', description: '', category: 'general', inputSchema: null },
-            ],
-          });
-        }
-        const m = /^\/api\/v1\/workflows\/([^/]+)\/launch$/.exec(url.pathname);
-        if (req.method === 'POST' && m) return send(201, { runId: `run-${m[1]}-${seen.api.length}`, status: 'started' });
-      }
-      return send(404, { error: { code: 'NOT_FOUND', message: 'nope' } });
-    });
-  });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
-  return { server, seen, url: `http://127.0.0.1:${portOf(server)}`, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
-}
+let svc: FakeIntegration;
 
 before(async () => {
   assert.ok(existsSync(path.join(CLIENT, 'dist', 'index.html')), 'build the app first: pnpm run build');
-  svc = await startService();
-  const servers = [{ name: NAME, label: LABEL, url: `${svc.url}/mcp/`, scopes: SCOPES, appOnly: true, appUrl: `${svc.url}/` }];
+  svc = await startFakeIntegration();
   // Signed in: a connection is a person's, and only a person's own verified
   // token runs a workflow (an agent's never acts as its owner there).
   h = await startHarness({
     gateway: {
       users: { ghp_ada: { login: 'ada', id: 1001 } },
-      settings: { GATEWAY_CONNECT_SERVERS: JSON.stringify(servers) },
-      secrets: { GATEWAY_CONNECT_KEY: '00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff' },
+      ...declared(svc),
     },
   });
   browser = await launchBrowser(chromium);
@@ -187,8 +79,8 @@ test('Run on the service: Connect first, then the list, the input, the run, and 
   await page.locator(id('new-submit')).click();
   await page.locator(id('channel-title')).filter({ hasText: '#runs' }).waitFor({ timeout: WAIT });
 
-  // The action is there (the server offers `clanker-chat`); not connected,
-  // the sheet sends the person to Settings, under Connected services, where the one card
+  // The action is there (the server offers the integration); not connected,
+  // the sheet sends the person to Settings, under Integrations, where the one card
   // is, and nothing has been asked of the service's API.
   const action = page.locator(id('composer-run-workflow'));
   await action.waitFor({ timeout: WAIT });
@@ -197,29 +89,27 @@ test('Run on the service: Connect first, then the list, the input, the run, and 
   await page.locator(id('run-connect')).waitFor({ timeout: WAIT });
   const link = page.locator(id('run-connect-link'));
   assert.equal(await link.getAttribute('href'), '/settings');
-  assert.match(await page.locator(id('run-connect')).innerText(), /under Connected services/);
-  assert.equal(svc.seen.api.length, 0);
+  assert.match(await page.locator(id('run-connect')).innerText(), /under Integrations/);
+  assert.equal(svc.calls.length, 0);
 
-  // The link opens Settings and its Connected services card; Connect there goes out to the
+  // The link opens Settings and its Integrations card; Connect there goes out to the
   // consent page, back to gateway's callback, back to Settings.
   await link.click();
   await page.waitForURL((u) => u.pathname === '/settings', { timeout: WAIT });
-  await page.locator(id('connected-services')).waitFor({ timeout: WAIT });
+  await page.locator(id('integrations')).waitFor({ timeout: WAIT });
   await page.locator(id(`connect-${NAME}`)).click();
   await page.locator(id('connect-hint')).waitFor({ timeout: WAIT });
   await page.locator(id(`connect-status-${NAME}`)).filter({ hasText: 'Connected' }).waitFor({ timeout: WAIT });
-  assert.equal(svc.seen.authorize.length, 1);
-  assert.equal(svc.seen.authorize[0]?.scope, SCOPES.join(' '), "the connection's own scopes");
-  assert.equal(svc.seen.authorize[0]?.client_id, `${h.gwUrl}/connect/${NAME}/client.json`);
-  assert.deepEqual(svc.seen.token, ['authorization_code'], 'one code exchange, PKCE checked');
+  assert.deepEqual(svc.exchanges.map((e) => [e.grant_type, e.client_id]), [['authorization_code', `${h.gwUrl}/connect/${NAME}/client.json`]], 'one code exchange, PKCE checked');
 
-  // Back in the channel: the sheet lists the workflows; the first takes input.
+  // Back in the channel: the sheet lists the workflows; one takes input.
   await page.goto(`${h.appUrl}/boards/e2e/c/runs`);
   await page.locator(id('channel-title')).filter({ hasText: '#runs' }).waitFor({ timeout: WAIT });
   await page.locator(id('composer-run-workflow')).click();
   await page.locator(id('run-form')).waitFor({ timeout: WAIT });
   const options = await page.locator(`${id('run-workflow')} option`).allInnerTexts();
-  assert.deepEqual(options, ['PR review', 'Nightly']);
+  assert.deepEqual(options, ['nightly', 'pr-review'], 'by name');
+  await page.locator(id('run-workflow')).selectOption(pick('pr-review'));
   assert.equal(await page.locator(id('run-description')).innerText(), 'Review a pull request and post notes');
   await page.locator(id('run-field-url')).waitFor();
   await page.locator(id('run-field-deep')).waitFor();
@@ -231,23 +121,19 @@ test('Run on the service: Connect first, then the list, the input, the run, and 
   await page.locator(id('run-submit')).click();
   await page.locator(id('run-form')).waitFor({ state: 'detached', timeout: WAIT });
 
-  // The launch went to the service with the person's bearer and `{inputs}`,
-  // and no workspace header (the connection lists none: the consent's).
-  const launch = svc.seen.api.filter((c) => c.method === 'POST');
-  assert.equal(launch.length, 1);
-  const launched = launch[0];
-  assert.ok(launched, 'one launch');
-  assert.equal(launched.path, '/api/v1/workflows/pr-review/launch');
-  assert.equal(launched.authorization, `Bearer ${ACCESS}`);
-  assert.equal(launched.workspace, null);
-  assert.deepEqual(launched.body, { inputs: { url: 'https://github.com/o/r/pull/7', deep: true } });
-  const listed = svc.seen.api.filter((c) => c.method === 'GET');
-  assert.ok(listed.length >= 1 && listed.every((c) => c.path === '/api/v1/workflows/definitions' && c.authorization === `Bearer ${ACCESS}`));
+  // The run went to the integration with the person's own token, the input, and a key that names nobody.
+  const [launch] = started(svc);
+  assert.ok(launch);
+  assert.equal(started(svc).length, 1);
+  const { key, ...asked } = launch.body as { key: string; workflow: string; input: unknown };
+  assert.deepEqual(asked, { workflow: 'pr-review', input: { url: 'https://github.com/o/r/pull/7', deep: true } });
+  assert.match(key, /^[0-9a-f]{64}$/);
+  assert.match(launch.bearer, /^itok-/);
 
-  // "Started …" as a new thread of the channel, from the board's feed, with the run's link at the service's app.
-  const started = page.locator(id('msg-body')).filter({ hasText: 'Started PR review on Shared workspace' });
-  await started.waitFor({ timeout: WAIT });
-  assert.equal(await started.locator('a').getAttribute('href'), `${svc.url}/workflows/runs/run-pr-review-${svc.seen.api.indexOf(launched) + 1}`);
+  // "Started …" as a new thread of the channel, from the board's feed, with a link to Work.
+  const said = page.locator(id('msg-body')).filter({ hasText: 'Started pr-review on Tools' });
+  await said.waitFor({ timeout: WAIT });
+  assert.equal(await said.locator('a').getAttribute('href'), `${h.appUrl}/work?tab=workflows`);
   // It is ada's own post on the board, in that channel.
   const announced = (await h.board('ada')('GET', '/threads?channel=runs')).data.threads.map((t) => t.message);
   assert.deepEqual(announced.map((m) => [m.by.actor, m.channel, m.re]), [['gateway:user:ada', 'runs', null]]);
@@ -262,29 +148,202 @@ test('Run on the service: Connect first, then the list, the input, the run, and 
   await pane.waitFor();
   await pane.locator(id('thread-composer-run-workflow')).click();
   await page.locator(id('run-form')).waitFor({ timeout: WAIT });
-  await page.locator(id('run-workflow')).selectOption('nightly');
+  await page.locator(id('run-workflow')).selectOption(pick('nightly'));
   await page.locator(id('run-submit')).click();
   await page.locator(id('run-form')).waitFor({ state: 'detached', timeout: WAIT });
-  await pane.locator(id('msg-body')).filter({ hasText: 'Started Nightly on Shared workspace' }).waitFor({ timeout: WAIT });
-  const nightly = svc.seen.api.filter((c) => c.method === 'POST')[1];
-  assert.ok(nightly, 'a second launch');
-  assert.equal(nightly.path, '/api/v1/workflows/nightly/launch');
-  assert.deepEqual(nightly.body, { inputs: {} }, 'a workflow that takes no input is sent none');
+  await pane.locator(id('msg-body')).filter({ hasText: 'Started nightly on Tools' }).waitFor({ timeout: WAIT });
+  const nightly = started(svc)[1]?.body as { workflow: string; input: unknown };
+  assert.deepEqual([nightly.workflow, nightly.input], ['nightly', {}], 'a workflow that takes no input is sent none');
   await page.locator('[data-testid^="replies-"]').filter({ hasText: '1 reply' }).waitFor({ timeout: WAIT });
   // Two runs announced: one as a thread of the channel, the other only as a reply in its thread.
-  assert.equal(await page.locator(id('msg-body')).filter({ hasText: 'Started Nightly' }).count(), 1, 'the thread run is in the pane alone');
+  assert.equal(await page.locator(id('msg-body')).filter({ hasText: 'Started nightly' }).count(), 1, 'the thread run is in the pane alone');
   const nightlyRoot = await root.first().getAttribute('data-id');
   assert.ok(nightlyRoot, 'the message names its id');
   const inThread = await h.board('ada').thread(nightlyRoot);
-  assert.deepEqual(inThread.map((m) => [m.re, /^Started Nightly on Shared workspace/.test(m.text)]), [[null, false], [nightlyRoot, true]]);
+  assert.deepEqual(inThread.map((m) => [m.re, /^Started nightly on Tools/.test(m.text)]), [[null, false], [nightlyRoot, true]]);
 
   // The person's token (and its refresh token) reached nothing the page read, nor gateway's log.
   await page.waitForTimeout(200);
   const all = bodies.join('\n') + (await page.content());
-  assert.ok(bodies.some((t) => t.includes('"pr-review"')) && bodies.some((t) => t.includes('Started Nightly')), 'the list and the run\'s answer were read');
-  for (const secret of [ACCESS, REFRESH]) {
+  assert.ok(bodies.some((t) => t.includes('"pr-review"')) && bodies.some((t) => t.includes('Started nightly')), 'the list and the run\'s answer were read');
+  for (const secret of ['itok-', 'irt-']) {
     assert.ok(!all.includes(secret), 'never in a page-visible answer');
     assert.ok(!h.gatewayLog.includes(secret), "never in gateway's log");
   }
+  await context.close();
+});
+
+test('Work, Workflows: the runs, newest first; one that goes is stopped from there', async () => {
+  const context = await browser.newContext({ viewport: WIDE });
+  await context.addCookies([{ name: 'e2e_user', value: 'ada', url: h.appUrl }]);
+  const page = await context.newPage();
+  await page.goto(`${h.appUrl}/work?tab=workflows`);
+  await page.locator(id(`runs-${NAME}`)).waitFor({ timeout: WAIT });
+  const [first, second] = [...svc.runs.values()];
+  assert.ok(first && second, 'the two runs of the test above');
+  await page.locator(id(`run-${second.id}`)).waitFor({ timeout: WAIT });
+  const shown = await page.locator(`${id(`runs-${NAME}`)} li`).allInnerTexts();
+  assert.match(shown[0] ?? '', /nightly[\s\S]*just now/);
+  assert.match(shown[1] ?? '', /pr-review/);
+  await page.locator(id(`run-stop-${second.id}`)).click();
+  await page.locator(id(`run-status-${second.id}`)).filter({ hasText: /stopped/i }).waitFor({ timeout: WAIT });
+  assert.equal(svc.runs.get(second.id)?.status, 'terminated');
+  assert.equal(svc.runs.get(first.id)?.status, 'running', 'only that one');
+  assert.equal(await page.locator(id(`run-stop-${second.id}`)).count(), 0, 'nothing left to stop');
+  await context.close();
+});
+
+test('an account is connected in the app itself when the integration says how: a manager saves the team\'s OAuth app, the person signs in, or types a token in', async () => {
+  svc.state.auth = { notion_db: WAYS };
+  const context = await browser.newContext({ viewport: WIDE });
+  await context.addCookies([{ name: 'e2e_user', value: 'ada', url: h.appUrl }]);
+  const page = await context.newPage();
+  await page.goto(`${h.appUrl}/settings`);
+  const begin = async () => {
+    await page.locator(id(`apps-add-${NAME}`)).click();
+    await page.locator(id('app-pick-notion_db')).click();
+    await page.locator(id('account-form')).waitFor({ timeout: WAIT });
+  };
+  // The sign-in: set up once, then the service's own page, which this address follows to the end.
+  await begin();
+  await page.locator(id('signin-id')).fill('cid-1');
+  await page.locator(id('signin-secret')).fill('typed');
+  await page.locator(id('signin-save')).click();
+  await page.locator(id('account-signin')).click();
+  await page.waitForURL((u) => u.origin === svc.url, { timeout: WAIT });
+  assert.deepEqual(svc.state.clients.map((c) => [c.clientId, c.clientSecret]), [['cid-1', 'typed']]);
+  await page.goto(`${h.appUrl}/settings`);
+  await page.locator(id('account-remove-acc_notion_db')).click();
+  await page.locator(id('account-remove-acc_notion_db-yes')).click();
+  await page.locator(id('account-acc_notion_db')).waitFor({ state: 'detached', timeout: WAIT });
+
+  // The token: what is missing is said, and nothing is sent; then it is connected and the app can be removed.
+  await begin();
+  await page.locator(id('account-other-way')).click();
+  const submits = () => svc.calls.filter((c) => c.path.endsWith('/submit')).length;
+  await page.locator(id('account-save')).click();
+  await page.getByText('Token is needed.').waitFor({ timeout: WAIT });
+  assert.equal(submits(), 0);
+  assert.equal(await page.locator(id('form-token')).getAttribute('type'), 'password');
+  await page.locator(id('form-token')).fill('t-1');
+  await page.locator(id('account-save')).click();
+  await page.locator(id('account-connected')).waitFor({ timeout: WAIT });
+  assert.equal(submits(), 1);
+  await page.locator(id('account-done')).click();
+  await page.locator(id('app-remove-app_connector.notion_db')).click();
+  await page.locator(id('app-remove-app_connector.notion_db-yes')).click();
+  await page.locator(id('app-app_connector.notion_db')).waitFor({ state: 'detached', timeout: WAIT });
+  svc.state.auth = {};
+  await context.close();
+});
+
+test('the team\'s app at a service is made with nothing typed in: GitHub makes it and sends the manager back, and Google\'s file is chosen', async () => {
+  const context = await browser.newContext({ viewport: WIDE });
+  await context.addCookies([{ name: 'e2e_user', value: 'ada', url: h.appUrl }]);
+  const page = await context.newPage();
+  const begin = async (auth: unknown) => {
+    svc.state.auth = { notion_db: auth };
+    await page.goto(`${h.appUrl}/settings`);
+    await page.locator(id(`apps-add-${NAME}`)).click();
+    await page.locator(id('app-pick-notion_db')).click();
+    await page.locator(id('account-form')).waitFor({ timeout: WAIT });
+  };
+
+  // GitHub, stood in for: what gateway does with its answer is its own suite's (test/integrations.test.mjs).
+  await begin(MADE.button(h.githubUrl));
+  let at = '';
+  let asked: Record<string, string> = {};
+  await context.route(`${h.githubUrl}/**`, async (route) => {
+    asked = Object.fromEntries(new URLSearchParams(route.request().postData() ?? ''));
+    await route.fulfill({ contentType: 'text/html', body: 'GitHub' });
+  });
+  const taken: unknown[] = [];
+  await context.route('**/app/made', async (route) => {
+    taken.push(route.request().postDataJSON());
+    await route.fulfill({ json: { install: `${h.appUrl}/account/installed?state=${encodeURIComponent(at.replace('/account/', ''))}` } });
+  });
+  await page.locator(id('app-make')).click();
+  await page.waitForURL((u) => u.origin === h.githubUrl, { timeout: WAIT });
+  const state = new URL(page.url()).searchParams.get('state') ?? '';
+  const back = (JSON.parse(asked.manifest ?? '{}') as { redirect_url: string }).redirect_url;
+  at = new URL(back).pathname.replace(/\/app$/, '');
+  assert.match(at, new RegExp(`^/account/${NAME}/[^/]+$`));
+  await page.goto(`${h.appUrl}${new URL(back).pathname}?code=c-1&state=${state}`);
+  await page.locator(id('account-form')).waitFor({ timeout: WAIT });
+  assert.equal(new URL(page.url()).pathname, at, 'back at the account it was for');
+  assert.deepEqual(taken, [{ code: 'c-1', state }], 'the answer is taken once');
+
+  // Google: another kind of file is refused with what to do, and the right one is all there is to it.
+  await begin(MADE.file);
+  const redirect = (await page.locator(id('signin-redirect')).textContent()) ?? '';
+  const choose = (value: unknown) => page.locator(id('app-choose')).setInputFiles({ name: 'client.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(value)) });
+  await choose({ installed: { client_id: 'g-1', client_secret: 's-1' } });
+  await page.locator(id('app-problem')).waitFor({ timeout: WAIT });
+  assert.equal(svc.state.clients.some((c) => c.clientId === 'g-1'), false);
+  await choose({ web: { client_id: 'g-1', client_secret: 's-1', redirect_uris: [redirect.match(/https?:\/\/\S+/)?.[0]] } });
+  await page.locator(id('account-signin')).waitFor({ timeout: WAIT });
+  assert.equal(svc.state.clients.find((c) => c.clientId === 'g-1')?.clientSecret, 's-1');
+  svc.state.auth = {};
+  await context.close();
+});
+
+test('what an agent asks, at the address it gives: all of the call is shown, one answer is sent, and it says so', async () => {
+  const context = await browser.newContext({ viewport: WIDE });
+  await context.addCookies([{ name: 'e2e_user', value: 'ada', url: h.appUrl }]);
+  const page = await context.newPage();
+  // The harness runs no tools server: what gateway answers about one is its own suite's (test/tools-person.test.mjs).
+  const answers: unknown[] = [];
+  await page.route('**/tools/approvals/**', async (route) => {
+    const post = route.request().method() === 'POST';
+    if (post) answers.push(route.request().postDataJSON());
+    await route.fulfill({ json: post ? { status: 'answered' } : ASK });
+  });
+  const open = () => page.goto(`${h.appUrl}/approve/apr_1?sessionId=s&grantId=g`);
+  await open();
+  await page.getByText('Let your agent use Mail?').waitFor({ timeout: WAIT });
+  assert.equal(await page.locator(id('approve-tool')).innerText(), 'send');
+  assert.deepEqual(JSON.parse(await page.locator(id('approve-input')).innerText()), ASK.input);
+  await page.locator(id('approve-yes')).click();
+  await page.locator(id('approve-said')).filter({ hasText: /allowed/i }).waitFor({ timeout: WAIT });
+  await open();
+  await page.locator(id('approve-no')).click();
+  await page.locator(id('approve-said')).filter({ hasText: /not allowed/i }).waitFor({ timeout: WAIT });
+  assert.deepEqual(answers, [{ action: 'accept', content: {} }, { action: 'decline' }]);
+  await context.close();
+});
+
+test('Settings, the apps: one is found and connected at its own page, then disconnected; a member who manages nothing there changes nothing', async () => {
+  const context = await browser.newContext({ viewport: WIDE });
+  await context.addCookies([{ name: 'e2e_user', value: 'ada', url: h.appUrl }]);
+  const page = await context.newPage();
+  await page.goto(`${h.appUrl}/settings`);
+  await page.locator(id('account-acc_github')).waitFor({ timeout: WAIT });
+  await page.locator(id(`apps-add-${NAME}`)).click();
+  await page.locator(id('app-search')).fill('noti');
+  await page.locator(id('app-pick-github')).waitFor({ state: 'detached', timeout: WAIT });
+  await page.locator(id('app-pick-notion_db')).click();
+  // The page is the integration's own: a link that opens beside the app, which follows along.
+  const link = page.locator(id('account-page'));
+  await link.waitFor({ timeout: WAIT });
+  const [other] = await Promise.all([context.waitForEvent('page'), link.click()]);
+  await other.getByText('Connected.').waitFor({ timeout: WAIT });
+  await other.close();
+  await page.locator(id('account-connected')).waitFor({ timeout: WAIT });
+  await page.locator(id('account-done')).click();
+  await page.locator(id('account-acc_notion_db')).waitFor({ timeout: WAIT });
+
+  // Disconnected: asked first, then gone.
+  await page.locator(id('account-remove-acc_notion_db')).click();
+  await page.locator(id('account-remove-acc_notion_db-yes')).click();
+  await page.locator(id('account-acc_notion_db')).waitFor({ state: 'detached', timeout: WAIT });
+  assert.equal(await page.locator(id('account-acc_github')).count(), 1, 'the other one is as it was');
+
+  // Someone who may not change the team's accounts there sees them, and who can.
+  svc.state.role = 'member';
+  await page.reload();
+  await page.locator(id(`apps-managers-${NAME}`)).waitFor({ timeout: WAIT });
+  assert.equal(await page.locator(id(`apps-add-${NAME}`)).count(), 0);
+  assert.equal(await page.locator(id('account-remove-acc_github')).count(), 0);
+  svc.state.role = 'owner';
   await context.close();
 });

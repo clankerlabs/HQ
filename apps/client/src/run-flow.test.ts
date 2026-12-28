@@ -1,20 +1,23 @@
-// src/run-flow.test.ts -- "Run on <service>…" as the composer lives it,
-// against a fake service: the run's state is held above the sheet (closing, reopening or
+// src/run-flow.test.ts -- "Run on <integration>…" as the composer lives it,
+// against a fake one: the run's state is held above the sheet (closing, reopening or
 // crossing the breakpoint loses nothing), a double tap is one run, and a retry after a response
 // that never came is the SAME request -- the idempotency key (`Idempotency-Key`) -- so it cannot
-// start two. Plus the request itself: the header, and the same errors api.ts gives.
+// start two.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { ApiError, createApi, type ChatWorkflow, type FetchLike } from './api.ts';
-import { createRunFlows, runRequest, type RunDone, type RunFlow, type RunRequest, type RunResult } from './run-flow.ts';
+import { ApiError, type RunBody, type StartedRun, type Workflow } from './api.ts';
+import { createRunFlows, type RunDone, type RunFlow } from './run-flow.ts';
+import { workflowKey } from './run-workflow.ts';
 
-const WORKFLOWS: ChatWorkflow[] = [
-  { slug: 'pr-review', name: 'PR review', description: '', input: { fields: [{ name: 'url', type: 'string', required: true }, { name: 'deep', type: 'boolean' }] } },
-  { slug: 'nightly', name: 'Nightly', description: '', input: null },
+const WORKFLOWS: Workflow[] = [
+  { app: 'app_1', appName: 'Reviews', name: 'pr-review', description: '', input: { fields: [{ name: 'url', type: 'string', required: true }, { name: 'deep', type: 'boolean' }] } },
+  { app: 'app_2', appName: 'Reports', name: 'nightly', description: '', input: null },
 ];
-const where = { workspace: 'e2e', channel: 'team', threadRoot: null };
+const PR = workflowKey({ app: 'app_1', name: 'pr-review' });
+const answered = (posted = true): StartedRun => ({ run: { id: 'r1', app: 'app_1', workflow: 'pr-review', status: 'running', createdAt: '2026-01-01T00:00:00.000Z' }, posted });
+const where = { integration: 'tools', workspace: 'e2e', channel: 'team', threadRoot: null };
 const refusal = (status: number, code: string) => new ApiError(status, code, 'x');
 const offline = () => new ApiError(0, 'offline', 'down');
 const tick = () => new Promise((r) => setImmediate(r));
@@ -28,30 +31,38 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-/** What the fake service answers: the list of workflows and a run. */
+/** A run request as it was sent. */
+interface Sent {
+  workspace: string;
+  integration: string;
+  body: RunBody;
+  key: string;
+}
+
+/** What the fake integration answers: the list of workflows and a run. */
 interface Calls {
-  list: (workspace: string) => Promise<{ workflows?: ChatWorkflow[] }>;
-  run: (request: RunRequest) => Promise<RunResult | null>;
+  list: () => Promise<{ workflows: Workflow[]; unread: string[] }>;
+  run: () => Promise<StartedRun>;
 }
 
 function setup(over: Partial<Calls> = {}) {
-  const log: { lists: number; runs: RunRequest[]; done: RunDone[] } = { lists: 0, runs: [], done: [] };
+  const log: { lists: number; runs: Sent[]; done: RunDone[] } = { lists: 0, runs: [], done: [] };
   let n = 0;
   const calls: Calls = {
-    list: async () => ({ workflows: WORKFLOWS }),
-    run: async () => ({ runId: 'r1', posted: true }),
+    list: async () => ({ workflows: WORKFLOWS, unread: [] }),
+    run: async () => answered(),
     ...over,
   };
   const flows = createRunFlows({
     api: {
-      chatWorkflows: (ws) => {
+      workflows: () => {
         log.lists += 1;
-        return calls.list(ws);
+        return calls.list();
       },
-    },
-    run: (req) => {
-      log.runs.push(req);
-      return calls.run(req);
+      startRun: (workspace, integration, body, key) => {
+        log.runs.push({ workspace, integration, body, key });
+        return calls.run();
+      },
     },
     newKey: () => `key-${++n}-abcdefgh`,
     onDone: (what) => log.done.push(what),
@@ -61,7 +72,7 @@ function setup(over: Partial<Calls> = {}) {
   const flow = flows.flow(where);
   flow.setService('Workspace', 'agents.example');
   /** The n-th run request sent. */
-  const sent = (i: number): RunRequest => {
+  const sent = (i: number): Sent => {
     const r = log.runs[i];
     assert.ok(r, `run request ${i}`);
     return r;
@@ -70,7 +81,7 @@ function setup(over: Partial<Calls> = {}) {
 }
 
 const fill = (flow: RunFlow, url = 'https://example.test/pr/1') => {
-  flow.select('pr-review');
+  flow.select(PR);
   flow.setValue('url', url);
 };
 
@@ -78,7 +89,7 @@ test('opening reads the workflows once and picks the first; the form waits as it
   const t = setup();
   await t.flow.open();
   assert.equal(t.flow.snapshot().state, 'ready');
-  assert.equal(t.flow.snapshot().slug, 'pr-review');
+  assert.equal(t.flow.snapshot().picked, PR);
   assert.equal(t.log.lists, 1);
   fill(t.flow, 'half typed');
   await t.flow.open(); // the sheet closed and opened again
@@ -87,7 +98,7 @@ test('opening reads the workflows once and picks the first; the form waits as it
 });
 
 test('a double tap on Run is one run, and it carries an idempotency key', async () => {
-  const gate = deferred<RunResult | null>();
+  const gate = deferred<StartedRun>();
   const t = setup({ run: () => gate.promise });
   await t.flow.open();
   fill(t.flow);
@@ -96,16 +107,17 @@ test('a double tap on Run is one run, and it carries an idempotency key', async 
   assert.equal(t.flow.snapshot().state, 'submitting');
   assert.equal((await b).ok, false, 'the second tap is refused');
   assert.equal(t.log.runs.length, 1);
-  assert.match(t.sent(0).key ?? '', /^key-1-/);
-  assert.deepEqual(t.sent(0).body, { channel: 'team', input: { url: 'https://example.test/pr/1' }, name: 'PR review' });
-  gate.resolve({ runId: 'r1', posted: true });
+  assert.match(t.sent(0).key, /^key-1-/);
+  assert.deepEqual([t.sent(0).workspace, t.sent(0).integration], ['e2e', 'tools']);
+  assert.deepEqual(t.sent(0).body, { app: 'app_1', workflow: 'pr-review', input: { url: 'https://example.test/pr/1' }, channel: 'team' });
+  gate.resolve(answered());
   await a;
   assert.equal(t.flow.snapshot().state, 'announced');
-  assert.deepEqual(t.log.done, [{ kind: 'announced', name: 'PR review' }]);
+  assert.deepEqual(t.log.done, [{ kind: 'announced', name: 'pr-review' }]);
 });
 
 test('a run in flight survives the sheet: closed, reopened or swapped for a drawer, it is the same run', async () => {
-  const gate = deferred<RunResult | null>();
+  const gate = deferred<StartedRun>();
   const t = setup({ run: () => gate.promise });
   await t.flow.open();
   fill(t.flow);
@@ -117,19 +129,19 @@ test('a run in flight survives the sheet: closed, reopened or swapped for a draw
   await again.open();
   assert.equal(again.snapshot().state, 'submitting', 'reopened: still going');
   assert.equal((await again.submit()).ok, false, 'and Run cannot be pressed again');
-  gate.resolve({ runId: 'r1', posted: true });
+  gate.resolve(answered());
   await going;
   assert.equal(t.log.runs.length, 1);
   assert.equal(t.log.done.length, 1, 'said once, whoever was looking');
 });
 
 test('the run started but the channel could not be told: said so, and not as a failure', async () => {
-  const t = setup({ run: async () => ({ runId: 'r1', posted: false }) });
+  const t = setup({ run: async () => answered(false) });
   await t.flow.open();
   fill(t.flow);
   await t.flow.submit();
   assert.equal(t.flow.snapshot().state, 'started');
-  assert.deepEqual(t.log.done, [{ kind: 'started', name: 'PR review' }]);
+  assert.deepEqual(t.log.done, [{ kind: 'started', name: 'pr-review' }]);
 });
 
 test('a retry after a response that never came is the same request: the same key', async () => {
@@ -137,7 +149,7 @@ test('a retry after a response that never came is the same request: the same key
   const t = setup({
     run: async () => {
       if (fail) throw offline();
-      return { runId: 'r1', posted: true };
+      return answered();
     },
   });
   await t.flow.open();
@@ -157,7 +169,7 @@ test('a server error is an unknown outcome too: the retry keeps its key; a refus
   const t = setup({
     run: async () => {
       if (errors.length) throw errors.shift();
-      return { runId: 'r1', posted: true };
+      return answered();
     },
   });
   await t.flow.open();
@@ -188,7 +200,7 @@ test('changing what is to be run after a lost answer is another run: another key
   const t = setup({
     run: async () => {
       if (fail) throw offline();
-      return { runId: 'r1', posted: true };
+      return answered();
     },
   });
   await t.flow.open();
@@ -203,7 +215,7 @@ test('changing what is to be run after a lost answer is another run: another key
 test('the form is checked before anything is sent: a missing field is said, nothing goes', async () => {
   const t = setup();
   await t.flow.open();
-  t.flow.select('pr-review');
+  t.flow.select(PR);
   const r = await t.flow.submit();
   assert.equal(r.ok, false);
   assert.equal(t.log.runs.length, 0);
@@ -224,7 +236,7 @@ test('not connected: the sheet is sent to Connect, from the list or from the run
   assert.equal(b.flow.snapshot().state, 'not_connected');
   assert.equal(b.flow.snapshot().need, 'reconnect');
   // Connected again, the sheet reads afresh.
-  b.calls.run = async () => ({ runId: 'r1', posted: true });
+  b.calls.run = async () => answered();
   await b.flow.open();
   assert.equal(b.flow.snapshot().state, 'ready');
 });
@@ -243,7 +255,7 @@ test('a team with no access to the service is told where to ask for it, from the
 
 test('a list that could not be read says so and is read again on the next open', async () => {
   let up = false;
-  const t = setup({ list: async () => { if (!up) throw offline(); return { workflows: WORKFLOWS }; } });
+  const t = setup({ list: async () => { if (!up) throw offline(); return { workflows: WORKFLOWS, unread: ['Slow'] }; } });
   await t.flow.open();
   assert.equal(t.flow.snapshot().state, 'error');
   assert.match(t.flow.snapshot().error ?? '', /./);
@@ -251,12 +263,13 @@ test('a list that could not be read says so and is read again on the next open',
   await t.flow.open();
   assert.equal(t.flow.snapshot().state, 'ready');
   assert.equal(t.log.lists, 2);
+  assert.deepEqual(t.flow.snapshot().unread, ['Slow'], 'an app that did not answer is named');
 });
 
 test('a list read that hangs is asked again on the next open, and the late answer of the old ask is ignored', async () => {
-  const pending: ((answer: { workflows?: ChatWorkflow[] }) => void)[] = [];
+  const pending: ((answer: { workflows: Workflow[]; unread: string[] }) => void)[] = [];
   const t = setup({ list: () => new Promise((r) => pending.push(r)) });
-  const answer = (n: number, value: { workflows?: ChatWorkflow[] }) => {
+  const answer = (n: number, value: { workflows: Workflow[]; unread: string[] }) => {
     const resolve = pending[n];
     assert.ok(resolve, `ask ${n}`);
     resolve(value);
@@ -268,14 +281,14 @@ test('a list read that hangs is asked again on the next open, and the late answe
   await new Promise((r) => setTimeout(r, 1100)); // past staleMs
   const second = t.flow.open();
   assert.equal(pending.length, 2, 'asked again');
-  answer(1, { workflows: WORKFLOWS.slice(1) });
+  answer(1, { workflows: WORKFLOWS.slice(1), unread: [] });
   await second;
-  answer(0, { workflows: WORKFLOWS }); // the hung one answers at last
+  answer(0, { workflows: WORKFLOWS, unread: [] }); // the hung one answers at last
   await first;
-  assert.deepEqual(t.flow.snapshot().list?.map((w) => w.slug), ['nightly'], 'the late answer changed nothing');
+  assert.deepEqual(t.flow.snapshot().list?.map((w) => w.name), ['nightly'], 'the late answer changed nothing');
 });
 
-test('closing after a run is done forgets the form; a flow per channel and thread', async () => {
+test('closing after a run is done forgets the form; a flow per integration, channel and thread', async () => {
   const t = setup();
   await t.flow.open();
   fill(t.flow);
@@ -285,6 +298,7 @@ test('closing after a run is done forgets the form; a flow per channel and threa
   assert.deepEqual(t.flow.snapshot().values, {});
   assert.notEqual(t.flows.flow({ ...where, threadRoot: 't1' }), t.flow);
   assert.notEqual(t.flows.flow({ ...where, channel: 'ops' }), t.flow);
+  assert.notEqual(t.flows.flow({ ...where, integration: 'other' }), t.flow);
 });
 
 test('subscribers hear every change, and a snapshot stays the same object until something changes', async () => {
@@ -301,59 +315,4 @@ test('subscribers hear every change, and a snapshot stays the same object until 
   t.flow.setValue('url', 'x');
   assert.equal(heard, before);
   await tick();
-});
-
-// ---- the request itself ------------------------------------------------------------------
-
-test('the run request carries the key as an Idempotency-Key header and the body as the api sends it', async () => {
-  const seen: { path: string; init?: RequestInit }[] = [];
-  const fetch: FetchLike = async (path, init) => {
-    seen.push({ path, init });
-    return new Response(JSON.stringify({ runId: 'r9', posted: true }), { status: 201, headers: { 'content-type': 'application/json' } });
-  };
-  const r = await runRequest({ fetch, workspace: 'e2e', slug: 'pr-review', body: { channel: 'team', input: { url: 'u' }, name: 'PR review' }, key: 'key-1-abcdefgh' });
-  assert.deepEqual(r, { runId: 'r9', posted: true });
-  const call = seen[0];
-  assert.ok(call && call.init);
-  const headers = new Headers(call.init.headers);
-  assert.equal(call.path, '/w/e2e/connect/clanker-chat/workflows/pr-review/run');
-  assert.equal(call.init.method, 'POST');
-  assert.equal(headers.get('idempotency-key'), 'key-1-abcdefgh');
-  assert.equal(headers.get('content-type'), 'application/json');
-  assert.equal(call.init.credentials, 'same-origin');
-  assert.deepEqual(JSON.parse(String(call.init.body)), { channel: 'team', input: { url: 'u' }, name: 'PR review' });
-});
-
-test('the same body and path as api.ts sends, and the same errors', async () => {
-  const sent: { path: string; body: unknown }[] = [];
-  const answers: (() => Response)[] = [
-    () => new Response(JSON.stringify({ error: { code: 'not_connected', message: 'connect first' } }), { status: 409, headers: { 'content-type': 'application/json' } }),
-    () => {
-      throw new TypeError('Failed to fetch');
-    },
-  ];
-  const fetch: FetchLike = async (path, init) => {
-    sent.push({ path, body: init && init.body });
-    const answer = answers[0];
-    assert.ok(answer, 'an answer is queued');
-    return answer();
-  };
-  const bodyOf = (n: number): unknown => {
-    const entry = sent[n];
-    assert.ok(entry, `request ${n}`);
-    return JSON.parse(String(entry.body));
-  };
-  const args = { channel: 'team', threadId: 't1', input: { a: 1 }, name: 'N', workspace: 'w2' };
-  const viaApi = await createApi({ fetch }).runChatWorkflow('e2e', 'slug', args).catch((e: unknown) => e);
-  const viaFlow = await runRequest({ fetch, workspace: 'e2e', slug: 'slug', body: args, key: 'k-12345678' }).catch((e: unknown) => e);
-  assert.ok(viaApi instanceof ApiError && viaFlow instanceof ApiError);
-  assert.deepEqual([viaFlow.status, viaFlow.code, viaFlow.message], [viaApi.status, viaApi.code, viaApi.message]);
-  assert.equal(viaFlow.name, 'ApiError');
-  assert.equal(sent[0]?.path, sent[1]?.path);
-  assert.deepEqual(bodyOf(1), bodyOf(0), 'one body, written one way');
-  answers.shift();
-  const off = await runRequest({ fetch, workspace: 'e2e', slug: 'slug', body: args, key: 'k-12345678' }).catch((e: unknown) => e);
-  assert.ok(off instanceof ApiError);
-  assert.equal(off.status, 0);
-  assert.equal(off.code, 'offline');
 });

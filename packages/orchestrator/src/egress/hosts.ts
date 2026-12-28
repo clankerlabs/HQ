@@ -277,6 +277,19 @@ export function egressHosts(input: EgressInput): EgressHost[] {
     if (!spec.gateway.remote)
       for (const [host, why] of Object.entries(sources.runtime.gateway))
         add(host, `the gateway: ${why}`);
+    if (spec.gateway.tools) {
+      add(spec.gateway.tools.host, "the tools server, which people reach");
+      add(
+        spec.gateway.tools.image.split("/")[0]!,
+        "the registry of the tools server's image",
+      );
+      add(
+        "catalog.executor.sh",
+        "the list of apps a person can add in the tools server (besides the services they connect there)",
+      );
+      for (const [host, why] of Object.entries(sources.runtime.tools))
+        add(host, `the tools server: ${why}`);
+    }
   }
 
   // The pods.

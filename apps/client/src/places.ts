@@ -4,7 +4,7 @@
 //
 //   home    talk: your agents and the channels of the open board
 //   inbox   what waits on you, whoever asked and wherever it is, and nothing else
-//   work    what is being made: Reviews, Tasks, History
+//   work    what is being made: Reviews, Tasks, Workflows, History
 //   agents  who works here, what each is doing, and the computer it runs on
 //
 // Settings is not a place: it is yours, behind your name at the top of Home.
@@ -14,7 +14,7 @@ import { parseBoardPath } from './view.ts';
 export type Place = 'home' | 'inbox' | 'work' | 'agents';
 
 /** The views of Work, in order. Tasks are a board's, so their address is the board's (`/boards/<board>/tasks`). */
-export const WORK_VIEWS = ['reviews', 'tasks', 'history'] as const;
+export const WORK_VIEWS = ['reviews', 'tasks', 'workflows', 'history'] as const;
 export type WorkView = (typeof WORK_VIEWS)[number];
 
 export interface Where {
@@ -33,6 +33,10 @@ export function whereIs(path: string): Where {
   if (path === '/agents') return at('agents', true);
   if (path === '/settings' || path === '/search') return at('home');
   if (path.startsWith('/reviews/')) return at('work');
+  // Where a link from outside lands: an account being connected, and what an agent asks.
+  if (path.startsWith('/account/') || path.startsWith('/approve/')) return at('home');
+  // Managing an integration's apps: behind Settings, for whoever goes there.
+  if (path.startsWith('/manage/')) return at('home');
   const b = parseBoardPath(path);
   if (!b) return at(null);
   if (b.channel) return at('home');
@@ -41,6 +45,9 @@ export function whereIs(path: string): Where {
   if (b.page === 'tasks') return at('work', true);
   return at('home');
 }
+
+/** The pages that manage an integration's apps, all behind its card in Settings. */
+export const managePath = (integration: string, rest: string): string => `/manage/${encodeURIComponent(integration)}/${rest}`;
 
 export const workPath = (view: Exclude<WorkView, 'tasks'>): string => `/work?tab=${view}`;
 

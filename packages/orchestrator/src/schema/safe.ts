@@ -67,6 +67,14 @@ export const HttpsUrl = z
     "an https:// URL made of URL characters only (letters, digits and `. _ ~ % + @ : / ? = & , # -`)",
   );
 
+/** An OAuth scope token: letters, digits and `: . _ / -`. */
+export const OAuthScope = z
+  .string()
+  .regex(
+    /^[A-Za-z0-9][A-Za-z0-9:._/-]{0,127}$/,
+    "a scope such as `library:read` (letters, digits and `: . _ / -`)",
+  );
+
 // ── URL paths, routes ───────────────────────────────────────────────────────
 
 /**

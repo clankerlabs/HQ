@@ -207,6 +207,7 @@ export function podRead(
       host: "./hosts/acme-hel1.yml",
       repos: fleetRepos,
       sync: {},
+      integrations: [],
       pod,
     },
     host: { spec: host, source: "test" },

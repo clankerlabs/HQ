@@ -4,6 +4,7 @@ import {
   coordinationRepo,
   memberName,
   normaliseRepoUrl,
+  type Integration,
 } from "../schema/fleet.js";
 import { secretName } from "../schema/refs.js";
 import { isMachineImage } from "../schema/safe.js";
@@ -18,9 +19,13 @@ import type { PodMachineEgress } from "../pod/build.js";
 import { MACHINE_HOST_NAME } from "../pod/egress.js";
 import type { ResolvedManifest } from "../schema/resolved.js";
 import { tailscaleHostname } from "./layout.js";
+import { withToolsRoute } from "./tools.js";
 import {
   GATEWAY_APP_DIR,
   GATEWAY_APP_PORT,
+  TOOLS_CONTAINER,
+  TOOLS_INTEGRATION,
+  TOOLS_PORT,
   GATEWAY_CONFIG,
   GATEWAY_SECRETS_PATH,
   gatewaySecretFile,
@@ -151,8 +156,8 @@ export function gatewayFleetWarnings(
 
 /**
  * One entry of `GATEWAY_CONNECT_SERVERS`: a connect-capable HTTP MCP server
- * (`agents.http[].connect`) as the gateway needs it. Nothing
- * here is a secret and nothing is resolved at converge: the
+ * (`agents.http[].connect`) or an integration of the fleet file
+ * (`integrations[]`), as the gateway needs it. Nothing here is a secret and nothing is resolved at converge: the
  * gateway discovers the issuer from `url` and is its own client id.
  */
 export interface GatewayConnectServer {
@@ -165,18 +170,18 @@ export interface GatewayConnectServer {
   mintUrl: string | null;
   revokeUrl: string | null;
   /**
-   * An APP-ONLY connection (`agents.http[].connect.app[]`): the gateway acts
-   * with it for the signed-in person (running a workflow from the chat); the
-   * pod broker never lists it and no pod holds it. Absent for the pod's own.
+   * An INTEGRATION's API address (`integrations[].api`): the gateway calls it
+   * for the signed-in person, the pod broker never lists the connection and no
+   * pod holds it. Absent for a server the pods' agents use.
    */
-  appOnly?: true;
-  /** Where the server's own app answers, for links to what the gateway started there. */
-  appUrl?: string | null;
+  api?: string;
+  /** Its apps are managed from the web app (`integrations[].manage`). The tools server of this host is without saying so. */
+  manage?: true;
 }
 
 /** A server as the fleet DECLARES it: the entry plus who declared it, for messages. */
 export interface GatewayConnectDecl extends GatewayConnectServer {
-  /** The fleet entry that declared it (`owner/name`). */
+  /** The fleet entry that declared it (`owner/name`), or `integrations` for one of the fleet file's own. */
   declaredBy: string;
 }
 
@@ -185,15 +190,29 @@ export interface GatewayConnectDecl extends GatewayConnectServer {
  * container entries' resolved files (fleet order). A name declared twice is
  * one server: the first declaration stands, and a later one that DIFFERS
  * is a warning naming both entries — the app shows one row per name, and
- * two issuers behind one name would be one of them silently.
+ * two issuers behind one name would be one of them silently. The fleet
+ * file's integrations come first: the host owner wrote them, so a
+ * repository's server of the same name does not take their place.
  */
 export function gatewayConnectDecls(
   members: readonly {
     slug: string;
     manifest: Pick<ResolvedManifest, "agents">;
   }[],
+  integrations: readonly Integration[] = [],
 ): { decls: GatewayConnectDecl[]; warnings: string[] } {
-  const decls: GatewayConnectDecl[] = [];
+  const decls: GatewayConnectDecl[] = integrations.map((x) => ({
+    name: x.name,
+    label: x.label,
+    // The sign-in is discovered from the API's own address: that is what a token is issued for.
+    url: x.api,
+    scopes: [...x.scopes],
+    mintUrl: null,
+    revokeUrl: null,
+    api: x.api,
+    ...(x.manage ? { manage: x.manage } : {}),
+    declaredBy: "integrations",
+  }));
   const warnings: string[] = [];
   for (const m of members) {
     for (const h of m.manifest.agents.http) {
@@ -207,42 +226,21 @@ export function gatewayConnectDecls(
         revokeUrl: h.connect.revokeUrl ?? null,
         declaredBy: m.slug,
       };
-      const all: GatewayConnectDecl[] = [
-        decl,
-        // The app-only connections of the same server: the same MCP url (the
-        // one host they may call), their own name, scopes and no mint.
-        ...(h.connect.app ?? []).map(
-          (a): GatewayConnectDecl => ({
-            name: a.name,
-            label: a.label ?? a.name,
-            url: h.url,
-            scopes: [...a.scopes],
-            mintUrl: null,
-            revokeUrl: null,
-            appOnly: true,
-            appUrl: a.appUrl ?? null,
-            declaredBy: m.slug,
-          }),
-        ),
-      ];
-      for (const d of all) {
-        const first = decls.find((x) => x.name === d.name);
-        if (!first) {
-          decls.push(d);
-          continue;
-        }
-        const same =
-          first.url === d.url &&
-          first.scopes.join(" ") === d.scopes.join(" ") &&
-          first.mintUrl === d.mintUrl &&
-          first.revokeUrl === d.revokeUrl &&
-          first.appOnly === d.appOnly &&
-          (first.appUrl ?? null) === (d.appUrl ?? null);
-        if (!same)
-          warnings.push(
-            `connect server \`${d.name}\`: ${m.slug} declares it differently from ${first.declaredBy}; ${first.declaredBy}'s declaration stands`,
-          );
+      const first = decls.find((x) => x.name === decl.name);
+      if (!first) {
+        decls.push(decl);
+        continue;
       }
+      const same =
+        first.url === decl.url &&
+        first.scopes.join(" ") === decl.scopes.join(" ") &&
+        first.mintUrl === decl.mintUrl &&
+        first.revokeUrl === decl.revokeUrl &&
+        first.api === decl.api;
+      if (!same)
+        warnings.push(
+          `connect server \`${decl.name}\`: ${m.slug} declares it differently from ${first.declaredBy}; ${first.declaredBy}'s declaration stands`,
+        );
     }
   }
   return { decls, warnings };
@@ -259,7 +257,8 @@ export function gatewayConnectServers(
     scopes: d.scopes,
     mintUrl: d.mintUrl,
     revokeUrl: d.revokeUrl,
-    ...(d.appOnly ? { appOnly: true as const, appUrl: d.appUrl ?? null } : {}),
+    ...(d.api ? { api: d.api } : {}),
+    ...(d.manage ? { manage: d.manage } : {}),
   }));
 }
 
@@ -286,6 +285,7 @@ export function gatewayEnv(
   if (repos.length === 0)
     throw new Error(`host ${spec.id}: ${NO_GATEWAY_REPO}`);
   const gate = podGateDefaults(spec);
+  const servers = [...toolsServer(spec, connect), ...connect];
   const computed: Record<string, string> = {
     GATEWAY_GITHUB_REPOS: repos.join(","),
     GATEWAY_PUBLIC_ORIGIN: webOrigin(spec, block.host),
@@ -308,13 +308,19 @@ export function gatewayEnv(
           GATEWAY_APP_PORT: String(GATEWAY_APP_PORT),
         }
       : {}),
-    // The connect-capable servers: MCP urls and the mint/revoke URLs, nothing
+    // The connect-capable servers and the integrations: MCP urls and the mint/revoke URLs, nothing
     // secret (the gateway discovers the rest and is its own client id).
-    ...(connect.length
-      ? { GATEWAY_CONNECT_SERVERS: JSON.stringify(connect) }
+    ...(servers.length
+      ? { GATEWAY_CONNECT_SERVERS: JSON.stringify(servers) }
       : {}),
     ...(gatewayAdmitMode(admit) === "all" ? { GATEWAY_ADMIT: "all" } : {}),
     ...clusterComputed(spec),
+    ...(block.tools
+      ? {
+          GATEWAY_TOOLS_ORIGIN: webOrigin(spec, block.tools.host),
+          GATEWAY_TOOLS_ADDRESS: `${TOOLS_CONTAINER}:${TOOLS_PORT}`,
+        }
+      : {}),
   };
   const env: GatewayEnv = {};
   for (const row of gatewayRowsOf(spec)) {
@@ -340,7 +346,40 @@ export function gatewayEnv(
     if (value === undefined || value === "") continue;
     env[row.env] = value;
   }
+  // Both are made by the verb that applies them (host/engine.ts `mintToolsSecrets`): the one the two share, and the
+  // key each person's sign-in to the tools server is kept under.
+  for (const name of ["GATEWAY_TOOLS_SECRET", "GATEWAY_CONNECT_KEY"])
+    if (block.tools && !env[name])
+      throw new Error(
+        `host ${spec.id}: \`gateway.tools\` needs ${name}, which is not stored: \`hq host up --host ${spec.id}\` makes it`,
+      );
   return env;
+}
+
+/** The tools server of this host as an integration of the gateway: nothing of it is written in the fleet file. */
+function toolsServer(
+  spec: HostSpec,
+  connect: readonly GatewayConnectServer[],
+): GatewayConnectServer[] {
+  const tools = spec.gateway?.tools;
+  if (!tools) return [];
+  if (connect.some((c) => c.name === TOOLS_INTEGRATION))
+    throw new Error(
+      `host ${spec.id}: \`${TOOLS_INTEGRATION}\` is the name of the tools server this host runs (\`gateway.tools\`): give the integration or connect server of that name in the fleet another one`,
+    );
+  const api = `${webOrigin(spec, tools.host)}/api`;
+  return [
+    {
+      name: TOOLS_INTEGRATION,
+      label: tools.label,
+      url: api,
+      scopes: ["executor", "offline_access"],
+      mintUrl: null,
+      revokeUrl: null,
+      api,
+      manage: true,
+    },
+  ];
 }
 
 /** The bytes the server wants of the cluster key (`apps/gateway/lib/serve.mjs`, `CLUSTER_KEY_MIN_BYTES`). */
@@ -413,9 +452,11 @@ export function gatewaySecretFiles(
   clustered = false,
   /** The host's gateway has an identity (`gateway.identity`): its identity key is a file too. */
   identified = false,
+  /** The host runs a tools server (`gateway.tools`): the secret they share is a file too. */
+  tools = false,
 ): { name: string; content: string }[] {
   const out: { name: string; content: string }[] = [];
-  for (const row of gatewayRowsFor(false, clustered, identified)) {
+  for (const row of gatewayRowsFor(false, clustered, identified, tools)) {
     if (!row.sensitive) continue;
     const v = env[row.env];
     if (v === undefined) {
@@ -455,7 +496,7 @@ function attachToIngress(spec: HostSpec, text: string, file: string): string {
   ].join("");
   if (!text.includes("        - web\n"))
     throw new Error(`${file} has no \`web\` entry point line`);
-  return text.replace("        - web\n", lines);
+  return text.replaceAll("        - web\n", lines);
 }
 
 /**
@@ -499,7 +540,10 @@ export function renderGatewayRoute(spec: HostSpec, template: string): string {
   }
   let out = attachToIngress(
     spec,
-    template.split("GATEWAY_HOST").join(spec.gateway.host),
+    withToolsRoute(
+      spec,
+      template.split("GATEWAY_HOST").join(spec.gateway.host),
+    ),
     "packages/orchestrator/host/traefik.gateway.yml",
   );
   if (gatewayThroughTraefik(spec)) {
@@ -656,6 +700,8 @@ export function renderGatewayCompose(
   identified = false,
   /** The machine's proxy and CA, when the host has them: the service dials out through them. */
   machine?: PodMachineEgress | undefined,
+  /** The host runs a tools server (`gateway.tools`): its rows are rendered too. */
+  tools = false,
 ): string {
   const clustered = clusterPort !== undefined;
   if (!template.includes(IMAGE_MARKER))
@@ -668,12 +714,13 @@ export function renderGatewayCompose(
         `packages/orchestrator/host/docker-compose.gateway.yml has no \`${m.trim()}\` marker to substitute`,
       );
   }
+  const rows = gatewayRowsFor(servesApp, clustered, identified, tools);
   const env: string[] = [];
   // The machine's CA, for the Node process that relays the gateway's outbound calls through the
   // machine's proxy (apps/gateway/lib/egress-relay.mjs): the proxy variables come from the env file.
   if (machine?.caFile)
     env.push(`      NODE_EXTRA_CA_CERTS: ${GATEWAY_MACHINE_CA_PATH}`);
-  for (const row of gatewayRowsFor(servesApp, clustered, identified)) {
+  for (const row of rows) {
     if (row.consumer !== "service") continue;
     if (row.note) env.push(commentLines(row.note, "      "));
     if (row.sensitive) {
@@ -688,7 +735,7 @@ export function renderGatewayCompose(
         : `\${${row.env}:-}`;
     env.push(`      ${row.env}: ${expr}`);
   }
-  const files = gatewayRowsFor(servesApp, clustered, identified)
+  const files = rows
     .filter((r) => r.sensitive)
     .map((r) => gatewaySecretFile(r.env));
   const svc = ["    secrets:", ...files.map((f) => `      - ${f}`)];

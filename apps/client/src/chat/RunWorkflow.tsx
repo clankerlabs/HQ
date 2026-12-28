@@ -1,14 +1,14 @@
-// src/chat/RunWorkflow.tsx -- "Run on <service>…": start one of my
-// workflows at a connected service from a board channel (or a thread).  The composer shows the action only when the
-// server offers the app-only `clanker-chat` connection (GET /connect); the
+// src/chat/RunWorkflow.tsx -- "Run on <integration>…": start one of my
+// workflows at an integration from a board channel (or a thread).  The composer shows the action only when
+// the team has an integration (GET /connect); with more than one, the sheet asks where first. The
 // sheet (a dialog on a wide screen, a drawer on a phone) then
 //   - sends a person who has not connected (or whose consent no longer allows
-//     running) to Settings, under Connected services, where the one card for the service is, and
+//     running) to Settings, under Integrations, where its one card is, and
 //   - otherwise lists their workflows, asks for the input the chosen one
 //     takes and runs it.  gateway starts it with MY connection and posts the
-//     "Started …" message with the run's link on the board, as me, in this
+//     "Started …" message on the board, as me, in this
 //     channel (or as a reply in this thread); the message arrives through the
-//     board's feed like any other, so this only says it started.
+//     board's feed like any other, so this only says it started. How the run goes is in Work.
 // The words are copy.ts's RUN; the rules (fields, input, errors) are
 // run-workflow.ts's.  No credential is ever here: gateway holds the connection.
 
@@ -22,21 +22,25 @@ import { Label } from '@clankerlabs/common/ui';
 import { ResponsiveSheet, SheetSubmit, useSheetPage } from '@/components/ui/responsive-sheet.tsx';
 import { Textarea } from '@clankerlabs/common/ui';
 import type { Api } from '@/api.ts';
-import { rowsOf } from '@/connect.ts';
-import { RUN } from '@/copy.ts';
+import { rowsOf, type Row } from '@/connect.ts';
+import { RUN, RUNS } from '@/copy.ts';
 import { createOfferCache, type OfferResult } from '@/offer-cache.ts';
-import { createRunFlows, runRequest, type RunFlow, type RunFlowSnapshot } from '@/run-flow.ts';
-import { fieldsOf, kindOf, offeredBy, type ConnectNeed, type WorkflowField } from '@/run-workflow.ts';
+import { createRunFlows, type RunFlow, type RunFlowSnapshot } from '@/run-flow.ts';
+import { fieldsOf, integrationsOf, kindOf, workflowKey, type ConnectNeed, type WorkflowField } from '@/run-workflow.ts';
 import { useApp } from '@/app/AppContext.tsx';
 import { useChat } from './ChatProvider.tsx';
 
-// Whether the server offers the action, asked once per app client (a composer mounts per
+// The team's integrations, asked for once per app client (a composer mounts per
 // channel and thread; the answer does not change while the app is open). A failed ask is not
 // an answer: it is asked again after a moment (src/offer-cache.ts), so one dropped request does
 // not hide the action until the page is reloaded.
-const offeredRow = (d: unknown) => offeredBy(rowsOf(d));
-type Offered = NonNullable<ReturnType<typeof offeredRow>>;
+export type Offered = readonly [Row, ...Row[]];
+const offeredRows = (d: unknown): Offered | null => {
+  const [first, ...rest] = integrationsOf(rowsOf(d));
+  return first ? [first, ...rest] : null;
+};
 const offers = createOfferCache<Offered>();
+/** The integrations a workflow may be run on; null when the team has none (or it is not known yet). */
 export function useOffered(api: Api | null | undefined): Offered | null {
   const [result, setResult] = useState<OfferResult<Offered> | undefined>(() => (api ? offers.peek(api) : undefined));
   useEffect(() => {
@@ -44,7 +48,7 @@ export function useOffered(api: Api | null | undefined): Offered | null {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const ask = () => {
-      offers.get(api, () => api.connections().then(offeredRow)).then((r) => {
+      offers.get(api, () => api.connections().then(offeredRows)).then((r) => {
         if (cancelled) return;
         setResult(r);
         if (r.failed) timer = setTimeout(ask, offers.retryMs + 100);
@@ -69,17 +73,16 @@ function flowsOf(api: Api): RunFlows {
   if (!flows) {
     flows = createRunFlows({
       api,
-      run: (req) => runRequest({ fetch: globalThis.fetch.bind(globalThis), ...req }),
-      onDone: ({ kind, name }) => toast(kind === 'started' ? RUN.startedNotPosted(name ?? '') : RUN.started(name ?? '')),
+      onDone: ({ kind, name }) => toast(kind === 'started' ? RUN.startedNotPosted(name) : RUN.started(name)),
     });
     flowsByApi.set(api, flows);
   }
   return flows;
 }
 
-function useFlow(api: Api, workspace: string, channel: string, threadRoot: string | null | undefined, service: string, host: string | null | undefined): [RunFlow, RunFlowSnapshot] {
-  const flow = flowsOf(api).flow({ workspace, channel, threadRoot: threadRoot || null });
-  flow.setService(service, host);
+function useFlow(api: Api, at: Row, workspace: string, channel: string, threadRoot: string | null | undefined): [RunFlow, RunFlowSnapshot] {
+  const flow = flowsOf(api).flow({ integration: at.name, workspace, channel, threadRoot: threadRoot || null });
+  flow.setService(at.label, at.host);
   const snap = useSyncExternalStore(flow.subscribe, flow.snapshot);
   return [flow, snap];
 }
@@ -114,16 +117,29 @@ function Field({ field, count, value, onChange }: { field: WorkflowField; count:
   const id = `run-field-${field.name}`;
   const kind = kindOf(field, count);
   const text = String(value || '');
+  const name = (
+    <>
+      {field.name}
+      {field.required ? <span className="text-destructive"> *</span> : null}
+    </>
+  );
+  const about = field.description ? <span className="text-xs text-subtle-foreground">{field.description}</span> : null;
+  // The words are part of what a finger hits: the box alone is too small.
+  if (kind === 'boolean')
+    return (
+      <div className="flex flex-col">
+        <Label className="flex min-h-11 items-center gap-3">
+          <input id={id} type="checkbox" className="size-5" checked={value === true || value === 'true'} onChange={(e) => onChange(e.target.checked)} data-testid={id} />
+          <span>{name}</span>
+        </Label>
+        {about}
+      </div>
+    );
   return (
     <div className="flex flex-col gap-1.5">
-      <Label htmlFor={id}>
-        {field.name}
-        {field.required ? <span className="text-destructive"> *</span> : null}
-      </Label>
-      {field.description ? <span className="text-xs text-subtle-foreground">{field.description}</span> : null}
-      {kind === 'boolean' ? (
-        <input id={id} type="checkbox" className="size-5" checked={value === true || value === 'true'} onChange={(e) => onChange(e.target.checked)} data-testid={id} />
-      ) : kind === 'area' ? (
+      <Label htmlFor={id}>{name}</Label>
+      {about}
+      {kind === 'area' ? (
         <Textarea id={id} rows={4} value={text} onChange={(e) => onChange(e.target.value)} data-testid={id} />
       ) : (
         <Input id={id} value={text} onChange={(e) => onChange(e.target.value)} data-testid={id} />
@@ -132,19 +148,20 @@ function Field({ field, count, value, onChange }: { field: WorkflowField; count:
   );
 }
 
+const SELECT = 'h-11 rounded-(--radius-control) border border-input bg-card px-3 text-base outline-none focus:border-primary md:text-sm';
+
 interface SheetProps {
   channel: string;
   threadRoot?: string | null;
-  service: string;
-  host: string | null | undefined;
+  offered: Offered;
 }
 
-function Body({ channel, threadRoot, service, host, onClose }: SheetProps & { onClose: () => void }) {
+function Body({ channel, threadRoot, at, onClose }: Omit<SheetProps, 'offered'> & { at: Row; onClose: () => void }) {
   const { api } = useApp();
   // The run is announced on the board named for the workspace in the route: this board's.
   const { boardWorkspace } = useChat();
   const workspace = boardWorkspace ?? '';
-  const [flow, snap] = useFlow(api, workspace, channel, threadRoot, service, host);
+  const [flow, snap] = useFlow(api, at, workspace, channel, threadRoot);
   // On a phone the sheet is a full-screen page: Cancel and Run are in its header.
   const page = useSheetPage();
 
@@ -164,17 +181,18 @@ function Body({ channel, threadRoot, service, host, onClose }: SheetProps & { on
     }
   }, [snap.state, flow, onClose]);
 
-  const { state, list, slug, values, error, need } = snap;
-  const workflow = (list || []).find((w) => w.slug === slug) || null;
+  const { state, list, unread, picked, values, error, need } = snap;
+  const workflow = (list || []).find((w) => workflowKey(w) === picked) || null;
   const fields = fieldsOf(workflow);
   const busy = state === 'submitting';
+  const apps = new Set((list || []).map((w) => w.app)).size;
 
   const run = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     flow.submit();
   };
 
-  if (state === 'not_connected' && need) return <ConnectPrompt need={need} service={service} onClose={onClose} />;
+  if (state === 'not_connected' && need) return <ConnectPrompt need={need} service={at.label} onClose={onClose} />;
   if (state === 'idle' || state === 'loading' || list === null) {
     if (state === 'error')
       return (
@@ -185,11 +203,13 @@ function Body({ channel, threadRoot, service, host, onClose }: SheetProps & { on
       );
     return <p className="text-sm text-subtle-foreground" data-testid="run-loading">{RUN.loading}</p>;
   }
+  const missed = unread.length ? <p className="text-xs text-warning" data-testid="run-unread">{RUNS.unread(unread)}</p> : null;
   if (!list.length)
     return (
-      <p className="text-sm text-subtle-foreground" data-testid="run-none">
-        {RUN.none}
-      </p>
+      <>
+        <p className="text-sm text-subtle-foreground" data-testid="run-none">{RUN.none}</p>
+        {missed}
+      </>
     );
   return (
     <form id="run-form-el" onSubmit={run} className="flex flex-col gap-4" data-testid="run-form">
@@ -198,18 +218,19 @@ function Body({ channel, threadRoot, service, host, onClose }: SheetProps & { on
         <select
           id="run-workflow"
           data-testid="run-workflow"
-          value={slug}
+          value={picked}
           disabled={busy}
           onChange={(e) => flow.select(e.target.value)}
-          className="h-11 border border-input bg-card px-3 text-base outline-none focus:border-primary md:text-sm"
+          className={SELECT}
         >
           {list.map((w) => (
-            <option key={w.slug} value={w.slug}>
-              {w.name}
+            <option key={workflowKey(w)} value={workflowKey(w)}>
+              {apps > 1 ? `${w.appName}: ${w.name}` : w.name}
             </option>
           ))}
         </select>
         {workflow && workflow.description ? <span className="text-xs text-subtle-foreground" data-testid="run-description">{workflow.description}</span> : null}
+        {missed}
       </div>
       {fields.length ? (
         fields.map((f) => <Field key={f.name} field={f} count={fields.length} value={values[f.name]} onChange={(v) => flow.setValue(f.name, v)} />)
@@ -236,10 +257,22 @@ function Body({ channel, threadRoot, service, host, onClose }: SheetProps & { on
 }
 
 /** The sheet itself (the composer's + sheet on a phone opens it too); a form, so a full-screen page on a phone. */
-export function RunSheet({ open, onOpenChange, channel, threadRoot, service, host }: SheetProps & { open: boolean; onOpenChange: (open: boolean) => void }) {
+export function RunSheet({ open, onOpenChange, channel, threadRoot, offered }: SheetProps & { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const [where, setWhere] = useState(offered[0].name);
+  const at = offered.find((r) => r.name === where) ?? offered[0];
   return (
-    <ResponsiveSheet form open={open} onOpenChange={onOpenChange} title={RUN.title(service)} description={RUN.intro}>
-      <Body channel={channel} threadRoot={threadRoot} service={service} host={host} onClose={() => onOpenChange(false)} />
+    <ResponsiveSheet form open={open} onOpenChange={onOpenChange} title={offered.length > 1 ? RUN.titleAny : RUN.title(at.label)} description={RUN.intro}>
+      {offered.length > 1 ? (
+        <div className="mb-4 flex flex-col gap-1.5">
+          <Label htmlFor="run-where">{RUN.where}</Label>
+          <select id="run-where" data-testid="run-where" value={at.name} onChange={(e) => setWhere(e.target.value)} className={SELECT}>
+            {offered.map((r) => (
+              <option key={r.name} value={r.name}>{r.label}</option>
+            ))}
+          </select>
+        </div>
+      ) : null}
+      <Body key={at.name} channel={channel} threadRoot={threadRoot} at={at} onClose={() => onOpenChange(false)} />
     </ResponsiveSheet>
   );
 }
@@ -250,7 +283,7 @@ export function RunWorkflow({ channel, threadRoot, testID = 'composer' }: { chan
   const offered = useOffered(api);
   const [open, setOpen] = useState(false);
   if (!offered) return null;
-  const service = offered.label;
+  const label = offered.length > 1 ? RUN.actionAny : RUN.action(offered[0].label);
   const button = (
     <Button
       type="button"
@@ -259,8 +292,8 @@ export function RunWorkflow({ channel, threadRoot, testID = 'composer' }: { chan
       data-testid={`${testID}-run-workflow`}
       onMouseDown={(e) => e.preventDefault()}
       onClick={() => setOpen(true)}
-      aria-label={RUN.action(service)}
-      title={RUN.action(service)}
+      aria-label={label}
+      title={label}
       className="size-11 shrink-0"
     >
       <Play className="size-5" />
@@ -269,7 +302,7 @@ export function RunWorkflow({ channel, threadRoot, testID = 'composer' }: { chan
   return (
     <>
       {button}
-      <RunSheet open={open} onOpenChange={setOpen} channel={channel} threadRoot={threadRoot} service={service} host={offered.host} />
+      <RunSheet open={open} onOpenChange={setOpen} channel={channel} threadRoot={threadRoot} offered={offered} />
     </>
   );
 }

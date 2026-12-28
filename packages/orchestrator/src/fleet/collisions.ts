@@ -242,6 +242,13 @@ function claimsOf(fleet: FleetFacts): Claim[] {
           file: h.file,
           field: "dns.zones[0] (the app origin https://app.<zone>)",
         });
+      if (gateway.tools)
+        out.push({
+          name: gateway.tools.host,
+          kind: "origin",
+          file: h.file,
+          field: "gateway.tools.host",
+        });
     }
   }
   return out;

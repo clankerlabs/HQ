@@ -1,6 +1,6 @@
 // src/chat/Message.tsx -- one message, as a row of the log: the author's
 // frame and name (mono) at the head of a group, the body under it, a 2px rail
-// down the left in the author's signal colour -- pink for mine, green for an
+// down the left in the author's signal colour -- the accent for mine, green for an
 // agent's. In a thread consecutive messages of one author group (the `head`
 // of chat-view.ts's rows); in a channel each row is a thread's first message,
 // with what is under it: the run answering there, and how many replies.
@@ -54,7 +54,7 @@ function Reactions({ m, actor, onReact }: { m: BoardMessage; actor: string | nul
             onClick={() => onReact(r.name)}
             title={who}
             aria-label={`${r.emoji} ${who}`}
-            className={cn('flex h-7 items-center gap-1 border px-1.5 font-mono text-xs transition-colors pointer-coarse:h-11 pointer-coarse:min-w-11 pointer-coarse:justify-center', mine ? 'border-primary/70 bg-primary/10' : 'border-border hover:bg-accent')}
+            className={cn('flex h-7 items-center gap-1 rounded-(--radius-control) border px-1.5 font-mono text-xs transition-colors pointer-coarse:h-11 pointer-coarse:min-w-11 pointer-coarse:justify-center', mine ? 'border-primary/70 bg-primary/10' : 'border-border hover:bg-accent')}
           >
             <span>{r.emoji}</span>{' '}
             <span className="tabular-nums">{r.actors.length}</span>
@@ -109,7 +109,7 @@ function Toolbar(props: ActionProps) {
     </Button>
   );
   return (
-    <div className="absolute -top-4 right-3 z-10 flex items-center border border-border bg-popover">
+    <div className="absolute -top-4 right-3 z-10 flex items-center overflow-clip rounded-(--radius-control) border border-border bg-popover">
       {picking
         ? REACTIONS.map((name) => (
             <button key={name} type="button" data-testid={`react-${name}`} aria-label={name} className="size-8 text-base hover:bg-accent" onClick={() => { setPicking(false); opened(actions).react(m, name).catch(() => {}); }}>
@@ -158,7 +158,7 @@ function TouchActions(props: ActionProps & { open: boolean; onOpenChange: (open:
         <DrawerDescription className="sr-only">{String(m.text || '').slice(0, 80)}</DrawerDescription>
         <div className="flex justify-around border-b border-border px-4 pt-3 pb-3">
           {REACTIONS.map((name) => (
-            <button key={name} type="button" aria-label={name} className="size-11 border border-border text-xl active:bg-accent" onClick={() => { if (!armed) return; close(); opened(actions).react(m, name).catch(() => {}); }}>
+            <button key={name} type="button" aria-label={name} className="size-11 rounded-(--radius-control) border border-border text-xl active:bg-accent" onClick={() => { if (!armed) return; close(); opened(actions).react(m, name).catch(() => {}); }}>
               {emojiOf(name)}
             </button>
           ))}
@@ -291,7 +291,7 @@ export function Message({ m, head, me, onThread, inThread, thread = null }: Prop
           </div>
         ) : null}
         {body ? (
-          <div className={cn('max-w-full', run && !m.deleted && 'border border-border bg-card p-3', editing && 'w-full')}>
+          <div className={cn('max-w-full', run && !m.deleted && 'rounded-(--radius-panel) border border-border bg-card p-3', editing && 'w-full')}>
             {body}
             {m.editedAt && !m.deleted && !editing && plain ? <span className="mt-0.5 block text-xs text-muted-foreground" data-testid="msg-edited">{CHAT.edited}</span> : null}
           </div>
@@ -334,7 +334,7 @@ export function Pending({ p }: { p: PendingPost }) {
         </div>
         {p.text ? <Markdown text={p.text} me={handle} muted /> : null}
         {(p.attachments || []).map((f) => (
-          <span key={f.id} className="flex max-w-sm items-center gap-2 border border-border px-2 py-1.5 font-mono text-xs opacity-60">
+          <span key={f.id} className="flex max-w-sm items-center gap-2 rounded-(--radius-control) border border-border px-2 py-1.5 font-mono text-xs opacity-60">
             <FileText className="size-4 shrink-0 text-muted-foreground" />
             <span className="truncate">{f.name}</span>
           </span>

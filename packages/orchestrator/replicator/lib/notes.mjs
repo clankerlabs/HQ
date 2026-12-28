@@ -18,7 +18,7 @@ const CONVENTIONAL = /^([a-z]+)(?:\(([^()\s]+)\))?(!)?: (\S.*)$/;
 const INTERNAL_TYPES = new Set(["revert", "ci", "chore"]);
 
 /**
- * The scopes of a commit that name something the copy carries: the engine and its parts, the gateway, the
+ * The scopes of a commit that name something the copy carries: the engine and its parts, the gateway, its web app, the
  * images, the docs, the shared package and the apps. Only a subject with one of these is published; a
  * subject with another scope or none is about something the copy does not carry (the maintainers' own
  * plan, pipeline, sites and files) or says too little to tell, and the maintainer writes the line by hand
@@ -27,6 +27,8 @@ const INTERNAL_TYPES = new Set(["revert", "ci", "chore"]);
 export const PUBLIC_SCOPES = new Set([
   "orchestrator",
   "gateway",
+  "app",
+  "integrations",
   "images",
   "docs",
   "common",

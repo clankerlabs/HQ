@@ -1,4 +1,4 @@
-// src/connection-card.machine.ts -- one service's card in Settings, under Connected services (Connect,
+// src/connection-card.machine.ts -- one service's card in Settings, under Integrations (Connect,
 // Manage, Disconnect) as ONE machine.
 // What the server says (`read_*`: every read of GET /connect, which is the truth) and what the person does
 // (`connect_press`, `disconnect_press`) are its events.

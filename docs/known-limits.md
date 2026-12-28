@@ -466,6 +466,8 @@ What they do not do:
 
 - **More than 256 MiB.** One copy carries at most 256 MiB of data, because the archive crosses the runner in
   one piece. A larger gateway is refused before anything is copied; copy its volume on the host instead.
+- **The tools server** (`gateway.tools`): its accounts, apps and workflows are in a volume of its own, which these
+  verbs and `hq host move` leave where it is. [Copy it by hand](integrations.md#run-one-on-your-host).
 - **A gateway of several nodes** (`gateway.cluster`): its data is spread over every node, and copying one node
   is not built. A host whose gateway is another host's (`gateway.remote`) is refused too: run the verb against
   the host that runs the gateway.

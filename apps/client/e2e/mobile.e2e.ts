@@ -31,8 +31,8 @@ import type { Browser, BrowserContext, Locator, Page } from 'playwright';
 import { launchBrowser, startHarness, CLIENT } from './harness.ts';
 import type { Harness } from './harness.ts';
 import { auditPhone } from './phone-audit.ts';
-import { SERVICE, startService } from './fake-service.ts';
-import type { FakeService } from './fake-service.ts';
+import { NAME, declared, pick, startFakeIntegration, started } from './integration.ts';
+import type { FakeIntegration } from './integration.ts';
 
 const PHONE = { width: 390, height: 844 };
 const KEYBOARD = 424; // 844 - 424 = 420 visible
@@ -41,21 +41,19 @@ const shots = process.env.E2E_SHOTS || null;
 const prefix = process.env.E2E_SHOT_PREFIX || 'after';
 let h: Harness;
 let browser: Browser;
-let svc: FakeService;
+let svc: FakeIntegration;
 
 before(async () => {
   assert.ok(existsSync(path.join(CLIENT, 'dist', 'index.html')), 'build the app first: pnpm run build');
   if (shots) mkdirSync(shots, { recursive: true });
-  svc = await startService();
-  const servers = [{ name: SERVICE.name, label: SERVICE.label, url: `${svc.url}/mcp/`, scopes: SERVICE.scopes, appOnly: true, appUrl: `${svc.url}/` }];
+  svc = await startFakeIntegration();
   h = await startHarness({
     gateway: {
       users: { ghp_ada: { login: 'ada', id: 1001 } },
-      settings: { GATEWAY_CONNECT_SERVERS: JSON.stringify(servers) },
-      secrets: { GATEWAY_CONNECT_KEY: '00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff' },
+      ...declared(svc),
     },
   });
-  browser = await launchBrowser(chromium, ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream']);
+  browser = await launchBrowser(chromium, ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'], { whole: true });
 });
 
 after(async () => {
@@ -236,13 +234,14 @@ test('New board is a full-screen page too, and makes the board', async () => {
 test('Run a workflow is a full-screen page too: its fields and Run stay in sight with the keyboard up', async () => {
   const { context, page } = await phone();
   // Connect the service once (the person's own consent), then back to the channel.
-  await page.goto(`${h.appUrl}/connect/${SERVICE.name}/start`);
+  await page.goto(`${h.appUrl}/connect/${NAME}/start`);
   await page.waitForURL((u) => u.pathname === '/settings', { timeout: WAIT });
   await page.goto(`${h.appUrl}/boards/e2e/c/runs`);
   await page.locator(id('channel-title')).filter({ hasText: '#runs' }).waitFor({ timeout: WAIT });
   const open = async () => {
     await page.locator(id('composer-plus')).tap();
     await page.locator(id('composer-plus-run')).tap();
+    await page.locator(id('run-workflow')).selectOption(pick('pr-review'), { timeout: WAIT });
   };
   const seen = [id('run-workflow'), id('run-description'), id('run-field-url'), id('run-submit')];
   for (const mode of ['resize', 'ios'] as const) await checkForm(page, mode, { name: 'run-workflow', open, seen });
@@ -255,8 +254,8 @@ test('Run a workflow is a full-screen page too: its fields and Run stay in sight
   await page.locator(id('run-field-url')).fill('https://github.com/o/r/pull/7');
   await page.locator(id('run-submit')).tap();
   await page.locator(id('run-form')).waitFor({ state: 'detached', timeout: WAIT });
-  await page.locator(id('msg-body')).filter({ hasText: 'Started PR review on Shared workspace' }).waitFor({ timeout: WAIT });
-  assert.deepEqual(svc.launches.map((l) => l.slug), ['pr-review']);
+  await page.locator(id('msg-body')).filter({ hasText: 'Started pr-review on Tools' }).waitFor({ timeout: WAIT });
+  assert.deepEqual(started(svc).map((c) => (c.body as { workflow: string }).workflow), ['pr-review']);
   await context.close();
 });
 

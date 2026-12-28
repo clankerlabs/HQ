@@ -272,7 +272,7 @@ test('the retired chat API is gone: no call goes under /w/:ws/chat, and none of 
   for (const name of ['conversations', 'conversation', 'createConversation', 'updateConversation', 'join', 'leave', 'changeMembers', 'history', 'read', 'typing', 'search', 'presence', 'setPresence', 'requests', 'decide', 'answer', 'stop', 'submitLogin', 'cancelLogin', 'revokeGrant', 'setPolicy']) {
     assert.equal(surface[name], undefined, name);
   }
-  const args: Record<string, unknown[]> = { uploadFile: ['b', new Blob(['x']), { name: 'x' }], runChatWorkflow: ['w', 's', { channel: 'team' }], fileUrl: ['b', 'f'] };
+  const args: Record<string, unknown[]> = { uploadFile: ['b', new Blob(['x']), { name: 'x' }], fileUrl: ['b', 'f'] };
   for (const [name, fn] of Object.entries(surface)) {
     const call = fn as (...a: unknown[]) => unknown; // every member of the surface is a function: they are all called
     // eslint-disable-next-line no-await-in-loop
@@ -281,7 +281,7 @@ test('the retired chat API is gone: no call goes under /w/:ws/chat, and none of 
   for (const c of calls) assert.ok(!/\/chat(\/|\?|$)/.test(c.url) && !/\/(send|inbox|messages|claims)(\?|$)/.test(c.url.replace(/^\/b\/.*/, '')), c.url);
 });
 
-test('connected services: the rows are read, a disconnect is one DELETE (204, no body), and nothing here starts one', async () => {
+test('connections: the rows are read, a disconnect is one DELETE (204, no body), and nothing here starts one', async () => {
   const { f, calls } = fakeFetch([{ body: { servers: [{ name: 'clanker', label: 'Workspace', connected: false }] } }, { status: 204 }]);
   const api = createApi({ fetch: f });
   assert.deepEqual(await api.connections(), { servers: [{ name: 'clanker', label: 'Workspace', connected: false }] });
@@ -295,19 +295,75 @@ test('connected services: the rows are read, a disconnect is one DELETE (204, no
     assert.equal(c.init.credentials, 'same-origin');
     assert.equal(c.init.headers.authorization, undefined);
   }
-  assert.ok(!Object.keys(api).some((k) => /start|callback|connectUrl/i.test(k)), 'the consent flow is a navigation the worker owns, not a call');
+  assert.ok(!Object.keys(api).some((k) => /^start(?!Run)|callback|connectUrl/i.test(k)), 'the consent flow is a navigation the worker owns, not a call');
   const { f: g } = fakeFetch([{ status: 404, body: { error: 'x', code: 'unknown_server' } }]);
   await assert.rejects(createApi({ fetch: g }).disconnect('nope'), (e) => e instanceof ApiError && e.status === 404 && e.code === 'unknown_server');
 });
 
-test('a workflow run names the board channel and, in a thread, the board message it answers', async () => {
+test('an integration: every call is a path of it, encoded, and what it takes is in the body', async () => {
   const { f, calls } = fakeFetch(() => ({ body: {} }));
   const api = createApi({ fetch: f });
-  await api.runChatWorkflow('e2e', 'pr-review', { channel: 'ops/deploys', threadId: '41', input: { url: 'x' }, name: 'PR review' });
-  assert.equal(nth(calls, 0).url, '/w/e2e/connect/clanker-chat/workflows/pr-review/run');
-  assert.deepEqual(jsonBody(nth(calls, 0)), { channel: 'ops/deploys', threadId: '41', input: { url: 'x' }, name: 'PR review' });
-  await api.runChatWorkflow('e2e', 'nightly', { channel: 'team' });
-  assert.deepEqual(jsonBody(nth(calls, 1)), { channel: 'team' });
+  await api.integration('a b');
+  await api.catalog('tools');
+  await api.catalog('tools', 'git hub');
+  await api.addApp('tools', { id: 'github', name: 'GitHub' });
+  await api.connectAccount('tools', 'app/1', 'account');
+  await api.accountConnection('tools', 'con/1');
+  await api.giveAccount('tools', 'con/1', 'key', { token: 't' });
+  await api.signInAccount('tools', 'con/1', 'oauth');
+  await api.saveSignIn('tools', 'con/1', 'oauth', 'cid', 's');
+  await api.removeAccount('tools', 'acc/1');
+  await api.removeApp('tools', 'app/1');
+  await api.workflows('tools');
+  await api.runs('tools');
+  await api.stopRun('tools', 'app/1', 'run/1');
+  assert.deepEqual(
+    calls.map((c) => [c.init.method, c.url, c.init.body ?? null]),
+    [
+      ['GET', '/integrations/a%20b', null],
+      ['GET', '/integrations/tools/catalog', null],
+      ['GET', '/integrations/tools/catalog?search=git%20hub', null],
+      ['POST', '/integrations/tools/apps', '{"entry":"github","name":"GitHub"}'],
+      ['POST', '/integrations/tools/apps/app%2F1/accounts/account', '{}'],
+      ['GET', '/integrations/tools/connections/con%2F1', null],
+      ['POST', '/integrations/tools/connections/con%2F1/fields', '{"method":"key","fields":{"token":"t"}}'],
+      ['POST', '/integrations/tools/connections/con%2F1/sign-in', '{"method":"oauth"}'],
+      ['POST', '/integrations/tools/connections/con%2F1/client', '{"method":"oauth","clientId":"cid","clientSecret":"s"}'],
+      ['DELETE', '/integrations/tools/accounts/acc%2F1', null],
+      ['DELETE', '/integrations/tools/apps/app%2F1', null],
+      ['GET', '/integrations/tools/workflows', null],
+      ['GET', '/integrations/tools/runs', null],
+      ['POST', '/integrations/tools/apps/app%2F1/runs/run%2F1/stop', '{}'],
+    ],
+  );
+});
+
+test('what an agent asks, and the end of a sign-in: the link\'s own query is passed on as it came', async () => {
+  const { f, calls } = fakeFetch(() => ({ body: {} }));
+  const api = createApi({ fetch: f });
+  await api.approval('a/1', 'sessionId=s&grantId=g');
+  await api.answerApproval('a/1', 'sessionId=s&grantId=g', { action: 'decline' });
+  await api.signInReturned('code=c&state=s');
+  assert.deepEqual(
+    calls.map((c) => [c.init.method, c.url, c.init.body ?? null]),
+    [
+      ['GET', '/tools/approvals/a%2F1?sessionId=s&grantId=g', null],
+      ['POST', '/tools/approvals/a%2F1?sessionId=s&grantId=g', '{"action":"decline"}'],
+      ['POST', '/tools/callback', '{"query":"code=c&state=s"}'],
+    ],
+  );
+});
+
+test('a run names its workflow, the board channel and, in a thread, the message it answers; its key is a header, so a repeat is the same request', async () => {
+  const { f, calls } = fakeFetch(() => ({ body: {} }));
+  const api = createApi({ fetch: f });
+  const body = { app: 'app_1', workflow: 'pr-review', input: { url: 'x' }, channel: 'ops/deploys', threadId: '41' };
+  await api.startRun('e2e', 'tools', body, 'run-1');
+  assert.equal(nth(calls, 0).url, '/w/e2e/integrations/tools/runs');
+  assert.deepEqual(jsonBody(nth(calls, 0)), body);
+  const headers = new Headers(nth(calls, 0).init.headers);
+  assert.equal(headers.get('idempotency-key'), 'run-1');
+  assert.equal(headers.get('content-type'), 'application/json');
 });
 
 test('a fetch that never answered is an ApiError the person reads as being offline; the technical text is the detail', async () => {

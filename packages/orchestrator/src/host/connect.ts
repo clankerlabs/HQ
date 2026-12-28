@@ -11,7 +11,8 @@ import { gatewayConnectDecls, type GatewayConnectDecl } from "./gateway.js";
  * the connect-capable HTTP MCP servers (`agents.http[].connect`)
  * of every enabled container entry's dev-container file at its ref — the
  * gateway is the OAuth client for each, so the host converge must hand it
- * the list (`GATEWAY_CONNECT_SERVERS`).
+ * the list (`GATEWAY_CONNECT_SERVERS`), after the fleet file's own
+ * `integrations[]`.
  *
  * This is the ONE online read a host-owner verb makes of a member's file,
  * and it is read the way the pod verbs read it (`fleet/read.ts`, cached per
@@ -81,7 +82,7 @@ export async function readGatewayConnect(
         `${repo.slug}: its dev-container file could not be read (${why}) — the gateway's connect servers are built from every enabled entry's file, so the host verb stops here rather than configure the gateway without it`,
       );
   }
-  const decls = gatewayConnectDecls(members);
+  const decls = gatewayConnectDecls(members, read.fleet.integrations);
   return {
     connect: decls.decls,
     warnings: [...warnings, ...decls.warnings],

@@ -15,6 +15,7 @@ import { step } from "../../lib/machine-kit.mjs";
 import { createBoardBackend } from "./backend.js";
 import { creatorAdmitted } from "./admission.js";
 import { authCall } from "../auth.js";
+import { MANAGER_LOGIN, parseManagers } from "../util.js";
 import { labelledNews, newsPath, postedNews } from "../push-news.js";
 
 /** The header the Worker states the verified caller in: `{ login }` as base64url JSON. */
@@ -92,23 +93,6 @@ const STARTING_G1 = Object.freeze({ principals: [{ kind: "all-users" }], can: { 
 const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 /** Whether a stored `can` lets its principals manage everything (`*`). */
 const managesAll = (can) => can?.["*"] === "all" || (Array.isArray(can?.["*"]) && can["*"].includes("manage"));
-const LOGIN = /^[a-z0-9][a-z0-9-]{0,38}$/;
-
-/**
- * The logins of a comma (or space) separated list (`GATEWAY_DEFAULT_MANAGERS`), lower case, each once. What is not a
- * GitHub login is left out and named in `problems`, so a typo is seen in the log and never makes someone a manager.
- */
-function parseManagers(text) {
-  const logins = [];
-  const problems = [];
-  for (const part of String(text ?? "").split(/[,\s]+/)) {
-    const login = part.toLowerCase();
-    if (!login) continue;
-    if (!LOGIN.test(login)) problems.push(login);
-    else if (!logins.includes(login)) logins.push(login);
-  }
-  return { logins, problems };
-}
 
 /** The grants of `managers`: each one `manage` everywhere, written once (a grant that names them already is left as it is). */
 async function grantManagers(server, backend, managers) {
@@ -277,14 +261,14 @@ export class BoardObject {
       if (url.pathname === "/_host/setup") {
         if (request.method !== "POST") return envelope(405, "method_not_allowed", "POST");
         const { creator = null, managers = null } = (await request.json().catch(() => null)) ?? {};
-        await this.finish(request, creator, Array.isArray(managers) ? managers.filter((m) => typeof m === "string" && LOGIN.test(m)) : null);
+        await this.finish(request, creator, Array.isArray(managers) ? managers.filter((m) => typeof m === "string" && MANAGER_LOGIN.test(m)) : null);
         return Response.json({ status: "ready" });
       }
       if (url.pathname === "/_host/narrow") {
         if (request.method !== "POST") return envelope(405, "method_not_allowed", "POST");
         if (!this.server || this.meta("ready") !== "1") return envelope(404, "no_board", "there is no board by that name here");
         const { managers = [] } = (await request.json().catch(() => null)) ?? {};
-        return Response.json(await this.narrowStart(Array.isArray(managers) ? managers.filter((m) => typeof m === "string" && LOGIN.test(m)) : []));
+        return Response.json(await this.narrowStart(Array.isArray(managers) ? managers.filter((m) => typeof m === "string" && MANAGER_LOGIN.test(m)) : []));
       }
       // A board nobody made is not served, whatever name reaches it.
       if (!this.server || this.meta("ready") !== "1") return envelope(404, "no_board", "there is no board by that name here");

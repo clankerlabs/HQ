@@ -98,7 +98,7 @@ function AgentLog({ id }: { id: string }) {
   }, [lines.length]);
   return (
     <div className="flex flex-col gap-2">
-      <div ref={box} className="max-h-80 overflow-y-auto border border-border bg-code p-2 font-mono text-[11px] leading-5" data-testid={`pod-log-${id}`}>
+      <div ref={box} className="max-h-80 overflow-y-auto rounded-(--radius-control) border border-border bg-code p-2 font-mono text-[11px] leading-5" data-testid={`pod-log-${id}`}>
         {lines.length ? (
           lines.map((l) => (
             <div key={l.id} className="flex gap-2">
@@ -193,13 +193,14 @@ function DevUrl({ agent }: { agent: MineAgent }) {
 }
 
 /** A closed panel. Its body is mounted only while open: the log polls, and nobody reads a closed one. */
-function Folded({ title, testID, children }: { title: string; testID: string; children: ReactNode }) {
+function Folded({ title, count, testID, children }: { title: string; count?: number; testID: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
-    <details className="group border border-border" data-testid={testID} onToggle={(e) => setOpen(e.currentTarget.open)}>
+    <details className="group overflow-clip rounded-(--radius-control) border border-border" data-testid={testID} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary className="label flex min-h-11 cursor-pointer items-center gap-2 px-3 text-muted-foreground select-none hover:bg-accent">
         <ChevronRight className="size-4 shrink-0 transition-transform group-open:rotate-90" />
         {title}
+        {count ? <span className="count">{count}</span> : null}
       </summary>
       {open ? <div className="flex flex-col gap-6 border-t border-border p-3">{children}</div> : null}
     </details>
@@ -248,7 +249,7 @@ function AgentCard({ g, mine, now, waiting, looks }: AgentCardProps) {
   const { navigate } = useApp();
   const card = store.cardOf(state, g.member);
   return (
-    <div className="flex flex-col gap-3 border border-border bg-card p-4" data-testid={`pod-agent-${g.member}`}>
+    <div className="flex flex-col gap-3 rounded-(--radius-panel) border border-border bg-card p-4" data-testid={`pod-agent-${g.member}`}>
       <div className="flex items-start gap-3">
         <Who id={g.member} size="size-10" status={g.state} />
         <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -334,7 +335,7 @@ export function Agents() {
         </div>
         {me ? <ConnectionsNotice /> : null}
         {elsewhere.map((a) => <Look key={a.key} a={a} />)}
-        <Folded title={`${DETAILS.repos}${repos.length ? ` [ ${repos.length} ]` : ''}`} testID="repos-details">
+        <Folded title={DETAILS.repos} count={repos.length} testID="repos-details">
           <div className="flex flex-col gap-4" data-testid="pod-repos">
             {repos.length ? repos.map((r) => <RepoStatus key={r.name} r={r} testID={`pod-repo-${r.name}`} />) : <p className="text-sm text-muted-foreground">{DETAILS.noRepos}</p>}
           </div>

@@ -1,13 +1,14 @@
 // apps/client/e2e/issuer.ts -- a FAKE connected service, shaped like the real
 // one, for the browser tests and the screens script: two loopback http servers,
-// the API host (the MCP resource, its protected-resource metadata, /mint and
-// /revoke-key) and a SECOND host, the issuer, under a path (`<app>/auth`).
+// the API host (the MCP resource, its protected-resource metadata, /mint,
+// /revoke-key and the integration's API) and a SECOND host, the issuer, under a path (`<app>/auth`).
 // `servers(issuer)` is GATEWAY_CONNECT_SERVERS for it: the key the pod's agents
-// use and the app's own connection (`appOnly`), one service, two permissions.
+// use and the app's own connection to its API, one service, two permissions.
 
 import http from 'node:http';
 
 import { portOf } from './harness.ts';
+import { CONTRACT } from './integration.ts';
 
 export const MINTED_KEY = 'ck_e2e_minted_key_0001';
 /** What the fake service was asked, for a test to read. */
@@ -129,6 +130,9 @@ export async function startIssuer(): Promise<Issuer> {
       issued.revoke.push({ authorization: req.headers.authorization === `Bearer ${MINTED_KEY}` ? 'Bearer <the minted key>' : req.headers.authorization });
       return json(res, 200, {});
     }
+    // The integration's own API, as far as the card reads it.
+    if (req.method === 'GET' && url.pathname === '/api/context') return json(res, 200, CONTRACT.context);
+    if (req.method === 'GET' && /^\/api\/organizations\/[^/]+\/inventory$/.test(url.pathname)) return json(res, 200, CONTRACT.inventory);
     if (req.method === 'POST' && url.pathname === '/mint') {
       const auth = req.headers.authorization || '';
       issued.mint.push({ authorization: auth.startsWith('Bearer ') ? 'Bearer <token>' : auth, workspace: req.headers['x-workspace-id'] || null });
@@ -152,7 +156,7 @@ export async function startIssuer(): Promise<Issuer> {
 /** GATEWAY_CONNECT_SERVERS for the fake service: the pod's key and the app's own connection. */
 export function servers(issuer: Pick<Issuer, 'url'>, { app = true }: { app?: boolean } = {}) {
   const pod = { name: 'service', label: 'service', url: `${issuer.url}/mcp/`, mintUrl: `${issuer.url}/mint`, revokeUrl: `${issuer.url}/revoke-key`, scopes: ['apikey:pod'] };
-  const own = { name: 'service-app', label: 'Shared workspace', url: `${issuer.url}/mcp/`, appOnly: true, scopes: ['workflows:run'] };
+  const own = { name: 'service-app', label: 'Shared workspace', url: `${issuer.url}/mcp/`, api: `${issuer.url}/api`, scopes: ['workflow:run'] };
   return app ? [pod, own] : [pod];
 }
 

@@ -234,15 +234,6 @@ export interface ResolvedManifest {
             mintUrl?: string | undefined;
             /** `DELETE`d with the durable credential as the bearer on Disconnect; absent = the credential is only forgotten. */
             revokeUrl?: string | undefined;
-            /** Connections to the same server that only the app uses (never delivered to a pod). */
-            app?:
-              | {
-                  name: string;
-                  label?: string | undefined;
-                  scopes: string[];
-                  appUrl?: string | undefined;
-                }[]
-              | undefined;
           }
         | undefined;
     }[];

@@ -201,6 +201,8 @@ export interface AgentHandle {
 export interface Harness {
   appUrl: string;
   gwUrl: string;
+  /** Where people sign in with GitHub: a signed-in harness has a GitHub of its own. */
+  githubUrl: string;
   dataDir: string;
   workspace: string;
   boardName: string;
@@ -235,9 +237,10 @@ const TYPES: Record<string, string> = {
 // names another binary; and where this machine has a preinstalled one that
 // Playwright's version does not look for, that one.
 const PREINSTALLED = '/opt/pw-browsers/chromium';
-export function launchBrowser(chromium: BrowserType, args: string[] = []): Promise<Browser> {
+export function launchBrowser(chromium: BrowserType, args: string[] = [], { whole = false } = {}): Promise<Browser> {
   const executablePath = process.env.PW_CHROMIUM || (!existsSync(chromium.executablePath()) && existsSync(PREINSTALLED) ? PREINSTALLED : undefined);
-  return chromium.launch(executablePath ? { executablePath, args } : { args });
+  // Playwright's own choice without a window is the headless shell, which refuses every notification, granted or not.
+  return chromium.launch({ args, ...(executablePath ? { executablePath } : whole ? { channel: 'chromium' } : {}) });
 }
 
 /** The port a listening server holds. */
@@ -373,6 +376,8 @@ export async function startHarness({ workspace = 'e2e', gateway = {}, owner = 'r
     if (req.method === 'GET' && /^\/connect\/[^/]+\/start$/.test(url.pathname)) {
       if (!user) return sendJson(res, 401, { error: 'no session', code: 'unauthorized' });
       const headers: Record<string, string> = { 'content-type': 'application/json', accept: 'application/json' };
+      const key = req.headers['idempotency-key'];
+      if (typeof key === 'string') headers['idempotency-key'] = key;
       forwardAs(url, headers, user);
       const up = http.request(`${gwUrl}${url.pathname}${url.search}`, { method: 'POST', headers }, (r) => {
         let text = '';
@@ -484,10 +489,12 @@ export async function startHarness({ workspace = 'e2e', gateway = {}, owner = 'r
       req.pipe(up);
       return undefined;
     }
-    if (url.pathname.startsWith('/w/') || url.pathname === '/connect' || url.pathname.startsWith('/connect/')) {
+    if (url.pathname.startsWith('/w/') || url.pathname === '/connect' || url.pathname.startsWith('/connect/') || url.pathname.startsWith('/integrations/')) {
       if (!user) return sendJson(res, 401, { error: 'no session', code: 'unauthorized' });
       if (faults.side === 'forbidden' && /^\/w\/[^/]+\/events\/?$/.test(url.pathname)) return sendJson(res, 403, { error: 'no access', code: 'forbidden' });
       const headers: Record<string, string> = { 'content-type': req.headers['content-type'] || 'application/json', accept: 'application/json' };
+      const key = req.headers['idempotency-key'];
+      if (typeof key === 'string') headers['idempotency-key'] = key;
       forwardAs(url, headers, user);
       const up = http.request(`${gwUrl}${url.pathname}${url.search}`, { method: req.method, headers }, (r) => {
         res.writeHead(r.statusCode ?? 502, { 'content-type': r.headers['content-type'] || 'application/json', 'cache-control': 'no-store' });
@@ -684,6 +691,7 @@ export async function startHarness({ workspace = 'e2e', gateway = {}, owner = 'r
   return {
     appUrl,
     gwUrl,
+    githubUrl: gh?.url ?? 'https://github.com',
     dataDir,
     workspace,
     boardName,

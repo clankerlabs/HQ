@@ -103,7 +103,15 @@ const ImageSourcesFileSchema = z
       .strict(),
     redirects: z.record(z.string(), Reasons),
     registries: z.record(z.string(), Reasons),
-    runtime: z.object({ base: Reasons, gateway: Reasons }).strict(),
+    runtime: z
+      .object({
+        base: Reasons,
+        gateway: Reasons,
+        tools: Reasons,
+        /** Pages the gateway sends a person's browser to: no host reaches one. */
+        pages: Reasons,
+      })
+      .strict(),
   })
   .strict();
 

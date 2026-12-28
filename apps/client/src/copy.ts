@@ -62,13 +62,11 @@ const SERVER = {
   noWorkspace: 'No board is set up yet. Ask whoever runs your team to finish the setup.',
   retry: 'Retry',
   openSettings: 'Check your connection',
-  stale: 'Reconnecting. What you see may be out of date.',
 };
 
 // The login screen.  One button: GitHub's redirect, and back.
 const LOGIN = {
   eyebrow: 'Members only',
-  title: 'Sign in',
   body: 'Sign in with GitHub to reach your team.',
   button: 'Continue with GitHub',
   again: 'Start again',
@@ -90,7 +88,6 @@ const LOGIN = {
   },
   signedInAs: 'Signed in as',
   signOut: 'Sign out',
-  signingOut: 'Signing out…',
   // Signing out waits for the browser to be signed out; when it cannot, it says why and stays.
   signOutErrors: {
     offline: 'Could not sign out. You look to be offline. Try again when you are back.',
@@ -182,7 +179,7 @@ const CHAT = {
   thinking: 'Working…',
   agentOffline: (id: string) => `${id} is offline. The answer starts when it is back.`,
   notWorking: (name: string) => `${name} is not working on anything here.`,
-  runState: { running: 'working', stopping: 'stopping', stale: 'not responding', done: 'done', truncated: 'done, cut short', failed: "couldn't finish", canceled: 'stopped', interrupted: 'interrupted' },
+  runState: { running: 'Working', stopping: 'Stopping', stale: 'Not responding', done: 'Done', truncated: 'Done, cut short', failed: "Couldn't finish", canceled: 'Stopped', interrupted: 'Interrupted' },
   runStale: (name: string) => `${name} is no longer responding. This answer may not finish.`,
   runCut: 'Part of this answer did not load.',
   loadRest: 'Load the rest',
@@ -206,9 +203,9 @@ const CHAT = {
   signInPaste: 'Paste the code the sign-in page shows you',
   signInSubmit: 'Sign in',
   signInLater: 'Not now',
-  signInNeeded: 'not signed in',
+  signInNeeded: 'Not signed in',
   signInHint: 'Not signed in yet: your first message starts the sign-in here.',
-  agentStatus: { active: 'online', working: 'working', offline: 'offline' },
+  agentStatus: { active: 'Online', working: 'Working', offline: 'Offline' },
   save: 'Save',
   offline: 'Reconnecting. New messages appear when you are back online.',
   noAccessTitle: 'No access to this board',
@@ -224,7 +221,6 @@ const CHAT = {
   searchNone: (q: string) => `Nothing matches "${q}".`,
   searchHint: 'Words in messages, in every channel of this board.',
   inbox: 'Inbox',
-  inboxSub: (n: number) => `${n} waiting`,
   inboxEmpty: 'Nothing waiting on you',
   inboxEmptyBody: 'Questions your agents ask you, reviews that need you and threads that mention you show here.',
   inboxKinds: { ask: 'wants your OK', login: 'needs signing in', review: 'needs your review', mention: 'mentioned you', failed: "couldn't finish" },
@@ -244,7 +240,6 @@ const CHAT = {
   voiceSaveFailed: 'The voice note could not be saved. Record it again.',
   fileRemove: 'Remove',
   // A file that did not upload stays, says so, and stops the message going without it.
-  fileUploading: 'Uploading…',
   fileFailed: 'Did not upload',
   fileRetry: 'Try again',
   filesBlocked: 'A file did not upload. Try it again or remove it to send.',
@@ -254,7 +249,6 @@ const CHAT = {
   photoOrFile: 'Photo or file',
   runWorkflow: 'Run a workflow',
   cancel: 'Cancel',
-  podStatus: 'Agents',
   copy: 'Copy',
   copied: 'Copied',
   copyFailed: 'Could not copy',
@@ -263,14 +257,11 @@ const CHAT = {
   actionFailed: (why: string) => `That did not work. ${why}`,
   askAbout: 'Ask about this',
   download: 'Download',
-  activity: 'History',
   activityEmpty: 'Nothing has happened yet.',
   activityMore: 'Older',
   activityPlumbing: 'Show system events',
-  activityPlumbingHide: 'Hide system events',
   loading: 'Loading…',
   outOfDate: 'This may be out of date.',
-  podAgents: 'Agents',
   // runs
   tryAgain: 'Try again',
   editResend: 'Edit and resend',
@@ -295,31 +286,27 @@ const CHAT = {
 const ACCESS = (service: string, host: string | null | undefined) => `Your team does not have ${service} access yet. ${host ? `Request it from ${host}.` : 'Ask whoever runs your team.'}`;
 const ACCESS_GENERIC = 'Your team does not have access to this service yet. Request it from the service.';
 
-// Settings -> Connected services: one card per service (it is the person's
-// own connection and enables both sides). A service may be connected for two
-// things, each its own approval at the service: your agents using it, and
-// starting its workflows from a channel (gateway's /connect rows, grouped by
-// `service`). The service's display name is the data's own; no name of one is
+// Settings -> Integrations: one card per outside system (it is the person's
+// own connection and enables both sides). One may be connected for two
+// things, each its own approval there: your agents using it, and
+// using its apps and workflows here (gateway's /connect rows, grouped by
+// `service`). Its display name is the data's own; no name of one is
 // written here.
 const CONNECT = {
-  title: 'Connected services',
+  title: 'Integrations',
   intro: 'What your agents and this app may use with your account.',
-  // under a card's title: what connecting does, for both sides (the same for every service)
-  about: "Lets you and your agents use your team's skills and memory there, and lets you start its workflows from a channel.",
-  // a card whose data names no service (an older server): never the server's own id
+  // a card whose only name is the id somebody gave it in a file: never the id
   unnamed: 'Your account',
   notConnected: 'Not connected',
   connected: 'Connected',
   connectedAs: (who: string) => `Connected as ${who}`,
   since: (when: string) => `since ${when}`,
   // what connecting allows, in two plain lines
-  allow: { agents: 'Your agents can use it', app: 'Start its workflows from a channel' },
+  allow: { agents: 'Your agents can use it', app: 'You can use its apps and workflows here' },
   // what a half-finished connection still lacks (said when the first approval was given and the second not)
-  lacks: { agents: 'your agents using it', app: 'starting its workflows from a channel' },
+  lacks: { agents: 'your agents using it', app: 'using its apps and workflows here' },
   half: 'Half connected',
   partial: (what: string) => `Still to allow: ${what}.`,
-  on: 'On',
-  off: 'Off',
   // What the connection covers at the service: chosen there, named here by the service's own labels.
   covers: (labels: readonly string[]) => `Covers: ${labels.join(', ')}`,
   noCovers: 'Nothing chosen yet',
@@ -332,20 +319,20 @@ const CONNECT = {
   checkAgain: 'Check again',
   disconnect: 'Disconnect',
   disconnecting: 'Disconnecting…',
-  confirmTitle: (service: string, purpose: Purpose) => `Disconnect ${service} for ${purpose === 'app' ? 'workflows' : 'your agents'}?`,
+  confirmTitle: (service: string, purpose: Purpose) => `Disconnect ${service} for ${purpose === 'app' ? 'this app' : 'your agents'}?`,
   confirmBody: {
     agents: 'Your agents stop using it with your account. You can connect again any time.',
-    app: 'You can no longer start its workflows from a channel. You can connect again any time.',
+    app: 'Its apps and workflows are no longer here. Nothing changes there, and you can connect again any time.',
   },
   cancel: 'Cancel',
   // The Agents screen's one line while the agents' half is not connected: the card is in Settings.
-  agentsNeed: (service: string | null | undefined) => `Your agents cannot use ${service || 'it'} yet. Allow it in Settings, under Connected services.`,
+  agentsNeed: (service: string | null | undefined) => `Your agents cannot use ${service || 'it'} yet. Allow it in Settings, under Integrations.`,
   openSettings: 'Open Settings',
   // A connection (or a disconnection) reaches your agents by itself, in a few seconds.
   applyHint: 'Your agents pick this up in a few seconds.',
-  // A service only this app uses (no agents' approval on it): ready at once.
-  appConnected: 'Connected. You can start its workflows from a channel now.',
-  disconnected: (service: string, purpose: Purpose) => `${service} ${purpose === 'app' ? 'workflows' : 'for your agents'} disconnected.`,
+  // One only this app uses (no agents' approval on it): ready at once.
+  appConnected: 'Connected. Its apps and workflows are here now.',
+  disconnected: (service: string, purpose: Purpose) => `${service} is disconnected for ${purpose === 'app' ? 'this app' : 'your agents'}.`,
   failed: 'That did not work. Try again.',
   // Why the consent page came back without a connection: the reason code
   // (`?connect_error=`), worded here. Never the service's own message.
@@ -362,6 +349,8 @@ const CONNECT = {
     unknown_server: 'That service is not listed.',
     not_configured: 'Connecting is not set up yet.',
     failed: 'The connection did not complete. Try again.',
+    client_needed: 'A manager sets up signing in to this service first.',
+    sign_in_over: 'That sign-in is over. Start again.',
   },
   // The service's own display name and host, when they came with the refusal.
   accessRefused: ACCESS,
@@ -369,21 +358,239 @@ const CONNECT = {
   // Under Manage, what each connection is for.
   note: {
     agents: 'Your agents use it from your cloud computer, and it never holds your key.',
-    app: 'This app uses it for you, to start workflows from a channel. Your cloud computer never gets it.',
+    app: 'This app uses it for you, for its apps and workflows. Your cloud computer never gets it.',
   },
 };
 
-// The board's "Run on <service>" action: a person starts one of their
-// workflows at a connected service from a channel or a thread and the run is
-// announced there (gateway's /connect/clanker-chat/workflows).  The service's
-// display name is the connection's own `label` (what GET /connect lists);
-// none is written here.
+// An integration's apps and their accounts, on its card in Settings.
+const APPS = {
+  title: 'Apps',
+  none: 'No app is connected there yet.',
+  // a change of what is shared is for whoever manages the team there
+  managers: 'Only a manager can add an app or change a shared account.',
+  add: 'Add an app',
+  addBody: (service: string) => `Find an app and connect an account to it at ${service}.`,
+  search: 'Find an app',
+  noMatch: 'No app matches that.',
+  way: { 'sign-in': 'You sign in', either: 'You sign in', token: 'Asks for a key', none: 'No account needed' },
+  byAddress: 'Not listed? Add it by its address',
+  byAddressBody: 'Many services give agents an address of their own. People sign in there, each with their own account.',
+  serverName: 'Name',
+  serverUrl: 'Address',
+  addServer: 'Add it',
+  adding: 'Adding…',
+  details: (app: string) => `Manage ${app}`,
+  activity: 'Activity',
+  groups: 'Groups',
+  connect: 'Connect',
+  connectApp: (app: string) => `Connect ${app}`,
+  sharedNote: 'Everyone here will use this account.',
+  ownNote: 'Only you will use this account.',
+  opening: 'One moment…',
+  // the ways to connect an account
+  ways: 'How to connect',
+  typeInstead: 'Use a key instead',
+  signInInstead: 'Sign in instead',
+  signIn: (app: string) => `Sign in to ${app}`,
+  save: 'Connect',
+  saving: 'Connecting…',
+  needed: (field: string) => `${field} is needed.`,
+  badNumber: (field: string) => `${field} is a number.`,
+  choose: 'Choose one',
+  // the team's own OAuth app at a service, saved once by a manager
+  setupNeeded: (app: string) => `A manager sets up signing in to ${app} once, for everyone. Ask one of them.`,
+  setupTitle: 'Set this up once for your team',
+  make: (app: string) => `Make it at ${app}`,
+  makeBody: (app: string) => `${app} makes it for you: press the button, then say yes there and choose what it may work with. After that everyone here signs in with a tap.`,
+  owner: 'Who it belongs to',
+  ownerMe: 'My own account',
+  haveOne: 'I already have one',
+  goBack: 'Go back',
+  madeSaving: 'Saving it for your team…',
+  openMake: (app: string) => `Open ${app}`,
+  fileBody: (app: string) => `Make a web app at ${app} with this redirect address, download the file it offers at the end, and choose it here.`,
+  chooseFile: 'Choose the file',
+  fileNotWeb: 'That file is for a desktop app. Make one of the kind “Web application”.',
+  fileOther: 'That is not the file with the client ID. It is the one offered when the app was made.',
+  fileNoAddress: 'The app does not have the redirect address yet. Add it there, download the file again, and choose it.',
+  formBody: (app: string) => `${app} opens with the form filled in. Make the app, then copy its client ID and secret from its page to here.`,
+  setupBody: (app: string) => `${app} lets people sign in through an app your team registers there. Make one, give it this redirect address, then enter what it gives you.`,
+  redirect: 'Redirect address',
+  copy: 'Copy',
+  copied: 'Copied',
+  clientId: 'Client ID',
+  clientSecret: 'Client secret',
+  saveSetup: 'Save',
+  changeSetup: 'Change the client ID or secret',
+  // an integration that has a page of its own for it
+  openPage: (app: string) => `Sign in to ${app}`,
+  waiting: 'Finish in the page that opens, then come back here.',
+  // the page a sign-in comes back to, and a link an agent gives
+  accountTitle: 'Connect an account',
+  returning: 'Finishing the sign-in…',
+  notTaken: 'The sign-in did not go through. Try it again.',
+  toSettings: 'Open Settings',
+  done: (app: string) => `${app} is connected.`,
+  expired: 'That sign-in took too long. Start again.',
+  again: 'Start again',
+  finish: 'Done',
+  remove: 'Disconnect',
+  removeShared: (account: string) => `${account} is disconnected for everyone here.`,
+  removeOwn: (account: string) => `${account} is disconnected for you.`,
+  removeApp: 'Remove app',
+  removeAppBody: (app: string) => `${app} is removed for everyone here, with the accounts it uses.`,
+};
+
+// Managing an app, on pages of their own behind the card in Settings.
+const MANAGE = {
+  // who may use it
+  who: 'Who can use it',
+  audience: { everyone: 'Everyone', groups: 'Groups', creator: 'Private' },
+  audienceNote: { everyone: 'Everyone on the team can use it.', groups: 'Only the people of the groups you choose can use it.', creator: 'Only who added it can use it.' },
+  save: 'Save',
+  saving: 'Saving…',
+  noGroups: 'There is no group yet.',
+  makeGroup: 'Make a group',
+  pickGroup: 'Choose at least one group.',
+  nothing: 'This app does nothing by itself. Your agents use it when you ask them to.',
+  // what it does at a set time
+  schedules: 'On a schedule',
+  mine: 'Yours alone',
+  shared: 'For everyone',
+  ask: 'Ask me before it changes anything',
+  next: (when: string) => `Next run ${when}`,
+  last: (how: string, when: string) => `${how} ${when}`,
+  went: { succeeded: 'Went well', failed: 'Failed', cancelled: 'Stopped' } as Readonly<Record<string, string>>,
+  ended: 'Ended',
+  running: 'Running now',
+  runNow: 'Run it now',
+  waiting: 'It is asking you something',
+  answer: 'Answer',
+  needsAccount: 'Connect your account first.',
+  // what a service tells it
+  webhooks: 'When something happens at a service',
+  webhookOn: 'Listening',
+  webhookSoon: 'Being set up',
+  webhookFailed: 'Not working',
+  webhookOff: 'Off',
+  webhookOver: 'Turned off. It is still to be removed at the service.',
+  webhookFinish: 'Finish setting it up',
+  webhookChange: 'Change',
+  webhookSet: 'Turn on',
+  webhookRetry: 'Try again',
+  webhookStop: 'Turn off',
+  webhookStopBody: 'The app no longer hears about this.',
+  webhookRemove: 'Remove it there',
+  webhookRemoveBody: 'The app no longer listens. At the service, remove what has this address, then say so here.',
+  webhookUnknown: 'This one can only be set by one of your agents.',
+  webhookTitle: 'Set up at the service',
+  webhookRemoveTitle: 'Remove at the service',
+  webhookAddress: 'Address',
+  webhookSecret: 'Secret',
+  webhookSecretAsk: 'The secret the service gave you',
+  webhookDone: 'I added it',
+  webhookRemoved: 'I removed it',
+  webhookSaid: 'That is all. The app is told when something happens.',
+  webhookGone: 'That is all. It is gone.',
+  // its code
+  code: 'Code',
+  codeBody: 'What the app does, as code. Your agents can change it too.',
+  codeOpen: 'See the code',
+  file: 'File',
+  notText: 'This file is not text.',
+  readOnly: 'Only a manager, or who added this app, can change it.',
+  saveCode: 'Save and use it',
+  savedLive: 'Saved. The app uses it now.',
+  savedNot: 'Saved, but it does not work yet, so the app still uses the version before:',
+  versions: 'Versions',
+  inUse: 'In use',
+  useThis: 'Use this one',
+  leave: 'What you wrote is not saved.',
+  // what was done
+  activity: 'Activity',
+  noActivity: 'Nothing was used in the last 30 days.',
+  every: 'Everything',
+  failed: 'Failed',
+  denied: 'Not allowed',
+  older: 'Show older',
+  status: { succeeded: 'Done', failed: 'Failed', denied: 'Not allowed', expired: 'Not answered', 'awaiting-approval': 'Waits for a yes' } as Readonly<Record<string, string>>,
+  // groups
+  groups: 'Groups',
+  groupsBody: 'People who may use the same apps. Choose a group on the page of an app.',
+  newGroup: 'New group',
+  editGroup: 'Change',
+  groupName: 'Name',
+  people: 'People',
+  peopleIn: (n: number) => (n === 1 ? '1 person' : `${n} people`),
+  removeGroup: 'Remove',
+  removeGroupBody: (name: string) => `The people of ${name} lose the apps it was chosen for.`,
+  // what the person's agents may use
+  agents: 'Apps your agents may use',
+  agentsEvery: 'Every app',
+  agentsSome: 'Only some',
+  agentsEveryBody: 'Apps added later are included.',
+  agentsCount: (n: number) => (n === 1 ? 'Only 1 app' : `Only ${n} apps`),
+  agentsNotReady: 'Connect your account to it first',
+  agentsAgain: 'You will approve your agents’ connection once more.',
+  agentsPick: 'Choose at least one app.',
+  agentsChange: 'Change',
+  others: 'Also signed in as you',
+  endOther: 'Sign out',
+  endOtherBody: (name: string) => `${name} can no longer use your apps.`,
+};
+
+// What an agent asks before it goes on, on its own page.
+const APPROVE = {
+  title: 'Your agent is asking',
+  allow: (app: string) => (app ? `Let your agent use ${app}?` : 'Let your agent do this?'),
+  answer: (app: string) => (app ? `Your agent needs an answer for ${app}` : 'Your agent needs an answer'),
+  action: 'Action',
+  input: 'With this',
+  terms: 'What you agree to',
+  remember: 'Ask me again?',
+  once: 'Yes, every time',
+  scopes: { session: 'Not while this agent is running', always: 'Never for this action' } as Readonly<Record<string, string>>,
+  yes: 'Allow',
+  no: "Don't allow",
+  send: 'Send',
+  skip: "Don't answer",
+  sending: 'Sending…',
+  allowed: 'Allowed. Your agent carries on.',
+  sent: 'Sent. Your agent carries on.',
+  refused: 'Not allowed. Your agent is told.',
+  answered: 'This was answered already.',
+  over: 'This request is over. Your agent can ask again.',
+};
+
+// Work's Workflows view: the runs at every connected integration.
+const RUNS = {
+  title: 'Workflows',
+  empty: 'No workflow has run yet',
+  emptyBody: 'Start one from a channel, with the play button next to the message box.',
+  none: 'No integration yet',
+  noneBody: 'Your team has not added one, so there is no workflow to run.',
+  notConnected: (service: string) => `Connect ${service} to see its workflows here.`,
+  connect: 'Open Settings',
+  status: { queued: 'Waiting to start', running: 'Running', waiting: 'Waiting', paused: 'Paused', complete: 'Done', errored: 'Failed', terminated: 'Stopped' },
+  stop: 'Stop',
+  stopping: 'Stopping…',
+  unread: (apps: readonly string[]) => `Did not answer: ${apps.join(', ')}`,
+};
+
+// The board's "Run on <integration>" action: a person starts one of their
+// workflows at an integration from a channel or a thread and the run is
+// announced there (gateway's src/integrations.js).  Its display name is the
+// connection's own `label` (what GET /connect lists); none is written here.
 const RUN = {
+  // one integration, or a choice of them
+  actionAny: 'Run a workflow…',
+  titleAny: 'Run a workflow',
+  where: 'Where',
   action: (service: string) => `Run on ${service}…`,
   title: (service: string) => `Run on ${service}`,
   intro: 'Start one of your workflows from here. It runs as you, and a message with a link appears here.',
   loading: 'Loading your workflows…',
-  none: 'You have no workflows installed there yet.',
+  none: 'There is no workflow there yet.',
   pick: 'Workflow',
   noInput: 'This workflow takes no input.',
   run: 'Run',
@@ -396,25 +603,28 @@ const RUN = {
   badNumber: (field: string) => `${field} must be a number.`,
   badJson: (field: string) => `${field} is not in a format we can read. Check it and try again.`,
   connectTitle: (service: string) => `Connect ${service} first`,
-  connectBody: (service: string) => `Starting a workflow needs your own connection to ${service}. You allow it in Settings, under Connected services, then come back.`,
+  connectBody: (service: string) => `Starting a workflow needs your own connection to ${service}. You allow it in Settings, under Integrations, then come back.`,
   connect: 'Open Settings',
   reconnectTitle: 'Connect again',
-  reconnectBody: 'The connection no longer allows running workflows. Allow it again in Settings, under Connected services.',
+  reconnectBody: 'The connection no longer allows running workflows. Allow it again in Settings, under Integrations.',
   errors: {
-    not_connected: 'Connect the service first.',
-    scope_missing: 'The connection does not allow running workflows. Connect again.',
+    not_connected: 'Connect it first, in Settings.',
+    scope_missing: 'The connection does not allow this. Connect again, in Settings.',
+    manager_only: 'Only an owner or admin there can change this.',
     access_required: ACCESS_GENERIC,
     upstream_refused: 'The service did not accept this run.',
     workflow_not_found: 'That workflow is no longer there.',
     invalid_input: 'The service did not accept that input.',
+    upstream_conflict: 'That changed there in the meantime. Look again, then try once more.',
+    bad_upstream: 'The service gave an answer we could not read. Try again later.',
     rate_limited: 'You have started a lot of runs; try again in a few minutes.',
     upstream_rate_limited: 'The service is limiting requests; try again shortly.',
     upstream_unreachable: 'The service could not be reached. Try again.',
     upstream_timeout: 'The service did not answer in time. Try again.',
     upstream_unavailable: 'The service had an error. Try again.',
     not_configured: 'Connecting is not set up yet.',
-    unknown_server: 'Starting workflows is not offered here.',
-    not_found: 'That channel is gone.',
+    unknown_server: 'That integration is not offered here.',
+    no_channel: 'That channel is gone.',
     not_allowed: 'You cannot post in that channel.',
     bad_channel: 'A run cannot be announced in this channel.',
     board_unavailable: 'There is no board to announce the run on.',
@@ -432,12 +642,11 @@ const DETAILS = {
   noRepos: 'No repository yet. Your agents report on each one once they run.',
   // What a repository's status means (the raw word is the badge's tooltip).
   repoStatus: { synced: 'Up to date', ahead: 'Has unshared changes', behind: 'Out of date', diverged: 'Needs merging', 'off-branch': 'On another branch', error: "Can't be read", missing: 'Not set up', unknown: 'Unknown' },
-  repoChanged: 'changed',
+  repoChanged: 'Changed',
   repoNoAgent: 'no agent reports on it',
   log: 'Agent log',
   logEmpty: 'Nothing logged yet.',
   logOwner: 'Only you see your agents\' log.',
-  logNone: 'None of your agents is online, so there is no log.',
   devUrl: 'Dev URL',
   devUrlShows: 'Shows',
   devUrlHint: 'Which dev container your dev URL opens. Switching restarts nothing.',
@@ -466,6 +675,8 @@ const ERRORS = {
   taken: 'Someone else took that task first.',
   finished: 'That task is already finished.',
   lockout: 'That would lock you out of the channel.',
+  needsToken: 'That address takes only a key, and has no sign-in. One of your agents can write an app for it.',
+  unusableServer: 'Nothing people can sign in to answered at that address.',
   badName: 'Use letters, digits, spaces, dashes and underscores only.',
   tooManyApps: 'This channel already has all the apps it can hold.',
   // by the code the answer carries (what gateway and the boards say)
@@ -494,6 +705,9 @@ const ERRORS = {
     task_finished: 'finished',
     grant_lockout: 'lockout',
     bad_name: 'badName',
+    needs_token: 'needsToken',
+    unusable_server: 'unusableServer',
+    changed_meanwhile: 'changed',
     too_many: 'tooManyApps',
   },
 };
@@ -532,7 +746,6 @@ const TASKS = {
 // A channel's access: who can read it. A channel is open to the whole board until it is made private.
 const SHARING = {
   button: 'Channel settings',
-  title: 'Channel settings',
   access: 'Who can read it',
   open: 'Open. Everyone on the board can read it.',
   private: 'Private. Only the people below can read it.',
@@ -544,7 +757,6 @@ const SHARING = {
   makeOpen: 'Open to everyone',
   makeOpenBody: 'Everyone on the board will be able to read it again.',
   confirm: 'Yes, do it',
-  addPerson: 'Add a person',
   loginLabel: 'Their GitHub name',
   loginPlaceholder: 'octocat',
   add: 'Add',
@@ -552,7 +764,6 @@ const SHARING = {
   notYours: 'Only people who manage this channel can change who reads it.',
   noList: 'You can change who reads it. The list of readers is shown only to those who manage the whole board.',
   agentChannel: 'This is an agent channel. Its owner decides who reads it.',
-  shared: 'in a rule shared with others',
 };
 
 // Incoming apps: an app posts into one channel through a secret address (the board's own channel of the team).
@@ -574,7 +785,6 @@ const INCOMING = {
   removeSure: 'Tap again to remove',
   lastUsed: (when: string) => `Last used ${when}`,
   neverUsed: 'Not used yet',
-  full: 'This channel already has all the apps it can hold.',
 };
 
 // Work: what is being made, in three views.
@@ -628,7 +838,6 @@ const REVIEWS = {
   findPrev: 'Previous',
   withheld: 'withheld (looks like a secret)',
   noLines: 'No lines to show',
-  comment: 'Comment',
   commentOn: (line: number) => `Comment on line ${line}`,
   commentPlaceholder: 'Say what should change',
   saveDraft: 'Save draft',
@@ -653,7 +862,6 @@ const REVIEWS = {
   peopleOnly: 'Only a person can decide on a review or comment on it.',
   missing: 'There is no such review',
   missingBody: 'It may have been removed, or it belongs to another team.',
-  back: 'Reviews',
 };
 
 // Settings, behind your name.
@@ -668,6 +876,7 @@ const SETTINGS = {
   notificationsAsk: 'Turn this on and your browser asks you to allow it.',
   notificationsHint: 'Shown while the app is in the background. They say only that something needs you.',
   appearance: 'Appearance',
+  appearanceModes: { system: 'System', dark: 'Dark', light: 'Light' },
   statusLive: 'Connected',
   statusOff: 'Reconnecting',
   details: 'Details',
@@ -688,7 +897,6 @@ const GATEWAYS = {
   signIn: 'Sign in',
   signOut: 'Sign out',
   signOutFailed: 'Could not sign out of that team. Try again.',
-  otherBoards: 'Other teams',
 };
 
-export { APP_NAME, DOCS_URL, TITLES, TABS, SERVER, LOGIN, LOGIN_PATH, CHAT, CONNECT, RUN, TASKS, SHARING, INCOMING, WORK, AGENTS, REVIEWS, SETTINGS, GATEWAYS, DETAILS, ERRORS };
+export { APP_NAME, DOCS_URL, TITLES, TABS, SERVER, LOGIN, LOGIN_PATH, CHAT, CONNECT, APPS, MANAGE, APPROVE, RUNS, RUN, TASKS, SHARING, INCOMING, WORK, AGENTS, REVIEWS, SETTINGS, GATEWAYS, DETAILS, ERRORS };

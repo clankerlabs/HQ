@@ -2002,23 +2002,6 @@ setup_workspaces_root() {
   ) 9>>"$root/.factory.lock"
 }
 
-# sync_pod_library -- the shared library skills of the developer's workspace
-# (`factory-pod-library --once`, as the developer, with the env file the hooks
-# see: it holds the proxy's PLACEHOLDER for the connect-backed key, never a
-# value) for a pod whose manifest names a server with `connect`. Run in the
-# BACKGROUND with a deadline: a boot never waits for the service, and
-# nothing here can fail it (an unconnected key changes nothing). The watcher
-# (factory-start's `library` window) keeps it current after this first pass.
-# This pass, in every member, also points the developer's user-scope skills
-# (Codex's, the Antigravity CLI's) at the shared copy when the pod runs them.
-sync_pod_library() {
-  [ "${CFG_POD_ROLE:-}" = "repo" ] || return 0
-  jq -e '[.agents.http[]? | select(.connect != null)] | length > 0' "$FACTORY_MANIFEST" >/dev/null 2>&1 || return 0
-  command -v factory-pod-library >/dev/null 2>&1 || return 0
-  ( as_user 'timeout 120 factory-pod-library --once' 2>&1 | sed 's/^/[library] /' ) &
-  return 0
-}
-
 # ── hooks ────────────────────────────────────────────────────────────────────
 # A hook is a command string (fatal) or {run, name?, fatal?} (schema `Hook`).
 # `factory_hook_field JSON FIELD` prints one of run | name | fatal. Three calls
@@ -3029,7 +3012,6 @@ main() {
   run_hooks '.hooks.provision'
   setup_agents
   write_shell_config
-  sync_pod_library
   start_inner_docker
 
   echo ""

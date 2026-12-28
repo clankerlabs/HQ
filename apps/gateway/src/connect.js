@@ -5,8 +5,8 @@
 //
 // gateway is the OAUTH CLIENT here (authorization code + PKCE, a PUBLIC client:
 // no client secret), one per server the fleet declares. The servers come from
-// GATEWAY_CONNECT_SERVERS, a JSON array the engine renders from the fleet's
-// `agents.http[].connect` blocks:
+// GATEWAY_CONNECT_SERVERS, a JSON array the engine renders from the repositories'
+// `agents.http[].connect` blocks and the fleet file's `integrations[]`:
 //
 //   [{ name, label, url, scopes: [...], mintUrl | null, revokeUrl | null }]
 //
@@ -23,6 +23,12 @@
 //        register and nothing to store, and every host -- each with its own
 //        GATEWAY_PUBLIC_ORIGIN -- is its own client with zero setup.
 //
+// An issuer that takes no such document and offers a `registration_endpoint`
+// is asked for a client id instead (RFC 7591, the MCP spec's other way). The
+// issuer's metadata alone decides which one is used. ONE CLIENT PER
+// CONNECTION: every start registers its own, the id is sealed with the state
+// row and then with the tokens it got, and nothing else remembers it.
+//
 // THE ENDPOINTS ARE DISCOVERED from `url`, in the order the MCP authorization
 // spec defines (this is the spec's list, not a legacy fallback):
 //   0. one unauthenticated request to `url`: a 401 whose `WWW-Authenticate`
@@ -37,8 +43,8 @@
 //   2. RFC 8414 / OIDC metadata of that issuer: `/.well-known/oauth-
 //      authorization-server<issuer path>`, `/.well-known/openid-configuration
 //      <issuer path>`, `<issuer path>/.well-known/openid-configuration`.
-// The issuer must say `client_id_metadata_document_supported: true` and list
-// `S256` among `code_challenge_methods_supported`, or the answer is
+// The issuer must say `client_id_metadata_document_supported: true` or name a
+// `registration_endpoint`, and list `S256` among `code_challenge_methods_supported`, or the answer is
 // `unsupported`. Each fetch follows no redirect, has a timeout and a byte cap
 // and takes JSON only; a 4xx moves to the next document of the list, anything
 // else is `discovery`. A success is cached per server for an hour in the
@@ -70,7 +76,10 @@
 //        verifier (sealed)} is kept in the Auth object, 10 minutes, single
 //        use; the browser is sent to `url`. The body carries nothing: what
 //        the connection covers is chosen at the service (unknown fields are
-//        ignored). A discovery failure is {code: "discovery" | "unsupported"},
+//        ignored). When it is the tools server this host runs that would ask,
+//        the person's tap is the consent (src/tools-session.js): the connection
+//        is made at once and `url` is where the callback below would end.
+//        A discovery failure is {code: "discovery" | "unsupported"},
 //        which the app words.
 //   GET  /connect/:name/callback?code&state   a top-level navigation back to
 //        THIS origin (the redirect URI the client document lists). A browser
@@ -118,7 +127,7 @@
 //        and `host` the hostname of the server's own url (serviceHost: where to
 //        request access; display only, absent when the url has none)
 //        and `purpose` is `agents` (the key the pod's agents use) or `app` (the
-//        app's own connection, `appOnly`); the two stay separate approvals here.
+//        person's own connection to an integration); the two stay separate approvals here.
 //        A row that is not connected carries `access: "refused"` for 24 hours
 //        after the service said the team has no access (the time is kept in
 //        the connection store, `connect_refusals`; a new connection or the day
@@ -130,14 +139,12 @@
 //        row goes to the discovered `revocation_endpoint` when there is one.
 //        The row is deleted whatever the issuer answered. 204.
 //
-// APP-ONLY SERVERS (`appOnly: true`, from `agents.http[].connect.app[]`): a
-// second connection to the same server that the APP uses and no pod receives,
-// with its own name, scopes and client document and no mint: the person's
-// OAuth token is stored (and refreshed) like any OAuth row, but
+// INTEGRATIONS (an entry with `api`, from the fleet file's `integrations[]`): a
+// connection the GATEWAY uses for the person, at that address, and no pod
+// receives, with its own name, scopes and client document and no mint: the
+// person's OAuth token is stored (and refreshed) like any OAuth row, but
 // `connectionsFor` -- the broker's read -- skips it, and the one reader is
-// `appConnection` (src/workflows.js: running a workflow from the chat). The
-// list marks it `appOnly: true`; `appUrl` says where the server's own app
-// answers.
+// `integrationConnection` (src/integrations.js).
 //
 // `mintUrl` and `revokeUrl` stay explicit: they are the product's contract
 // with the server, not OAuth plumbing.
@@ -156,6 +163,8 @@
 // outcome: {"connect": <name>, "login", "outcome"} -- never a value.
 
 import { AuthError, LOGIN_RE, authenticate, outbox, podSettings } from "./auth.js";
+import { ToolsFailure, consentHere } from "./tools-session.js";
+import { toolsSettings } from "./tools.js";
 
 const CONNECT_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const CONNECT_STATE_TTL_MS = 10 * 60 * 1000;
@@ -222,13 +231,12 @@ const httpsUrl = (v) => {
 const isLoopback = (h) => h === "localhost" || h === "::1" || h === "[::1]" || /^127\./.test(h);
 
 /**
- * What people call the service behind a server: the label of the entry that
- * names it (an app-only connection to the same MCP url carries the service's
- * own display name in the dev-container file), else the server's own label.
+ * What people call the service behind a server: the label of the integration
+ * on the same host when there is one, else the server's own label.
  * Only ever shown, never matched.
  */
 export function serviceLabel(server, servers) {
-  const named = servers.find((x) => x.appOnly && x.url === server.url && x.label && x.label !== x.name);
+  const named = servers.find((x) => x.api && new URL(x.url).host === new URL(server.url).host);
   return (named ?? server).label;
 }
 
@@ -265,27 +273,15 @@ export function connectServers(env) {
     if (!s || typeof s !== "object") continue;
     const name = String(s.name ?? "");
     const url = httpsUrl(s.url);
-    // An APP-ONLY entry (`agents.http[].connect.app[]`) is the app's own
-    // connection to a server: it holds the person's OAuth token, never a
-    // minted key, and no pod ever receives it (see connectionsFor).
-    const appOnly = s.appOnly === true;
-    const mintUrl = appOnly || s.mintUrl == null || s.mintUrl === "" ? null : httpsUrl(s.mintUrl);
-    const revokeUrl = appOnly || s.revokeUrl == null || s.revokeUrl === "" ? null : httpsUrl(s.revokeUrl);
-    if (!CONNECT_NAME_RE.test(name) || seen.has(name) || !url || new URL(url).search || (!appOnly && ((s.mintUrl && !mintUrl) || (s.revokeUrl && !revokeUrl)))) continue;
+    const mintUrl = s.mintUrl ? httpsUrl(s.mintUrl) : null;
+    const revokeUrl = s.revokeUrl ? httpsUrl(s.revokeUrl) : null;
+    if (!CONNECT_NAME_RE.test(name) || seen.has(name) || !url || (s.mintUrl && !mintUrl) || (s.revokeUrl && !revokeUrl)) continue;
+    // An integration holds the person's OAuth token, never a minted key, and its API is on the host the token is for.
+    const api = s.api ? httpsUrl(s.api)?.replace(/\/+$/, "") : null;
+    if (s.api && (!api || new URL(api).search || new URL(url).search || new URL(api).origin !== new URL(url).origin || mintUrl || revokeUrl)) continue;
     const scopes = (Array.isArray(s.scopes) ? s.scopes : []).filter((x) => typeof x === "string" && /^[\x21-\x7e]{1,128}$/.test(x) && !x.includes('"') && !x.includes("\\"));
     seen.add(name);
-    const entry = { name, label: typeof s.label === "string" && s.label.trim() ? s.label.trim().slice(0, 80) : name, url, scopes, mintUrl, revokeUrl };
-    if (appOnly) {
-      // Where the server's own app answers, for links to what was started there: an https origin, no path, or none.
-      let appUrl = null;
-      try {
-        const u = httpsUrl(s.appUrl) && new URL(s.appUrl);
-        if (u && u.pathname === "/" && !u.search) appUrl = u.origin;
-      } catch {
-        appUrl = null;
-      }
-      out.push({ ...entry, appOnly: true, appUrl });
-    } else out.push(entry);
+    out.push({ name, label: typeof s.label === "string" && s.label.trim() ? s.label.trim().slice(0, 80) : name, url, scopes, mintUrl, revokeUrl, ...(api ? { api } : {}), ...(api && s.manage === true ? { manage: true } : {}) });
   }
   return out;
 }
@@ -460,10 +456,11 @@ async function challengedMetadataUrl(server) {
 
 /**
  * The server's OAuth endpoints, discovered from its MCP url:
- * {issuer, issuerId, issuerParameter, resource, authorizationEndpoint, tokenEndpoint, revocationEndpoint | null}.
+ * {issuer, issuerId, issuerParameter, resource, authorizationEndpoint, tokenEndpoint, revocationEndpoint | null,
+ * registrationEndpoint | null (null: the client id is the document's URL)}.
  * Throws a ConnectFailure: `discovery` (a document missing, refused,
  * malformed, or naming an endpoint off the two hosts) or `unsupported` (the
- * issuer does not take a client metadata document, or PKCE S256).
+ * issuer takes neither a client metadata document nor a registration, or not PKCE S256).
  */
 export async function discover(server, { now = Date.now() } = {}) {
   const hit = discoveryCache.get(server.name);
@@ -503,7 +500,9 @@ export async function discover(server, { now = Date.now() } = {}) {
   const revocationEndpoint = endpoint("revocation_endpoint", false);
   const methods = Array.isArray(meta.code_challenge_methods_supported) ? meta.code_challenge_methods_supported : [];
   if (!methods.includes("S256")) throw new ConnectFailure("unsupported", "the issuer does not take PKCE S256");
-  if (meta.client_id_metadata_document_supported !== true) throw new ConnectFailure("unsupported", "the issuer does not take a client metadata document as the client id");
+  // The issuer reads our document, or it hands out client ids: its metadata says which.
+  const registrationEndpoint = meta.client_id_metadata_document_supported === true ? null : endpoint("registration_endpoint", false);
+  if (meta.client_id_metadata_document_supported !== true && !registrationEndpoint) throw new ConnectFailure("unsupported", "the issuer takes neither a client metadata document nor a client registration");
   const value = {
     issuer,
     // The identifier the issuer gives itself: what an authorization response's `iss` must equal.
@@ -513,6 +512,7 @@ export async function discover(server, { now = Date.now() } = {}) {
     authorizationEndpoint,
     tokenEndpoint,
     revocationEndpoint,
+    registrationEndpoint,
   };
   discoveryCache.set(server.name, { url: server.url, at: now, value });
   return value;
@@ -571,11 +571,38 @@ export async function pkcePair() {
   return { verifier, challenge };
 }
 
-/** The authorize URL for one start: response_type=code, the URL client id, PKCE S256, the server's scopes. */
-function authorizeUrlFor(server, endpoints, { publicOrigin, state, challenge }) {
+/**
+ * The client id one connection uses: the document's URL, or the id the issuer gives the client it
+ * describes (RFC 7591: a public client, so no secret comes back or is kept).
+ */
+async function clientIdFor(server, endpoints, publicOrigin) {
+  if (!endpoints.registrationEndpoint) return clientIdUrl(publicOrigin, server.name);
+  // The issuer names the client itself, so the document's own id is left out.
+  const { client_id: _url, ...client } = clientDocument(server, publicOrigin);
+  let res;
+  try {
+    res = await fetch(endpoints.registrationEndpoint, {
+      method: "POST",
+      headers: { accept: "application/json", "content-type": "application/json", "user-agent": "gateway" },
+      body: JSON.stringify(client),
+      redirect: "manual",
+      signal: AbortSignal.timeout(ISSUER_TIMEOUT_MS),
+    });
+  } catch (e) {
+    throw new ConnectFailure("discovery", `could not reach ${new URL(endpoints.registrationEndpoint).host}: ${e.message}`);
+  }
+  const body = res.ok ? await res.json().catch(() => null) : null;
+  if (!res.ok) res.body?.cancel?.();
+  const id = body?.client_id;
+  if (typeof id !== "string" || !/^[\x21-\x7e]{1,512}$/.test(id)) throw new ConnectFailure("discovery", `the registration endpoint answered ${res.status} with no client id`);
+  return id;
+}
+
+/** The authorize URL for one start: response_type=code, the connection's client id, PKCE S256, the server's scopes. */
+function authorizeUrlFor(server, endpoints, { publicOrigin, clientId, state, challenge }) {
   const u = new URL(endpoints.authorizationEndpoint);
   u.searchParams.set("response_type", "code");
-  u.searchParams.set("client_id", clientIdUrl(publicOrigin, server.name));
+  u.searchParams.set("client_id", clientId);
   u.searchParams.set("redirect_uri", callbackUrl(publicOrigin, server.name));
   u.searchParams.set("resource", endpoints.resource);
   if (server.scopes.length) u.searchParams.set("scope", server.scopes.join(" "));
@@ -617,24 +644,24 @@ async function formPost(url, form, headers = {}) {
   return { status: res.status, ok: res.ok, redirected: false, body: body && typeof body === "object" ? body : {} };
 }
 
-// The code exchange: {access_token, refresh_token?, expires_at?} or a failure.
-async function exchangeCode(server, endpoints, { code, verifier, publicOrigin }) {
+// The code exchange: {client_id, access_token, refresh_token?, expires_at?} or a failure.
+async function exchangeCode(server, endpoints, { code, verifier, clientId, publicOrigin }) {
   const r = await formPost(endpoints.tokenEndpoint, {
     grant_type: "authorization_code",
     code,
     code_verifier: verifier,
     redirect_uri: callbackUrl(publicOrigin, server.name),
-    client_id: clientIdUrl(publicOrigin, server.name),
+    client_id: clientId,
     resource: endpoints.resource,
   });
   if (r.body.error === "invalid_grant") throw new ConnectFailure("bad_code", "the code is used up or expired");
   if (isAccessRefusal(r.status, r.body)) throw new ConnectFailure("access", "the token endpoint says this team has no access");
   if (!r.ok || typeof r.body.access_token !== "string" || !r.body.access_token) throw new ConnectFailure("token", `the token endpoint answered ${r.status}`);
-  return tokenRecord(r.body);
+  return tokenRecord(r.body, { client_id: clientId });
 }
 
-function tokenRecord(body, previous = {}) {
-  const out = { access_token: body.access_token };
+function tokenRecord(body, previous) {
+  const out = { client_id: previous.client_id, access_token: body.access_token };
   const refresh = typeof body.refresh_token === "string" && body.refresh_token ? body.refresh_token : previous.refresh_token;
   if (refresh) out.refresh_token = refresh;
   const ttl = Number(body.expires_in);
@@ -643,8 +670,8 @@ function tokenRecord(body, previous = {}) {
 }
 
 // The refresh grant, for an OAuth connection the broker is about to hand out.
-async function refreshToken(server, endpoints, record, publicOrigin) {
-  const r = await formPost(endpoints.tokenEndpoint, { grant_type: "refresh_token", refresh_token: record.refresh_token, client_id: clientIdUrl(publicOrigin, server.name), resource: endpoints.resource });
+async function refreshToken(endpoints, record) {
+  const r = await formPost(endpoints.tokenEndpoint, { grant_type: "refresh_token", refresh_token: record.refresh_token, client_id: record.client_id, resource: endpoints.resource });
   if (!r.ok || typeof r.body.access_token !== "string" || !r.body.access_token) return null;
   return tokenRecord(r.body, record);
 }
@@ -759,7 +786,7 @@ async function mintKey(server, accessToken, issuer) {
 //   done         the issuer took it (or says the credential is already not valid): the row goes
 //   unsupported  there is no way to revoke it (no revokeUrl, no revocation endpoint): the row goes
 //   retry        the issuer could not be asked or answered a failure: the row stays, backed off
-async function revokeOutcome(server, record, publicOrigin) {
+async function revokeOutcome(server, record) {
   if (record.key) {
     if (!server.revokeUrl) return "unsupported";
     let res;
@@ -785,7 +812,7 @@ async function revokeOutcome(server, record, publicOrigin) {
   for (const [token, hint] of tokens) {
     if (!token) continue;
     try {
-      const r = await formPost(at, { token, token_type_hint: hint, client_id: clientIdUrl(publicOrigin, server.name) });
+      const r = await formPost(at, { token, token_type_hint: hint, client_id: record.client_id });
       if (r.status >= 500 || r.redirected) outcome = "retry";
     } catch {
       outcome = "retry";
@@ -806,7 +833,7 @@ async function drainRevocation(env, row) {
   const server = connectServers(env).find((x) => x.name === row.name);
   const record = server ? await openValue(key, row.login, row.name, row.blob) : null;
   if (!server || !record) return { outcome: "unsupported", revoked: false };
-  const outcome = await revokeOutcome(server, record, originOf(env.GATEWAY_PUBLIC_ORIGIN));
+  const outcome = await revokeOutcome(server, record);
   return { outcome, revoked: outcome === "done" };
 }
 
@@ -844,7 +871,7 @@ async function revokeNow(env, id) {
 async function abandonCredential(env, server, login, name, record, kind) {
   let outcome = "retry";
   try {
-    outcome = await revokeOutcome(server, record, originOf(env.GATEWAY_PUBLIC_ORIGIN));
+    outcome = await revokeOutcome(server, record);
   } catch {
     outcome = "retry";
   }
@@ -949,8 +976,9 @@ export async function connectRoutes(env, request, url) {
       servers: s.servers.map((x) => {
         const r = byName.get(x.name);
         // `service` is the display name people know it by, the same on both rows of one
-        // service; `purpose` says what the row is for: the pod's agents, or the app itself.
-        const base = { name: x.name, label: x.label, service: serviceLabel(x, s.servers), ...(serviceHost(x) ? { host: serviceHost(x) } : {}), purpose: x.appOnly ? "app" : "agents", ...(x.appOnly ? { appOnly: true } : {}), ...(pending.has(x.name) ? { revokePending: true } : {}) };
+        // service; `purpose` says what the row is for: the pod's agents, or the app itself. `apps`: which apps
+        // those agents have there is chosen from here (src/tools-manage.js).
+        const base = { name: x.name, label: x.label, service: serviceLabel(x, s.servers), ...(serviceHost(x) ? { host: serviceHost(x) } : {}), purpose: x.api ? "app" : "agents", ...(!x.api && toolsSettings(env)?.origin === new URL(x.url).origin ? { apps: true } : {}), ...(pending.has(x.name) ? { revokePending: true } : {}) };
         return r ? { ...base, connected: true, login: r.login, since: r.created_at, ...storedSummary(r.summary) } : { ...base, connected: false, ...(refused.has(x.name) ? { access: "refused" } : {}) };
       }),
     });
@@ -963,21 +991,32 @@ export async function connectRoutes(env, request, url) {
     await readJson(request);
     // The endpoints first: a server that cannot be connected keeps no state row.
     let endpoints;
+    let clientId;
     try {
       endpoints = await discover(server);
+      clientId = await clientIdFor(server, endpoints, s.publicOrigin);
     } catch (e) {
       if (!(e instanceof ConnectFailure)) throw e;
       audit(server.name, p.login, `refused:${e.code}`);
-      return fail(502, e.code, e.code === "unsupported" ? `${server.label} does not support connecting with a client metadata document and PKCE` : `${server.label}'s sign-in could not be discovered`);
+      return fail(502, e.code, e.code === "unsupported" ? `${server.label} does not support connecting: it takes neither a client metadata document nor a registration, or no PKCE` : `${server.label}'s sign-in could not be discovered`);
     }
     const state = b64u(randomBytes(32));
     const { verifier, challenge } = await pkcePair();
     // The verifier is sealed like a row (under the key, for this person and
     // service), so the state table holds nothing a copied volume can use.
     // It also holds the issuer the authorization went to: the response's `iss` is held against it.
-    const sealed = await sealValue(s.key, p.login, server.name, { verifier, issuerId: endpoints.issuerId, issuerParameter: endpoints.issuerParameter });
+    const sealed = await sealValue(s.key, p.login, server.name, { verifier, clientId, issuerId: endpoints.issuerId, issuerParameter: endpoints.issuerParameter });
     await store(env, { op: "connect_state_put", hash: await sha256(state), login: p.login, github_id: p.github_id, name: server.name, verifier: sealed, ttl_ms: CONNECT_STATE_TTL_MS });
-    return json({ url: authorizeUrlFor(server, endpoints, { publicOrigin: s.publicOrigin, state, challenge }) });
+    const page = authorizeUrlFor(server, endpoints, { publicOrigin: s.publicOrigin, clientId, state, challenge });
+    // The server this host runs has no page of its own to show for this: the person's tap in the app is the consent.
+    try {
+      const given = await consentHere(env, p, page, { agents: !server.api });
+      return json({ url: given ? (await callback(env, s, server, name, given, p)).headers.get("location") : page });
+    } catch (e) {
+      if (!(e instanceof ToolsFailure)) throw e;
+      console.error(JSON.stringify({ connect: server.name, login: p.login, outcome: "refused:failed", detail: e.message }));
+      return fail(502, "failed", `${server.label} did not answer as it should`);
+    }
   }
 
   if (m0 === "DELETE") {
@@ -1045,7 +1084,7 @@ async function callback(env, s, server, name, q, person) {
   const login = row.login;
   const sealed = await openValue(s.key, login, server.name, row.verifier);
   const verifier = sealed?.verifier;
-  if (typeof verifier !== "string") return refused("state", login);
+  if (typeof verifier !== "string" || typeof sealed.clientId !== "string") return refused("state", login);
   // RFC 9207: the response says which issuer it comes from, and it must be the one the request went to.
   // Checked before the code is used for anything, and required when the issuer says it sends one. A
   // state row from before the issuer was kept has no issuer to hold it against.
@@ -1059,7 +1098,7 @@ async function callback(env, s, server, name, q, person) {
   const held = await generationOf(env, login, server.name);
   try {
     const endpoints = await discover(server);
-    const tokens = await exchangeCode(server, endpoints, { code, verifier, publicOrigin: s.publicOrigin });
+    const tokens = await exchangeCode(server, endpoints, { code, verifier, clientId: sealed.clientId, publicOrigin: s.publicOrigin });
     let kind;
     let value;
     let summary = null;
@@ -1122,19 +1161,18 @@ export async function connectionsFor(env, login) {
   const key = await connectKey(env);
   if (!key) return { configured: false, version, connections: [] };
   const servers = new Map(connectServers(env).map((x) => [x.name, x]));
-  const publicOrigin = originOf(env.GATEWAY_PUBLIC_ORIGIN);
   const out = [];
   for (const r of rows) {
     const server = servers.get(r.name);
-    // An app-only connection is the app's: it is never handed to a pod, whatever the pod asks.
-    if (!server || server.appOnly) continue;
+    // A connection to an integration is never handed to a pod, whatever the pod asks.
+    if (!server || server.api) continue;
     const record = await openValue(key, login, r.name, r.blob);
     if (!record) continue;
     if (r.kind === "key") {
       if (typeof record.key === "string" && record.key) out.push({ name: r.name, value: record.key });
       continue;
     }
-    const live = await liveOAuthRecord(env, key, server, login, r, record, publicOrigin);
+    const live = await liveOAuthRecord(env, key, server, login, r, record);
     if (!live) continue; // disconnected while it was being refreshed
     if (Number.isFinite(live.expires_at) && live.expires_at <= Date.now()) continue;
     if (typeof live.access_token === "string" && live.access_token) out.push({ name: r.name, value: live.access_token });
@@ -1148,21 +1186,21 @@ export async function connectionsFor(env, login) {
 // SINGLE FLIGHT per (person, server): readers that arrive while a refresh is running share its
 // answer, so the issuer is asked once (a rotating refresh token would refuse the second).
 const refreshing = new Map();
-function liveOAuthRecord(env, key, server, login, row, record, publicOrigin) {
+function liveOAuthRecord(env, key, server, login, row, record) {
   const expiring = Number.isFinite(record.expires_at) && record.expires_at - Date.now() < REFRESH_WITHIN_MS;
-  if (!expiring || !record.refresh_token || !publicOrigin) return Promise.resolve(record);
+  if (!expiring || !record.refresh_token) return Promise.resolve(record);
   const id = `${login}\n${row.name}`;
   let flight = refreshing.get(id);
   if (!flight) {
-    flight = renewOAuthRecord(env, key, server, login, row, record, publicOrigin).finally(() => refreshing.delete(id));
+    flight = renewOAuthRecord(env, key, server, login, row, record).finally(() => refreshing.delete(id));
     refreshing.set(id, flight);
   }
   return flight;
 }
 
-async function renewOAuthRecord(env, key, server, login, row, record, publicOrigin) {
+async function renewOAuthRecord(env, key, server, login, row, record) {
   const endpoints = await discover(server).catch(() => null);
-  const fresh = endpoints ? await refreshToken(server, endpoints, record, publicOrigin) : null;
+  const fresh = endpoints ? await refreshToken(endpoints, record) : null;
   if (!fresh) return record;
   const summary = storedSummary(row.summary);
   // Stored only onto the row this refresh was made from. If the person disconnected, connected
@@ -1181,23 +1219,23 @@ async function renewOAuthRecord(env, key, server, login, row, record, publicOrig
   if (!put.stale) return fresh;
   // The access token just issued belongs to nobody now. (Never the refresh token: it may be the
   // very one the row that won still holds.)
-  await abandonCredential(env, server, login, row.name, { access_token: fresh.access_token }, "oauth");
+  await abandonCredential(env, server, login, row.name, { client_id: fresh.client_id, access_token: fresh.access_token }, "oauth");
   const { rows } = await store(env, { op: "connect_read", login });
   const now = rows.find((r) => r.name === row.name);
   return now ? openValue(key, login, row.name, now.blob) : null;
 }
 
 /**
- * ONE person's own connection to an APP-ONLY server, for the gateway's own
- * calls on their behalf (src/workflows.js): {server, token, workspaces} --
- * the server as declared (the only host the token may go to), a live access
- * token (refreshed when it is about to expire) and the workspaces the
- * connection's summary lists -- or {state}: `off` (no connect key), `unknown`
- * (no such app-only server), `not_connected`, `expired` (the token ran out and
- * could not be refreshed: connect again). The token never leaves the caller.
+ * ONE person's own connection to an integration, for the gateway's own calls on
+ * their behalf (src/integrations.js): {state: "ok", server, token} -- the server
+ * as declared (its `api` is the only address the token may go to) and a live
+ * access token (refreshed when it is about to expire) -- or {state}: `off` (no
+ * connect key), `unknown` (no such integration), `not_connected`, `expired` (the
+ * token ran out and could not be refreshed: connect again). The token never
+ * leaves the caller.
  */
-export async function appConnection(env, login, name) {
-  const server = connectServers(env).find((x) => x.name === name && x.appOnly);
+export async function integrationConnection(env, login, name) {
+  const server = connectServers(env).find((x) => x.name === name && x.api);
   if (!server) return { state: "unknown" };
   const key = await connectKey(env);
   if (!key) return { state: "off" };
@@ -1207,11 +1245,14 @@ export async function appConnection(env, login, name) {
   if (!row) return { state: "not_connected", server };
   const record = await openValue(key, login, name, row.blob);
   if (!record) return { state: "not_connected", server };
-  const live = await liveOAuthRecord(env, key, server, login, row, record, originOf(env.GATEWAY_PUBLIC_ORIGIN));
+  const live = await liveOAuthRecord(env, key, server, login, row, record);
   if (!live) return { state: "not_connected", server };
   if (typeof live.access_token !== "string" || !live.access_token || (Number.isFinite(live.expires_at) && live.expires_at <= Date.now())) return { state: "expired", server };
-  return { state: "ok", server, token: live.access_token, workspaces: storedSummary(row.summary).workspaces ?? [] };
+  return { state: "ok", server, token: live.access_token };
 }
+
+/** The name of the integration at `origin` (the tools server this host runs), or null when none is declared there. */
+export const integrationAt = (env, origin) => connectServers(env).find((x) => x.api && new URL(x.api).origin === origin)?.name ?? null;
 
 /**
  * Holds the broker's read while the person's version is still `since`, at

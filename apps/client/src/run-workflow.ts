@@ -1,7 +1,7 @@
-// src/run-workflow.ts -- running a workflow at a connected service from the chat, as
+// src/run-workflow.ts -- running a workflow at an integration from the chat, as
 // the sheet reads it: the input fields of a workflow, the object they become,
-// what a refusal says, and whether the chat offers the action at all.  Plain
-// JavaScript with no React or DOM, so `node --test` drives it
+// what a refusal says, and which integrations the chat offers it for.  Plain
+// TypeScript with no React or DOM, so `node --test` drives it
 // (run-workflow.test.ts); the rendering is chat/RunWorkflow.tsx.
 //
 // The input's shape comes from gateway's summary of the workflow's schema
@@ -11,6 +11,8 @@
 
 import { RUN } from './copy.ts';
 import { report } from './errors.ts';
+import type { Purpose } from './copy.ts';
+import type { Workflow } from './api.ts';
 
 const BOOLEAN_YES = new Set(['true', 'yes', 'on', '1']);
 
@@ -111,9 +113,10 @@ function connectNeed(err: unknown): ConnectNeed | null {
   return null;
 }
 
-/** The row of `GET /connect` that offers the action: the app-only `clanker-chat` one, or null (the server does not offer it). */
-function offeredBy<R extends { name?: unknown; appOnly?: unknown }>(rows?: readonly (R | null | undefined)[] | null): R | null {
-  return (Array.isArray(rows) ? rows : []).find((r) => r && r.name === 'clanker-chat' && r.appOnly === true) || null;
-}
+/** The team's integrations, of the rows of `GET /connect`: the action is offered for each of them. */
+const integrationsOf = <R extends { readonly purpose: Purpose }>(rows: readonly R[]): R[] => rows.filter((r) => r.purpose === 'app');
 
-export { fieldsOf, kindOf, buildInput, errorText, connectNeed, offeredBy };
+/** What tells one workflow of an integration from another: two apps may each have one of the same name. */
+const workflowKey = (w: Pick<Workflow, 'app' | 'name'>): string => JSON.stringify([w.app, w.name]);
+
+export { fieldsOf, kindOf, buildInput, errorText, connectNeed, integrationsOf, workflowKey };

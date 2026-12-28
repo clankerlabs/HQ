@@ -6,7 +6,7 @@ import { cn } from "./utils.js";
 
 // A button is a label (the theme's `--font-label`, `--label-case`, `--label-tracking`); colour is the signal.
 const buttonVariants = cva(
-  "inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap font-label text-xs font-semibold tracking-(--label-tracking) [text-transform:var(--label-case)] transition-colors outline-none select-none disabled:pointer-events-none disabled:opacity-40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 focus-visible:ring-2 focus-visible:ring-ring/60 active:scale-[0.98]",
+  "inline-flex shrink-0 items-center justify-center gap-2 rounded-(--radius-control) whitespace-nowrap font-label text-xs font-semibold tracking-(--label-tracking) [text-transform:var(--label-case)] transition-colors outline-none select-none disabled:pointer-events-none disabled:opacity-40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 focus-visible:ring-2 focus-visible:ring-ring/60 active:scale-[0.98]",
   {
     variants: {
       variant: {

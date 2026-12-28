@@ -69,6 +69,24 @@
       "fcm.googleapis.com": "an alert for a closed phone or browser: the push service of the browser's maker (Chrome)",
       "*.push.services.mozilla.com": "an alert for a closed phone or browser: the push service of the browser's maker (Firefox)",
       "*.notify.windows.com": "an alert for a closed phone or browser: the push service of the browser's maker (Edge)"
+    },
+    "tools": {
+      "api.fireflies.ai": "Fireflies, when the team adds it by signing in",
+      "mcp.apollo.io": "Apollo, when the team adds it by signing in",
+      "mcp.customer.io": "Customer.io, when the team adds it by signing in",
+      "mcp.grafana.com": "Grafana Cloud, when the team adds it by signing in",
+      "mcp.incident.io": "incident.io, when the team adds it by signing in",
+      "mcp.resend.com": "Resend, when the team adds it by signing in",
+      "mcp.shortcut.com": "Shortcut, when the team adds it by signing in",
+      "mcp.stripe.com": "Stripe, when the team adds it by signing in",
+      "mcp.tavily.com": "Tavily, when the team adds it by signing in",
+      "mcp.vercel.com": "Vercel, when the team adds it by signing in",
+      "accounts.google.com": "Google, when an app of the team's signs people in there",
+      "slack.com": "Slack, when an app of the team's signs people in there"
+    },
+    "pages": {
+      "api.slack.com": "where a manager makes the team's app at Slack",
+      "console.cloud.google.com": "where a manager makes the team's app at Google"
     }
   }
 }

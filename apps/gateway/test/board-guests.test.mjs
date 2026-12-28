@@ -169,7 +169,7 @@ describe("the route table", () => {
     assert.equal(a.code, GUEST_SCOPE);
     // The groups that carry a person's authority are refused by name, not by omission.
     const decided = Object.fromEntries(GUEST_ROUTES.map((r) => [r.group, r.decision]));
-    for (const group of ["token-management", "pod-gate", "broker", "connect", "hooks", "frontend-sessions", "board-create", "board-frontends", "workspace", "workspace-hooks", "workspace-workflows", "workspace-overview", "workspace-work", "workspace-reviews", "workspace-socket"]) {
+    for (const group of ["token-management", "pod-gate", "broker", "connect", "tools-sign-in", "hooks", "frontend-sessions", "board-create", "board-frontends", "workspace", "workspace-hooks", "integrations", "workspace-integrations", "workspace-overview", "workspace-work", "workspace-reviews", "workspace-socket"]) {
       assert.equal(decided[group], "refused", group);
     }
     for (const group of ["board", "board-list"]) assert.equal(decided[group], "board", group);
@@ -207,7 +207,9 @@ describe("the route table", () => {
         ["POST", "/b"],
         ["DELETE", "/b"],
         ["GET", "/x/frontend-sessions"],
-        ["GET", "/connect/clanker-chat/client.json"],
+        ["GET", "/connect/acme-tools/client.json"],
+        ["GET", "/sign-in/jwks"],
+        ["POST", "/sign-in/authorize"],
         ["GET", "/w/shared/ws"],
         ["GET", "/nothing/declares/this"],
       ].map(([method, path]) => ({ line: `${method} ${path}`, method, path }));

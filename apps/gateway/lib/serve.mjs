@@ -53,6 +53,8 @@ export const TUNABLES = [
   // Connected services (src/connect.js): the first wait before a revoke the issuer did not take is
   // tried again (it doubles with every failure, up to six hours).
   "GATEWAY_REVOKE_RETRY_MS",
+  // The tools server (src/tools.js): how often a person who went in is asked about again (an hour).
+  "GATEWAY_TOOLS_CHECK_MS",
   // Admission (src/admission.machine.js): how long GitHub being unreachable may stand in for an
   // answer before a person is shut out (24 hours by default).
   "GATEWAY_ACCESS_UNKNOWN_MS",
@@ -105,6 +107,10 @@ export const GITHUB_SETTINGS = [
   "GATEWAY_IDENTITY_ID",
   "GATEWAY_PEERS",
   "GATEWAY_BOARD_PEERS",
+  // The tools server this host runs (src/tools.js): its public address, and where it answers this process on the
+  // containers' own network (`host:port`, the `TOOLS` binding).
+  "GATEWAY_TOOLS_ORIGIN",
+  "GATEWAY_TOOLS_ADDRESS",
 ];
 // Secrets. They never enter the rendered config file: each is a
 // `fromEnvironment` binding, and only the workerd process's environment holds it.
@@ -119,6 +125,8 @@ export const SECRET_SETTINGS = [
   "GATEWAY_EDGE_SECRET",
   // This gateway's identity: the PKCS#8 private key its peers pin the public half of (lib/peers/token.mjs).
   "GATEWAY_IDENTITY_KEY",
+  // What this gateway and the tools server share: its client secret for the sign-in (src/tools.js).
+  "GATEWAY_TOOLS_SECRET",
 ];
 
 // ---- Clusters: more than one node ------------------------------------------------
@@ -304,14 +312,14 @@ const isLoopback = (u) => {
 };
 
 // Every URL GATEWAY_CONNECT_SERVERS CONFIGURES (the server checks the entries
-// itself): the MCP url, the mint and the revoke URL. What src/connect.js
+// itself): the MCP url, the mint and the revoke URL, an integration's API. What src/connect.js
 // DISCOVERS from the MCP url never counts here -- a document a server serves
 // can name another public host of its issuer's (on the two hosts
 // src/connect.js allows), never open the local network to this process.
 function connectServerUrls(raw) {
   try {
     const list = JSON.parse(String(raw || "[]"));
-    return (Array.isArray(list) ? list : []).flatMap((s) => [s?.url, s?.mintUrl, s?.revokeUrl]).filter((u) => typeof u === "string");
+    return (Array.isArray(list) ? list : []).flatMap((s) => [s?.url, s?.mintUrl, s?.revokeUrl, s?.api]).filter((u) => typeof u === "string");
   } catch {
     return [];
   }
@@ -403,6 +411,9 @@ export function renderConfig({ host = "127.0.0.1", port = 9876, objectsDir, auth
   for (const [k, v] of Object.entries(github)) {
     if (GITHUB_SETTINGS.includes(k) && v) bindings.push(`(name = ${lit(k)}, text = ${lit(v)})`);
   }
+  // The one private address this process may reach: a service of its own, never a hole in `internet`.
+  const tools = github.GATEWAY_TOOLS_ADDRESS;
+  if (tools) bindings.push(`(name = "TOOLS", service = "tools")`);
   for (const k of secrets) {
     if (SECRET_SETTINGS.includes(k)) bindings.push(`(name = ${lit(k)}, fromEnvironment = ${lit(k)})`);
   }
@@ -424,7 +435,7 @@ const config :Workerd.Config = (${cluster ? renderCluster(cluster) : ""}
   services = [
     (name = "gateway", worker = .gateway),
     (name = "objects", disk = (path = ${lit(objectsDir)}, writable = true)),
-    ${egress ? `(name = "internet", external = (address = ${lit(`unix:${egress.socketPath}`)}, http = (style = proxy)))` : `(name = "internet", network = (allow = ${allow}, tlsOptions = (trustBrowserCas = true)))`},${web ? `\n    ${web.services.join("\n    ")}` : ""}
+    ${egress ? `(name = "internet", external = (address = ${lit(`unix:${egress.socketPath}`)}, http = (style = proxy)))` : `(name = "internet", network = (allow = ${allow}, tlsOptions = (trustBrowserCas = true)))`},${tools ? `\n    (name = "tools", external = (address = ${lit(tools)}, http = ())),` : ""}${web ? `\n    ${web.services.join("\n    ")}` : ""}
   ],
   sockets = [
     (name = "http", address = ${lit(`${host}:${port}`)}, http = (), service = "gateway"),${web ? `\n    ${web.socket}` : ""}

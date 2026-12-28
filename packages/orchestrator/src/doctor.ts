@@ -361,6 +361,12 @@ async function skewReport(
             ? `gateway ${host.gateway.host}: this host serves the web app itself, on the same tailnet device at ${tailnetAppOrigin(host.gateway.host)} (\`gateway.app.serve: host\`) — image tag \`${t}\` must be a release that carries the app, and the tailnet's HTTPS certificates must be switched on`
             : `gateway ${host.gateway.host}: this host serves the web app itself at ${appHostname(host)} (\`gateway.app.serve: host\`) — image tag \`${t}\` must be a release that carries the app, and ${appHostname(host)} ${host.dns.provider === "cloudflare" ? "is pointed at this host by `hq host converge`" : "must resolve to this host"}`,
         );
+      if (host.gateway.tools)
+        add(
+          "gateway",
+          "ok",
+          `gateway ${host.gateway.host}: this host runs a tools server at https://${host.gateway.tools.host} (\`gateway.tools\`, about 1 GB of memory), and the gateway is its sign-in — image tag \`${t}\` must be a release that knows it, and ${host.gateway.tools.host} ${host.dns.provider === "cloudflare" ? "is pointed at this host by `hq host converge`" : "must resolve to this host"}`,
+        );
       const cluster = clusterIdentity(host);
       if (cluster)
         add(

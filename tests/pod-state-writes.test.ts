@@ -107,12 +107,6 @@ const ALLOWED: Allowed[] = [
       "the stand-in state_move defined ONLY when images/lib/state.sh cannot be sourced (never in the base image, which installs it); it cannot itself call the library it replaces, and it keeps the same contract: the FROM check, one atomic rename",
   },
   {
-    file: "bin/factory-pod-library",
-    line: 'printf \'%s\\n\' "$3" > "$1.tmp.$$" && mv -f "$1.tmp.$$" "$1"',
-    reason:
-      "the stand-in state_move defined ONLY when images/lib/state.sh cannot be sourced (never in the base image, which installs it); it cannot itself call the library it replaces, and it keeps the same contract: the FROM check, one atomic rename",
-  },
-  {
     file: "bin/factory-pod-connections",
     line: '"$f.tmp.$$" && mv -f "$f.tmp.$$" "$f"',
     reason:
@@ -129,28 +123,6 @@ const ALLOWED: Allowed[] = [
     line: '> "$_m.tmp.$$" && mv -f "$_m.tmp.$$" "$_m"',
     reason:
       "front_marker_set's fallback for an image with no state library (never the case in the base image); the normal path is state_move",
-  },
-  {
-    file: "bin/factory-pod-library",
-    line: 'mv -f -- "$tmp" "$STATUS"',
-    reason: "the library's status report (output), rewritten whole each pass",
-  },
-  {
-    file: "bin/factory-pod-library",
-    line: '"$CRED_SINCE.tmp.$$" && mv -f "$CRED_SINCE.tmp.$$" "$CRED_SINCE"',
-    reason:
-      "lib_set_since: a TIMESTAMP datum; the credential's state word moves with state_move (lib_cred_set)",
-  },
-  {
-    file: "bin/factory-pod-library",
-    line: '"$CRED_CHECKED.tmp.$$" && mv -f "$CRED_CHECKED.tmp.$$" "$CRED_CHECKED"',
-    reason: "the last check's time, a datum read for the status report only",
-  },
-  {
-    file: "bin/factory-pod-library",
-    line: '> "$tmp/$MARKER"',
-    reason:
-      "the per-skill ownership marker written INSIDE a staged skill directory, which is then swapped in whole; it records what was installed, it is not a lifecycle state",
   },
   {
     file: "bin/factory-pod-select",
@@ -231,7 +203,6 @@ describe("the pod's scripts keep state through state.sh; every raw write is list
       ["bin/factory-pod-select", "state_move"],
       ["bin/factory-pod-front", "state_move"],
       ["bin/factory-pod-connections", "state_move"],
-      ["bin/factory-pod-library", "state_move"],
       ["bin/factory-sync", "state_move"],
     ] as const) {
       const text = fs.readFileSync(path.join(IMAGES, rel), "utf8");

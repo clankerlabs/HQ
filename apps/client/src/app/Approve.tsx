@@ -1,0 +1,105 @@
+// src/app/Approve.tsx -- what an agent asks its person before it goes on (`/approve/<id>`, the link the agent
+// gives): to allow a call of a tool, shown with all it was given, or to answer what the tool asks. Only the
+// person it is for sees it, and the answer goes as them (gateway's src/tools-person.js).
+
+import { useState, type FormEvent } from 'react';
+import { useSearch } from 'wouter';
+
+import { Button, Label, StatePanel } from '@clankerlabs/common/ui';
+import type { Approval, ApprovalAnswer } from '@/api.ts';
+import { APPROVE } from '@/copy.ts';
+import { useApp } from './AppContext.tsx';
+import { Problem } from './Confirmed.tsx';
+import { FormFields, Select } from './FormFields.tsx';
+import { Page, Screen, Unread } from './Screen.tsx';
+import { useForm } from './useForm.ts';
+import { useRead } from './useRead.ts';
+import { useSubmit } from './useSubmit.ts';
+
+type Pending = Extract<Approval, { status: 'pending' }>;
+
+const Shown = ({ title, value, testID }: { title: string; value: unknown; testID: string }) => (
+  <div className="flex flex-col gap-1.5">
+    <span className="text-sm font-medium">{title}</span>
+    <pre className="max-h-[50vh] overflow-auto rounded-(--radius-control) bg-secondary p-3 font-mono text-xs whitespace-pre-wrap [overflow-wrap:anywhere]" data-testid={testID}>{typeof value === 'string' ? value : JSON.stringify(value, null, 2)}</pre>
+  </div>
+);
+
+function Ask({ ask, answer, onOver }: { ask: Pending; answer: (a: ApprovalAnswer) => Promise<Approval>; onOver: (said: string) => void }) {
+  const { values, setValues, missing, read } = useForm(ask.fields);
+  const [remember, setRemember] = useState('');
+  const sending = useSubmit();
+  const give = (a: ApprovalAnswer, said: string) =>
+    sending.run(async () => {
+      const { status } = await answer(a);
+      onOver(status === 'unavailable' ? APPROVE.over : said);
+    });
+  const accept = (e: FormEvent) => {
+    e.preventDefault();
+    const content = read();
+    if (content) void give({ action: 'accept', content, ...(remember ? { remember } : {}) }, ask.approval ? APPROVE.allowed : APPROVE.sent);
+  };
+  return (
+    <form onSubmit={accept} className="flex flex-col gap-5" data-testid="approve-ask">
+      <h2 className="text-lg font-semibold break-words">{ask.approval ? APPROVE.allow(ask.app) : APPROVE.answer(ask.app)}</h2>
+      {ask.message ? <p className="text-sm whitespace-pre-wrap text-body [overflow-wrap:anywhere]" data-testid="approve-message">{ask.message}</p> : null}
+      {ask.approval ? (
+        <>
+          <div className="flex flex-col gap-1.5">
+            <span className="text-sm font-medium">{APPROVE.action}</span>
+            <code className="font-mono text-sm break-all" data-testid="approve-tool">{ask.tool}</code>
+          </div>
+          <Shown title={APPROVE.input} value={ask.input} testID="approve-input" />
+        </>
+      ) : null}
+      {ask.terms ? <Shown title={APPROVE.terms} value={ask.terms} testID="approve-terms" /> : null}
+      <FormFields fields={ask.fields} values={values} onChange={setValues} />
+      {ask.remember.length ? (
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="approve-remember">{APPROVE.remember}</Label>
+          <Select id="approve-remember" value={remember} onChange={setRemember}>
+            <option value="">{APPROVE.once}</option>
+            {ask.remember.map((scope) => <option key={scope} value={scope}>{APPROVE.scopes[scope] ?? scope}</option>)}
+          </Select>
+        </div>
+      ) : null}
+      <Problem text={missing ?? sending.error} testID="approve-problem" />
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" disabled={sending.busy} data-testid="approve-yes">{sending.busy ? APPROVE.sending : ask.approval ? APPROVE.yes : APPROVE.send}</Button>
+        <Button type="button" variant="outline" disabled={sending.busy} onClick={() => give({ action: 'decline' }, ask.approval ? APPROVE.refused : APPROVE.sent)} data-testid="approve-no">{ask.approval ? APPROVE.no : APPROVE.skip}</Button>
+      </div>
+    </form>
+  );
+}
+
+function Asked({ read, answer }: { read: ReturnType<typeof useRead<Approval>>; answer: (a: ApprovalAnswer) => Promise<Approval> }) {
+  const [said, setSaid] = useState<string | null>(null);
+  const ask = read.data;
+  return (
+    <Screen title={APPROVE.title} testID="approve">
+      {said !== null ? (
+        <StatePanel title={said} testID="approve-said" />
+      ) : ask === null ? (
+        <Unread read={read} testID="approve-read" />
+      ) : ask.status === 'pending' ? (
+        <Page narrow><Ask ask={ask} answer={answer} onOver={setSaid} /></Page>
+      ) : (
+        <StatePanel title={ask.status === 'answered' ? APPROVE.answered : APPROVE.over} testID="approve-said" />
+      )}
+    </Screen>
+  );
+}
+
+export function Approve({ id }: { id: string }) {
+  const { api } = useApp();
+  const search = useSearch();
+  const read = useRead(() => api.approval(id, search), [api, id, search]);
+  return <Asked read={read} answer={(a) => api.answerApproval(id, search, a)} />;
+}
+
+/** The same for a run of a schedule that asks first (`/approve/run/<run>`, from the app's page). */
+export function ApproveRun({ id: run }: { id: string }) {
+  const { api } = useApp();
+  const read = useRead(() => api.scheduledRun(run), [api, run]);
+  return <Asked read={read} answer={(a) => api.answerScheduledRun(run, a)} />;
+}

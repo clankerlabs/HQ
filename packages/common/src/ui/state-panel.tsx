@@ -69,7 +69,7 @@ export function StatePanel({
         ) : null}
         {body ? <p className="text-sm text-muted-foreground">{body}</p> : null}
         {detail ? (
-          <p className="max-w-full border border-border bg-code px-2 py-1 font-mono text-xs break-words text-muted-foreground">
+          <p className="max-w-full rounded-(--radius-control) border border-border bg-code px-2 py-1 font-mono text-xs break-words text-muted-foreground">
             {detail}
           </p>
         ) : null}

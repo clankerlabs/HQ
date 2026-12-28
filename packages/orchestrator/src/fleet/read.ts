@@ -11,6 +11,7 @@ import {
 import { ActionNeededError } from "../action-needed.js";
 import { formatIssues } from "../issues.js";
 import { hqAt } from "./hq.js";
+import { entryWithTeamTools } from "./team-tools.js";
 import { fleetOneHost, fleetView, isMultiHost } from "./placement.js";
 import { applyAllow, type FleetAllow } from "../schema/allow.js";
 import {
@@ -103,7 +104,7 @@ export interface FleetRepoResolved {
   isolated?: true | undefined;
   /** The entry's `owner` (a team slug), when the fleet file names one. */
   owner?: string | undefined;
-  /** What the fleet file grants the entry (`allow`); absent = nothing. A container entry's read was judged against it. */
+  /** What the fleet file grants the entry (`allow`), and what the host adds to it (team-tools.ts); absent = nothing. A container entry's read was judged against it. */
   allow?: FleetAllow | undefined;
   /** `on-demand` when the entry says `pod.start: on-demand` (absent = always on): the pod runs its container only once a developer selects it. */
   start?: "on-demand" | undefined;
@@ -465,7 +466,11 @@ export async function readFleet(
         ...(discovered ? { source: "discovered" as const } : {}),
         ...(expansion.retained.has(slug) ? { retained: true as const } : {}),
       };
-      repos.push(space ? withCoordinationSpace(owned, space) : owned);
+      repos.push(
+        space
+          ? entryWithTeamTools(withCoordinationSpace(owned, space), host.spec)
+          : owned,
+      );
     } catch (e) {
       // One unreadable repo (a ref that does not resolve, no dev-container
       // file at it) is THAT entry's error, carried as an invalid read so

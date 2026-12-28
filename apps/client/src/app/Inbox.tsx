@@ -38,7 +38,7 @@ function NotifyOffer() {
   }, []);
   if (!offer) return null;
   return (
-    <div className="m-4 flex items-center gap-3 border border-border p-3 text-sm" data-testid="notify-offer">
+    <div className="m-4 flex items-center gap-3 rounded-(--radius-panel) border border-border p-3 text-sm" data-testid="notify-offer">
       <Bell className="size-4 shrink-0 text-primary" />
       <span className="flex-1 text-muted-foreground">{install ? SETTINGS.notificationsInstall : CHAT.notifyAsk}</span>
       <Button
@@ -75,7 +75,7 @@ interface RowView {
 
 function Glyph({ kind }: { kind: InboxItem['kind'] }) {
   const Icon = ICON[kind];
-  return <span className="flex size-9 shrink-0 items-center justify-center border border-border bg-secondary"><Icon className="size-4 text-subtle-foreground" /></span>;
+  return <span className="flex size-9 shrink-0 items-center justify-center rounded-(--radius-control) border border-border bg-secondary"><Icon className="size-4 text-subtle-foreground" /></span>;
 }
 
 function Row({ r, now }: { r: RowView; now: number }) {

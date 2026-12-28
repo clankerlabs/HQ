@@ -33,7 +33,7 @@ function ScreenHeader({ title, onBack, children }: ScreenHeaderProps) {
             <ArrowLeft className="size-5" />
           </Button>
         ) : null}
-        <h1 className="label min-w-0 flex-1 truncate text-[13px]">{title}</h1>
+        <h1 className="label min-w-0 flex-1 truncate text-[length:var(--title-size,13px)]">{title}</h1>
         {children}
       </header>
       <div className="rule" />
@@ -45,6 +45,8 @@ interface ScreenProps {
   title: ReactNode;
   /** The address the back arrow goes to on a phone; null for a tab root. */
   back?: string | null;
+  /** Is it behind another screen that a wide window does not show beside it: the arrow is there at every width. */
+  deep?: boolean;
   testID?: string;
   loading?: boolean;
   error?: string | null;
@@ -56,12 +58,12 @@ interface ScreenProps {
  * A screen. `loading` / `error` stand in for the body until it has
  * something to show (the error wins); `actions` sit at the header's right.
  */
-export function Screen({ title, back = '/', testID, loading = false, error = null, actions = null, children }: ScreenProps) {
+export function Screen({ title, back = '/', deep = false, testID, loading = false, error = null, actions = null, children }: ScreenProps) {
   const { navigate } = useApp();
   const narrow = useNarrow();
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid={testID}>
-      <ScreenHeader title={title} onBack={narrow && back ? () => navigate(back) : null}>
+      <ScreenHeader title={title} onBack={(narrow || deep) && back ? () => navigate(back) : null}>
         {actions}
       </ScreenHeader>
       {error ? <StatePanel tone="error" title={error} /> : loading ? <StatePanel busy title={CHAT.loading} /> : children}
@@ -91,7 +93,7 @@ export function Section({ title, children, testID }: { title: ReactNode; childre
   return (
     <section className="flex flex-col gap-2" data-testid={testID}>
       <h2 className="eyebrow px-1">{title}</h2>
-      <div className="flex flex-col gap-4 border border-border bg-card p-4">{children}</div>
+      <div className="flex flex-col gap-4 rounded-(--radius-panel) border border-border bg-card p-4">{children}</div>
     </section>
   );
 }

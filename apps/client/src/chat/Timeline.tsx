@@ -117,7 +117,7 @@ export function Timeline({ children, more = false, onOlder, moreLabel = CHAT.loa
           data-testid="jump-latest"
           aria-label={CHAT.jumpLatest}
           onClick={() => toBottom(true)}
-          className="absolute right-4 bottom-3 border border-border"
+          className="absolute right-4 bottom-3 rounded-(--radius-control) border border-border"
         >
           <ArrowDown />
         </Button>

@@ -32,6 +32,7 @@ import {
   OneLine,
   PathRegexp,
   RelativePath,
+  OAuthScope,
 } from "./safe.js";
 
 /**
@@ -104,14 +105,6 @@ export const RESERVED_ENV = [
   "FACTORY_POD_FILE",
   "FACTORY_SSH_PORT",
 ] as const;
-
-/** An OAuth scope token: letters, digits and `: . _ / -`. */
-const OAuthScope = z
-  .string()
-  .regex(
-    /^[A-Za-z0-9][A-Za-z0-9:._/-]{0,127}$/,
-    "a scope such as `library:read` (letters, digits and `: . _ / -`)",
-  );
 
 /** A Postgres database name. */
 const DbName = z
@@ -583,9 +576,9 @@ const FORBIDDEN_REPOSITORY_HEADERS: ReadonlySet<string> = new Set([
  * NOTHING about OAuth is configured here: the gateway discovers
  * the issuer's endpoints from the server's own `url` (RFC 9728 protected-
  * resource metadata, then RFC 8414 / OIDC issuer metadata), and its client id
- * is a URL it serves itself (an OAuth Client ID Metadata Document), so nothing
- * is registered at the service and no client id is stored. The server must
- * support exactly that: discovery, client metadata documents, PKCE S256.
+ * is a URL it serves itself (an OAuth Client ID Metadata Document), or, at a
+ * service that does not read those, one the service gives it as it registers
+ * (RFC 7591). The server must support discovery, one of the two, and PKCE S256.
  * At provision the engine reads that developer's connections through the pod
  * broker and the proxy swaps the connected value in the place of the host
  * store's `NAME__<LOGIN>`; the store stays the no-app path. The gateway makes
@@ -593,39 +586,6 @@ const FORBIDDEN_REPOSITORY_HEADERS: ReadonlySet<string> = new Set([
  * A connected key is a PERSON's key: `bearer` must be a `perDeveloper`
  * secret of this file's egress proxy.
  */
-/**
- * `agents.http[].connect.app[]` — a SECOND connection to the same server that
- * the APP uses and no pod ever receives: the gateway keeps it
- * under its own name with its own consent and scopes, acts with it on the
- * person's behalf (running a workflow from the chat) and never lists it in
- * the pod broker's answer, never sets it as a proxy value. The server and the
- * host it may be called on are the entry's own `url`; nothing here names a
- * second host.
- */
-const HttpMcpAppConnection = z
-  .object({
-    name: z
-      .string()
-      .regex(/^[a-z0-9][a-z0-9-]{0,31}$/, "a lowercase slug (`clanker-chat`)")
-      .describe(
-        "The connection's name in the app (its own row in Settings, its own client document); never an `agents.http` name.",
-      ),
-    label: OneLine.min(1)
-      .max(80)
-      .optional()
-      .describe("What the app shows; defaults to the name."),
-    scopes: z
-      .array(OAuthScope)
-      .min(1)
-      .describe(
-        "The scopes asked for at the issuer for this connection alone (a pod's connection is never widened by them).",
-      ),
-    appUrl: HttpsUrl.optional().describe(
-      "Where the server's own app answers (an https URL, no path needed): the gateway builds links to what it started there from it, such as a workflow run.",
-    ),
-  })
-  .strict();
-
 const HttpMcpConnect = z
   .object({
     scopes: z
@@ -640,12 +600,6 @@ const HttpMcpConnect = z
     revokeUrl: HttpsUrl.optional().describe(
       "Called by the gateway on Disconnect as `DELETE` with the stored durable credential as the bearer, so the server revokes it (the credential revokes itself). Absent, a minted credential is only forgotten; an OAuth token is revoked at the issuer's own revocation endpoint when it has one.",
     ),
-    app: z
-      .array(HttpMcpAppConnection)
-      .optional()
-      .describe(
-        "Connections to this same server that only the app uses (see `HttpMcpAppConnection`): their own consent and scopes, kept by the gateway and never handed to a pod.",
-      ),
   })
   .strict();
 
@@ -687,7 +641,7 @@ const HttpMcpServer = z
         "Name the header that tells the server which repository an agent is working in (`x-repository`, say). Claude Code, in a pod, then sends `<owner>/<name>` in it (the lowercased GitHub repository the session started in, from the pod record) on this server's calls from every repository of the pod; a session at the shared root `/workspace`, a repository whose URL is not GitHub's, Codex and the Antigravity CLI send none. Advisory — the server decides what to do with it. Opt-in, because the repository's name goes to the server.",
       ),
     connect: HttpMcpConnect.optional().describe(
-      "Connect the key from the app with one click (OAuth at the issuer, discovered from `url`; the gateway is a public PKCE client whose client id is a URL it serves, so nothing is registered or stored): the developer's own value reaches the proxy through the pod broker and wins over the host store's `NAME__<LOGIN>`. Needs `bearer` declared `perDeveloper: true` under `egress.proxy.secrets`. `{}` connects with no extra scopes.",
+      "Connect the key from the app with one click (OAuth at the issuer, discovered from `url`; the gateway is a public PKCE client whose client id is a URL it serves, or one it registers for itself, so nobody makes one): the developer's own value reaches the proxy through the pod broker and wins over the host store's `NAME__<LOGIN>`. Needs `bearer` declared `perDeveloper: true` under `egress.proxy.secrets`. `{}` connects with no extra scopes.",
     ),
   })
   .strict();
@@ -1410,16 +1364,6 @@ const ContainerConfigBase = z
             message: `\`${h.name}\` is listed twice`,
           });
         seen.add(h.name);
-        // An app-only connection is its own name in the app: never another
-        // server's, so the pod broker's per-name filter cannot confuse them.
-        for (const a of h.connect?.app ?? []) {
-          if (m.agents.http.some((o) => o.name === a.name))
-            ctx.addIssue({
-              code: "custom",
-              path: ["agents", "http", i, "connect", "app"],
-              message: `\`${a.name}\` is also an \`agents.http\` name; an app connection needs a name of its own`,
-            });
-        }
         // `connect`: a connected key is a PERSON's key, swapped by the proxy
         // for the pod owner alone — so the bearer must be one the proxy
         // reads per developer, or a connection would act as everyone.

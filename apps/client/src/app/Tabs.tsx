@@ -84,7 +84,7 @@ export function TabBar({ bar = false }: { bar?: boolean }) {
           <span className="relative">
             <Icon className="size-5" />
             {key === 'inbox' && waiting > 0 ? (
-              <span data-testid="tab-inbox-badge" className="absolute -top-1.5 -right-2.5 flex h-4 min-w-4 items-center justify-center bg-primary px-1 font-mono text-[11px] leading-none font-semibold text-primary-foreground tabular-nums">
+              <span data-testid="tab-inbox-badge" className="absolute -top-1.5 -right-2.5 flex h-4 min-w-4 items-center justify-center rounded-(--radius-pill) bg-primary px-1 font-meta text-[11px] leading-none font-semibold text-primary-foreground tabular-nums">
                 {waiting > 9 ? '9+' : waiting}
               </span>
             ) : null}

@@ -45,7 +45,7 @@ export function Files({ files, testID = 'msg-files' }: Props) {
       {images.length ? (
         <div className={cn('grid gap-1.5', images.length > 1 ? 'grid-cols-2 sm:max-w-md' : 'max-w-sm')}>
           {images.map((f) => (
-            <a key={f.id} href={actions.fileUrl(f.id)} target="_blank" rel="noopener noreferrer" className="block w-fit max-w-full border border-border" data-testid={`file-${f.name}`}>
+            <a key={f.id} href={actions.fileUrl(f.id)} target="_blank" rel="noopener noreferrer" className="block w-fit max-w-full overflow-clip rounded-(--radius-control) border border-border" data-testid={`file-${f.name}`}>
               <img src={actions.fileUrl(f.id)} alt={f.name} loading="lazy" className="h-auto max-h-72 max-w-full bg-code object-contain" />
             </a>
           ))}
@@ -53,7 +53,7 @@ export function Files({ files, testID = 'msg-files' }: Props) {
       ) : null}
       {rest.map((f) =>
         kindOf(f) === 'audio' ? (
-          <div key={f.id} className="flex max-w-md flex-col gap-1 border border-border p-2" data-testid={`file-${f.name}`}>
+          <div key={f.id} className="flex max-w-md flex-col gap-1 rounded-(--radius-control) border border-border p-2" data-testid={`file-${f.name}`}>
             <div className="meta flex items-center gap-2 text-muted-foreground">
               <Mic className="size-3.5 text-primary" />
               <span className="min-w-0 flex-1 truncate">{f.name}</span>
@@ -67,7 +67,7 @@ export function Files({ files, testID = 'msg-files' }: Props) {
             href={actions.fileUrl(f.id)}
             download={f.name}
             title={CHAT.download}
-            className="flex max-w-sm items-center gap-2 border border-border px-2 py-1.5 hover:bg-accent"
+            className="flex max-w-sm items-center gap-2 rounded-(--radius-control) border border-border px-2 py-1.5 hover:bg-accent"
             data-testid={`file-${f.name}`}
           >
             <FileText className="size-4 shrink-0 text-muted-foreground" />

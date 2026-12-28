@@ -53,6 +53,13 @@ factory-base also holds overmind (MIT), downloaded as a release asset whose chec
 images/sources.json, and the apt packages it installs (including Docker Engine, PostgreSQL, Tailscale and mosh). Each package
 states its licence inside the image, normally in /usr/share/doc/<package>/copyright.
 
+The tools server
+----------------
+
+A host whose spec has `gateway.tools` runs Executor (https://github.com/UsefulSoftwareCo/executor), Copyright (c) 2026
+Rhys Sullivan, under the MIT licence. It is not part of this repository or of its images: the host pulls the image its
+makers publish, unmodified, at the digest named in packages/orchestrator/src/schema/gateway-config.ts.
+
 The web app
 -----------
 

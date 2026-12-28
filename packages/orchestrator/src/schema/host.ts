@@ -7,14 +7,16 @@ import {
   PEER_KEY_PATTERN,
   appHostname,
   gatewayEntry,
+  TOOLS_IMAGE,
   gatewayPeerProblems,
+  gatewayToolsProblems,
   hostServesApp,
   peerCeilingProblem,
 } from "./gateway-config.js";
 import { TailnetGroup } from "./access.js";
 import { PROFILES, profilesOf, shapeOf } from "../profiles.js";
 import { experimental } from "./experimental.js";
-import { EgressAllowEntry, isMachineImage } from "./safe.js";
+import { EgressAllowEntry, ImageRef, isMachineImage } from "./safe.js";
 import { CA_FILE_PATTERN } from "../pod/egress.js";
 import {
   TAILNET_DEVICE_PATTERN,
@@ -519,7 +521,13 @@ type ShapeProblem = { path: (string | number)[]; message: string };
 function hostShapeProblems(h: {
   machine: { provider: string };
   runtime: string;
-  gateway?: { remote?: boolean | undefined; cluster?: unknown } | undefined;
+  gateway?:
+    | {
+        remote?: boolean | undefined;
+        cluster?: unknown;
+        tools?: unknown;
+      }
+    | undefined;
   transport: {
     provider: string;
     ssh?:
@@ -574,6 +582,12 @@ function hostShapeProblems(h: {
       path: ["gateway", "cluster"],
       message:
         "`gateway.cluster` makes this host one node of a gateway cluster, which publishes its port on the host's tailnet address and relies on the host's firewall; a cluster has neither: use `runtime: compose` on each node",
+    });
+  if (runtime === "kubernetes" && h.gateway?.tools !== undefined)
+    out.push({
+      path: ["gateway", "tools"],
+      message:
+        "`gateway.tools` is a container of the host's compose runtime: on a cluster, run the tools server yourself and list it in the fleet file's `integrations`",
     });
   const ssh = h.transport.ssh;
   if (transport === "ssh" && machine === "existing" && !ssh?.address)
@@ -1624,6 +1638,29 @@ function isLoopbackUrl(v: string): boolean {
   }
 }
 
+/** `gateway.tools`: a tools server beside the gateway, which signs its people in to it. */
+const GatewayTools = z
+  .object({
+    host: z
+      .string()
+      .regex(/^[a-z0-9-]+(\.[a-z0-9-]+)+$/, "a fully-qualified hostname")
+      .describe(
+        "The hostname the tools server answers, under one of `dns.zones`. For example `tools.example.com`.",
+      ),
+    label: z
+      .string()
+      .min(1)
+      .max(60)
+      .regex(/^[^\n\r']+$/, "is one line with no single quote")
+      .default("Team apps")
+      .describe("What the web app calls it."),
+    image: ImageRef.default(TOOLS_IMAGE).describe(
+      "The image it runs, with its digest. The default is the release this engine was tried with, so it moves with the engine; name another only to run a mirror of it.",
+    ),
+    secretFrom: gatewayRef("GATEWAY_TOOLS_SECRET"),
+  })
+  .strict();
+
 /**
  * `gateway:` — the coordination server as a HOST-STACK SERVICE.
  *
@@ -1757,6 +1794,9 @@ const Gateway = z
           "The teams of a peer that may use one board of this gateway: `board-name: [{ peer, team, can?, link? }]`. The peer's people are not members of this gateway: on the board they are `gateway:peer:<peer>:<login>`, under the ceiling `can` (default `*=read,post,react,label`, never `manage`). A person of the peer's team signs in to this gateway as a guest of that board, or reads it through a link from the peer's gateway. Needs `peers`.",
         ),
       ),
+    tools: GatewayTools.optional().describe(
+      "Runs a tools server beside the gateway: connected accounts, tools and workflows the people of this host share, on the host itself. The gateway is its sign-in, so nobody makes a second account, and a person who loses access here is taken out of it. It takes about 1 GB of memory. Needs a public name (`ingress.provider` `cloudflare-tunnel`, `direct` or `caddy-direct`) and `runtime: compose`. docs/integrations.md.",
+    ),
     cluster: GatewayCluster.optional().describe(
       "Makes this host one node of a gateway CLUSTER: several hosts that serve one gateway and keep serving when one of them is down or being updated. Every host of the gateway carries the same `bucket` and key and its own address on your tailnet.",
     ),
@@ -2633,6 +2673,8 @@ export const HostSpecSchema = z
           "`gateway.remote` and `gateway.identity`, `gateway.peers` or `gateway.boardPeers` cannot be both: a host that runs no gateway has no name among other gateways — put them on the host that runs the gateway",
       });
     }
+    for (const p of gatewayToolsProblems(h))
+      ctx.addIssue({ code: "custom", path: ["gateway", "tools"], message: p });
     for (const p of gatewayPeerProblems(h))
       ctx.addIssue({ code: "custom", path: p.path, message: p.message });
     // A cluster node is reached by the other nodes over the tailnet, by the host's name on it.

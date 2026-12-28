@@ -4,13 +4,16 @@
 /* The shared kit's classes (@clankerlabs/common/ui) live outside this folder: scan them too. */
 @source "../../../packages/common/src/ui";
 
+/* What a pack may leave unsaid, before the pack so that it wins. */
+@import "./brand-defaults.css";
+
 /* The brand pack (vite.config.ts picks it from replica.json): colours, fonts, radii, label tokens. */
 @import "@brand/theme.css";
 
 @custom-variant dark (&:is(.dark *));
 
 /* Reading sizes: what a person reads is 16px, what sits beside it 14px; only a
-   LABEL (the uppercase mono ones) and a time are smaller. `text-sm` is the body,
+   LABEL and a time are smaller. `text-sm` is the body,
    `text-xs` the secondary line. */
 @theme {
   --text-sm: 1rem;
@@ -73,29 +76,37 @@
 
 @layer components {
   /*
-   * Type, read by people first: UPPERCASE MONO is for a LABEL only -- a
+   * Type, read by people first: the LABEL face (the pack's font, case and size) is for a label only -- a
    * screen's or section's title, a badge, a button, a panel's head. What is
    * read rather than scanned (times, counts, hints, subtitles, links) is
    * normal case, 12px or larger, never letter-spaced. Nothing is under 11px.
    */
   .label {
-    @apply font-label text-[11px] font-semibold tracking-[0.08em] [text-transform:var(--label-case)];
+    @apply font-label text-[length:var(--label-size)] font-semibold tracking-[calc(var(--label-tracking)*4/3)] [text-transform:var(--label-case)];
   }
-  /* A section's eyebrow: `// MY POD`. */
+  /* A section's eyebrow, after the pack's mark: `// MY POD`. */
   .eyebrow {
-    @apply font-label text-[11px] font-semibold tracking-[0.1em] text-muted-foreground [text-transform:var(--label-case)];
+    @apply font-label text-[length:var(--label-size)] font-semibold tracking-[calc(var(--label-tracking)*5/3)] text-muted-foreground [text-transform:var(--label-case)];
   }
   /* Data beside the words: a time, a count, a sha, a file's language. */
   .meta {
-    @apply font-mono text-xs tabular-nums;
+    @apply font-meta text-xs tabular-nums;
   }
   /* A link that does something in place ("3 replies", "See what changed"). */
   .link-action {
     @apply text-[13px] font-medium text-primary hover:underline;
   }
-  .eyebrow::before {
-    content: "// ";
+  .eyebrow::before,
+  .marked::before {
+    content: var(--eyebrow-mark);
     @apply text-dim;
+  }
+  /* A count beside a name, between the pack's marks: `[ 3 ]`. */
+  .count::before {
+    content: var(--count-open);
+  }
+  .count::after {
+    content: var(--count-close);
   }
   /* The accent rule under a header (the old SectionHeader's line). */
   .rule {

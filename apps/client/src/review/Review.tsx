@@ -141,7 +141,7 @@ function FileSection({ file, revision, viewed, onViewed, ctx, comments, forceOpe
   const can = !!file.diff && file.diff.lines.length > 0;
   const count = unresolvedIn(comments, revision, file.path);
   return (
-    <section className="border border-border bg-card" data-review-file={file.path} data-testid={`review-file-${file.path}`}>
+    <section className="overflow-clip rounded-(--radius-panel) border border-border bg-card" data-review-file={file.path} data-testid={`review-file-${file.path}`}>
       <header className="sticky top-0 z-10 flex items-center gap-2 border-b border-border bg-card px-2 py-1.5 font-mono text-xs">
         <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={shown} className="tap-row flex min-w-0 flex-1 items-center gap-2 text-left" data-testid={`review-file-toggle-${file.path}`}>
           {shown ? <ChevronDown className="size-3.5 shrink-0" /> : <ChevronRight className="size-3.5 shrink-0" />}
@@ -305,7 +305,7 @@ export function ReviewPage() {
               <select
                 value={revision}
                 onChange={(e) => setPicked(Number(e.target.value))}
-                className="h-9 border border-input bg-card px-2 font-mono text-xs text-foreground"
+                className="h-9 rounded-(--radius-control) border border-input bg-card px-2 font-mono text-xs text-foreground"
                 data-testid="review-revision"
               >
                 {review.revisions.map((r) => (
@@ -392,7 +392,7 @@ export function ReviewPage() {
                 <section className="flex flex-col gap-2" data-testid="review-other-revisions">
                   <h2 className="eyebrow px-1">{REVIEWS.elsewhere}</h2>
                   {others.map((c) => (
-                    <div key={c.id} className={cn('flex flex-col gap-1 border border-border bg-card p-3 text-sm', c.resolved && 'opacity-60')} data-testid="review-comment" data-id={c.id}>
+                    <div key={c.id} className={cn('flex flex-col gap-1 rounded-(--radius-control) border border-border bg-card p-3 text-sm', c.resolved && 'opacity-60')} data-testid="review-comment" data-id={c.id}>
                       <div className="flex flex-wrap items-baseline gap-2">
                         <button type="button" className="link-action font-mono text-xs" onClick={() => setPicked(c.revision)}>{`${c.path}:${c.line} · ${REVIEWS.onRevision(c.revision)}`}</button>
                         <span className="text-xs text-muted-foreground">{c.author}</span>

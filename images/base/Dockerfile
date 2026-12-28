@@ -207,7 +207,6 @@ COPY --chmod=0755 images/bin/factory-watchdog        /usr/local/bin/factory-watc
 COPY --chmod=0755 images/bin/factory-pod-front       /usr/local/bin/factory-pod-front
 COPY --chmod=0755 images/bin/factory-pod-select      /usr/local/bin/factory-pod-select
 COPY --chmod=0755 images/bin/factory-pod-connections /usr/local/bin/factory-pod-connections
-COPY --chmod=0755 images/bin/factory-pod-library     /usr/local/bin/factory-pod-library
 COPY --chmod=0755 images/bin/factory-select          /usr/local/bin/factory-select
 COPY --chmod=0755 images/bin/factory-preview-mcp     /usr/local/bin/factory-preview-mcp
 COPY --chmod=0644 images/lib/preview-filter.js       /opt/factory/preview-filter.js

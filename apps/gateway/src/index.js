@@ -26,7 +26,7 @@
 // clones/fetches/fast-forwards the local checkouts to the heads the server
 // knows about and publishes new heads after a push.
 
-import { Auth, AuthError, authCall, authRoutes, authenticate, githubSettings, sha256 } from "./auth.js";
+import { Auth, AuthError, authCall, authRoutes, authenticate, githubSettings, podSettings, sha256 } from "./auth.js";
 import { logAccessRecheckPolicy } from "./access-policy.js";
 import { boardCall, boardOfWorkspace, boardRoutes, boardsAvailable, boardsHealth, frontendSessionRoutes, profileOf, workspaceAccess } from "./boards.js";
 import { brokerRoutes } from "./broker.js";
@@ -34,7 +34,9 @@ import { guestFrontGate } from "./guest-gate.js";
 import { peerRoutes } from "./peers.js";
 import { directoryRoutes } from "./directory.js";
 import { connectRoutes } from "./connect.js";
-import { chatWorkflowRoutes } from "./workflows.js";
+import { toolsRoutes } from "./tools.js";
+import { toolsPersonRoutes } from "./tools-person.js";
+import { integrationRoutes, startRun } from "./integrations.js";
 import { CardError, cardSummary, normalizeCard, servedCard } from "./card.js";
 import { parseDevice } from "./push.js";
 import { HOOK_BODY_MAX_BYTES, HOOK_ID_RE, HOOK_SECRET_RE, Hooks, hookError, hookMacOk, hookNotFound } from "./hooks.js";
@@ -1129,12 +1131,28 @@ const ROUTES = [
   "POST   /broker/agent-token?name=      pods: a gateway token for <login>.<name>",
   "GET    /broker/connections[?since=<version>&wait=<seconds>]   pods: the subject's connected services, {version, connections: [{name, value}]}; with since = the current version it waits (up to 25 s) for a change (needs GATEWAY_CONNECT_KEY)",
   "GET    /broker/asked                 pods: how long ago the subject last wrote to one of their own agents on a board, {ago_s} (null: never); a host asks it for a pod that sleeps",
-  "GET    /connect                      the services the fleet declares (GATEWAY_CONNECT_SERVERS) and which of them you connected: {servers: [{name, label, connected, login?, since?, account?, workspaces?, manageUrl?}]}",
-  "POST   /connect/:name/start          begin connecting one: {url} (the service's consent page, discovered from its MCP url; PKCE, single-use state, 10 min; the service chooses the workspaces)",
+  "GET    /connect                      the services and integrations the fleet declares (GATEWAY_CONNECT_SERVERS) and which of them you connected: {servers: [{name, label, connected, login?, since?, account?, workspaces?, manageUrl?}]}",
+  "POST   /connect/:name/start          begin connecting one: {url} (the app's own Settings when it is the tools server this host runs, which is connected at once; otherwise the service's consent page, discovered from its MCP url; PKCE, single-use state, 10 min; the service chooses the workspaces)",
+  "GET    /sign-in/.well-known/openid-configuration   public, with GATEWAY_TOOLS_ORIGIN: this gateway as the sign-in of the tools server its host runs (also GET /sign-in/jwks, and POST /sign-in/authorize and /sign-in/token)",
+  "GET    /tools/approvals/:id?sessionId=&grantId=   what an agent asks me to allow at that tools server: {status, app, tool, input, fields, terms?, remember}; POST {action: accept | decline, content?, remember?} answers it. My own token only, never an agent's",
+  "GET    /tools/runs/:run             the same for a run of a schedule of mine that asks first, and POST answers it",
+  "GET    /tools/agents                 the apps my agents may use there: {limited, apps: [{id, name, on, ready}], others: [{id, name, lastAt}]};  POST {apps: [id] | null} holds them to some, or to none in particular;  DELETE /tools/agents/:id ends another sign-in of mine",
+  "GET    /tools/webhooks/:app/:id      what is left to do at a service for a webhook that is made by hand there; POST says it was done, DELETE turns it off, POST .../removed says it is gone there too",
+  "POST   /tools/callback              {query}: the end of a sign-in to an app's own service, {connected, app, integration, connection} (the browser arrives at GET /tools/callback and goes on to the app)",
   "GET    /connect/:name/client.json    public: the OAuth client metadata document whose URL is this server's client id at the service",
   "GET    /connect/:name/callback?code=&state=&iss=   the service sends the browser back here; 302 on to the app's own /connect/:name/callback, which has the person's session (this hop reads and takes nothing)",
   "POST   /connect/:name/callback       {code, state, error?, iss?}  the app finishing a connection as the signed-in person: {location} = the app's /settings?connected= or ?connect_error=; a state some other person started is spent and refused (connect_error=state)",
   "DELETE /connect/:name                revoke it at the service (a minted key: DELETE revokeUrl as the bearer; an OAuth token: the discovered RFC 7009 endpoint), then forget it: 204",
+  "GET    /integrations/:name           an outside system of the fleet file (`integrations[]`), with my own connection to it: {organization, canManage, manages, apps: [{id, name, accounts, needs}]}; 409 not_connected (with a connect hint), 403 access_required",
+  "GET    /integrations/:name/catalog[?search=]   what can be added there: {entries: [{id, name, description, way?, url?}]};  POST /integrations/:name/apps {entry} adds one",
+  "POST   /integrations/:name/apps/:app/accounts/:requirement   begin connecting an account: {id, url, status}, finished in the browser at `url`;  GET /integrations/:name/connections/:id says how it went",
+  "DELETE /integrations/:name/accounts/:account   remove an account there: 204",
+  "GET    /integrations/:name/workflows  {workflows: [{app, appName, name, description, input}], unread};  GET /integrations/:name/runs: {runs: [{id, app, workflow, status, createdAt, error?}], unread}",
+  "POST   /integrations/:name/apps/:app/runs/:run/stop   end a run",
+  "POST   /integrations/:name/servers   {name, url}: adds a tool server people sign in to, by its address (this and the rest below only where the integration is managed here: `manages`)",
+  "GET    /integrations/:name/apps/:app  who may use the app, its schedules and its webhooks; POST .../access, .../schedules/:schedule[/run], .../webhooks/:webhook/settings, .../webhooks/:id/retry change them",
+  "GET    /integrations/:name/apps/:app/code   {revision, canEdit, files, versions}; POST {revision, path, content} saves a file and puts it to use when it builds; POST .../versions/:version goes back to one",
+  "GET    /integrations/:name/activity[?app=&status=&cursor=]   what was used there;  GET, POST /integrations/:name/groups, POST, DELETE /integrations/:name/groups/:group: the groups an app can be kept to",
   "GET    /auth/config                  sign-in mode and the GitHub app to use",
   "POST   /auth/token                   {github_token, agent?}  exchange a GitHub token for a gateway token",
   "GET    /auth/whoami                  the login and agent behind the bearer token; a guest's token (a login the operator named for one board) says so and lists its boards. A guest's token reaches /b/<its boards>, GET /b filtered to them, whoami and logout, and every other route answers 403 guest_scope",
@@ -1194,8 +1212,7 @@ const ROUTES = [
   "POST   /w/:ws/hooks                 {channel, name}  a channel's owner makes an incoming hook: 201 {id, name, channel, url}; the URL (its secret) is shown once",
   "GET    /w/:ws/hooks                 the hooks of the channels you own: {hooks: [{id, name, channel, createdAt, lastUsedAt}]}, never a secret;  DELETE /w/:ws/hooks/:id revokes",
   "POST   /hooks/:id/:secret           PUBLIC, no other credential: {text, title?, status?: running|succeeded|failed|cancelled, url?: https, source?} (body <= 16 KB, 30 a minute per hook) -> 201 {id}: a message from the app in the hook's channel; anything wrong with the id or secret is 404",
-  "GET    /w/:ws/connect/clanker-chat/workflows   my workflows at the connected service, with the clanker-chat connection (an app-only one pods never receive): {workspace, workspaces, workflows: [{slug, name, description, category, input}]}",
-  "POST   /w/:ws/connect/clanker-chat/workflows/:slug/run   {input?, channel, threadId?, name?, workspace?}  start it as me, announce it in the channel or thread: {runId, url, posted}; 409 not_connected (with a connect hint), 403 scope_missing, 403 upstream_refused, 429 at 10 runs per 10 minutes; an `Idempotency-Key` header makes a repeat within 10 minutes return the first run (409 in_progress while it starts)",
+  "POST   /w/:ws/integrations/:name/runs   {app, workflow, input?, channel, threadId?} and an `Idempotency-Key`: start a workflow as me, announce it in the channel or thread: 201 {run, posted}; a repeat of the key starts nothing; 429 at 10 runs per 10 minutes",
 ];
 
 // POST /hooks/:id/:secret -- public, no cookie, no token (src/hooks.js). The
@@ -1296,6 +1313,12 @@ export default {
     if (broker) return broker;
     const connect = await connectRoutes(env, request, url);
     if (connect) return connect;
+    const integration = await integrationRoutes(env, request, url);
+    if (integration) return integration;
+    const tools = await toolsRoutes(env, request, url);
+    if (tools) return tools;
+    const own = await toolsPersonRoutes(env, request, url);
+    if (own) return own;
     if (url.pathname.startsWith("/hooks/")) return hookIngress(env, request, url);
     const board = await boardRoutes(env, request, url);
     if (board) return board;
@@ -1333,8 +1356,6 @@ export default {
       }
     }
     const principalHeader = principal ? JSON.stringify({ login: principal.login, github_id: principal.github_id, agent: principal.agent }) : null;
-    // Running a workflow at a connected service (src/workflows.js): answered here, with the person's
-    // own connection; the announcement is a post on the workspace's board, as the person.
     // One spelling of the path before anything is decided on it: slashes collapsed, none at the end
     // (the workspace object splits on slashes and drops the empty parts, so `//repos//x/` is `/repos/x`
     // there: a rule that looked at the raw text would be a rule for a different path).
@@ -1349,12 +1370,13 @@ export default {
         if (grants.status !== 404 && !grants.ok) return error(403, "not_allowed", "changing the repository list takes managing this workspace's board");
       }
     }
-    if (rest.startsWith("/connect/")) {
-      // The run is announced on the workspace's board, as the person: the board judges the post.
+    const runAt = /^\/integrations\/([^/]+)\/runs$/.exec(rest);
+    if (runAt) {
+      // Starting a run at an integration (src/integrations.js), with the person's own
+      // connection. It is announced on the workspace's board, as them: the board judges the post.
       const boardName = boardOfWorkspace(m[1]);
       const board = principal && boardName && boardsAvailable(env) ? (method, path, body) => boardCall(env, { login: principal.login, label: null }, boardName, path, { method, body }) : null;
-      const run = await chatWorkflowRoutes(env, request, url, { ws: m[1], rest, principal, board });
-      if (run) return run;
+      return startRun(env, request, { name: runAt[1], principal, board, appOrigin: podSettings(env).appOrigin });
     }
     const inner = new URL(request.url);
     inner.pathname = rest;

@@ -3,6 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as yaml from "yaml";
 import { run } from "../src/cli.js";
+import { assertMemberAllowed } from "../src/container/lifecycle.js";
 import {
   cachedFetch,
   commitShaRequest,
@@ -507,6 +508,50 @@ describe("fleet/read.ts", () => {
     expect(await flaky("u", {})).toBe("ok");
     expect(await flaky("u", {})).toBe("ok");
     expect(n).toBe(2);
+  });
+
+  it("a host with a tools server gives it to the agents of every pod (`gateway.tools`)", async () => {
+    const host = yaml.parse(fs.readFileSync(HOST_FIXTURE, "utf8")) as {
+      dns: { zones: string[] };
+    };
+    const gateway = {
+      host: `gateway.${host.dns.zones[0]}`,
+      imageTag: "v3.11.0",
+    };
+    const tools = { host: `tools.${host.dns.zones[0]}` };
+    const read = async (gateway: object) =>
+      (
+        await readFleet(
+          FleetSchema.parse({
+            ...(yaml.parse(BASELINE) as object),
+            host: { ...host, gateway },
+            pod: {},
+          }),
+          {
+            baseDir: "/nowhere",
+            label: "x",
+            resolvers: { fetchText: githubValid().fetchText, env: {} },
+          },
+        )
+      ).repos.map((r) => {
+        if (r.devcontainer.status !== "resolved") return r.devcontainer.status;
+        const { manifest } = r.devcontainer;
+        // Every verb judges the entry once more: what the host added needs no line in the fleet file.
+        assertMemberAllowed(manifest, {
+          path: "/nowhere/factory.yml",
+          slug: r.slug,
+          url: r.url,
+          ref: r.ref,
+          sha: "0".repeat(40),
+          devcontainerPath: "x",
+          allow: r.allow,
+        });
+        return manifest.agents.http.map((h) => h.name);
+      });
+    expect((await read(gateway)).flat()).not.toContain("team-tools");
+    const members = await read({ ...gateway, tools });
+    expect(members).toHaveLength(2);
+    for (const m of members) expect(m).toContain("team-tools");
   });
 
   it("the host may be inline, a `repo:` ref through the same fetch seam, or an already-loaded spec", async () => {
@@ -1572,5 +1617,47 @@ describe("policy and owner (the organisation's data in the fleet file)", () => {
     expect(parse("", "    owner: platform-team\n").success).toBe(true);
     expect(parse("", "    owner: Platform Team\n").success).toBe(false);
     expect(parse("", '    owner: ""\n').success).toBe(false);
+  });
+});
+
+describe("integrations (the outside systems people connect in the web app)", () => {
+  const TOOLS = {
+    name: "tools",
+    label: "Tools",
+    api: "https://tools.example.com/api",
+  };
+  const parse = (...integrations: unknown[]) =>
+    FleetSchema.safeParse({ ...yaml.parse(BASELINE), integrations });
+
+  it("is empty unless it is written, and asks for no scope unless one is", () => {
+    const none = FleetSchema.parse(yaml.parse(BASELINE));
+    expect(none.integrations).toEqual([]);
+    const one = parse(TOOLS);
+    expect(one.success && one.data.integrations).toEqual([
+      { ...TOOLS, scopes: [] },
+    ]);
+  });
+
+  it.each([
+    ["an address over http", { api: "http://tools.example.com/api" }, "api"],
+    ["a slash at the end", { api: "https://tools.example.com/api/" }, "api"],
+    ["a query", { api: "https://tools.example.com/api?x=1" }, "api"],
+    ["a name that is no slug", { name: "My Tools" }, "name"],
+    ["no label", { label: "" }, "label"],
+    ["a key it does not know", { appOnly: true }, undefined],
+  ])("refuses %s", (_what, over, field) => {
+    const r = parse({ ...TOOLS, ...over });
+    expect(r.success).toBe(false);
+    const paths = r.error?.issues.map((x) => x.path) ?? [];
+    expect(paths).toContainEqual(
+      field ? ["integrations", 0, field] : ["integrations", 0],
+    );
+  });
+
+  it("refuses the same name twice", () => {
+    const r = parse(TOOLS, TOOLS);
+    expect(r.error && formatIssues(r.error.issues)).toContain(
+      "`tools` is listed twice",
+    );
   });
 });

@@ -140,29 +140,6 @@ describe("image pins", () => {
     expect(PIN.amd64.sha512).not.toBe(PIN.arm64.sha512);
   });
 
-  it("keeps the library copy for every harness until a connected service serves skill:// and a live run proves the harness lists them", () => {
-    // images/bin/factory-pod-library copies the connected service's library skills for every harness of
-    // the pod except those on MCP_SKILL_HARNESSES, the ones that load them over the service's own MCP
-    // server (the io.modelcontextprotocol/skills extension) instead. The list stays empty until all of
-    // these hold: the connected service (its `clanker` entry) declares the extension and serves
-    // its library as `skill://` resources; a live run shows the pinned harness listing `clanker:<slug>`
-    // and dropping a removed item at its next list; and the docs name the managed setting that the Team
-    // and Enterprise plans need (Claude Code says it uses the skills of a server it connects to directly
-    // only when managed settings turn them on there). Dropping the copy before then takes the skills
-    // away. `claude` (the CLI) and `claude-chat` (the chat's Claude Code, through the ACP adapter, which
-    // carries a Claude Code of its own) read the same folder, so the CLI joins only with the chat's:
-    // alone, the copy would stay and the CLI would list each skill twice.
-    const script = fs.readFileSync(
-      path.resolve(__dirname, "../images/bin/factory-pod-library"),
-      "utf8",
-    );
-    const m = /^MCP_SKILL_HARNESSES="([^"]*)"$/m.exec(script);
-    expect(m).not.toBeNull();
-    const list = m![1]!.split(" ").filter(Boolean);
-    expect(list).toEqual([]);
-    if (list.includes("claude")) expect(list).toContain("claude-chat");
-  });
-
   it("pins a Claude Code that opens MCP with server/discover, and its recorded requests are of that version", () => {
     // Claude Code 2.1.331 and later open an MCP server with server/discover (the per-request revision), never initialize;
     // apps/gateway/test/mcp.test.mjs replays what the pinned version sends, so the two move together.

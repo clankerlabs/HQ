@@ -11,8 +11,9 @@
  *   - a script the images carry (images/bin, images/lib, the entrypoint) downloads nothing (a `curl`
  *     or `wget` that writes a file or feeds a shell) from a literal URL the pin file does not hold;
  *   - those scripts and the gateway's own code call only the hosts the pin file lists for them
- *     (`runtime.base`, `runtime.gateway`), and every host listed there is still called (a stale
- *     entry is a host an allowlist opens for nothing).
+ *     (`runtime.base`, `runtime.gateway`, `runtime.tools`), and every host listed there is still called (a stale
+ *     entry is a host an allowlist opens for nothing). `runtime.pages` are pages the gateway sends a person's
+ *     browser to: no host reaches one, so `hq egress hosts` does not list them.
  *
  * A URL whose host is not literal (`https://$host`, `https://<login>`) is the caller's to fill and
  * is not a download of the image; names reserved for examples and tests (RFC 2606, RFC 6761) and
@@ -339,7 +340,7 @@ describe("images/sources.json is the one place a download is named", () => {
     expect(called).toEqual(Object.keys(SOURCES.runtime.base).sort());
   });
 
-  it("the gateway's code calls only the hosts runtime.gateway lists, and each listed host is called", () => {
+  it("the gateway's code names only the hosts runtime.gateway, runtime.tools and runtime.pages list, and each listed host is named", () => {
     const code = [...files("apps/gateway/src"), ...files("apps/gateway/lib")]
       .filter((f) => /\.(m?js|ts)$/.test(f))
       .map(read)
@@ -360,7 +361,14 @@ describe("images/sources.json is the one place a download is named", () => {
     const called = [
       ...new Set([...code.flatMap(literalHosts), ...pushHosts]),
     ].sort();
-    expect(called).toEqual(Object.keys(SOURCES.runtime.gateway).sort());
+    // The services it offers by address (SIGN_IN_SERVERS): the tools server beside it is what reaches them.
+    expect(called).toEqual(
+      [
+        ...Object.keys(SOURCES.runtime.gateway),
+        ...Object.keys(SOURCES.runtime.tools),
+        ...Object.keys(SOURCES.runtime.pages),
+      ].sort(),
+    );
   });
 
   it("reads hosts the way it says (literal names only)", () => {

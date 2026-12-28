@@ -47,7 +47,7 @@ function Panel({ tone = 'border', className, children, ...props }: ComponentProp
   return (
     <div
       className={cn(
-        'flex flex-col gap-2 border border-border border-l-[3px] bg-card p-3',
+        'flex flex-col gap-2 rounded-(--radius-panel) border border-border border-l-[3px] bg-card p-3',
         tone === 'warning' ? 'border-l-warning' : tone === 'primary' ? 'border-l-primary' : tone === 'error' ? 'border-l-destructive' : tone === 'success' ? 'border-l-success' : 'border-l-border',
         className,
       )}
@@ -191,7 +191,7 @@ function Thinking({ label }: { label: string }) {
     <div className="flex items-center gap-2 text-sm text-muted-foreground" data-testid="run-thinking">
       <span className="flex gap-1" aria-hidden>
         {[0, 1, 2].map((i) => (
-          <span key={i} className="size-1.5 animate-pulse bg-warning" style={{ animationDelay: `${i * 160}ms` }} />
+          <span key={i} className="size-1.5 rounded-(--radius-pill) animate-pulse bg-warning" style={{ animationDelay: `${i * 160}ms` }} />
         ))}
       </span>
       {label}
@@ -269,7 +269,7 @@ export function ThreadRun({ run: r, me, onThread }: { run: Message | null; me: s
   const run: RunView = store.runOf(state, r, now);
   if (run.running || run.stopping) {
     return (
-      <div className="mt-1 flex flex-col gap-2 border border-border border-l-[3px] border-l-warning bg-card p-3" data-testid={`thread-run-${r.re}`}>
+      <div className="mt-1 flex flex-col gap-2 rounded-(--radius-panel) border border-border border-l-[3px] border-l-warning bg-card p-3" data-testid={`thread-run-${r.re}`}>
         <div className="flex items-center gap-2 text-xs">
           <Who id={who} size="size-5" />
           <NameOf id={who} me={me} />
@@ -280,7 +280,7 @@ export function ThreadRun({ run: r, me, onThread }: { run: Message | null; me: s
   }
   const line = firstLine(run.text) || CHAT.runState[run.state] || run.state;
   return (
-    <button type="button" onClick={onThread} data-testid={`thread-run-${r.re}`} data-state={run.state} className="mt-1 flex max-w-full items-center gap-2 self-start border border-border bg-card px-2 py-1 text-left text-xs text-muted-foreground hover:bg-accent">
+    <button type="button" onClick={onThread} data-testid={`thread-run-${r.re}`} data-state={run.state} className="mt-1 flex max-w-full items-center gap-2 self-start rounded-(--radius-control) border border-border bg-card px-2 py-1 text-left text-xs text-muted-foreground hover:bg-accent">
       <Who id={who} size="size-4" />
       <span className="truncate">{`${store.nameOf(state, who)}: ${run.state === 'stale' ? CHAT.runState.stale : line}`}</span>
     </button>

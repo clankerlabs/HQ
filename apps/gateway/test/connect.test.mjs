@@ -14,7 +14,7 @@ import { createServer } from "node:http";
 import { readFileSync, readdirSync, statSync, writeFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { testServer, fakeGithub, tmp, sleep, waitFor } from "./helpers.mjs";
-import { connectRoutes, discover, resourceMetadataOf, mintSummary, pkcePair, sealValue, connectKey, serviceLabel, serviceHost, MAX_WORKSPACES } from "../src/connect.js";
+import { connectRoutes, connectServers, discover, resourceMetadataOf, mintSummary, pkcePair, sealValue, connectKey, serviceLabel, serviceHost, MAX_WORKSPACES } from "../src/connect.js";
 
 const USERS = { ghp_octo: { login: "OctoCat", id: 1001 }, ghp_hubot: { login: "hubot", id: 1002 } };
 const BROKER_SECRET = "a-broker-secret-of-at-least-32-characters!";
@@ -49,6 +49,7 @@ async function fakeIssuer() {
   const exchanges = [];
   const mints = [];
   const revocations = [];
+  const registrations = []; // what POST /register was sent, and the id it gave
   const keyRevocations = []; // DELETE /keys/pod with the key as the bearer
   const live = new Set(); // keys minted and not yet revoked
   const gets = []; // every GET path, in order
@@ -88,6 +89,11 @@ async function fakeIssuer() {
     // quiet: no revocation endpoint, no scopes; the second document form.
     "/.well-known/oauth-protected-resource/quiet/mcp": () => [200, { resource: `${base}/quiet/mcp`, authorization_servers: [`${base}/quiet-as`] }],
     "/.well-known/openid-configuration/quiet-as": () => [200, asDoc(`${base}/quiet-as`, { revocation_endpoint: undefined })],
+    // registers: no client documents, client ids are handed out (RFC 7591); badreg's registration answers without one.
+    "/.well-known/oauth-protected-resource/registers": () => [200, { resource: `${base}/registers`, authorization_servers: [`${base}/registers-as`] }],
+    "/.well-known/oauth-authorization-server/registers-as": () => [200, asDoc(`${base}/registers-as`, { client_id_metadata_document_supported: undefined, registration_endpoint: `${base}/register` })],
+    "/.well-known/oauth-protected-resource/badreg": () => [200, { resource: `${base}/badreg`, authorization_servers: [`${base}/badreg-as`] }],
+    "/.well-known/oauth-authorization-server/badreg-as": () => [200, asDoc(`${base}/badreg-as`, { client_id_metadata_document_supported: undefined, registration_endpoint: `${base}/register-bad` })],
     // the refusals
     "/.well-known/oauth-protected-resource/nocimd": () => [200, { resource: `${base}/nocimd`, authorization_servers: [`${base}/nocimd-as`] }],
     "/.well-known/oauth-authorization-server/nocimd-as": () => [200, asDoc(`${base}/nocimd-as`, { client_id_metadata_document_supported: undefined })],
@@ -143,6 +149,12 @@ async function fakeIssuer() {
         const doc = (req.headers.host ?? "").startsWith("localhost") ? null : docs()[req.url];
         if (doc) return send(...doc());
       }
+      if (req.method === "POST" && req.url === "/register-bad") return send(201, { client_name: "no id" });
+      if (req.method === "POST" && req.url === "/register") {
+        const client_id = `registered-${registrations.length + 1}`;
+        registrations.push({ ...JSON.parse(raw), given: client_id, authorization: req.headers.authorization ?? null });
+        return send(201, { client_id });
+      }
       if (req.method === "POST" && (req.url === "/token" || req.url === "/auth/oauth2/token")) {
         // A slow issuer, for the races: a refresh grant, or the NEXT code exchange, answers after a delay.
         const delay = form.grant_type === "refresh_token" ? (state.refreshDelayMs ?? 0) : (state.delayNextExchange ?? 0);
@@ -152,7 +164,7 @@ async function fakeIssuer() {
         if (form.grant_type === "authorization_code") {
           const c = codes.get(form.code);
           const want = c && b64u(createHash("sha256").update(form.code_verifier ?? "").digest());
-          if (!c || c.used || want !== c.challenge || form.client_id !== clientIdOf(c.name) || form.redirect_uri !== `${PUBLIC_ORIGIN}/connect/${c.name}/callback`) {
+          if (!c || c.used || want !== c.challenge || form.client_id !== (c.clientId ?? clientIdOf(c.name)) || form.redirect_uri !== `${PUBLIC_ORIGIN}/connect/${c.name}/callback`) {
             return dsend(400, { error: "invalid_grant" });
           }
           // RFC 8707: a token request names the server the token is for; this issuer binds it.
@@ -213,6 +225,7 @@ async function fakeIssuer() {
     exchanges,
     mints,
     revocations,
+    registrations,
     keyRevocations,
     captured,
     live,
@@ -220,9 +233,9 @@ async function fakeIssuer() {
     probes,
     state,
     // The person allowed it on the consent page: the code the issuer sends back for that challenge.
-    issueCode(name, challenge) {
+    issueCode(name, challenge, clientId) {
       const code = `code-${++c}`;
-      codes.set(code, { name, challenge, used: false });
+      codes.set(code, { name, challenge, clientId, used: false });
       return code;
     },
     close: () => Promise.all([new Promise((r) => server.close(r)), new Promise((r) => second.close(r))]),
@@ -231,7 +244,7 @@ async function fakeIssuer() {
 
 const FAILING = ["nocimd", "nos256", "noas", "moved", "huge", "html", "third", "liar", "elsewhere", "noresource", "nothing"];
 // Servers whose discovery works in a way of its own: the header of the 401, the same on another host, an `iss` answer.
-const DISCOVERABLE = ["named", "namedfar", "isspar"];
+const DISCOVERABLE = ["named", "namedfar", "isspar", "registers", "badreg"];
 // What each row says is the service's host: the hostname of its own url (the test issuer is on loopback).
 const ISSUER_HOST = "127.0.0.1";
 const serversJson = (base) =>
@@ -843,6 +856,14 @@ test("a mint refused as access-not-granted is its own code, clears what the pers
   assert.equal((await api("DELETE", "/connect/clanker", { token: octo })).status, 204);
 });
 
+test("connectServers(): an MCP server's address may carry a query, which is part of what it is; an integration's may not", () => {
+  const read = (s) => connectServers({ GATEWAY_CONNECT_SERVERS: JSON.stringify([{ name: "x", ...s }]) }).map((x) => x.url);
+  assert.deepEqual(read({ url: "https://tools.test/mcp?elicitation_mode=browser" }), ["https://tools.test/mcp?elicitation_mode=browser"]);
+  assert.deepEqual(read({ url: "https://tools.test/api", api: "https://tools.test/api" }), ["https://tools.test/api"]);
+  assert.deepEqual(read({ url: "https://tools.test/api?a=1", api: "https://tools.test/api" }), []);
+  assert.deepEqual(read({ url: "https://tools.test/api", api: "https://tools.test/api?a=1" }), []);
+});
+
 test("serviceHost(): the hostname of the server's own url, www stripped, plain data and never matched", () => {
   assert.equal(serviceHost({ url: "https://svc.example/mcp/" }), "svc.example");
   assert.equal(serviceHost({ url: "https://www.svc.example:8443/mcp/" }), "svc.example");
@@ -851,13 +872,12 @@ test("serviceHost(): the hostname of the server's own url, www stripped, plain d
   assert.equal(serviceHost({}), null);
 });
 
-test("serviceLabel(): the label of the app-only connection to the same MCP url when it has a name of its own, else the server's own", () => {
+test("serviceLabel(): the label of the integration on the same host, else the server's own", () => {
   const pod = { name: "svc", label: "svc", url: "https://svc.example/mcp/" };
-  const app = { name: "svc-chat", label: "Acme Agents", url: "https://svc.example/mcp/", appOnly: true };
+  const app = { name: "svc-chat", label: "Acme Agents", url: "https://svc.example/api", api: "https://svc.example/api" };
   assert.equal(serviceLabel(pod, [pod]), "svc");
   assert.equal(serviceLabel(pod, [pod, app]), "Acme Agents");
-  assert.equal(serviceLabel(pod, [pod, { ...app, url: "https://other.example/mcp/" }]), "svc", "another server's is not this one's");
-  assert.equal(serviceLabel(pod, [pod, { ...app, label: "svc-chat" }]), "svc", "a defaulted label names nothing");
+  assert.equal(serviceLabel(pod, [pod, { ...app, url: "https://other.example/api" }]), "svc", "another server's is not this one's");
   assert.equal(serviceLabel(app, [pod, app]), "Acme Agents");
 });
 
@@ -932,6 +952,7 @@ test("discover(): an issuer on ANOTHER https host is followed, and its endpoints
     authorizationEndpoint: "https://login.example/realm/authorize",
     tokenEndpoint: "https://tools.example/oauth/token",
     revocationEndpoint: "https://login.example/realm/revoke",
+    registrationEndpoint: null,
   });
   assert.deepEqual(asked, ["POST https://tools.example/mcp", "https://tools.example/.well-known/oauth-protected-resource/mcp", "https://login.example/.well-known/oauth-authorization-server/realm"]);
   // cached: the same server within the hour asks nothing; after it, again
@@ -1188,7 +1209,7 @@ test("1.6 a key minted and then not stored is revoked, not left valid at the ser
           const body = JSON.parse(init.body);
           ops.push(body.op);
           if (body.op === "verify") return Response.json({ id: "t1", login: "octocat", github_id: 1001, agent: "octocat", expires_at: Date.now() + 1e6 });
-          if (body.op === "connect_state_take") return Response.json({ login: "octocat", github_id: 1001, name: "clanker", verifier: await sealValue(key, "octocat", "clanker", { verifier }) });
+          if (body.op === "connect_state_take") return Response.json({ login: "octocat", github_id: 1001, name: "clanker", verifier: await sealValue(key, "octocat", "clanker", { verifier, clientId: clientIdOf("clanker") }) });
           if (body.op === "connect_read") return Response.json({ version: 0, rows: [] });
           if (body.op === "connect_put") return new Response("down", { status: 500 });
           if (body.op === "revoke_add") return Response.json({ id: 1 });
@@ -1408,4 +1429,39 @@ test("1.7 a token, mint or revoke endpoint that answers a redirect is a failure 
   issuer.state.redirect = null;
   await waitFor(() => issuer.revocations.length > revoked, { timeoutMs: 20_000, what: "the retried revocation" });
   await disconnectAll();
+});
+
+test("an issuer that takes registrations instead of client documents: every start registers a client of its own, and the exchange, the refresh and the revoke all use the id it gave", async () => {
+  const start = async () => new URL((await api("POST", "/connect/registers/start", { token: octo, body: {} })).data.url).searchParams;
+  const first = await start();
+  const sent = issuer.registrations.at(-1);
+  assert.equal(sent.authorization, null, "nobody's credential goes with a registration");
+  assert.deepEqual({ ...sent, given: undefined, authorization: undefined }, {
+    client_name: "registers on api.clanker.test",
+    client_uri: PUBLIC_ORIGIN,
+    redirect_uris: [`${PUBLIC_ORIGIN}/connect/registers/callback`],
+    grant_types: ["authorization_code", "refresh_token"],
+    response_types: ["code"],
+    token_endpoint_auth_method: "none",
+    scope: "read",
+    given: undefined,
+    authorization: undefined,
+  });
+  assert.equal(first.get("client_id"), sent.given);
+  const q = await start();
+  assert.notEqual(q.get("client_id"), sent.given, "one client per connection");
+  issuer.state.expiresIn = 120;
+  const code = issuer.issueCode("registers", q.get("code_challenge"), q.get("client_id"));
+  assert.equal((await callbackOf("registers", { code, state: q.get("state") })).location, `${APP_ORIGIN}/settings?connected=registers`);
+  assert.equal(issuer.exchanges.at(-1).client_id, q.get("client_id"));
+  await brokerRead("github:1001");
+  const refresh = issuer.exchanges.findLast((x) => x.grant_type === "refresh_token" && x.resource === `${issuer.url}/registers`);
+  assert.equal(refresh.client_id, q.get("client_id"));
+  issuer.state.expiresIn = 3600;
+  const mark = issuer.revocations.length;
+  assert.equal((await api("DELETE", "/connect/registers", { token: octo })).status, 204);
+  const revoked = issuer.revocations.slice(mark);
+  assert.ok(revoked.length > 0 && revoked.every((r) => r.client_id === q.get("client_id")), JSON.stringify(revoked));
+  // An answer without a client id starts nothing.
+  assert.equal((await api("POST", "/connect/badreg/start", { token: octo, body: {} })).data.code, "discovery");
 });

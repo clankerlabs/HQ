@@ -1261,6 +1261,42 @@
                     }
                   }
                 },
+                "tools": {
+                  "description": "Runs a tools server beside the gateway: connected accounts, tools and workflows the people of this host share, on the host itself. The gateway is its sign-in, so nobody makes a second account, and a person who loses access here is taken out of it. It takes about 1 GB of memory. Needs a public name (`ingress.provider` `cloudflare-tunnel`, `direct` or `caddy-direct`) and `runtime: compose`. docs/integrations.md.",
+                  "type": "object",
+                  "properties": {
+                    "host": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+)+$",
+                      "description": "The hostname the tools server answers, under one of `dns.zones`. For example `tools.example.com`."
+                    },
+                    "label": {
+                      "default": "Team apps",
+                      "description": "What the web app calls it.",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 60,
+                      "pattern": "^[^\\n\\r']+$"
+                    },
+                    "image": {
+                      "default": "ghcr.io/usefulsoftwareco/executor-selfhost:2.0.0-beta.113@sha256:2456fe34fe28841c697379707cdaad4be05b640f6bc292be43b792390717e83a",
+                      "description": "The image it runs, with its digest. The default is the release this engine was tried with, so it moves with the engine; name another only to run a mirror of it.",
+                      "type": "string",
+                      "maxLength": 512,
+                      "pattern": "^(?:[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?::[0-9]{1,5})?\\/)?[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:\\/[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(?:@sha256:[0-9a-f]{64})?$"
+                    },
+                    "secretFrom": {
+                      "default": "secret:gatewayToolsSecret",
+                      "description": "The secret the gateway and the tools server share. Made by `hq host up` (or `host converge`) when the host has none. The key that seals the connected accounts is derived from it, so keep it with the backup of the tools server's data.",
+                      "type": "string",
+                      "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
+                    }
+                  },
+                  "required": [
+                    "host"
+                  ],
+                  "additionalProperties": false
+                },
                 "cluster": {
                   "description": "Makes this host one node of a gateway CLUSTER: several hosts that serve one gateway and keep serving when one of them is down or being updated. Every host of the gateway carries the same `bucket` and key and its own address on your tailnet.",
                   "type": "object",
@@ -2897,6 +2933,42 @@
                       }
                     }
                   },
+                  "tools": {
+                    "description": "Runs a tools server beside the gateway: connected accounts, tools and workflows the people of this host share, on the host itself. The gateway is its sign-in, so nobody makes a second account, and a person who loses access here is taken out of it. It takes about 1 GB of memory. Needs a public name (`ingress.provider` `cloudflare-tunnel`, `direct` or `caddy-direct`) and `runtime: compose`. docs/integrations.md.",
+                    "type": "object",
+                    "properties": {
+                      "host": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+)+$",
+                        "description": "The hostname the tools server answers, under one of `dns.zones`. For example `tools.example.com`."
+                      },
+                      "label": {
+                        "default": "Team apps",
+                        "description": "What the web app calls it.",
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 60,
+                        "pattern": "^[^\\n\\r']+$"
+                      },
+                      "image": {
+                        "default": "ghcr.io/usefulsoftwareco/executor-selfhost:2.0.0-beta.113@sha256:2456fe34fe28841c697379707cdaad4be05b640f6bc292be43b792390717e83a",
+                        "description": "The image it runs, with its digest. The default is the release this engine was tried with, so it moves with the engine; name another only to run a mirror of it.",
+                        "type": "string",
+                        "maxLength": 512,
+                        "pattern": "^(?:[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?::[0-9]{1,5})?\\/)?[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:\\/[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(?:@sha256:[0-9a-f]{64})?$"
+                      },
+                      "secretFrom": {
+                        "default": "secret:gatewayToolsSecret",
+                        "description": "The secret the gateway and the tools server share. Made by `hq host up` (or `host converge`) when the host has none. The key that seals the connected accounts is derived from it, so keep it with the backup of the tools server's data.",
+                        "type": "string",
+                        "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
+                      }
+                    },
+                    "required": [
+                      "host"
+                    ],
+                    "additionalProperties": false
+                  },
                   "cluster": {
                     "description": "Makes this host one node of a gateway CLUSTER: several hosts that serve one gateway and keep serving when one of them is down or being updated. Every host of the gateway carries the same `bucket` and key and its own address on your tailnet.",
                     "type": "object",
@@ -4184,6 +4256,53 @@
       ],
       "additionalProperties": false,
       "description": "Which command a worker is, for `fleet run`: one worker per repository, started in that repository's checkout next to this one. Absent, `fleet run` says what to add and every other verb is unchanged."
+    },
+    "integrations": {
+      "default": [],
+      "description": "The outside systems people connect in the web app, with their own account at each: their apps, accounts and workflows are then used from the app. Each answers the API of docs/integrations.md.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,31}$",
+            "description": "Its id: in the app's addresses and in the address of the client document its sign-in reads. Changing it asks everyone to connect again."
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "description": "What the app calls it (`Our tools`)."
+          },
+          "api": {
+            "type": "string",
+            "maxLength": 2048,
+            "pattern": "^https:\\/\\/[A-Za-z0-9.-]+(?::[0-9]{1,5})?[A-Za-z0-9._~%+@:/?=&,#-]*$",
+            "description": "Where its API answers, without a slash at the end (`https://tools.example.com/api`). The sign-in is discovered from it, so nothing about OAuth is written here, and it is the only address a person's token is sent to."
+          },
+          "scopes": {
+            "default": [],
+            "description": "What a person is asked to allow when they connect it; none by default (the system's own default applies).",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9:._/-]{0,127}$"
+            }
+          },
+          "manage": {
+            "description": "Its apps are managed from the web app too (who may use one, its schedules, webhooks and code). The tools server of `gateway.tools` always is; write it for another one that takes those calls.",
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "api"
+        ],
+        "additionalProperties": false
+      }
     },
     "workspace": {
       "type": "object",

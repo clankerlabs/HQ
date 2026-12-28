@@ -95,6 +95,11 @@ export const GUEST_ROUTES = [
   { group: "pod-gate", decision: "refused", match: (_m, p) => p === "/auth/verify" || p === "/auth/pod-ticket" || p === "/auth/pod" || p.startsWith("/auth/pod/") || p === "/.cn/auth" || p.startsWith("/.cn/auth/") },
   { group: "broker", decision: "refused", match: (_m, p) => p === "/broker" || p.startsWith("/broker/") },
   { group: "connect", decision: "refused", match: (_m, p) => p === "/connect" || p.startsWith("/connect/") },
+  // The sign-in of the host's tools server (src/tools.js): a guest of one board is given no seat there. What the server
+  // itself asks reads no person's token and is answered before this table.
+  { group: "tools-sign-in", decision: "refused", match: (_m, p) => p === "/sign-in" || p.startsWith("/sign-in/") },
+  { group: "tools-person", decision: "refused", match: (_m, p) => p === "/tools" || p.startsWith("/tools/") },
+  { group: "integrations", decision: "refused", match: (_m, p) => p === "/integrations" || p.startsWith("/integrations/") },
   { group: "hooks", decision: "refused", match: (_m, p) => p === "/hooks" || p.startsWith("/hooks/") },
   { group: "frontend-sessions", decision: "refused", match: (_m, p) => p === "/x/frontend-sessions" || p.startsWith("/x/frontend-sessions/") },
   { group: "board-create", decision: "refused", match: (m, p) => p === "/b" && m !== "GET" },
@@ -103,7 +108,7 @@ export const GUEST_ROUTES = [
   { group: "board", decision: "board", match: (_m, p) => BOARD_PATH.test(p) },
   // The workspace of a name: its sub-routes are named so the guest's refusal of each is declared, not implied.
   { group: "workspace-hooks", decision: "refused", match: (_m, p) => /^\/w\/[^/]+\/hooks(\/|$)/.test(p) },
-  { group: "workspace-workflows", decision: "refused", match: (_m, p) => /^\/w\/[^/]+\/connect(\/|$)/.test(p) },
+  { group: "workspace-integrations", decision: "refused", match: (_m, p) => /^\/w\/[^/]+\/integrations(\/|$)/.test(p) },
   { group: "workspace-overview", decision: "refused", match: (_m, p) => /^\/w\/[^/]+\/overview$/.test(p) },
   { group: "workspace-work", decision: "refused", match: (_m, p) => /^\/w\/[^/]+\/(activity|peers|events|summary)$/.test(p) || /^\/w\/[^/]+\/agents(\/|$)/.test(p) || /^\/w\/[^/]+\/repos(\/|$)/.test(p) },
   { group: "workspace-reviews", decision: "refused", match: (_m, p) => /^\/w\/[^/]+\/reviews(\/|$)/.test(p) },

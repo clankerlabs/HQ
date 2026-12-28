@@ -56,7 +56,7 @@ function Header({ channel, onBack }: { channel: string; onBack: (() => void) | n
         {agent ? (
           <Who id={agent} size="size-9" status={status} />
         ) : (
-          <span className="flex size-9 shrink-0 items-center justify-center border border-border bg-secondary text-subtle-foreground"><Hash className="size-4" /></span>
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-(--radius-control) border border-border bg-secondary text-subtle-foreground"><Hash className="size-4" /></span>
         )}
         <span className="flex min-w-0 flex-col">
           <span className="truncate text-[15px] font-semibold" data-testid="channel-title">{store.titleOf(state, channel)}</span>
@@ -86,7 +86,7 @@ function PaneHeader({ title, icon, onClose, narrow }: { title: string; icon: Rea
       ) : (
         <span className="pl-2 text-muted-foreground">{icon}</span>
       )}
-      <span className="label flex-1 truncate text-xs">{title}</span>
+      <span className="label flex-1 truncate text-[length:var(--title-size,0.875rem)]">{title}</span>
       {!narrow ? (
         <Button variant="ghost" size="icon" onClick={onClose} data-testid="pane-close" aria-label={CHAT.close}>
           <X className="size-5" />
@@ -234,7 +234,7 @@ export function Channel({ channel, thread }: { channel: string; thread?: string 
         header={
           <div className="flex flex-col items-center gap-2 px-6 py-8 text-center" data-testid={empty ? 'channel-empty' : 'channel-start'}>
             {agent ? <Who id={agent} size="size-16" /> : (
-              <span className="flex size-16 items-center justify-center border border-border bg-secondary text-subtle-foreground"><Hash className="size-7" /></span>
+              <span className="flex size-16 items-center justify-center rounded-(--radius-control) border border-border bg-secondary text-subtle-foreground"><Hash className="size-7" /></span>
             )}
             <span className="label text-sm">{title}</span>
             <p className="max-w-sm text-sm text-muted-foreground">{agent ? CHAT.agentChannelStart(store.nameOf(state, agent)) : CHAT.emptyChannel(title)}</p>

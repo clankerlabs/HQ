@@ -1,5 +1,5 @@
-// src/offer-cache.ts -- whether the server offers "Run on <service>" (the app-only connection
-// `GET /connect` lists), asked once per app client and kept. Plain TypeScript
+// src/offer-cache.ts -- the integrations the team has (the app's own rows of `GET /connect`),
+// asked once per app client and kept. Plain TypeScript
 // (offer-cache.test.ts); the hook over it is chat/RunWorkflow.tsx `useOffered`.
 //
 // An answer -- offered or not -- is kept for the life of the app. A FAILED ask is not an

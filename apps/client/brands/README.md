@@ -1,5 +1,8 @@
 # Brand packs
 
+A new HQ wears `hq`: plain greys, light and dark, with round corners and the device's own font. It is meant to
+suit any team as it is, and to be easy to replace.
+
 The web app's name and look are data: one folder here per brand, and `replica.json` `brand.id` names the one a
 build wears. No component knows a brand, and nothing in `packages/common` is configured for one.
 
@@ -33,6 +36,21 @@ The shape is set once: `--label-case` and `--label-tracking` (how a label, a but
 `:root`, and in `@theme inline` the fonts `--font-sans`, `--font-mono`, `--font-brand` (the wordmark) and
 `--font-label`, and the radii. A font a pack names but does not ship falls back to the device's; a font it ships
 goes in `public/` and is declared with `@font-face` (the app's content security policy allows no font host).
+
+These may be left out (`src/brand-defaults.css` holds what the app wears then: square, with `// ` before a
+section's name):
+
+| Token                                    | What it sets                                                               |
+| ---------------------------------------- | -------------------------------------------------------------------------- |
+| `--radius-control`                       | the corners of a button, a field, a badge, a picture's frame               |
+| `--radius-panel`                         | the corners of a card, a menu, a dialog, a sheet                           |
+| `--radius-pill`                          | a status dot, a switch, the count on a tab                                 |
+| `--radius-inline`                        | code and a name inside a sentence                                          |
+| `--panel-edge`, `--panel-edge-color`     | the line on top of a dialog, a menu and the sign-in card: width and colour |
+| `--label-size`, `--title-size`           | the size of a label and of a page's title                                  |
+| `--eyebrow-mark`                         | what stands before a section's name                                        |
+| `--count-open`, `--count-close`          | what stands around a count                                                 |
+| `--font-meta` (in `@theme inline`)       | the font of a time, a count and other data beside the words                |
 
 A pack whose palette misses the 4.5:1 floor lists exactly what it misses in `contrast-exceptions.json`
 (`{ ":root": ["text on surface: ratio"], ".dark": [...] }`), so the list can only shrink.

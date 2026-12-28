@@ -15,6 +15,8 @@
 //   gateway-server backup [--data DIR] > archive.tar.gz  DIR as a gzip tar (the server stopped)
 //   gateway-server restore [--data DIR] [--replace] < archive.tar.gz
 //                                        the archive in place of DIR's contents (lib/backup.mjs)
+//   gateway-server tools-setup           the tools server's first administrator (lib/tools-admin.mjs)
+//   gateway-server tools-door            holds the tools server until it can start well (lib/tools-door.mjs)
 //   gateway-server version | help
 //
 // Options may also come from the environment (GATEWAY_PORT, GATEWAY_HOST, GATEWAY_DATA, GATEWAY_AUTH,
@@ -24,6 +26,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createLauncher, START_TIMEOUT_MS } from "../lib/launcher.mjs";
 import { backup, describe, inventory, restore, RestoreRefused } from "../lib/backup.mjs";
+import { setupTools } from "../lib/tools-admin.mjs";
+import { runDoor } from "../lib/tools-door.mjs";
 import { startServer, waitForServer, renderConfig, authMode, settingsFromEnv, appFromEnv, checkAppDir, clusterFromEnv, CLUSTER_SECRETS, TUNABLES, GITHUB_SETTINGS, SECRET_SETTINGS, DEFAULT_APP_PORT } from "../lib/serve.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -185,6 +189,10 @@ function main() {
         (e) => die(e.message, e instanceof RestoreRefused ? 3 : 1),
       );
     }
+    case "tools-setup":
+      return toolsSetup();
+    case "tools-door":
+      return toolsDoor();
     case "version":
       console.log(`gateway-server ${VERSION}`);
       return;
@@ -198,6 +206,30 @@ function main() {
   }
 }
 
+// Run by the host's converge, in this image, on the containers' network.
+function toolsSetup() {
+  const s = settingsFromEnv(process.env, ["GATEWAY_TOOLS_ORIGIN", "GATEWAY_TOOLS_ADDRESS", "GATEWAY_TOOLS_SECRET", "GATEWAY_PUBLIC_ORIGIN", "GATEWAY_TOOLS_ORGANIZATION"]);
+  for (const k of ["GATEWAY_TOOLS_ORIGIN", "GATEWAY_TOOLS_ADDRESS", "GATEWAY_TOOLS_SECRET", "GATEWAY_PUBLIC_ORIGIN"]) if (!s[k]) die(`tools-setup needs ${k}`);
+  return setupTools(fetch, {
+    address: `http://${s.GATEWAY_TOOLS_ADDRESS}`,
+    origin: s.GATEWAY_TOOLS_ORIGIN,
+    publicOrigin: s.GATEWAY_PUBLIC_ORIGIN,
+    secret: s.GATEWAY_TOOLS_SECRET,
+    organization: s.GATEWAY_TOOLS_ORGANIZATION || "HQ",
+  }).then(
+    (state) => console.log(state),
+    (e) => die(e.message, 1),
+  );
+}
+
+// The container beside the tools server, in this image: the three folders are its mounts.
+function toolsDoor() {
+  const s = settingsFromEnv(process.env, ["GATEWAY_TOOLS_SECRET", "TOOLS_DISCOVERY", "TOOLS_VERSION"]);
+  for (const k of ["GATEWAY_TOOLS_SECRET", "TOOLS_DISCOVERY", "TOOLS_VERSION"]) if (!s[k]) die(`tools-door needs ${k}`);
+  for (const end of ["SIGTERM", "SIGINT"]) process.on(end, () => process.exit(0));
+  return runDoor({ dir: "/door", data: "/tools-data", previous: "/tools-previous", version: s.TOOLS_VERSION, discovery: s.TOOLS_DISCOVERY, secret: s.GATEWAY_TOOLS_SECRET }).catch((e) => die(e.message, 1));
+}
+
 function usage() {
   return `gateway-server ${VERSION}
 
@@ -206,6 +238,10 @@ RUN THE SERVER
                   [--github-org ORG[,ORG]] [--github-repos o/r,...] [--github-client-id ID]
                   [--github-users a,b] [--auth github|open]
                   [--app-dir DIR [--app-port 8788]]
+
+THE TOOLS SERVER
+  gateway-server tools-setup       make its first administrator, once (GATEWAY_TOOLS_*)
+  gateway-server tools-door        hold it until the sign-in answers, then hand it its credentials
 
 THE DATA (the server stopped)
   gateway-server inventory [--data DIR]          what DIR holds, as one line of JSON

@@ -88,8 +88,10 @@ export interface GatewayConfigEntry {
    *
    * `identified`: the same, for a host whose gateway has an identity of its own among
    * other gateways (`gateway.identity`): the one value it is taken from is the peers' (experimental).
+   *
+   * `tools`: the same, for a host that runs a tools server beside its gateway (`gateway.tools`).
    */
-  when?: "serves-app" | "clustered" | "identified";
+  when?: "serves-app" | "clustered" | "identified" | "tools";
   /** How a structured value is written into the env file: `json` is one line of JSON (a list of peers). */
   format?: "json";
 }
@@ -112,6 +114,18 @@ export const GATEWAY_COMPOSE_PROJECT = "gateway";
 
 /** The named volume that holds ALL of the gateway's state (`<project>_gateway-data`). */
 export const GATEWAY_DATA_VOLUME = `${GATEWAY_COMPOSE_PROJECT}_gateway-data`;
+
+/**
+ * The tools server a host may run beside its gateway (`gateway.tools`): the release this engine was
+ * tried with, by digest, since nobody but its makers signs it. A newer one comes with an engine release.
+ */
+export const TOOLS_IMAGE =
+  "ghcr.io/usefulsoftwareco/executor-selfhost:2.0.0-beta.113@sha256:2456fe34fe28841c697379707cdaad4be05b640f6bc292be43b792390717e83a";
+/** Its container's name on the shared network, and the port it answers on. */
+export const TOOLS_CONTAINER = "tools";
+export const TOOLS_PORT = 4400;
+/** The integration's name in the gateway, which no entry of the fleet's `integrations` may take. */
+export const TOOLS_INTEGRATION = "tools";
 
 /** The file a credential travels as: its environment name, lowercased (`gateway_github_app_key`). */
 export function gatewaySecretFile(env: string): string {
@@ -212,8 +226,8 @@ export const GATEWAY_CONFIG: readonly GatewayConfigEntry[] = [
     consumer: "service",
     required: false,
     default: "[]",
-    why: "the HTTP MCP servers a developer may CONNECT from the app (every `agents.http[]` entry with `connect` across the fleet's enabled dev-container files, one per name): a JSON array of {name, label, url, scopes, mintUrl, revokeUrl} (an app-only entry — `agents.http[].connect.app[]`, run a workflow from the chat — adds `appOnly: true` and `appUrl`) — the MCP url the gateway DISCOVERS the issuer from; its client id is a URL of its own (`/connect/<name>/client.json`), so nothing here is a secret or registered anywhere",
-    note: "WHAT A DEVELOPER MAY CONNECT: each entry is an OAuth client the gateway\nacts as (public, PKCE; its client id the URL of a document it serves) at the\nissuer it discovers from the MCP url; the value it obtains is stored\nper developer under GATEWAY_CONNECT_KEY and handed to that developer's\nprovision alone (GET /broker/connections) -- except an app-only entry, which\nthe gateway uses for that developer itself and the broker never lists.",
+    why: "the HTTP MCP servers a developer may CONNECT from the app (every `agents.http[]` entry with `connect` across the fleet's enabled dev-container files, one per name): a JSON array of {name, label, url, scopes, mintUrl, revokeUrl} (an integration — `integrations[]` of the fleet file — adds `api`, the address the gateway calls) — the MCP url the gateway DISCOVERS the issuer from; its client id is a URL of its own (`/connect/<name>/client.json`), so nothing here is a secret or registered anywhere",
+    note: "WHAT A DEVELOPER MAY CONNECT: each entry is an OAuth client the gateway\nacts as (public, PKCE; its client id the URL of a document it serves) at the\nissuer it discovers from the MCP url; the value it obtains is stored\nper developer under GATEWAY_CONNECT_KEY and handed to that developer's\nprovision alone (GET /broker/connections) -- except an integration, which\nthe gateway uses for that developer itself and the broker never lists.",
   },
   {
     env: "GATEWAY_GITHUB_ORG",
@@ -425,6 +439,25 @@ export const GATEWAY_CONFIG: readonly GatewayConfigEntry[] = [
     when: "identified",
     why: "the teams of a peer that may use one board of this gateway (`gateway.boardPeers`): a JSON object of board -> [{peer, team, can, link}]",
   },
+  {
+    env: "GATEWAY_TOOLS_ORIGIN",
+    source: "computed",
+    sensitive: false,
+    consumer: "service",
+    required: true,
+    when: "tools",
+    why: "the public address of the tools server this host runs (`https://<gateway.tools.host>`): the gateway signs its people in there, and to nowhere else",
+    note: "THE TOOLS SERVER OF THIS HOST (`gateway.tools`): the gateway is its sign-in,\nso a person has one account, and takes out a person who lost their access here.",
+  },
+  {
+    env: "GATEWAY_TOOLS_ADDRESS",
+    source: "computed",
+    sensitive: false,
+    consumer: "service",
+    required: true,
+    when: "tools",
+    why: "where the tools server answers on the containers' own network (`tools:4400`): the gateway manages its members there",
+  },
   // ── Credentials ─────────────────────────────────────────────────────────────
   {
     env: "GATEWAY_GITHUB_CLIENT_SECRET",
@@ -543,6 +576,22 @@ export const GATEWAY_CONFIG: readonly GatewayConfigEntry[] = [
       "gives this gateway a new identity: every peer that pinned the old public key refuses it until that peer pins the new one (publish the new public half first; `key` takes two entries for the change). For a cluster of several hosts store ONE value on every host before any converge",
   },
   {
+    env: "GATEWAY_TOOLS_SECRET",
+    source: "ref",
+    field: "tools.secretFrom",
+    sensitive: true,
+    consumer: "service",
+    required: false,
+    when: "tools",
+    defaultRef: "secret:gatewayToolsSecret",
+    why: "the one secret the gateway and its tools server share: every key the tools server needs is derived from it (its sessions, the accounts it keeps, its administrator)",
+    describe:
+      "The secret the gateway and the tools server share. Made by `hq host up` (or `host converge`) when the host has none. The key that seals the connected accounts is derived from it, so keep it with the backup of the tools server's data.",
+    mint: "hex32",
+    rotateImpact:
+      "makes every account connected in the tools server unreadable, and it refuses to start on the data it has: remove its data volume (`tools_data`) with the rotation, and everyone connects their accounts again",
+  },
+  {
     env: "GATEWAY_CLUSTER_ACCESS_KEY_ID",
     source: "ref",
     field: "cluster.accessKeyIdFrom",
@@ -642,12 +691,14 @@ export function gatewayRowsFor(
   servesApp: boolean,
   clustered = false,
   identified = false,
+  tools = false,
 ): GatewayConfigEntry[] {
   return GATEWAY_CONFIG.filter(
     (e) =>
       (e.when !== "serves-app" || servesApp) &&
       (e.when !== "clustered" || clustered) &&
-      (e.when !== "identified" || identified),
+      (e.when !== "identified" || identified) &&
+      (e.when !== "tools" || tools),
   );
 }
 
@@ -656,6 +707,7 @@ export function gatewayRowsOf(spec: {
   gateway?: {
     cluster?: unknown;
     identity?: unknown;
+    tools?: unknown;
     app?: { serve?: string };
   };
 }): GatewayConfigEntry[] {
@@ -663,6 +715,7 @@ export function gatewayRowsOf(spec: {
     spec.gateway?.app?.serve === "host",
     spec.gateway?.cluster !== undefined,
     spec.gateway?.identity !== undefined,
+    spec.gateway?.tools !== undefined,
   );
 }
 
@@ -854,11 +907,13 @@ export function gatewayRefEntriesFor(block: {
   remote?: boolean | undefined;
   cluster?: unknown;
   identity?: unknown;
+  tools?: unknown;
 }): GatewayConfigEntry[] {
   const rows = gatewayRefEntries().filter(
     (r) =>
       (r.when !== "clustered" || block.cluster !== undefined) &&
-      (r.when !== "identified" || block.identity !== undefined),
+      (r.when !== "identified" || block.identity !== undefined) &&
+      (r.when !== "tools" || block.tools !== undefined),
   );
   return block.remote
     ? rows.filter((r) => REMOTE_GATEWAY_ENVS.has(r.env))
@@ -1104,5 +1159,49 @@ export function gatewayIdentityFleetProblems(
       }
     }
   }
+  return out;
+}
+
+/** What is wrong with a host's \`gateway.tools\`, one line for each thing (the checks a schema field cannot make). */
+export function gatewayToolsProblems(spec: {
+  dns: { zones: readonly string[] };
+  transport: {
+    provider: string;
+    local?: { port?: number | undefined } | undefined;
+  };
+  ingress: { provider: string };
+  gateway?:
+    | {
+        host: string;
+        remote?: boolean | undefined;
+        cluster?: unknown;
+        tools?: { host: string } | undefined;
+      }
+    | undefined;
+}): string[] {
+  const g = spec.gateway;
+  if (!g?.tools) return [];
+  const { host } = g.tools;
+  const out: string[] = [];
+  if (g.remote || g.cluster !== undefined)
+    out.push(
+      `\`gateway.tools\` runs beside the one gateway that signs its people in: drop \`gateway.${g.remote ? "remote" : "cluster"}\`, or run the tools server on a host of its own and list it in the fleet file's \`integrations\``,
+    );
+  if (
+    !["cloudflare-tunnel", "direct", "caddy-direct"].includes(
+      spec.ingress.provider,
+    )
+  )
+    out.push(
+      `\`gateway.tools\` needs a public name of its own, which \`ingress.provider: ${spec.ingress.provider}\` does not give it: use \`cloudflare-tunnel\`, \`direct\` or \`caddy-direct\``,
+    );
+  if (!spec.dns.zones.some((z) => host.endsWith(`.${z}`)))
+    out.push(
+      `\`gateway.tools.host\` must be under one of dns.zones [${spec.dns.zones.join(", ")}]`,
+    );
+  if (host === g.host || (spec.dns.zones[0] && host === appHostname(spec)))
+    out.push(
+      `\`gateway.tools.host\` is \`${host}\`, a name the gateway or the app already answers: the tools server needs one of its own, for example \`tools.${spec.dns.zones[0]}\``,
+    );
   return out;
 }

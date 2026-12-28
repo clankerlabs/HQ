@@ -1,0 +1,82 @@
+# The tools server of a host (`gateway.tools` in the host spec): connected accounts, tools and
+# workflows the people of the gateway share. `orchestrator host converge` adds these two services to
+# the gateway's own Compose file on a host that declares one, so a converge without the block removes
+# them, as Compose removes any service its file no longer has. Their volumes stay.
+services:
+  tools:
+    image: "@@TOOLS_IMAGE@@"
+    container_name: @@TOOLS_CONTAINER@@
+    # It waits at the door for the credentials (the service below), then runs its image's own start command.
+    # No value of a credential is in this file, in the container's settings or in a file of the host.
+    entrypoint:
+      - sh
+      - -c
+      - 'given="$$(cat /door/open)" && [ -n "$$given" ] && eval "$$given" && unset given && exec executor-entrypoint executor-host serve'
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 30s
+    depends_on: [tools-door]
+    # Traefik and the gateway reach it across the shared network; nothing is published on the host.
+    networks: [traefik-public]
+    # Its image's own user, which owns the data: it needs no capability.
+    user: "1000:1000"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 1024
+    mem_limit: 2g
+    memswap_limit: 2g
+    environment:
+      BETTER_AUTH_URL: "@@TOOLS_ORIGIN@@"
+      # The gateway is the sign-in: its own people, under addresses only it gives out.
+      SSO_DISCOVERY_URL: "@@TOOLS_DISCOVERY@@"
+      SSO_CLIENT_ID: "@@TOOLS_CLIENT_ID@@"
+      SSO_ALLOWED_DOMAINS: "@@GATEWAY_HOST@@"
+      # Where a service sends the browser back once an account signed in to it: the gateway, which finishes it there.
+      EXECUTOR_OAUTH_CALLBACK_URL: "@@TOOLS_CALLBACK@@"
+      # The engine moves the version, and no usage data leaves the host.
+      EXECUTOR_NO_UPDATE_CHECK: "1"
+      DO_NOT_TRACK: "1"
+    volumes:
+      # ALL of its state.
+      - tools-data:/app/data
+      - tools-door:/door:ro
+
+  # The gateway's own image (apps/gateway/lib/tools-door.mjs): it lets the tools server start once the
+  # gateway's sign-in answers at its public address, keeps a copy of its data before another version
+  # runs on it, and hands it the credentials derived from the one secret the two share.
+  tools-door:
+    image: "@@GATEWAY_IMAGE@@"
+    container_name: @@TOOLS_CONTAINER@@-door
+    # First the data's folder, which Docker makes root's, is given to the tools server's user. Only the folder.
+    entrypoint:
+      - sh
+      - -c
+      - "chown 1000:1000 /tools-data && chmod 0700 /tools-data && exec gateway-server tools-door"
+    restart: unless-stopped
+    networks: [traefik-public]
+    # It reads and copies files of two other users, and nothing more of root's.
+    user: "0:0"
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    mem_limit: 256m
+    memswap_limit: 256m
+    healthcheck:
+      disable: true
+    environment:
+      TOOLS_VERSION: "@@TOOLS_IMAGE@@"
+      TOOLS_DISCOVERY: "@@TOOLS_DISCOVERY@@"
+      GATEWAY_TOOLS_SECRET_FILE: /run/secrets/gateway_tools_secret
+    secrets: [gateway_tools_secret]
+    volumes:
+      - tools-door:/door
+      - tools-data:/tools-data
+      - tools-previous:/tools-previous
+
+volumes:
+  tools-data:
+    name: tools_data
+  tools-previous:
+    name: tools_data-previous
+  tools-door:

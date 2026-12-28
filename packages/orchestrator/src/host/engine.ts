@@ -45,7 +45,12 @@ import {
   type ExecIdentity,
   type ExecMachine,
 } from "../providers/machine/exec.js";
-import { publishAppRecord, removeAppRecord } from "./app-record.js";
+import {
+  publishAppRecord,
+  publishToolsRecord,
+  removeHostNames,
+} from "./app-record.js";
+import { goneToolsName } from "./tools.js";
 import { assertNoDnsDeletions, type Step } from "./dns-gate.js";
 import {
   gatewayConnectServers,
@@ -1466,7 +1471,7 @@ async function convergeOver(
     log: sharedMasker.wrapLog(deps.log),
   });
   // The converge stops when the app does not answer, so its name moves only to one that does.
-  await publishAppRecord({
+  const names = {
     spec,
     secrets,
     fetch: deps.fetch,
@@ -1474,7 +1479,9 @@ async function convergeOver(
     target:
       gatewayTunnel?.dnsTarget ??
       ingressProvider(spec).dnsTarget(target.tunnelId, target.serverIp),
-  });
+  };
+  await publishAppRecord(names);
+  await publishToolsRecord({ ...names, gone: goneToolsName(converged) });
   // The host's own firewall, if the converge loaded one: it stands only once a
   // FRESH connection has reached the host with it in force (host-firewall.ts).
   const firewall = await settleHostFirewall(parseHostFirewall(converged), {
@@ -1659,6 +1666,7 @@ export async function hostUp(
     secretsProvider(spec, deps, await openState(spec, deps)),
   );
   run.fire("open");
+  await mintToolsSecrets(spec, deps, "host up");
   const opened = await openHostStack(spec, deps, { acquire: true });
   // A machine the program made in this call has a ssh host key the engine has never seen.
   const madeMachine = opened.machine?.created === true;
@@ -1821,6 +1829,7 @@ export async function hostConverge(
   assertWithinBudget(spec, "host converge");
   if (spec.gateway && !spec.gateway.remote) gatewayReposFor(spec, opts);
   await assertGatewayTunnelExists(spec, deps);
+  await mintToolsSecrets(spec, deps, "host converge");
   const opened = await openHostStack(spec, deps);
   // Where the runtime is declared as stage resources, Traefik, its network and its file are the
   // host's stack and no longer the converge's: the converge brings them up to date by applying it,
@@ -2375,14 +2384,13 @@ export async function hostDown(
     try {
       run.fire("destroy");
       const removed = await opened.stack.destroy({ previewOnly: false });
-      // The web app's name is a tagged record and not a resource of the stack: it goes with the host.
-      if (hostServesApp(spec))
-        await removeAppRecord({
-          spec,
-          secrets: opened.secrets,
-          fetch: deps.fetch,
-          log: deps.log,
-        });
+      // The names of the web app and the tools server are tagged records, not resources of the stack.
+      await removeHostNames({
+        spec,
+        secrets: opened.secrets,
+        fetch: deps.fetch,
+        log: deps.log,
+      });
       run.fire("release");
       await releaseMachines(spec, deps, opened.secrets, machines);
       // The timer of an ephemeral host ends with the host.
@@ -2627,7 +2635,8 @@ export async function secretsRotate(
   const rows = gatewayRefEntries().filter(
     (r) =>
       (r.when !== "clustered" || block.cluster !== undefined) &&
-      (r.when !== "identified" || block.identity !== undefined),
+      (r.when !== "identified" || block.identity !== undefined) &&
+      (r.when !== "tools" || block.tools !== undefined),
   );
   const refOf = (r: (typeof rows)[number]): string | undefined => {
     const v = gatewayFieldValue(block, r.field!);
@@ -2773,13 +2782,15 @@ function mintValue(kind: "hex32" | "ed25519"): string {
 export async function mintMissingGatewaySecrets(
   spec: HostSpec,
   deps: HostEngineDeps,
+  /** Only these rows, and the verb that asks. */
+  opts: { only?: readonly string[]; source?: string } = {},
 ): Promise<string[]> {
   const block = spec.gateway;
   if (!block || block.remote) return [];
   const held = new Set(await secretsList(spec, deps));
   const minted: string[] = [];
   for (const row of gatewayRefEntriesFor(block)) {
-    if (!row.mint) continue;
+    if (!row.mint || (opts.only && !opts.only.includes(row.env))) continue;
     // Every node of a cluster signs as one gateway with ONE key: a node that minted its own would be
     // a second identity the peers never pinned. The shared value is stored on each host, not minted.
     if (row.env === "GATEWAY_IDENTITY_KEY" && block.cluster !== undefined)
@@ -2791,12 +2802,29 @@ export async function mintMissingGatewaySecrets(
     await secretsRotate(
       spec,
       row.env,
-      { yes: true, source: "secrets import --mint" },
+      { yes: true, source: opts.source ?? "secrets import --mint" },
       deps,
     );
     minted.push(name);
   }
   return minted;
+}
+
+/**
+ * The two secrets a tools server needs (`gateway.tools`) are the engine's own to make: nobody outside the
+ * host has a use for them, so `host up` and `host converge` mint the ones the store does not hold and
+ * nobody runs a command for it. A name the store holds is never touched.
+ */
+export async function mintToolsSecrets(
+  spec: HostSpec,
+  deps: HostEngineDeps,
+  verb: string,
+): Promise<void> {
+  if (!spec.gateway?.tools) return;
+  await mintMissingGatewaySecrets(spec, deps, {
+    only: ["GATEWAY_TOOLS_SECRET", "GATEWAY_CONNECT_KEY"],
+    source: verb,
+  });
 }
 
 function assertOutputKeys(outputs: Record<string, unknown>): void {

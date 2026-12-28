@@ -121,10 +121,10 @@ function Readers({ actions, channel, view, reload }: ReadersProps) {
 function Address({ url, onDone }: { url: string; onDone: () => void }) {
   const [copied, copy] = useCopy(); // where there is no clipboard the address is selectable below
   return (
-    <div className="flex flex-col gap-2 border border-primary/60 p-3" data-testid="hook-address">
+    <div className="flex flex-col gap-2 rounded-(--radius-control) border border-primary/60 p-3" data-testid="hook-address">
       <h3 className="text-sm font-semibold">{INCOMING.addressTitle}</h3>
       <p className="text-xs text-muted-foreground">{INCOMING.addressBody}</p>
-      <code className="block break-all bg-secondary p-2 font-mono text-xs select-all" data-testid="hook-url">{url}</code>
+      <code className="block break-all rounded-(--radius-control) bg-secondary p-2 font-mono text-xs select-all" data-testid="hook-url">{url}</code>
       <span className="flex gap-2">
         <Button variant="secondary" onClick={() => copy(url)} data-testid="hook-copy">
           {copied ? <Check /> : <Copy />}

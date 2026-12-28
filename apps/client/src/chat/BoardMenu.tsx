@@ -32,7 +32,7 @@ function Team({ label }: { label: string | null | undefined }) {
 function Name({ board }: { board: string | null }) {
   return (
     <>
-      <span className="label truncate text-dim" data-testid="board-name">{`// ${board || ''}`}</span>
+      <span className="label marked truncate text-dim" data-testid="board-name">{board || ''}</span>
       <ChevronDown className="size-3.5 shrink-0 text-dim" />
     </>
   );
@@ -60,7 +60,7 @@ export function BoardMenu() {
     if (narrow) setTimeout(() => setCreating('board'), AFTER_SHEET_MS);
     else setCreating('board');
   };
-  const trigger = 'flex min-h-11 min-w-0 items-center gap-1 hover:text-foreground';
+  const trigger = 'flex min-h-11 min-w-11 items-center gap-1 hover:text-foreground';
 
   if (narrow) {
     return (

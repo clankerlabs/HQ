@@ -29,8 +29,7 @@ export const NAME_CLASSES = {
 
 /**
  * The names that appear in no file of this repository, so no derivation can find them: the sister
- * service's own names. (Its repository is named in the fleet file and its domain in a host's egress list,
- * which the derivation reads; these are the product names a page would use for it.)
+ * service's own names. (The matcher finds each written without its dot too, as its repository is.)
  */
 export const LITERAL_NAMES = [
   { text: ["clanker", "engineer"].join("."), cls: "sister", from: "literal" },

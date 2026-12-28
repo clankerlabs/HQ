@@ -598,7 +598,7 @@
                 "pattern": "^[A-Za-z][A-Za-z0-9-]{0,63}$"
               },
               "connect": {
-                "description": "Connect the key from the app with one click (OAuth at the issuer, discovered from `url`; the gateway is a public PKCE client whose client id is a URL it serves, so nothing is registered or stored): the developer's own value reaches the proxy through the pod broker and wins over the host store's `NAME__<LOGIN>`. Needs `bearer` declared `perDeveloper: true` under `egress.proxy.secrets`. `{}` connects with no extra scopes.",
+                "description": "Connect the key from the app with one click (OAuth at the issuer, discovered from `url`; the gateway is a public PKCE client whose client id is a URL it serves, or one it registers for itself, so nobody makes one): the developer's own value reaches the proxy through the pod broker and wins over the host store's `NAME__<LOGIN>`. Needs `bearer` declared `perDeveloper: true` under `egress.proxy.secrets`. `{}` connects with no extra scopes.",
                 "type": "object",
                 "properties": {
                   "scopes": {
@@ -621,46 +621,6 @@
                     "type": "string",
                     "maxLength": 2048,
                     "pattern": "^https:\\/\\/[A-Za-z0-9.-]+(?::[0-9]{1,5})?[A-Za-z0-9._~%+@:/?=&,#-]*$"
-                  },
-                  "app": {
-                    "description": "Connections to this same server that only the app uses (see `HttpMcpAppConnection`): their own consent and scopes, kept by the gateway and never handed to a pod.",
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "name": {
-                          "type": "string",
-                          "pattern": "^[a-z0-9][a-z0-9-]{0,31}$",
-                          "description": "The connection's name in the app (its own row in Settings, its own client document); never an `agents.http` name."
-                        },
-                        "label": {
-                          "description": "What the app shows; defaults to the name.",
-                          "type": "string",
-                          "minLength": 1,
-                          "maxLength": 80
-                        },
-                        "scopes": {
-                          "minItems": 1,
-                          "type": "array",
-                          "items": {
-                            "type": "string",
-                            "pattern": "^[A-Za-z0-9][A-Za-z0-9:._/-]{0,127}$"
-                          },
-                          "description": "The scopes asked for at the issuer for this connection alone (a pod's connection is never widened by them)."
-                        },
-                        "appUrl": {
-                          "description": "Where the server's own app answers (an https URL, no path needed): the gateway builds links to what it started there from it, such as a workflow run.",
-                          "type": "string",
-                          "maxLength": 2048,
-                          "pattern": "^https:\\/\\/[A-Za-z0-9.-]+(?::[0-9]{1,5})?[A-Za-z0-9._~%+@:/?=&,#-]*$"
-                        }
-                      },
-                      "required": [
-                        "name",
-                        "scopes"
-                      ],
-                      "additionalProperties": false
-                    }
                   }
                 },
                 "additionalProperties": false

@@ -80,7 +80,9 @@ describe("converge on a host with a remote gateway", () => {
 
   it("removes any gateway that ran here, writes only the route, and keeps the data volume", () => {
     expect(script).toContain("gateway: runs on another host");
-    expect(script).toContain("docker rm -f gateway >/dev/null 2>&1 || true");
+    expect(script).toContain(
+      "docker rm -f gateway tools tools-door >/dev/null 2>&1 || true",
+    );
     expect(script).toContain('cat > "$DIR/dynamic/gateway.yml.next"');
     expect(script).toContain(
       "https://" + (BASE.gateway as { host: string }).host + "/auth/verify",

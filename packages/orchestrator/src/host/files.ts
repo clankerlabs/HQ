@@ -5,6 +5,7 @@ import {
   discoverFleetFile,
   isCheckout,
 } from "../fleet/fleet-file.js";
+import { readToolsCompose } from "./tools.js";
 
 /**
  * The files `host converge` delivers: the ONE Traefik definition
@@ -77,6 +78,8 @@ export interface HostFiles {
   gatewayRemoteRoute: string;
   /** `packages/orchestrator/host/traefik.app.yml`: the web app's route, rendered only on a host that serves the app (`gateway.app.serve: host`). */
   appRoute: string;
+  /** `packages/orchestrator/host/docker-compose.tools.yml`: the tools server's services (`gateway.tools`), read whether or not the host has one. */
+  toolsCompose: string;
 }
 
 export function readHostFiles(root: string = engineRoot()): HostFiles {
@@ -96,5 +99,6 @@ export function readHostFiles(root: string = engineRoot()): HostFiles {
     gatewayRoute: read("traefik.gateway.yml"),
     gatewayRemoteRoute: read("traefik.gateway.remote.yml"),
     appRoute: read("traefik.app.yml"),
+    toolsCompose: readToolsCompose(root),
   };
 }

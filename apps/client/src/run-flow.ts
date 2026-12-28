@@ -1,5 +1,5 @@
-// src/run-flow.ts -- "Run on <service>…" from a channel or a thread, as the composer lives
-// it: ONE flow per (workspace, channel, thread), held above the sheet and driven by its
+// src/run-flow.ts -- "Run on <integration>…" from a channel or a thread, as the composer lives
+// it: ONE flow per (integration, workspace, channel, thread), held above the sheet and driven by its
 // machine (workflow-run.machine.ts). Plain TypeScript (run-flow.test.ts): the rules of the
 // form (fields, input, errors) are run-workflow.ts's; the words are copy.ts's RUN; the
 // rendering is chat/RunWorkflow.tsx.
@@ -10,59 +10,42 @@
 //  - Run is one request at a time: a second tap is refused while it goes;
 //  - every run request carries an `Idempotency-Key`. The key is made when the person presses
 //    Run and kept while the outcome is UNKNOWN (no answer, a server error), so pressing it
-//    again for the same run repeats the same request and a service that honours the key
-//    (gateway's `src/workflows.js`: a repeat within ten minutes answers the first run) starts
-//    ONE run. A refusal, a success, or a change of what is to be run makes the next press a new key;
+//    again for the same run repeats the same request and the integration answers it
+//    with the run the first one started: ONE run. A refusal, a success, or a change of what is to be run makes the next press a new key;
 //  - the answer is said once, by `onDone`, whether or not the sheet is still on screen.
 
-import { ApiError, type ChatWorkflow, type FetchLike } from './api.ts';
+import type { Api, RunBody, Workflow } from './api.ts';
 import { step, type StepResult } from '@clankerlabs/common/core/machine';
-import { buildInput, connectNeed, errorText, fieldsOf, type ConnectNeed } from './run-workflow.ts';
+import { buildInput, connectNeed, errorText, fieldsOf, workflowKey, type ConnectNeed } from './run-workflow.ts';
 import { workflowRun, type WorkflowRunContext, type WorkflowRunState } from './workflow-run.machine.ts';
 
-const enc = encodeURIComponent;
 const STALE_MS = 20_000;
 
-/** The body of a run request. */
-export interface RunBody {
-  channel: string;
-  threadId?: string;
-  input?: Record<string, unknown>;
-  name?: string;
-  workspace?: string;
-}
+/** What the flows call (src/api.ts): the person's workflows at an integration, and the start of one. */
+type RunFlowsApi = Pick<Api, 'workflows' | 'startRun'>;
 
-/** A run request: the workflow of `slug`, with the key that makes a repeat the same request. */
-export interface RunRequest {
+/** One flow: the integration it runs on, and where the run is announced. */
+interface RunPlace {
+  integration: string;
   workspace: string;
-  slug: string;
-  body: RunBody;
-  key?: string;
-}
-
-/** What the service answers a run: `posted` is false when the channel could not be told. */
-export interface RunResult {
-  runId?: string;
-  url?: string;
-  posted?: boolean;
-}
-
-/** The read of the person's workflows (src/api.ts `chatWorkflows`). */
-interface RunFlowsApi {
-  chatWorkflows(workspace: string): Promise<{ workflows?: readonly ChatWorkflow[] } | null | undefined>;
+  channel: string;
+  threadRoot?: string | null;
 }
 
 /** What `onDone` is told. */
 export interface RunDone {
   kind: 'announced' | 'started';
-  name?: string;
+  name: string;
 }
 
 /** What the sheet reads of a flow. */
 export interface RunFlowSnapshot {
   state: WorkflowRunState;
-  list: readonly ChatWorkflow[] | null;
-  slug: string;
+  list: readonly Workflow[] | null;
+  /** The apps whose workflows could not be read: the list is shorter than it should be. */
+  unread: readonly string[];
+  /** The chosen workflow, by its `workflowKey`. */
+  picked: string;
   values: Record<string, unknown>;
   error: string | null;
   need: ConnectNeed | null;
@@ -73,7 +56,7 @@ export interface RunFlowSnapshot {
 /** What `submit` answers: the machine's refusal, `invalid` (the form is not complete), or where it stands. */
 type SubmitResult = StepResult<WorkflowRunState> | { ok: false; reason: 'invalid' } | { ok: true; state: WorkflowRunState };
 
-/** One run flow: a channel's or thread's "Run on <service>". */
+/** One run flow: a channel's or thread's "Run on <integration>". */
 export interface RunFlow {
   subscribe(fn: () => void): () => void;
   snapshot(): RunFlowSnapshot;
@@ -88,56 +71,10 @@ export interface RunFlow {
 /** What the flows are made from. */
 export interface RunFlowsOptions {
   api: RunFlowsApi;
-  run: (request: RunRequest) => Promise<RunResult | null>;
   onDone?: (done: RunDone) => void;
   newKey?: () => string;
   now?: () => number;
   staleMs?: number;
-}
-
-/** A parsed answer body read as a plain record, or null. */
-const recordOf = (x: unknown): Record<string, unknown> | null => (typeof x === 'object' && x !== null ? Object.fromEntries(Object.entries(x)) : null);
-
-/** The body of a run request: what api.ts `runChatWorkflow` sends, written the same way. */
-function runBody({ channel, threadId, input, name, workspace }: RunBody): RunBody {
-  return {
-    channel,
-    ...(threadId ? { threadId } : {}),
-    ...(input && Object.keys(input).length ? { input } : {}),
-    ...(name ? { name } : {}),
-    ...(workspace ? { workspace } : {}),
-  };
-}
-
-/**
- * The run request, with its idempotency key. -> {runId, url, posted}, or an ApiError the way
- * api.ts gives one (the answer's envelope, or status 0 when nothing answered).
- */
-export async function runRequest({ fetch: doFetch, workspace, slug, body, key }: { fetch: FetchLike; workspace: string; slug: string; body: RunBody; key?: string }): Promise<RunResult | null> {
-  const headers: Record<string, string> = { accept: 'application/json', 'content-type': 'application/json' };
-  if (key) headers['idempotency-key'] = key;
-  let res: Response;
-  try {
-    res = await doFetch(`/w/${enc(workspace)}/connect/clanker-chat/workflows/${enc(slug)}/run`, { method: 'POST', headers, credentials: 'same-origin', body: JSON.stringify(body) });
-  } catch (e) {
-    throw new ApiError(0, 'offline', typeof e === 'object' && e !== null && 'message' in e ? e.message : undefined);
-  }
-  let data: unknown = null;
-  const text = await res.text();
-  if (text) {
-    try {
-      data = JSON.parse(text);
-    } catch {
-      data = null;
-    }
-  }
-  // The answer's body is taken as the shape the route is known to answer (a boundary).
-  if (res.ok) return data as RunResult | null;
-  const body_ = recordOf(data);
-  const env = body_ && typeof body_.error === 'object' && body_.error ? recordOf(body_.error) : null;
-  const code = env ? env.code : body_ && body_.code;
-  const detail = env ? env.message : body_ && (body_.detail || (typeof body_.error === 'string' ? body_.error : null));
-  throw new ApiError(res.status, code, detail || `the server answered HTTP ${res.status}`);
 }
 
 const randomKey = () => `run-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
@@ -149,16 +86,16 @@ const outcomeUnknown = (e: unknown): boolean => {
 };
 
 /**
- * `api.chatWorkflows(workspace)` reads the person's workflows; `run({workspace, slug, body, key})`
- * starts one; `onDone({kind: 'announced' | 'started', name})` says it started.
+ * `api` reads the person's workflows and starts one; `onDone({kind: 'announced' | 'started', name})` says it started.
  */
-export function createRunFlows({ api, run, onDone = () => {}, newKey = randomKey, now = Date.now, staleMs = STALE_MS }: RunFlowsOptions) {
+export function createRunFlows({ api, onDone = () => {}, newKey = randomKey, now = Date.now, staleMs = STALE_MS }: RunFlowsOptions) {
   const flows = new Map<string, RunFlow>();
 
-  function makeFlow({ workspace, channel, threadRoot }: { workspace: string; channel: string; threadRoot: string | null }): RunFlow {
+  function makeFlow({ integration, workspace, channel, threadRoot }: RunPlace): RunFlow {
     let state: WorkflowRunState = workflowRun.initial;
-    let list: readonly ChatWorkflow[] | null = null;
-    let slug = '';
+    let list: readonly Workflow[] | null = null;
+    let unread: readonly string[] = [];
+    let picked = '';
     let values: Record<string, unknown> = {};
     let error: string | null = null;
     let need: ConnectNeed | null = null;
@@ -170,7 +107,7 @@ export function createRunFlows({ api, run, onDone = () => {}, newKey = randomKey
     let current: RunFlowSnapshot;
     const subscribers = new Set<() => void>();
 
-    const make = (): RunFlowSnapshot => ({ state, list, slug, values, error, need, service, busy: state === 'submitting' || state === 'loading' });
+    const make = (): RunFlowSnapshot => ({ state, list, unread, picked, values, error, need, service, busy: state === 'submitting' || state === 'loading' });
     const emit = () => {
       current = make();
       for (const fn of Array.from(subscribers)) fn();
@@ -183,7 +120,7 @@ export function createRunFlows({ api, run, onDone = () => {}, newKey = randomKey
       state = r.state;
       return r;
     };
-    const workflow = () => (list || []).find((w) => w.slug === slug) || null;
+    const workflow = () => (list || []).find((w) => workflowKey(w) === picked) || null;
 
     async function load() {
       loads += 1;
@@ -193,13 +130,12 @@ export function createRunFlows({ api, run, onDone = () => {}, newKey = randomKey
       need = null;
       emit();
       try {
-        const d = await api.chatWorkflows(workspace);
+        const d = await api.workflows(integration);
         if (mine !== loads || state !== 'loading') return;
-        const found = d ? d.workflows : undefined;
-        const items: readonly ChatWorkflow[] = Array.isArray(found) ? found : [];
-        list = items;
-        const first = items[0];
-        if (!items.some((w) => w.slug === slug)) slug = first ? first.slug : '';
+        list = d.workflows;
+        unread = d.unread;
+        const first = d.workflows[0];
+        if (!workflow()) picked = first ? workflowKey(first) : '';
         move('listed');
       } catch (e) {
         if (mine !== loads || state !== 'loading') return;
@@ -236,7 +172,7 @@ export function createRunFlows({ api, run, onDone = () => {}, newKey = randomKey
       },
       select(next) {
         if (state !== 'ready') return;
-        slug = next;
+        picked = next;
         values = {};
         error = null;
         attempt = null;
@@ -260,8 +196,8 @@ export function createRunFlows({ api, run, onDone = () => {}, newKey = randomKey
           emit();
           return { ok: false, reason: 'invalid' };
         }
-        const body = runBody({ channel, threadId: threadRoot || undefined, input: built.input, name: w.name });
-        const signature = JSON.stringify([w.slug, body]);
+        const body: RunBody = { app: w.app, workflow: w.name, input: built.input, channel, ...(threadRoot ? { threadId: threadRoot } : {}) };
+        const signature = JSON.stringify(body);
         // The same run as one whose answer never came: the same key. Anything else: a new one.
         if (!attempt || attempt.signature !== signature || !attempt.unknown) attempt = { signature, key: newKey(), unknown: false };
         const mine = attempt;
@@ -270,10 +206,10 @@ export function createRunFlows({ api, run, onDone = () => {}, newKey = randomKey
         error = null;
         emit();
         try {
-          const out = await run({ workspace, slug: w.slug, body, key: mine.key });
+          const { posted } = await api.startRun(workspace, integration, body, mine.key);
           attempt = null;
           values = {};
-          if (out && out.posted === false) {
+          if (!posted) {
             move('run_started');
             emit();
             onDone({ kind: 'started', name: w.name });
@@ -320,11 +256,11 @@ export function createRunFlows({ api, run, onDone = () => {}, newKey = randomKey
 
   return {
     /** The flow of a channel or thread: the same one every time it is asked for. */
-    flow({ workspace, channel, threadRoot = null }: { workspace: string; channel: string; threadRoot?: string | null }): RunFlow {
-      const key = `${workspace}\u0000${channel}\u0000${threadRoot || ''}`;
+    flow({ integration, workspace, channel, threadRoot = null }: RunPlace): RunFlow {
+      const key = [integration, workspace, channel, threadRoot || ''].join('\u0000');
       let f = flows.get(key);
       if (!f) {
-        f = makeFlow({ workspace, channel, threadRoot });
+        f = makeFlow({ integration, workspace, channel, threadRoot });
         flows.set(key, f);
       }
       return f;

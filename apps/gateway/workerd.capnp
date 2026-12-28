@@ -56,5 +56,8 @@ const gateway :Workerd.Worker = (
     # (name = "GATEWAY_IDENTITY_KEY", fromEnvironment = "GATEWAY_IDENTITY_KEY"),
     # (name = "GATEWAY_PEERS", text = "<JSON: the gateways this one talks to, see lib/peers/config.mjs>"),
     # (name = "GATEWAY_BOARD_PEERS", text = "<JSON: board to the peer teams that may use it>"),
+    # (name = "GATEWAY_TOOLS_ORIGIN", text = "<https address of the tools server this host runs, see src/tools.js>"),
+    # (name = "TOOLS", service = "tools"), with (name = "tools", external = (address = "<host:port>", http = ())) among the services
+    # (name = "GATEWAY_TOOLS_SECRET", fromEnvironment = "GATEWAY_TOOLS_SECRET"),
   ],
 );

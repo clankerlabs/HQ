@@ -8,6 +8,25 @@ export const agentIdFor = (login, label) => (label ? `${login}.${label}` : login
 /** What an agent's label may be: letters, digits, `_` and `-`, at most 64. */
 export const AGENT_LABEL_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
+/** A GitHub login as a list of managers holds it: lower case. */
+export const MANAGER_LOGIN = /^[a-z0-9][a-z0-9-]{0,38}$/;
+
+/**
+ * The logins of a comma (or space) separated list (`GATEWAY_DEFAULT_MANAGERS`), lower case, each once. What is not a
+ * GitHub login is left out and named in `problems`, so a typo is seen in the log and never makes someone a manager.
+ */
+export function parseManagers(text) {
+  const logins = [];
+  const problems = [];
+  for (const part of String(text ?? "").split(/[,\s]+/)) {
+    const login = part.toLowerCase();
+    if (!login) continue;
+    if (!MANAGER_LOGIN.test(login)) problems.push(login);
+    else if (!logins.includes(login)) logins.push(login);
+  }
+  return { logins, problems };
+}
+
 /** Constant-time comparison of two 64-character hex digests. */
 export function sameHex(a, b) {
   if (typeof a !== "string" || a.length !== b.length || !/^[0-9a-f]{64}$/.test(a)) return false;

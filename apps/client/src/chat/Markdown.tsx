@@ -17,7 +17,7 @@ const HEADINGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const;
 
 function Spans({ spans, me }: { spans: Span[]; me: string | null | undefined }) {
   return spans.map((s, i) => {
-    if (s.type === 'code') return <code key={i} className="border border-border bg-code px-1 font-mono text-[0.85em]">{s.text}</code>;
+    if (s.type === 'code') return <code key={i} className="rounded-(--radius-inline) border border-border bg-code px-1 font-mono text-[0.85em]">{s.text}</code>;
     if (s.type === 'bold') return <strong key={i} className="font-semibold text-foreground">{s.text}</strong>;
     if (s.type === 'italic') return <em key={i}>{s.text}</em>;
     if (s.type === 'link') {
@@ -31,7 +31,7 @@ function Spans({ spans, me }: { spans: Span[]; me: string | null | undefined }) 
       // `me` is my handle: a mention of me stands out from the rest.
       const mine = !!me && String(s.id).toLowerCase() === String(me).toLowerCase();
       return (
-        <span key={i} data-testid="mention" className={cn('px-0.5 font-mono text-[0.9em] font-semibold', mine ? 'bg-primary text-primary-foreground' : 'bg-primary/15 text-primary')}>
+        <span key={i} data-testid="mention" className={cn('rounded-(--radius-inline) px-0.5 font-mono text-[0.9em] font-semibold', mine ? 'bg-primary text-primary-foreground' : 'bg-primary/15 text-primary')}>
           {s.text}
         </span>
       );
@@ -44,7 +44,7 @@ function CodeBlock({ block }: { block: Extract<Block, { type: 'code' }> }) {
   const [copied, copyText] = useCopy();
   const copy = () => copyText(block.text);
   return (
-    <div className="my-1 border border-border bg-code text-foreground">
+    <div className="my-1 rounded-(--radius-control) border border-border bg-code text-foreground">
       <div className="flex items-center justify-between border-b border-border meta px-3 py-1 text-muted-foreground">
         <span>{block.lang || 'code'}</span>
         <button type="button" onClick={copy} className="tap flex items-center gap-1 hover:text-foreground" aria-label="Copy code">

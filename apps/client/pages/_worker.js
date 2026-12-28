@@ -44,7 +44,8 @@
 //      `POST /auth/logout` revokes the token on gateway and clears the
 //      cookie. `GET /auth/config` and `GET /auth/whoami` are forwarded; no
 //      other `/auth/*` path is (token minting and listing are the CLI's) --
-//      `GET /auth/pod` is this worker's own route, job 6.
+//      `GET /auth/pod` is this worker's own route, job 6, and `GET /auth/tools` (the sign-in of the
+//      host's tools server, answered by gateway's `POST /sign-in/authorize`) is job 9.
 //
 //   1. GATE THE APP. Every route but `/login` needs a session: the cookie,
 //      checked with gateway's `GET /auth/whoami` (the verdict cached in
@@ -132,6 +133,11 @@
 //      URL is the client id the service fetches) is gateway's origin and a
 //      404 here.
 //
+//      THE INTEGRATIONS (`/integrations/:name/...`, gateway `src/integrations.js`): what a person reads
+//      and changes at an outside system with that connection. Forwarded exactly like `/w/*`, for the
+//      app's own gateway only. So is what a person does at the tools server the gateway's host runs
+//      (`/tools/...`, gateway `src/tools-person.js`): answering an agent, finishing a sign-in to a service.
+//
 //   8. A BOARD'S OWN FRONTEND. Anybody may build a page for a board on their
 //      own address (gateway `src/frontends.js`). It signs a person in through
 //      THIS app: it sends the browser to `GET /auth/board?board&origin&next`,
@@ -209,6 +215,9 @@ const DEFAULT_SESSION_MAX_AGE_S = 30 * 24 * 60 * 60;
 /** Opening a pod (job 6): this worker's route, gateway's ticket mint, and the pod host's callback. */
 const POD_SIGNIN_PATH = "/auth/pod";
 const POD_TICKET_PATH = "/auth/pod-ticket";
+/** Signing in to the tools server this gateway's host runs (job 9): this worker's route, and gateway's answer to it. */
+const TOOLS_SIGNIN_PATH = "/auth/tools";
+const TOOLS_AUTHORIZE_PATH = "/sign-in/authorize";
 /** Signing in to a board's own frontend (job 8): this worker's page, and where the frontend takes the ticket. */
 const BOARD_SIGNIN_PATH = "/auth/board";
 const FRONTEND_CALLBACK_PATH = "/auth/callback";
@@ -250,6 +259,17 @@ function isWorkspacePath(pathname) {
 }
 function isBoardPath(pathname) {
   return matchesPrefix(pathname, "/b");
+}
+function isIntegrationsPath(pathname) {
+  return matchesPrefix(pathname, "/integrations");
+}
+/** What a person does at the tools server the gateway's host runs (gateway `src/tools-person.js`), with their session. */
+function isToolsPath(pathname) {
+  return matchesPrefix(pathname, "/tools");
+}
+/** Whether gateway answers it: every other path is the app's own. */
+function isApiPath(pathname) {
+  return [isWorkspacePath, isBoardPath, isAuthPath, isConnectPath, isIntegrationsPath, isToolsPath].some((is) => is(pathname));
 }
 function isAuthPath(pathname) {
   return matchesPrefix(pathname, "/auth");
@@ -536,8 +556,8 @@ function safeNextPath(next) {
   const s = typeof next === "string" ? next : "";
   if (!s.startsWith("/") || s.startsWith("//") || s.includes("\\") || /[\u0000-\u001f]/.test(s)) return "/";
   if (s === LOGIN_PATH || s.startsWith(LOGIN_PATH + "/") || s.startsWith(LOGIN_PATH + "?")) return "/";
-  // The two /auth routes that are PAGES to come back to: opening a pod (job 6) and a board's frontend (job 8).
-  if (isAuthPath(s.split("?")[0]) && s.split("?")[0] !== POD_SIGNIN_PATH && s.split("?")[0] !== BOARD_SIGNIN_PATH) return "/";
+  // The /auth routes that are PAGES to come back to: a pod (job 6), a board's frontend (job 8), the tools server (job 9).
+  if (isAuthPath(s.split("?")[0]) && ![POD_SIGNIN_PATH, BOARD_SIGNIN_PATH, TOOLS_SIGNIN_PATH].includes(s.split("?")[0])) return "/";
   // Under /connect only the start link is a navigation to come back to (job 7).
   if (isConnectPath(s.split("?")[0]) && !/^\/connect\/[^/]+\/start$/.test(s.split("?")[0])) return "/";
   return s;
@@ -619,6 +639,37 @@ async function podSignIn(request, url, origin, env) {
   to.searchParams.set("ticket", minted.ticket);
   to.searchParams.set("next", target.pathname + target.search);
   return new Response(null, { status: 302, headers: { location: to.toString(), "cache-control": "no-store" } });
+}
+
+/**
+ * `GET /auth/tools?<an OpenID Connect authorization request>`: the tools server of this gateway's host signs a person
+ * in here (job 9). Gateway holds the request against the one client it knows and says where the browser goes.
+ */
+async function toolsSignIn(request, url, origin) {
+  if (request.method !== "GET") return jsonError(405, "method_not_allowed", "GET only.");
+  const token = sessionToken(request);
+  let ok;
+  try {
+    ok = await hasSession(request, url, origin, token);
+  } catch (e) {
+    return unavailable(e);
+  }
+  if (!ok) return redirectToLogin(url, !!token);
+  const upstream = await fetch(new URL(TOOLS_AUTHORIZE_PATH, origin).toString(), {
+    method: "POST",
+    headers: { authorization: "Bearer " + token, "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify(Object.fromEntries(url.searchParams)),
+    redirect: "manual",
+  });
+  if (upstream.status === 401) {
+    sessionCache.delete(token);
+    return redirectToLogin(url, true);
+  }
+  const body = await upstream.json().catch(() => null);
+  if (upstream.status !== 200 || !body || typeof body.location !== "string") {
+    return jsonError(upstream.status >= 400 && upstream.status < 500 ? upstream.status : 502, refusalCode(body) ?? "sign_in_refused", refusalMessage(body) || "gateway answered HTTP " + upstream.status + " to the sign-in.");
+  }
+  return new Response(null, { status: 302, headers: { location: body.location, "cache-control": "no-store", "referrer-policy": "no-referrer" } });
 }
 
 /** `https://host[:port]` exactly (plain http for this machine only), or "". */
@@ -998,6 +1049,7 @@ async function authRoute(request, url, gateways, env, gw = gateways[0]) {
     if (bare === GATEWAYS_PATH) return gatewaysRoute(request, url, gateways);
     if (bare === POD_SIGNIN_PATH) return podSignIn(request, url, origin, env);
     if (bare === BOARD_SIGNIN_PATH) return boardSignIn(request, url, origin);
+    if (bare === TOOLS_SIGNIN_PATH) return toolsSignIn(request, url, origin);
   }
   const route = AUTH_ROUTES[key];
   if (!route) return jsonError(404, "not_found", "Not an app route: " + request.method + " " + url.pathname);
@@ -1280,7 +1332,7 @@ export default {
     // Gateway ignores a trailing slash, so a rule written for `.../ticket` must also see `.../ticket//`.
     url.pathname = canonicalPath(url.pathname);
     const pathname = url.pathname;
-    const api = isWorkspacePath(pathname) || isBoardPath(pathname) || isAuthPath(pathname) || isConnectPath(pathname);
+    const api = isApiPath(pathname);
 
     // Everything that talks to gateway needs its origin, and a
     // misconfigured one is a loud 500 rather than a redirect loop.
@@ -1300,7 +1352,7 @@ export default {
     const extra = new RegExp("^" + GATEWAY_PREFIX + "/([^/]+)(/.*)?$").exec(pathname);
     if (extra) {
       const rest = extra[2] || "";
-      if (isBoardPath(rest) || isWorkspacePath(rest) || isAuthPath(rest) || isConnectPath(rest)) {
+      if (isApiPath(rest)) {
         const bad = needOrigin();
         if (bad) return bad;
         const gw = GATEWAY_ID.test(extra[1]) ? gateways.find((g) => g.id === extra[1]) : null;

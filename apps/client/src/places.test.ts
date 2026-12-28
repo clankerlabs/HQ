@@ -18,6 +18,12 @@ test('each address is in one place; only the front of a place shows the bar', ()
     '/boards/e2e/access': ['home', false],
     '/search': ['home', false],
     '/settings': ['home', false],
+    '/account/tools/con_1': ['home', false],
+    '/account/return': ['home', false],
+    '/approve/apr_1': ['home', false],
+    '/approve/run/srun_1': ['home', false],
+    '/manage/tools/apps/app_1': ['home', false],
+    '/manage/tools/activity': ['home', false],
     '/inbox': ['inbox', true],
     '/boards/e2e/inbox': ['inbox', true],
     '/work': ['work', true],
@@ -57,5 +63,6 @@ test('the old addresses land where the thing is now', () => {
 test('Work opens on Reviews unless its address names another view', () => {
   assert.equal(workView(''), 'reviews');
   assert.equal(workView('tab=history'), 'history');
+  assert.equal(workView('tab=workflows'), 'workflows');
   assert.equal(workView('tab=nope'), 'reviews');
 });

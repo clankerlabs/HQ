@@ -1,5 +1,5 @@
-// src/app/Settings.tsx -- Settings, behind your name at the top of Home: the account, the connected services
-// (one card per service your agents and this app use with your account), notifications, the appearance, your
+// src/app/Settings.tsx -- Settings, behind your name at the top of Home: the account, the integrations
+// (one card for each your agents and this app use with your account), notifications, the appearance, your
 // teams, and what this app is and whether it is connected. Boards are not here (the board's name at the top
 // of Home is their menu), and neither is an agent (Agents). The consent page's return (`?connected=`,
 // `?connect_error=`) lands here.
@@ -81,7 +81,7 @@ export function Settings() {
           </Section>
 
           <Section title={SETTINGS.appearance}>
-            <Segmented grid label={SETTINGS.appearance} testID="appearance" value={mode} onChange={setMode} options={APPEARANCE_MODES.map((m) => ({ value: m, label: m, icon: MODE_ICON[m] }))} />
+            <Segmented grid label={SETTINGS.appearance} testID="appearance" value={mode} onChange={setMode} options={APPEARANCE_MODES.map((m) => ({ value: m, label: SETTINGS.appearanceModes[m], icon: MODE_ICON[m] }))} />
           </Section>
 
           <GatewaysCard />

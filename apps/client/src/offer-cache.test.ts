@@ -1,4 +1,4 @@
-// src/offer-cache.test.ts -- whether the server offers "Run on <service>" is asked once per
+// src/offer-cache.test.ts -- the integrations the team has are asked for once per
 // app and kept; a failed ask is kept only for a moment and then asked again, instead of
 // meaning "not offered" until the page is reloaded.
 
@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 
 import { createOfferCache } from './offer-cache.ts';
 
-const OFFER = { name: 'clanker-chat', label: 'Workspace', appOnly: true };
+const OFFER = [{ name: 'tools', label: 'Tools' }];
 
 type Offer = typeof OFFER;
 

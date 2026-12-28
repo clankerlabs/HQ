@@ -66,11 +66,11 @@ export function Login() {
       
       <div className="relative flex w-full max-w-sm flex-col gap-6">
         <div className="flex flex-col items-center gap-3 text-center">
-          <img src="/icon.png" alt="" className="size-16 border border-border" />
+          <img src="/icon.png" alt="" className="size-16 rounded-(--radius-panel) border border-border" />
           <h1 className="font-brand text-3xl tracking-wider" data-testid="wordmark">{APP_NAME}</h1>
-          <p className="label text-primary">{`// ${LOGIN.eyebrow}`}</p>
+          <p className="eyebrow text-primary">{LOGIN.eyebrow}</p>
         </div>
-        <div className="flex flex-col gap-4 border border-border border-t-2 border-t-primary bg-card p-6">
+        <div className="flex flex-col gap-4 rounded-(--radius-panel) border border-border border-t-[length:var(--panel-edge,2px)] border-t-[color:var(--panel-edge-color,var(--primary))] bg-card p-6">
           {me ? (
             <div className="flex flex-col gap-3" data-testid="login-signed-in">
               <p className="text-sm text-muted-foreground">
@@ -82,10 +82,10 @@ export function Login() {
             <div className="flex flex-col gap-3">
               <p className="text-sm leading-relaxed text-muted-foreground">{LOGIN.body}</p>
               {error ? (
-                <p role="alert" className=" border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive" data-testid="login-error">{error}</p>
+                <p role="alert" className="rounded-(--radius-control) border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive" data-testid="login-error">{error}</p>
               ) : null}
               {!pending && !ready ? (
-                <p role="alert" className=" border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive" data-testid="login-unavailable">{LOGIN.unavailable}</p>
+                <p role="alert" className="rounded-(--radius-control) border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive" data-testid="login-unavailable">{LOGIN.unavailable}</p>
               ) : null}
               <Button size="lg" data-testid="login-github" onClick={start} disabled={redirecting || pending || !ready}>
                 {redirecting || pending ? <LoaderCircle className="animate-spin" /> : <GithubMark />}

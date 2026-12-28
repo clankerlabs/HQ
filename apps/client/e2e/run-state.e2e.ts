@@ -1,5 +1,5 @@
 // apps/client/e2e/run-state.e2e.ts -- connections and "Run on <service>…" as machines, in a real
-// browser, against a real gateway and the fake service of fake-service.ts: a Connect link
+// browser, against a real gateway and the fake integration of integration.ts: a Connect link
 // pressed is spent until the page is shown again, the return notice says "connected" only when the
 // connections then read agree, a disconnect is busy until a read confirms it, a run in flight
 // survives closing the sheet and crossing the breakpoint, a double tap is one request, a retry after
@@ -17,26 +17,23 @@ import type { Browser, Page } from 'playwright';
 
 import { launchBrowser, startHarness, CLIENT } from './harness.ts';
 import type { Harness } from './harness.ts';
-import { SERVICE, startService } from './fake-service.ts';
-import type { FakeService } from './fake-service.ts';
+import { NAME, declared, pick, startFakeIntegration, started } from './integration.ts';
+import type { FakeIntegration } from './integration.ts';
 
 const WIDE = { width: 1280, height: 860 };
 const PHONE = { width: 390, height: 844 };
 const WAIT = 30000;
-const NAME = SERVICE.name;
 let h: Harness;
 let browser: Browser;
-let svc: FakeService;
+let svc: FakeIntegration;
 
 before(async () => {
   assert.ok(existsSync(path.join(CLIENT, 'dist', 'index.html')), 'build the app first: pnpm run build');
-  svc = await startService();
-  const servers = [{ name: NAME, label: SERVICE.label, url: `${svc.url}/mcp/`, scopes: SERVICE.scopes, appOnly: true, appUrl: `${svc.url}/` }];
+  svc = await startFakeIntegration();
   h = await startHarness({
     gateway: {
       users: { ghp_ada: { login: 'ada', id: 1001 } },
-      settings: { GATEWAY_CONNECT_SERVERS: JSON.stringify(servers) },
-      secrets: { GATEWAY_CONNECT_KEY: '00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff' },
+      ...declared(svc),
     },
   });
   browser = await launchBrowser(chromium);
@@ -50,7 +47,7 @@ after(async () => {
 });
 
 const id = (t: string) => `[data-testid="${t}"]`;
-const RUN_PATH = `**/w/*/connect/${NAME}/workflows/*/run`;
+const RUN_PATH = `**/w/*/integrations/${NAME}/runs`;
 
 async function open(viewport = WIDE) {
   const context = await browser.newContext({ viewport });
@@ -72,7 +69,7 @@ async function form(page: Page) {
 }
 // The dialog is gone for good (its exit animation done), as it is for a person who looks before tapping again.
 const gone = (page: Page) => page.locator('[role="dialog"]').waitFor({ state: 'detached', timeout: WAIT });
-const agents = (page: Page) => page.goto(`${h.appUrl}/settings`).then(() => page.locator(id('connected-services')).waitFor({ timeout: WAIT }));
+const agents = (page: Page) => page.goto(`${h.appUrl}/settings`).then(() => page.locator(id('integrations')).waitFor({ timeout: WAIT }));
 const channel = async (page: Page, viewport?: { width: number; height: number }) => {
   await page.goto(`${h.appUrl}/boards/e2e/c/runs`);
   await page.locator(id('channel-title')).filter({ hasText: '#runs' }).waitFor({ timeout: WAIT });
@@ -162,10 +159,10 @@ test('a double tap on Run is one request, and a retry after an answer that never
     }
     return route.continue();
   });
-  const before = svc.launches.length;
+  const before = started(svc).length;
   await page.locator(id('composer-run-workflow')).click();
   await form(page);
-  await page.locator(id('run-workflow')).selectOption('pr-review');
+  await page.locator(id('run-workflow')).selectOption(pick('pr-review'));
   await page.locator(id('run-field-url')).fill('https://github.com/o/r/pull/9');
   await page.locator(id('run-submit')).dblclick();
   await page.locator(id('run-error')).waitFor({ timeout: WAIT });
@@ -179,10 +176,10 @@ test('a double tap on Run is one request, and a retry after an answer that never
   await gone(page);
   assert.equal(seen.length, 2);
   assert.equal(seen[1], seen[0], 'the retry is the same request');
-  // The service has the key's repeat to answer with the first run (gateway's own half is a follow-up);
-  // this fake service does not, so it started twice: what is asserted is what the app sends.
-  assert.equal(svc.launches.length - before, 2);
-  await page.locator('[data-sonner-toast]').filter({ hasText: 'Started PR review' }).first().waitFor({ timeout: WAIT });
+  // The integration was asked twice with one key, and answered the second with the first run.
+  assert.equal(started(svc).length - before, 2);
+  assert.equal(svc.runs.size, 1, 'one run');
+  await page.locator('[data-sonner-toast]').filter({ hasText: 'Started pr-review' }).first().waitFor({ timeout: WAIT });
   // The next run is another run: another key.
   await page.unroute(RUN_PATH);
   const keys: (string | null)[] = [];
@@ -192,7 +189,7 @@ test('a double tap on Run is one request, and a retry after an answer that never
   });
   await page.locator(id('composer-run-workflow')).click();
   await form(page);
-  await page.locator(id('run-workflow')).selectOption('nightly');
+  await page.locator(id('run-workflow')).selectOption(pick('nightly'));
   await page.locator(id('run-submit')).click();
   await page.locator(id('run-form')).waitFor({ state: 'detached', timeout: WAIT });
   assert.equal(keys.length, 1);
@@ -211,10 +208,10 @@ test('a run on its way survives closing the sheet and crossing to a phone: reope
     await gate;
     return route.continue();
   });
-  const before = svc.launches.length;
+  const before = started(svc).length;
   await page.locator(id('composer-run-workflow')).click();
   await form(page);
-  await page.locator(id('run-workflow')).selectOption('pr-review');
+  await page.locator(id('run-workflow')).selectOption(pick('pr-review'));
   await page.locator(id('run-field-url')).fill('https://github.com/o/r/pull/10');
   await page.locator(id('run-submit')).click();
   await page.waitForFunction(() => /Starting/i.test(document.querySelector('[data-testid="run-submit"]')?.textContent || ''));
@@ -238,10 +235,10 @@ test('a run on its way survives closing the sheet and crossing to a phone: reope
   assert.equal(await page.locator(id('run-field-url')).inputValue(), 'https://github.com/o/r/pull/10');
   assert.equal(calls, 1, 'one request all along');
   release();
-  await page.locator('[data-sonner-toast]').filter({ hasText: 'Started PR review' }).first().waitFor({ timeout: WAIT });
+  await page.locator('[data-sonner-toast]').filter({ hasText: 'Started pr-review' }).first().waitFor({ timeout: WAIT });
   await page.locator(id('run-form')).waitFor({ state: 'detached', timeout: WAIT });
-  assert.equal(svc.launches.length - before, 1, 'one run');
-  assert.equal(await page.locator('[data-sonner-toast]').filter({ hasText: 'Started PR review' }).count(), 1, 'said once');
+  assert.equal(started(svc).length - before, 1, 'one run');
+  assert.equal(await page.locator('[data-sonner-toast]').filter({ hasText: 'Started pr-review' }).count(), 1, 'said once');
   await context.close();
 });
 

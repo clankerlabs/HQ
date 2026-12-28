@@ -25,8 +25,8 @@
 # primitives set ('unsafe-inline' for styles only); people's GitHub pictures
 # (img-src avatars.githubusercontent.com); gateway and its socket on THIS
 # origin, because the worker proxies them (connect-src 'self'); GitHub sign-in
-# is a top-level navigation to github.com and back, not a frame, a form or a
-# fetch, so nothing else is listed.
+# is a top-level navigation to github.com and back, not a frame or a fetch; the one
+# form that leaves is the team's app for GitHub (src/app/TeamApp.tsx), so github.com is in form-action.
 #
 # The app frames nothing (`frame-src 'none'`) and
 # stays unframeable itself (X-Frame-Options DENY, frame-ancestors 'none').
@@ -41,7 +41,7 @@
   Referrer-Policy: strict-origin-when-cross-origin
   Strict-Transport-Security: max-age=31536000; includeSubDomains
   Content-Security-Policy: script-src 'self'; frame-src 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'
-  Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://avatars.githubusercontent.com; font-src 'self' data:; connect-src 'self'; frame-src 'none'; object-src 'none'; form-action 'self'
+  Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://avatars.githubusercontent.com; font-src 'self' data:; connect-src 'self'; frame-src 'none'; object-src 'none'; form-action 'self' https://github.com
 
 # Everything else -- the HTML shell, the icon, the manifest, the font -- is
 # `no-cache`: revalidated on every use, because Cloudflare's edge cache is not purged

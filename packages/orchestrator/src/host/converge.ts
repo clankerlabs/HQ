@@ -22,6 +22,13 @@ import {
   type GatewayEnv,
 } from "./gateway.js";
 import {
+  TOOLS_CONTAINERS,
+  TOOLS_NAME_BEFORE,
+  renderToolsSection,
+  toolsNameGone,
+  withToolsServices,
+} from "./tools.js";
+import {
   GATEWAY_APP_PORT,
   GATEWAY_CLUSTER_DEFAULT_PORT,
   GATEWAY_COMPOSE_PROJECT,
@@ -81,6 +88,8 @@ export interface ConvergeInput {
   gatewayRemoteRoute: string;
   /** `packages/orchestrator/host/traefik.app.yml` — the web app's route template; rendered only when the host serves the app (`gateway.app.serve: host`). */
   appRoute: string;
+  /** `packages/orchestrator/host/docker-compose.tools.yml` — the tools server's services; added to the gateway's file only on a host that has one (`gateway.tools`, host/tools.ts). */
+  toolsCompose: string;
   /** gateway's env values (host/gateway.ts). REQUIRED when `spec.gateway` is set, REFUSED otherwise. */
   gatewayEnv?: GatewayEnv;
   /**
@@ -567,20 +576,26 @@ tailscale set --ssh=false 2>/dev/null || true
     parts.push(
       renderGatewaySection({
         spec,
-        compose: renderGatewayCompose(
-          input.gatewayCompose,
-          hostGatewayImage(spec),
-          servesApp,
-          spec.gateway.cluster
-            ? (spec.gateway.cluster.port ?? GATEWAY_CLUSTER_DEFAULT_PORT)
-            : undefined,
-          spec.gateway.identity !== undefined,
-          input.machine?.model,
+        compose: withToolsServices(
+          spec,
+          renderGatewayCompose(
+            input.gatewayCompose,
+            hostGatewayImage(spec),
+            servesApp,
+            spec.gateway.cluster
+              ? (spec.gateway.cluster.port ?? GATEWAY_CLUSTER_DEFAULT_PORT)
+              : undefined,
+            spec.gateway.identity !== undefined,
+            input.machine?.model,
+            spec.gateway.tools !== undefined,
+          ),
+          input.toolsCompose,
         ),
         secretFiles: gatewaySecretFiles(
           input.gatewayEnv,
           spec.gateway.cluster !== undefined,
           spec.gateway.identity !== undefined,
+          spec.gateway.tools !== undefined,
         ),
         route: renderGatewayRoute(spec, input.gatewayRoute),
         ...(appRoutedByTraefik(spec)
@@ -603,12 +618,12 @@ tailscale set --ssh=false 2>/dev/null || true
 # VOLUME stays (\`docker volume rm gateway_gateway-data\` does that, by hand).
 rm -rf "$DIR/gateway-secrets" "$DIR/.gateway-next"
 rm -f "$DIR/dynamic/app.yml" "$DIR/gateway.env" "$DIR/docker-compose.gateway.yml"
-docker rm -f gateway >/dev/null 2>&1 || true
-cat > "$DIR/dynamic/gateway.yml.next" <<'${EOF_MARK}'
+docker rm -f ${["gateway", ...TOOLS_CONTAINERS].join(" ")} >/dev/null 2>&1 || true
+${TOOLS_NAME_BEFORE}cat > "$DIR/dynamic/gateway.yml.next" <<'${EOF_MARK}'
 ${route.replace(/\n$/, "")}
 ${EOF_MARK}
 mv -f "$DIR/dynamic/gateway.yml.next" "$DIR/dynamic/gateway.yml"
-`);
+${toolsNameGone(spec)}`);
   } else {
     parts.push(`
 # ── gateway: none declared — make sure none runs ───────────────────────────
@@ -617,8 +632,8 @@ mv -f "$DIR/dynamic/gateway.yml.next" "$DIR/dynamic/gateway.yml"
 # removing a block is not deleting a workspace's history (\`docker volume rm
 # gateway_gateway-data\` does that, by hand).
 rm -rf "$DIR/gateway-secrets"
-rm -f "$DIR/dynamic/gateway.yml" "$DIR/dynamic/app.yml" "$DIR/gateway.env" "$DIR/docker-compose.gateway.yml"
-docker rm -f gateway >/dev/null 2>&1 || true
+${TOOLS_NAME_BEFORE}${toolsNameGone(spec)}rm -f "$DIR/dynamic/gateway.yml" "$DIR/dynamic/app.yml" "$DIR/gateway.env" "$DIR/docker-compose.gateway.yml"
+docker rm -f ${["gateway", ...TOOLS_CONTAINERS].join(" ")} >/dev/null 2>&1 || true
 `);
   }
 
@@ -701,7 +716,7 @@ export function renderGatewaySection(input: {
     hostImageSigner(input.spec),
   );
   const pull = machineImage
-    ? `if ! ( cd "$GW_NEXT" && docker image inspect "$(${compose} config --images | head -n 1)" >/dev/null 2>&1 ); then
+    ? `if ! ( cd "$GW_NEXT" && docker image inspect "$(${compose} config --images gateway | head -n 1)" >/dev/null 2>&1 ); then
   GW_PULLED=no
 fi
 `
@@ -726,6 +741,16 @@ fi
 `
       }if [ -n "\${GW_SIGNED:-}" ]; then echo "gateway: the release is $GW_SIGNED"; fi
 `;
+  // Pulled with the gateway's own image, before anything is replaced. It is not of this image pipeline: its
+  // digest is in the host spec's default, so what runs is what the engine was tried with.
+  const tools = input.spec.gateway!.tools;
+  const toolsPull = tools
+    ? `docker image inspect ${shellQuote(tools.image)} >/dev/null 2>&1 || docker pull --quiet ${shellQuote(tools.image)} || GW_PULLED=no
+`
+    : "";
+  const running = tools
+    ? `$([ "$(docker inspect ${["gateway", ...TOOLS_CONTAINERS].join(" ")} --format '{{ .State.Running }}' 2>/dev/null | grep -c true)" = ${TOOLS_CONTAINERS.length + 1} ] && echo true || true)`
+    : `$(docker inspect gateway --format '{{ .State.Running }}' 2>/dev/null || true)`;
   const secretWrites = input.secretFiles
     .map(
       (f) => `cat > "$GW_NEXT/gateway-secrets/${f.name}" <<'${EOF_MARK}'
@@ -791,16 +816,16 @@ ${input.compose.replace(/\n$/, "")}
 ${EOF_MARK}
 echo "gateway-rollout: staged"
 GW_PULLED=yes
-${pull}if [ "$GW_PULLED" != yes ]; then
+${pull}${toolsPull}if [ "$GW_PULLED" != yes ]; then
   rm -rf "$GW_NEXT"
   echo "gateway-rollout: current"
   echo "::error::gateway: ${machineImage ? `the image is not on this machine (build it with hq host images --host ${input.spec.id})` : "the image was not pulled, or its signature was refused (above)"}; nothing was changed and the running release keeps serving" >&2
   exit 1
 fi
-${renderClusterGuard(input.spec)}GW_IMAGE_REF=$(cd "$GW_NEXT" && ${compose} config --images | head -n 1)
+${renderClusterGuard(input.spec)}GW_IMAGE_REF=$(cd "$GW_NEXT" && ${compose} config --images gateway | head -n 1)
 GW_ENV_SHA=$(cat ${shaFiles} | sha256sum | cut -d' ' -f1)
 GW_HAVE_SHA=$(docker inspect gateway --format '{{ index .Config.Labels "net.clanker.factory/env-sha256" }}' 2>/dev/null || true)
-GW_HAVE_RUNNING=$(docker inspect gateway --format '{{ .State.Running }}' 2>/dev/null || true)
+GW_HAVE_RUNNING=${running}
 GW_WANT_IMAGE=$(docker image inspect "$GW_IMAGE_REF" --format '{{ .Id }}' 2>/dev/null || true)
 GW_HAVE_IMAGE=$(docker inspect gateway --format '{{ .Image }}' 2>/dev/null || true)
 GW_HAVE_REF=$(docker inspect gateway --format '{{ .Config.Image }}' 2>/dev/null || true)
@@ -883,10 +908,10 @@ fi
 # on-host name is dynamic/gateway.yml, never the fleet file). Written once
 # gateway answers, so the hostname never routes to a container that is not
 # up.
-cat > "$DIR/dynamic/gateway.yml" <<'${EOF_MARK}'
+${TOOLS_NAME_BEFORE}cat > "$DIR/dynamic/gateway.yml" <<'${EOF_MARK}'
 ${input.route.replace(/\n$/, "")}
 ${EOF_MARK}
-${renderAppSection(input.spec, input.appRoute)}`;
+${toolsNameGone(input.spec)}${renderAppSection(input.spec, input.appRoute)}${renderToolsSection(input.spec)}`;
 }
 
 /**

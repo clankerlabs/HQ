@@ -27,6 +27,28 @@ the engine, the image sources, the actions) are the ones a release changes. Keep
 `.devcontainer/`, `orchestrator.config.ts`) out of the orchestrator's directories so a merge never
 has to touch them.
 
+## 3.11.0: connected apps, tools and workflows, and a neutral look
+
+Your team can connect the services it uses and run workflows from the web app ([Integrations](docs/integrations.md)). It is
+off until you choose it: one line in the host spec, `gateway.tools.host`, runs a tools server on your own host, or
+`integrations:` in the fleet file lists one that runs elsewhere. Both need the gateway image of this release, so move the
+engine pin (`hq fleet bump`), build the images, set `gateway.imageTag` to `v3.11.0`, and add either only then.
+People connect accounts, answer an agent that asks for approval, and manage the apps (who may use one, schedules, webhooks,
+code, what was used) in HQ's own web app. They sign in wherever the service has a sign-in. `hq host up` makes the secrets the
+tools server needs, and every pod's agents have it with no line in a dev-container file.
+
+- **Everyone connects their services once more.** A connection made by an earlier gateway to a server of `agents.http`
+  ends, and Settings asks the person to connect it again.
+- **`integrations[].mcp` is gone.** It was in the source for a short time: `api` is the only address now.
+- **A neutral look.** The web app's default look, the `hq` brand pack, is now plain greys, light and dark, with round
+  corners, labels in normal case and a grey icon. Your own brand pack looks as it did: the new tokens for corners, sizes
+  and marks are optional, and a pack that does not set them stays square ([Brand packs](apps/client/brands/README.md)).
+  To keep the old look of `hq`, copy that folder from 3.9.0 to a new name in `apps/client/brands/` and name it in
+  `replica.json` `brand.id`.
+- **Pods copy no library skills at start.** The base image no longer has `factory-pod-library`: a pod's skills are the ones
+  in its repositories and in your HQ. `hq container provision` moves a pod to the new image.
+- **There is no 3.10.0.** What it was to hold is in this release.
+
 ## 3.9.0: a simpler web app, with alerts on a closed phone
 
 Nothing in your files has to change. To get the new web app on your host, move the engine pin (`hq fleet bump`), let

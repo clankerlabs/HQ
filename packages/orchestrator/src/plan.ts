@@ -169,6 +169,8 @@ export function podMemberVolumes(
   ];
 }
 
+type ReservedBy = "its gateway" | "the app it serves" | "its tools server";
+
 /**
  * Hostnames the HOST serves itself and no container may render: today the
  * gateway's (`gateway.host`, a protected CNAME + a Traefik router the host
@@ -181,11 +183,11 @@ export function podMemberVolumes(
  * The reserved names with what holds each: the gateway's, and on a host that
  * serves the web app itself (`gateway.app.serve: host`) the app's too — the
  * host has a router for it, and a container that claimed the name would be
- * handed everyone's sign-in.
+ * handed everyone's sign-in. So is the tools server's (`gateway.tools.host`).
  */
 function reservedNames(
   host: HostSpec,
-): { hostname: string; what: "its gateway" | "the app it serves" }[] {
+): { hostname: string; what: ReservedBy }[] {
   if (!host.gateway) return [];
   return [
     { hostname: host.gateway.host.toLowerCase(), what: "its gateway" },
@@ -197,6 +199,14 @@ function reservedNames(
           },
         ]
       : []),
+    ...(host.gateway.tools
+      ? [
+          {
+            hostname: host.gateway.tools.host.toLowerCase(),
+            what: "its tools server" as const,
+          },
+        ]
+      : []),
   ];
 }
 
@@ -204,7 +214,7 @@ export class ReservedHostnameError extends Error {
   constructor(
     readonly hostname: string,
     readonly host: string,
-    what: "its gateway" | "the app it serves" = "its gateway",
+    what: ReservedBy = "its gateway",
   ) {
     super(
       `hostname \`${hostname}\` is reserved by host \`${host}\` (${what}) — no container may claim it; pick a different user/template or move gateway`,

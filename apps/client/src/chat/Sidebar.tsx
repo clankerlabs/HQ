@@ -50,12 +50,12 @@ function Section({ label, onAdd, addLabel, testID, children }: SectionProps) {
   );
 }
 
-/** A count the way the language writes it: `[ 3 ]`, pink when it is for me. */
+/** A count, between the pack's marks (`[ 3 ]`), in the accent when it is for me. */
 function Count({ n, hot, testID }: { n: number; hot?: boolean; testID: string }) {
   if (!n) return null;
   return (
-    <span data-testid={testID} className={cn('ml-auto shrink-0 font-mono text-[11px] font-semibold tabular-nums', hot ? 'text-primary' : 'text-subtle-foreground')}>
-      {`[ ${n} ]`}
+    <span data-testid={testID} className={cn('count ml-auto shrink-0 font-meta text-[11px] font-semibold tabular-nums', hot ? 'text-primary' : 'text-subtle-foreground')}>
+      {n}
     </span>
   );
 }
@@ -102,7 +102,7 @@ function Row({ testID, avatar, title, sub, unread = 0, hot = 0, active, muted, o
 }
 
 function Glyph({ children }: { children?: ReactNode }) {
-  return <span className="flex size-10 shrink-0 items-center justify-center border border-border bg-secondary text-subtle-foreground">{children}</span>;
+  return <span className="flex size-10 shrink-0 items-center justify-center rounded-(--radius-control) border border-border bg-secondary text-subtle-foreground">{children}</span>;
 }
 
 export function Sidebar({ full }: { full?: boolean }) {
@@ -128,7 +128,7 @@ export function Sidebar({ full }: { full?: boolean }) {
     <div className={cn('flex h-full min-h-0 flex-col bg-sidebar', full ? 'w-full' : 'w-[320px] shrink-0 border-r')} data-testid="sidebar">
       <header className="flex flex-col gap-3 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3">
         <div className="flex items-center gap-3">
-          <button type="button" onClick={() => navigate(board ? boardPath(board) : '/')} className="flex min-h-11 shrink-0 items-center" data-testid="wordmark-link" aria-label={`${APP_NAME} home`}>
+          <button type="button" onClick={() => navigate(board ? boardPath(board) : '/')} className="flex min-h-11 min-w-11 shrink-0 items-center" data-testid="wordmark-link" aria-label={`${APP_NAME} home`}>
             <span className="font-brand text-xl tracking-wider" data-testid="wordmark">{APP_NAME}</span>
           </button>
           <span className="ml-auto flex min-w-0 items-center">
@@ -137,7 +137,7 @@ export function Sidebar({ full }: { full?: boolean }) {
         </div>
         <div className="label flex items-center gap-2 text-muted-foreground">
           <Dot status={live.live ? 'active' : 'away'} />
-          <span className="truncate" data-testid="sidebar-live">{live.live ? 'live' : 'connecting'}</span>
+          <span className="truncate" data-testid="sidebar-live">{live.live ? 'Live' : 'Connecting'}</span>
           <button type="button" onClick={() => navigate('/settings')} aria-label={CHAT.settings} title={CHAT.settings} aria-current={path === '/settings' ? 'page' : undefined} data-testid="open-settings" className={cn('ml-auto -mr-2 flex min-h-11 min-w-0 items-center gap-2 px-2 normal-case tracking-normal hover:text-foreground', path === '/settings' && 'text-primary')}>
             <span className="truncate">{me ? `@${me}` : CHAT.settings}</span>
             <Settings className="size-4 shrink-0" />
@@ -158,7 +158,7 @@ export function Sidebar({ full }: { full?: boolean }) {
 
       <nav className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain py-3">
         {q ? (
-          <button type="button" data-testid="search-all" onClick={search} className="mx-4 flex items-center gap-2 border border-border px-3 py-2.5 text-left text-sm hover:bg-accent">
+          <button type="button" data-testid="search-all" onClick={search} className="mx-4 flex items-center gap-2 rounded-(--radius-control) border border-border px-3 py-2.5 text-left text-sm hover:bg-accent">
             <Search className="size-4 text-primary" />
             <span className="truncate">{CHAT.searchAll(query.trim())}</span>
           </button>
@@ -182,7 +182,7 @@ export function Sidebar({ full }: { full?: boolean }) {
                   avatar={<Who id={g.id} size="size-10" status={g.state} />}
                   title={title}
                   sub={[needsSignIn ? null : CHAT.agentStatus[g.state] || g.state, kind && kind !== title ? kind : null].filter(Boolean).join(' · ')}
-                  extra={needsSignIn ? <span className="label shrink-0 border border-warning/60 px-1 text-warning">{CHAT.signInNeeded}</span> : null}
+                  extra={needsSignIn ? <span className="label shrink-0 rounded-(--radius-control) border border-warning/60 px-1 text-warning">{CHAT.signInNeeded}</span> : null}
                   active={open === channel}
                   unread={store.unreadOf(state, channel)}
                   onPress={() => go(channel)}
@@ -195,7 +195,8 @@ export function Sidebar({ full }: { full?: boolean }) {
           {sb.agentChannels.length ? (
             <button type="button" data-testid="browse" onClick={() => setBrowsing(!browsing)} aria-expanded={browsing} className="label flex h-10 items-center gap-2 px-4 text-muted-foreground hover:bg-accent/60">
               <ChevronRight className={cn('size-4 transition-transform', browsing && 'rotate-90')} />
-              {`${CHAT.otherAgents} [ ${sb.agentChannels.length} ]`}
+              {CHAT.otherAgents}
+              <span className="count">{sb.agentChannels.length}</span>
             </button>
           ) : null}
           {browsing || q

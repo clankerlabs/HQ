@@ -112,7 +112,7 @@ in_use() {
       NR == 1 { next }
       { pid[NR] = $1; up[$1] = $2; tty[$1] = ($3 != -1); age[$1] = $4; a = $0; sub(/^ *[0-9]+ +[0-9]+ +-?[0-9]+ +[0-9]+ +/, "", a); args[$1] = a }
       # The programs `factory-start` keeps in windows of their own, run by name or through a shell.
-      function own(a) { return a ~ /^([^ ]*\/)?((ba|da)?sh +)?([^ ]*\/)?factory-(auto-sync|watchdog|pod-library)( |$)/ }
+      function own(a) { return a ~ /^([^ ]*\/)?((ba|da)?sh +)?([^ ]*\/)?factory-(auto-sync|watchdog)( |$)/ }
       # What only waits is not work (the script that waits still is), and nor is a chat runner between two starts:
       # the coding agent it starts for a message is a program of its own.
       function idle(a) { return a ~ /^([^ ]*\/)?sleep( |$)/ || a ~ / agent run --harness / || a ~ / agent clear --name / }

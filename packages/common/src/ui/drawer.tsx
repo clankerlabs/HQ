@@ -18,13 +18,13 @@ function DrawerContent({
       <DrawerPrimitive.Content
         data-slot="drawer-content"
         className={cn(
-          "group/drawer-content fixed inset-x-0 bottom-0 z-50 mt-24 flex max-h-[85dvh] flex-col -2xl border-t bg-popover text-popover-foreground outline-none",
+          "group/drawer-content fixed inset-x-0 bottom-0 z-50 mt-24 flex max-h-[85dvh] flex-col rounded-t-(--radius-panel) border-t bg-popover text-popover-foreground outline-none",
           "pb-[env(safe-area-inset-bottom)]",
           className,
         )}
         {...props}
       >
-        <div className="mx-auto mt-2 h-1 w-10 shrink-0 bg-dim" />
+        <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-(--radius-pill) bg-dim" />
         {children}
       </DrawerPrimitive.Content>
     </DrawerPrimitive.Portal>

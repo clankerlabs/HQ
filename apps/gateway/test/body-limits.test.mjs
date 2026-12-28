@@ -121,7 +121,9 @@ const READERS = {
   "index.js": "the entry point's `boundedBody`, and the hook ingress's own count",
   "boards.js": "BOARD_BODY_MAX_BYTES (toService)",
   "peers.js": "MEMBERSHIP_BODY_MAX_BYTES (the membership question; a peer's board call is bounded by toService)",
-  "workflows.js": "the entry point's JSON limit, and INPUT_MAX_BYTES",
+  "integrations.js": "the entry point's JSON limit, and INPUT_MAX_BYTES",
+  "tools.js": "the entry point's JSON limit",
+  "tools-person.js": "the entry point's JSON limit, and MAX_QUERY for a callback's",
   "util.js": "it is the limit: `boundedBody` reads no further than it allows",
 };
 test("every file that reads a request body is bounded, and a new one has to say how", () => {

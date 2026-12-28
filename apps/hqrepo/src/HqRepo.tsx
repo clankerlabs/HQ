@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ArrowUpRight, Bell, BookOpen, Check, CircleDot, Copy, GitFork, Lock, MessageCircle, Network, Scale, ShieldCheck, Star, Tag, UserCheck } from "lucide-react";
+import { ArrowUpRight, Bell, BookOpen, Check, CircleDot, Copy, GitFork, Lock, MessageCircle, Network, Plug, Scale, ShieldCheck, Star, Tag, UserCheck, Workflow } from "lucide-react";
 import Wordmark from "./Wordmark";
 import Stage from "./Stage";
 import RepoMap from "./RepoMap";
@@ -110,6 +110,14 @@ const TEAM = [
   { icon: MessageCircle, title: "People and agents together", text: "Tasks are claimed and finished on the board. When an agent needs permission it asks in the thread, and only its owner can answer." },
   { icon: CircleDot, title: "Several agents in one pod", text: "Claude Code, Codex and Antigravity can work side by side, each as its own agent in the app." },
   { icon: Network, title: "A cluster as you grow", text: "One gateway can run on several hosts with the same boards and the same public name. When one host stops, the others keep serving." },
+];
+
+const APPS = [
+  { icon: Plug, title: "Connect with a click", text: "Press Connect and sign in at the service: GitHub, Google, Slack, Notion, Linear and many more. For the few that only have a key, you type it once and it stays on your server." },
+  { icon: ShieldCheck, title: "Your agents get them too", text: "One press covers you and your agents. They act as you, with the apps you choose, and never hold your keys." },
+  { icon: UserCheck, title: "You approve what matters", text: "When a tool needs a yes, you see all that the agent wants to send, and only you can allow it." },
+  { icon: Workflow, title: "Workflows", text: "Start one from a channel, follow it, stop it, or put it on a schedule. A service can start one too." },
+  { icon: Lock, title: "A manager decides", text: "Accounts are shared or each person's own. Pick who may use each app, and see what was used." },
 ];
 
 const JOIN = [
@@ -325,6 +333,7 @@ export default function HqRepo() {
           <a href="#path">Get started</a>
           <a href="#inside">Inside</a>
           <a href="#start">Your server</a>
+          <a href="#apps">Apps</a>
           <a href="#community">Community</a>
         </nav>
         <a className="hq-button hq-button-small" href={REPO_URL} target="_blank" rel="noreferrer">
@@ -456,8 +465,17 @@ export default function HqRepo() {
           <Cards code="TEAM" items={TEAM} />
         </section>
 
+        <section className="hq-section hq-reveal" id="apps">
+          <Heading n="07" kicker="apps" title="Your team's apps, for people and agents.">
+            <p>
+              One line in the host's file runs a tools server on your own machine. Everything else happens in the web app, where everyone is already signed in.
+            </p>
+          </Heading>
+          <Cards code="APP" items={APPS} />
+        </section>
+
         <section className="hq-section hq-reveal hq-community" id="community">
-          <Heading n="07" kicker="community" title="What should HQ do next?">
+          <Heading n="08" kicker="community" title="What should HQ do next?">
             <p>
               Found a bug? Missing something? Built something cool with it? Open an issue. Every issue is read,
               and fixes land in the next release.
@@ -476,7 +494,7 @@ export default function HqRepo() {
         </section>
 
         <section className="hq-section hq-reveal hq-ships">
-          <Heading n="08" kicker="releases" title="Upgrading is one merge." />
+          <Heading n="09" kicker="releases" title="Upgrading is one merge." />
           <div className="hq-ship-grid">
             {SHIPS.map(({ icon: Icon, title, text }, i) => (
               <div key={title} className="hq-ship">
@@ -491,7 +509,7 @@ export default function HqRepo() {
 
         <section className="hq-outro hq-reveal">
           <div className="hq-outro-copy">
-            <p className="hq-kicker"><b>08</b>your turn</p>
+            <p className="hq-kicker"><b>09</b>your turn</p>
             <h2>Go build your HQ.</h2>
             <p>Install it, set up one repository, and give your agents a home. A server and a team can come later.</p>
             <div className="hq-actions">

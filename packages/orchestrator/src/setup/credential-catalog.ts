@@ -121,8 +121,13 @@ function credentialRows(spec: HostSpec): Map<string, Credential> {
       put(spec.gateway.connectKeyFrom, {
         method: "engine",
         what: "the key connected credentials are encrypted under (optional)",
-        how: `\`hq secrets rotate GATEWAY_CONNECT_KEY --host ${id} --yes\` mints it; leave it out and Connect stays off`,
+        how: `\`hq secrets rotate GATEWAY_CONNECT_KEY --host ${id} --yes\` mints it, and \`hq host up\` does for a host with \`gateway.tools\`; leave it out and Connect stays off`,
       });
+    put(spec.gateway.tools?.secretFrom, {
+      method: "engine",
+      what: "the secret the gateway and its tools server share",
+      how: "`hq host up` makes it; nothing is printed",
+    });
     if (!spec.gateway.remote)
       put(spec.gateway.edgeSecretFrom, {
         method: "engine",

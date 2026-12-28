@@ -69,6 +69,7 @@ describe("schemas/factory-fleet.v1.json", () => {
       "discover",
       "host",
       "hosts",
+      "integrations",
       "place",
       "pod",
       "policy",

@@ -97,7 +97,7 @@ function NewTaskForm({ onDone }: { onDone: () => void }) {
           data-testid="new-task-channel"
           value={channel}
           onChange={(e) => setChannel(e.target.value)}
-          className="h-11 w-full border border-input bg-background px-3 text-sm"
+          className="h-11 w-full rounded-(--radius-control) border border-input bg-background px-3 text-sm"
         >
           {channels.map((c) => (
             <option key={c} value={c}>{`#${c}`}</option>

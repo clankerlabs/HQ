@@ -395,7 +395,7 @@ export function Composer({ channel, re = null, placeholder, autoFocus, testID = 
       }}
     >
       {options.length ? (
-        <div className="absolute inset-x-3 bottom-full z-20 mb-1 border border-border border-t-2 border-t-primary bg-popover sm:inset-x-4" data-testid={mode === 'slash' ? 'slash-menu' : 'mention-menu'} role="listbox">
+        <div className="absolute inset-x-3 bottom-full z-20 mb-1 overflow-clip rounded-(--radius-panel) border border-border border-t-[length:var(--panel-edge,2px)] border-t-[color:var(--panel-edge-color,var(--primary))] bg-popover sm:inset-x-4" data-testid={mode === 'slash' ? 'slash-menu' : 'mention-menu'} role="listbox">
           {options.map((opt, i) => (
             <button
               type="button"
@@ -430,7 +430,7 @@ export function Composer({ channel, re = null, placeholder, autoFocus, testID = 
           {pending.map((p) => (
             <div
               key={p.key}
-              className={cn('flex max-w-56 items-center gap-1.5 border px-1.5 py-1', p.status === 'failed' ? 'border-destructive text-destructive' : 'border-border')}
+              className={cn('flex max-w-56 items-center gap-1.5 rounded-(--radius-control) border px-1.5 py-1', p.status === 'failed' ? 'border-destructive text-destructive' : 'border-border')}
               data-testid={`pending-${p.name}`}
               data-status={p.status}
               title={p.error || `${p.name} · ${sizeOf(p.size)}`}
@@ -461,8 +461,8 @@ export function Composer({ channel, re = null, placeholder, autoFocus, testID = 
           <Button type="button" size="icon" variant="ghost" onClick={cancelNote} aria-label={CHAT.voiceCancel} data-testid={`${testID}-voice-cancel`} className="size-11 shrink-0 text-destructive">
             <X className="size-5" />
           </Button>
-          <div className="flex min-h-11 min-w-0 flex-1 items-center gap-2 border border-destructive/60 bg-card px-3">
-            <span className="size-2.5 shrink-0 animate-pulse bg-destructive" />
+          <div className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-(--radius-control) border border-destructive/60 bg-card px-3">
+            <span className="size-2.5 shrink-0 rounded-(--radius-pill) animate-pulse bg-destructive" />
             <span className="shrink-0 font-mono text-sm tabular-nums">{clock(recording.ms)}</span>
             <span className="min-w-0 flex-1 truncate text-sm text-subtle-foreground italic" data-testid={`${testID}-voice-words`}>{recording.words || CHAT.voiceListening}</span>
           </div>
@@ -534,7 +534,7 @@ export function Composer({ channel, re = null, placeholder, autoFocus, testID = 
           aria-label={placeholder}
           autoFocus={autoFocus}
           enterKeyHint={coarse ? 'enter' : 'send'}
-          className="max-h-[168px] min-h-11 min-w-0 flex-1 resize-none border border-input bg-card px-3 py-2.5 text-base leading-6 outline-none placeholder:text-dim focus:border-primary md:text-[15px]"
+          className="max-h-[168px] min-h-11 min-w-0 flex-1 resize-none rounded-(--radius-control) border border-input bg-card px-3 py-2.5 text-base leading-6 outline-none placeholder:text-dim focus:border-primary md:text-[15px]"
         />
         {dictateOk ? (
           <Button
@@ -593,7 +593,7 @@ export function Composer({ channel, re = null, placeholder, autoFocus, testID = 
               offered && { id: 'run', label: CHAT.runWorkflow, icon: Play, run: () => { setPlusOpen(false); setRunOpen(true); } },
             ].filter((it): it is PlusItem => !!it)}
           />
-          {offered ? <RunSheet open={runOpen} onOpenChange={setRunOpen} channel={channel} threadRoot={re} service={offered.label} host={offered.host} /> : null}
+          {offered ? <RunSheet open={runOpen} onOpenChange={setRunOpen} channel={channel} threadRoot={re} offered={offered} /> : null}
         </>
       ) : null}
       {!coarse ? (

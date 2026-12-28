@@ -163,7 +163,7 @@ export function GatewaysCard() {
   return (
     <Section title={GATEWAYS.title} testID="gateways">
       <p className="text-sm text-subtle-foreground">{GATEWAYS.body}</p>
-      <ul className="flex flex-col divide-y divide-border border border-border">
+      <ul className="flex flex-col divide-y divide-border overflow-clip rounded-(--radius-panel) border border-border">
         {gateways.map((g) => {
           const on = g.home || g.signedIn;
           return (

@@ -22,7 +22,7 @@ import type { Browser, BrowserContext, Locator, Page } from 'playwright';
 
 import { CLIENT, launchBrowser, startHarness } from './harness.ts';
 import type { Harness } from './harness.ts';
-import { SERVICE, startService } from './fake-service.ts';
+import { ASK, KEYS, MADE, NAME, WAYS, declared, pick, startFakeIntegration } from './integration.ts';
 import { refuse, servers, startIssuer } from './issuer.ts';
 import { auditPhone } from './phone-audit.ts';
 
@@ -32,7 +32,6 @@ const PHONE = { viewport: { width: WIDTH, height: HEIGHT }, deviceScaleFactor: 2
 const KEYBOARD = { width: WIDTH, height: HEIGHT - 424 }; // the visible height with the keyboard up
 const OUT = path.resolve(CLIENT, '..', '..', '.local', 'screens', process.argv[2] || 'after');
 const HOME = 'agents/ada/pod';
-const KEYS = { GATEWAY_CONNECT_KEY: '00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff' };
 const id = (t: string) => `[data-testid="${t}"]`;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 // What a caught failure says: an Error's own message.
@@ -46,7 +45,7 @@ mkdirSync(OUT, { recursive: true });
 // The order of the set, whichever harness takes a shot first. Flow numbers are
 // the owner's list: 1 sign in and the first channel, 2 an agent that asks (thread,
 // inbox and its badge), 3 signing an agent in, 4 (retired: the working-tree changes),
-// 5 a thread, 6 the + sheet, 7 run a workflow, 8 the board menu, 9 connected services (the card in Settings, the line on Agents),
+// 5 a thread, 6 the + sheet, 7 run a workflow, 8 the board menu, 9 integrations (the card in Settings, the line on Agents),
 // 10 reconnecting / not there / signed out, 11 the computer, 12 search, 13 notifications.
 const ORDER = [
   'f01-sign-in', 'f01-home-empty', 'f01-new-channel-keyboard', 'f01-first-post',
@@ -55,7 +54,8 @@ const ORDER = [
   'f03-agent-signin',
   'f05-thread', 'f05-message-actions',
   'f06-plus-sheet',
-  'f07-run-not-connected', 'f07-run-permissions', 'f07-run-form',
+  'f07-run-not-connected', 'f07-run-permissions', 'f07-run-form', 'f07-runs',
+  'f07-apps', 'f07-app-search', 'f07-app-connect', 'f07-app-sign-in', 'f07-app-button', 'f07-app-file', 'f07-agent-asks', 'f07-app-manage', 'f07-app-code',
   'f08-board-menu', 'f08-second-board',
   'f09-permissions-card', 'f09-permissions-half', 'f09-permissions-manage', 'f09-permissions-refused', 'f09-agents-line',
   'f10-reconnecting', 'f10-not-here', 'f10-signed-out',
@@ -132,19 +132,19 @@ async function connected(browser: Browser) {
     const { context, page } = await phone(browser, h, 'ada');
     await shot(page, 'f09-permissions-card', async () => {
       await page.goto(`${h.appUrl}/settings`);
-      await page.locator(id('connected-services')).waitFor({ timeout: 30000 });
-      await page.locator(id('connected-services')).evaluate((el) => el.scrollIntoView({ block: 'start' }));
+      await page.locator(id('integrations')).waitFor({ timeout: 30000 });
+      await page.locator(id('integrations')).evaluate((el) => el.scrollIntoView({ block: 'start' }));
     });
     // The first approval only (a person who stopped in the middle): the card says what is missing.
     await shot(page, 'f09-permissions-half', async () => {
       await page.goto(`${h.appUrl}/connect/service/start`);
       await page.locator(id('connect-hint')).waitFor({ timeout: 30000 });
-      await page.locator(id('connected-services')).evaluate((el) => el.scrollIntoView({ block: 'start' }));
+      await page.locator(id('integrations')).evaluate((el) => el.scrollIntoView({ block: 'start' }));
     });
     await shot(page, 'f09-permissions-manage', async () => {
       await page.locator(id('connect-manage-toggle-service')).tap();
       await page.locator(id('connect-managing-service')).waitFor();
-      await page.locator(id('connected-services')).evaluate((el) => el.scrollIntoView({ block: 'start' }));
+      await page.locator(id('integrations')).evaluate((el) => el.scrollIntoView({ block: 'start' }));
     });
     // The service says the team has no access: a disabled card with its sentence.
     await shot(page, 'f09-permissions-refused', async () => {
@@ -156,7 +156,7 @@ async function connected(browser: Browser) {
       await page.locator(id('connect-error')).waitFor({ timeout: 30000 });
       await page.goto(`${h.appUrl}/settings`);
       await page.locator(id('connect-refused-service')).waitFor({ timeout: 30000 });
-      await page.locator(id('connected-services')).evaluate((el) => el.scrollIntoView({ block: 'start' }));
+      await page.locator(id('integrations')).evaluate((el) => el.scrollIntoView({ block: 'start' }));
     });
     // Agents holds only a line: the agents cannot use the service yet, and where to allow it.
     await shot(page, 'f09-agents-line', async () => {
@@ -191,12 +191,11 @@ async function connected(browser: Browser) {
   }
 }
 
-// ---- signed in, with the app-only service: run a workflow --------------------------------
+// ---- signed in, with an integration: its workflows and its apps --------------------------------
 
 async function runWorkflow(browser: Browser) {
-  const svc = await startService();
-  const list = [{ name: SERVICE.name, label: SERVICE.label, url: `${svc.url}/mcp/`, scopes: SERVICE.scopes, appOnly: true, appUrl: `${svc.url}/` }];
-  const h = await startHarness({ gateway: { users: { ghp_ada: { login: 'ada', id: 1001 } }, settings: { GATEWAY_CONNECT_SERVERS: JSON.stringify(list) }, secrets: KEYS } });
+  const svc = await startFakeIntegration();
+  const h = await startHarness({ gateway: { users: { ghp_ada: { login: 'ada', id: 1001 } }, ...declared(svc, { manage: true }) } });
   try {
     const { context, page } = await phone(browser, h, 'ada');
     await page.goto(h.appUrl);
@@ -213,18 +212,65 @@ async function runWorkflow(browser: Browser) {
     await shot(page, 'f07-run-permissions', async () => {
       await page.locator(id('run-connect-link')).tap();
       await page.waitForURL((u) => u.pathname === '/settings', { timeout: 30000 });
-      await page.locator(id('connected-services')).waitFor({ timeout: 30000 });
-      await page.locator(id('connected-services')).evaluate((el) => el.scrollIntoView({ block: 'start' }));
+      await page.locator(id('integrations')).waitFor({ timeout: 30000 });
+      await page.locator(id('integrations')).evaluate((el) => el.scrollIntoView({ block: 'start' }));
     });
     await shot(page, 'f07-run-form', async () => {
       // Allowed on You (the one Connect), then back to the channel.
-      await page.locator(id(`connect-${SERVICE.name}`)).tap();
+      await page.locator(id(`connect-${NAME}`)).tap();
       await page.locator(id('connect-hint')).waitFor({ timeout: 30000 });
       await page.goto(`${h.appUrl}/boards/e2e/c/runs`);
       await page.locator(id('channel-title')).filter({ hasText: '#runs' }).waitFor({ timeout: 30000 });
       await page.locator(id('composer-plus')).tap();
       await page.locator(id('composer-plus-run')).tap();
-      await page.locator(id('run-form')).waitFor({ timeout: 30000 });
+      await page.locator(id('run-workflow')).selectOption(pick('pr-review'), { timeout: 30000 });
+    });
+    await shot(page, 'f07-runs', async () => {
+      await page.locator(id('run-field-url')).fill('https://github.com/o/r/pull/7');
+      await page.locator(id('run-submit')).tap();
+      await page.locator(id('run-form')).waitFor({ state: 'detached', timeout: 30000 });
+      await page.goto(`${h.appUrl}/work?tab=workflows`);
+      await page.locator('[data-testid^="run-stop-"]').first().waitFor({ timeout: 30000 });
+    });
+    await shot(page, 'f07-apps', async () => {
+      await page.goto(`${h.appUrl}/settings`);
+      await page.locator(id('account-acc_github')).waitFor({ timeout: 30000 });
+      await page.locator(id('integrations')).evaluate((el) => el.scrollIntoView({ block: 'start' }));
+    });
+    await shot(page, 'f07-app-search', async () => {
+      await page.locator(id(`apps-add-${NAME}`)).tap();
+      await page.locator(id('app-pick-notion_db')).waitFor({ timeout: 30000 });
+    });
+    await shot(page, 'f07-app-connect', async () => {
+      svc.state.auth = { notion_db: WAYS };
+      await page.locator(id('app-pick-notion_db')).tap();
+      await page.locator(id('signin-id')).waitFor({ timeout: 30000 });
+    });
+    await shot(page, 'f07-app-sign-in', async () => {
+      await page.locator(id('account-other-way')).tap();
+      await page.locator(id('form-token')).waitFor({ timeout: 30000 });
+    });
+    for (const [name, auth, shows] of [['f07-app-button', MADE.button(h.githubUrl), 'app-make'], ['f07-app-file', MADE.file, 'app-file']] as const) {
+      await shot(page, name, async () => {
+        svc.state.auth = { notion_db: auth };
+        await page.goto(`${h.appUrl}/settings`);
+        await page.locator(id(`apps-add-${NAME}`)).tap();
+        await page.locator(id('app-pick-notion_db')).tap();
+        await page.locator(id(shows)).waitFor({ timeout: 30000 });
+      });
+    }
+    await shot(page, 'f07-agent-asks', async () => {
+      await page.route('**/tools/approvals/**', (route) => route.fulfill({ json: ASK }));
+      await page.goto(`${h.appUrl}/approve/apr_1?sessionId=s&grantId=g`);
+      await page.locator(id('approve-ask')).waitFor({ timeout: 30000 });
+    });
+    await shot(page, 'f07-app-manage', async () => {
+      await page.goto(`${h.appUrl}/manage/${NAME}/apps/app_connector.github`);
+      await page.locator(id('manage-schedules')).waitFor({ timeout: 30000 });
+    });
+    await shot(page, 'f07-app-code', async () => {
+      await page.locator(id('manage-code')).tap();
+      await page.locator(id('code-file')).waitFor({ timeout: 30000 });
     });
     await context.close();
   } finally {

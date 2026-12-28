@@ -30,7 +30,7 @@ export function stateOf(state: ChatState, id: string): AgentState | null {
 
 /** A status square. */
 export function Dot({ status, className }: { status: string | null | undefined; className?: string }) {
-  return <span aria-hidden className={cn('inline-block size-2 shrink-0', presenceTone(status), status === 'working' && 'animate-pulse', className)} />;
+  return <span aria-hidden className={cn('inline-block size-2 shrink-0 rounded-(--radius-pill)', presenceTone(status), status === 'working' && 'animate-pulse', className)} />;
 }
 
 interface WhoProps {
@@ -46,7 +46,7 @@ export function Who({ id, size = 'size-9', status, className }: WhoProps) {
     <span className={cn('relative inline-flex shrink-0', className)}>
       {agent ? (
         <span
-          className={cn('flex items-center justify-center border bg-secondary', status && status !== 'offline' ? 'border-success/60 text-success' : 'border-border text-subtle-foreground', size)}
+          className={cn('flex items-center justify-center rounded-(--radius-control) border bg-secondary', status && status !== 'offline' ? 'border-success/60 text-success' : 'border-border text-subtle-foreground', size)}
           aria-hidden
         >
           <Bot className="size-[55%]" />

@@ -3,7 +3,7 @@ import { Avatar as AvatarPrimitive } from "radix-ui";
 
 import { cn } from "./utils.js";
 
-// Square frames: the language has no circles in its chrome.
+// A framed picture or initials; the theme's `--radius-control` rounds the frame.
 function Avatar({
   className,
   ...props
@@ -12,7 +12,7 @@ function Avatar({
     <AvatarPrimitive.Root
       data-slot="avatar"
       className={cn(
-        "relative flex size-8 shrink-0 overflow-hidden border border-border",
+        "relative flex size-8 shrink-0 overflow-hidden rounded-(--radius-control) border border-border",
         className,
       )}
       {...props}

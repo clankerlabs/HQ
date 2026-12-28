@@ -1,0 +1,20 @@
+/*
+ * The optional tokens of a brand pack (brands/README.md): what the app wears when the pack's theme.css
+ * does not set them. A pack without any of them is square, with `// ` before a section's name.
+ */
+:root {
+  --label-size: 11px;
+  --eyebrow-mark: "// ";
+  --count-open: "[ ";
+  --count-close: " ]";
+  --radius-inline: 0px;
+  --radius-control: 0px;
+  --radius-panel: 0px;
+  --radius-pill: 0px;
+  --panel-edge: 2px;
+  --panel-edge-color: var(--primary);
+}
+
+@theme inline {
+  --font-meta: var(--font-mono);
+}

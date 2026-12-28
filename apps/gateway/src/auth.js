@@ -76,9 +76,9 @@ import { WEB_FORWARDED, WEB_PROVIDER, WEB_SESSION_SECONDS, buildWebAuth, refusal
 import { admission, admissionState } from "./admission.machine.js";
 import { webSession } from "./web-session.machine.js";
 import { connection } from "./connection.machine.js";
-import { DONE_MS, KEY_RE, PENDING_MS, idempotency, idempotencyState } from "./idempotency.machine.js";
 import { step } from "../lib/machine-kit.mjs";
 import { PUSH_SCHEMA, pushStoreOp } from "./push.js";
+import { TOOLS_SCHEMA, toolsCheck, toolsEnter, toolsNextCheck } from "./tools.js";
 import { PEERS_SCHEMA, peerNextSweep, peerStoreOp, peerSweep } from "../lib/peers/store.mjs";
 // Re-exported for the modules that read them from here.
 ;
@@ -215,19 +215,8 @@ CREATE TABLE IF NOT EXISTS rate_hits (
   until       INTEGER
 );
 CREATE INDEX IF NOT EXISTS rate_hits_key ON rate_hits (key, at);
--- idempotency: one row per (caller, workflow, Idempotency-Key), its id the hash of the three (no
--- login or key is kept as written). state: pending while the first request launches, done once it
--- has a result (status and body, answered again to a repeat). Past expires_at the row is no row;
--- the alarm sweeps it (src/idempotency.machine.js).
-CREATE TABLE IF NOT EXISTS idempotency (
-  id          TEXT PRIMARY KEY,
-  state       TEXT NOT NULL,
-  nonce       TEXT NOT NULL,
-  status      INTEGER,
-  body        TEXT,
-  created_at  INTEGER NOT NULL,
-  expires_at  INTEGER NOT NULL
-);
+-- What handled a run's Idempotency-Key here until the integration itself answered for it (src/integrations.js).
+DROP TABLE IF EXISTS idempotency;
 `;
 
 // A store created before the summary existed: the column added, and a
@@ -627,6 +616,7 @@ export class Auth {
       this.sql.exec(FRONTENDS_SCHEMA);
       this.sql.exec(PEERS_SCHEMA);
       this.sql.exec(PUSH_SCHEMA);
+      this.sql.exec(TOOLS_SCHEMA);
       migrateConnections(this.sql);
       migratePeople(this.sql);
       migrateGuests(this.sql);
@@ -794,55 +784,6 @@ export class Auth {
     return this.sql.exec(q, ...p).toArray();
   }
 
-  // ---- idempotency: a request carrying a key is handled once (src/idempotency.machine.js) -----
-
-  // `idem_begin`: the first request with this key runs (`action: run`, with the `nonce` that is
-  // the only thing that may finish or give back its row), one that arrives meanwhile waits
-  // (`wait`), one that arrives after the first has a result is answered with it (`replay`).
-  // `idem_finish` stores the result, `idem_fail` forgets the key (the launch failed: a retry runs).
-  // Everything after the hash is synchronous, so a begin reads and writes the row with nothing
-  // between; finish and fail name the state and the nonce they move from in their WHERE clause.
-  async idempotencyOp(a, now) {
-    const key = typeof a.key === "string" ? a.key : "";
-    if (!KEY_RE.test(key) || typeof a.login !== "string" || !a.login || typeof a.workflow !== "string" || !a.workflow) return { ok: false, error: "bad_key" };
-    const id = await sha256(`${a.login}\0${a.workflow}\0${key}`);
-    const [row] = this.rows("SELECT state, nonce, status, body, expires_at FROM idempotency WHERE id = ?", id);
-    const state = idempotencyState(row, now);
-    if (a.op === "idem_begin") {
-      // A row past its time is forgotten (the machine's `expire`), then the key is free.
-      if (row && state === "absent") this.rows("DELETE FROM idempotency WHERE id = ? AND nonce = ?", id, row.nonce);
-      const moved = step(idempotency, state, "begin");
-      if (!moved.ok) return { ok: false, error: moved.reason };
-      if (moved.effects.includes("replay")) return { ok: true, action: "replay", status: row.status, body: row.body };
-      if (moved.effects.includes("refuse-in-progress")) return { ok: true, action: "wait" };
-      const nonce = randomId();
-      this.rows("INSERT INTO idempotency (id, state, nonce, created_at, expires_at) VALUES (?, 'pending', ?, ?, ?)", id, nonce, now, now + PENDING_MS);
-      return { ok: true, action: "run", nonce };
-    }
-    const nonce = String(a.nonce ?? "");
-    if (a.op === "idem_finish") {
-      if (!step(idempotency, state, "finish").ok) return { ok: false, error: "not-pending" };
-      const body = typeof a.body === "string" ? a.body.slice(0, 32768) : "";
-      const done = this.rows(
-        "UPDATE idempotency SET state = 'done', status = ?, body = ?, expires_at = ? WHERE id = ? AND state = 'pending' AND nonce = ? AND expires_at > ? RETURNING id",
-        Number(a.status) || 200,
-        body,
-        now + DONE_MS,
-        id,
-        nonce,
-        now,
-      );
-      if (done.length) await this.armSweep(now);
-      return { ok: done.length === 1 };
-    }
-    if (a.op === "idem_fail") {
-      if (!step(idempotency, state, "fail").ok) return { ok: false, error: "not-pending" };
-      const gone = this.rows("DELETE FROM idempotency WHERE id = ? AND state = 'pending' AND nonce = ? RETURNING id", id, nonce);
-      return { ok: gone.length === 1 };
-    }
-    return { ok: false, error: "unknown_op" };
-  }
-
   // ---- the alarm: one clock for everything that expires or is owed ---------------------
 
   // The earliest moment something here needs the alarm: a row to expire (a pod ticket, a connect
@@ -858,7 +799,6 @@ export class Auth {
       "SELECT MIN(expires_at) + 1000 AS at FROM frontend_tickets",
       "SELECT MIN(expires_at) + 1000 AS at FROM frontend_sessions",
       "SELECT MIN(until) + 1000 AS at FROM rate_hits",
-      "SELECT MIN(expires_at) + 1000 AS at FROM idempotency",
       "SELECT MIN(next_at) AS at FROM revocations",
     ];
     let first = null;
@@ -866,6 +806,8 @@ export class Auth {
       const at = this.rows(q)[0]?.at;
       if (at != null && (first === null || at < first)) first = at;
     }
+    const tools = toolsNextCheck((...q) => this.rows(...q));
+    if (tools !== null && (first === null || tools < first)) first = tools;
     const peers = peerNextSweep(this);
     if (peers !== null && (first === null || peers < first)) first = peers;
     const web = this.nextWebSignInSweep();
@@ -1180,6 +1122,12 @@ export class Auth {
       if ((await this.state.storage.getAlarm()) == null) await this.state.storage.setAlarm(expires_at + 1000);
       return Response.json({ ticket, expires_at });
     }
+    // A person goes in at the tools server (src/tools.js): from now on they are asked about again.
+    if (op === "tools_enter") {
+      const row = toolsEnter(this.env, (...q) => this.rows(...q), a, now);
+      await this.armSweep(now);
+      return Response.json(row);
+    }
     // Consumed on the first presentation, whatever the outcome: a ticket for
     // another host is spent, not kept for the right one.
     if (op === "ticket_take") {
@@ -1276,11 +1224,6 @@ export class Auth {
       this.rows("DELETE FROM rate_hits WHERE key = ? AND rowid = ?", String(a.key ?? "").slice(0, 200), Number(a.id));
       return Response.json({ ok: true });
     }
-    if (typeof op === "string" && op.startsWith("idem_")) {
-      const out = await this.idempotencyOp({ ...a, op }, now);
-      if (op === "idem_begin" && out.action === "run") await this.armSweep(now);
-      return Response.json(out);
-    }
     if (typeof op === "string" && op.startsWith("revoke_")) {
       const out = this.revokeOp({ ...a, op }, now);
       if (op === "revoke_add" || op === "revoke_failed") await this.armSweep(now);
@@ -1307,10 +1250,10 @@ export class Auth {
     this.rows("DELETE FROM frontend_tickets WHERE expires_at <= ?", now);
     this.rows("DELETE FROM frontend_sessions WHERE expires_at <= ?", now);
     this.rows("DELETE FROM rate_hits WHERE until <= ?", now);
-    this.rows("DELETE FROM idempotency WHERE expires_at <= ?", now);
     peerSweep(this, now);
     this.sweepWebSignIn(now);
     await this.drainRevocations(now);
+    await toolsCheck(this.env, (...q) => this.rows(...q), now);
     await this.armSweep(Date.now(), { replace: true });
   }
 }
@@ -1752,6 +1695,7 @@ const OPEN_LIMITS = {
   "POST /auth/device/token": { name: "device-token", ip: 120, all: 1200 },
   "POST /auth/sign-in/social": { name: "web-start", ip: 120, all: 1200 },
   "GET /auth/callback/github": { name: "web-callback", ip: 120, all: 1200 },
+  "POST /sign-in/token": { name: "sign-in-token", ip: 600, all: 1200 },
 };
 const OPEN_LIMIT_WINDOW_MS = 60_000;
 /** The headers the app's backend states the visitor's address in (written by apps/client/pages/_worker.js, which holds its own copy of the names). */

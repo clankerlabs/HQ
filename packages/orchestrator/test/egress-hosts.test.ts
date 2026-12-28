@@ -162,6 +162,23 @@ describe("egress hosts", () => {
     expect(why("token.actions.githubusercontent.com")).toContain("the gateway");
   });
 
+  it("the services HQ offers by their own sign-in are listed only for a host that runs the tools server", () => {
+    const host = (tools?: { host: string }) =>
+      freshSpec({
+        gateway: {
+          host: "gateway.acme.example",
+          imageTag: "v2.0.0",
+          ...(tools ? { tools } : {}),
+        },
+      } as Parameters<typeof freshSpec>[0]);
+    const offered = Object.keys(readImageSources(REPO_ROOT).runtime.tools);
+    expect(offered).toContain("mcp.stripe.com");
+    expect(names(input(host({ host: "tools.acme.example" })))).toEqual(
+      expect.arrayContaining(offered),
+    );
+    expect(names(input(host())).filter((h) => offered.includes(h))).toEqual([]);
+  });
+
   it("each seam states what it reaches: the tunnel's edge, the tailnet, the server's apt repositories", () => {
     // The small team's host: Hetzner, a Cloudflare tunnel, Tailscale.
     const spec = loadSpec(

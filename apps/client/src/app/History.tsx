@@ -33,7 +33,7 @@ function FileChips({ line }: { line: FeedLine }) {
   const [openFolders, setOpenFolders] = useState(() => new Set<string>());
   if (!rows.length) return null;
   const shown = all ? rows : rows.slice(0, CHIPS);
-  const chip = 'meta border border-border px-1.5 text-muted-foreground';
+  const chip = 'meta rounded-(--radius-control) border border-border px-1.5 text-muted-foreground';
   return (
     <div className="flex flex-wrap gap-1">
       {shown.map((r) =>
@@ -61,7 +61,7 @@ function FileChips({ line }: { line: FeedLine }) {
         ),
       )}
       {!all && rows.length > CHIPS ? (
-        <button type="button" onClick={() => setAll(true)} className="meta border border-border px-1.5 text-primary" data-testid="activity-files-more">{`+${rows.length - CHIPS}`}</button>
+        <button type="button" onClick={() => setAll(true)} className="meta rounded-(--radius-control) border border-border px-1.5 text-primary" data-testid="activity-files-more">{`+${rows.length - CHIPS}`}</button>
       ) : null}
     </div>
   );
@@ -129,8 +129,8 @@ export function History() {
             return (
               <li key={l.id} className="flex gap-3 border-b border-border px-4 py-3" data-testid={`activity-${l.icon}`}>
                 <div className="relative shrink-0">
-                  {l.who ? <Who id={l.who} size="size-8" /> : <div className="size-8 border border-border" />}
-                  <Icon className={cn('absolute -right-1.5 -bottom-1.5 size-4 border border-border bg-background p-0.5', ICON_TONE[l.icon] || 'text-muted-foreground')} />
+                  {l.who ? <Who id={l.who} size="size-8" /> : <div className="size-8 rounded-(--radius-control) border border-border" />}
+                  <Icon className={cn('absolute -right-1.5 -bottom-1.5 size-4 rounded-(--radius-inline) border border-border bg-background p-0.5', ICON_TONE[l.icon] || 'text-muted-foreground')} />
                 </div>
                 <div className="flex min-w-0 flex-1 flex-col gap-1">
                   <div className="flex items-baseline gap-2">

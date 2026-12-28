@@ -318,6 +318,21 @@ name every member; a member's own file may repeat them or leave them out,
 but a file declaring **different** templates is refused, because it would be
 routed under names it never gets.
 
+### `integrations[]`: outside systems people use in the app
+
+Optional. Each entry is an outside system people connect in the web app with their own account there: its apps, their
+accounts and its workflows are then used from the app. `name`, `label` and `api` are required, `scopes` is not.
+Names are unique. No pod receives its credential.
+
+```yaml
+integrations:
+  - name: tools
+    label: Our tools
+    api: https://tools.example.com/api
+```
+
+The keys, the API such a system answers and what people can do with it: [Integrations](integrations.md).
+
 ### `agents`: which command a worker is
 
 Optional. It says which command [`fleet run`](#the-hq-working-across-the-repositories)

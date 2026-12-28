@@ -67,7 +67,7 @@ function Finish({ review, me, drafts, calls, onDone }: Props) {
             <ul className="flex max-h-[35vh] flex-col gap-1 overflow-y-auto">
               {list.map((c) => (
                 <li key={c.id}>
-                  <label className="flex min-h-11 cursor-pointer items-start gap-3 border border-border p-2 text-sm hover:bg-accent">
+                  <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-(--radius-control) border border-border p-2 text-sm hover:bg-accent">
                     <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-primary" checked={picked.has(c.id)} onChange={() => flip(c.id)} data-testid={`review-send-pick-${c.id}`} />
                     <span className="flex min-w-0 flex-col gap-0.5">
                       <span className="truncate font-mono text-xs text-muted-foreground">{[`${c.path}:${c.line}`, REVIEWS.onRevision(c.revision), c.author, c.sent_at ? REVIEWS.sent : null].filter(Boolean).join(' · ')}</span>

@@ -1,24 +1,21 @@
-// src/connect.ts -- connections as Settings reads them (its Connected services
+// src/connect.ts -- connections as Settings reads them (its Integrations
 // section): the rows gateway's `GET /connect` lists, grouped into ONE CARD PER SERVICE, the chain
 // that runs a card's approvals one after the other, and what the URL says when
 // the browser comes back from a service's consent page.  Plain TypeScript (no
 // React, no DOM), so `node --test` drives it (connect.test.ts); the rendering
-// is src/app/Settings.tsx.
+// is src/app/Connections.tsx.
 //
 // A row is { name, label, service, purpose, connected, login, since, account,
-// workspaces, manageUrl }: `name` is the server's id in the dev-container file
-// (what the links and the DELETE carry), `label` what a person reads -- the
-// server's own display name from the data, never a name this code knows.
+// workspaces, manageUrl }: `name` is its id in the files that declare it
+// (what the links and the DELETE carry; it is never shown), `label` its display name.
 // `service` is the display name of the service behind the row (the same on
-// both rows of one service: null from a server that does not say, then a row
-// stands alone, named by its `label`), `host` the host of its address (where
+// both rows of one service), `host` the host of its address (where
 // access is requested: null when the server does not say; display only) and `purpose` is `agents` (the key the pod's agents use) or
-// `app` (the app's own connection).  `account` ({id, label}) is whose account
+// `app` (the app's own connection to an integration).  `account` ({id, label}) is whose account
 // at the service, `workspaces` ([{id, label}]) what the connection covers
 // there, chosen at the service, and `manageUrl` where to change that set; each
 // is null when the server did not say. `access` is 'refused' while the
-// service has said (in the last day) that the team has no access to it. The
-// server's own id (`name`) is what links and the DELETE carry: it is never shown.
+// service has said (in the last day) that the team has no access to it.
 
 import { CONNECT, type Purpose } from './copy.ts';
 import { report } from './errors.ts';
@@ -34,26 +31,25 @@ export interface Row {
   /** The server's id (what links and the DELETE carry): never shown. */
   name: string;
   label: string;
-  /** The display name of the service behind the row, null from a server that does not say. */
-  service: string | null;
+  /** The display name of the service behind the row. */
+  service: string;
   host: string | null;
   purpose: Purpose;
   /** `refused` while the service says the team has no access. */
   access: 'refused' | null;
   connected: boolean;
-  /** The app's own connection (running a workflow from the chat): no pod receives it. */
-  appOnly?: true;
   login: string | null;
   since: string | number | null;
   account: Pair | null;
   workspaces: Pair[] | null;
   manageUrl: string | null;
+  /** The agents' own connection to the tools server: which apps they may use is chosen here. */
+  apps: boolean;
 }
 
 /** One card per service: its rows together, and what they add up to. */
 export interface Card {
   key: string;
-  service: string | null;
   rows: Row[];
   /** Every row is connected. */
   connected: boolean;
@@ -125,24 +121,24 @@ function rowsOf(data: unknown): Row[] {
   const out: Row[] = [];
   for (const entry of list) {
     const s = asRecord(entry);
-    if (!s || typeof s.name !== 'string' || !s.name) continue;
+    const service = text(s?.service);
+    if (!s || typeof s.name !== 'string' || !s.name || !service || (s.purpose !== 'app' && s.purpose !== 'agents')) continue;
     const on = s.connected === true;
     const workspaces = on && Array.isArray(s.workspaces) ? (s.workspaces as unknown[]).map(pairOf) : null;
     out.push({
       name: s.name,
       label: typeof s.label === 'string' && s.label ? s.label : s.name,
-      service: text(s.service),
+      service,
       host: hostOf(s.host),
-      purpose: s.purpose === 'app' || s.appOnly === true ? 'app' : 'agents',
+      purpose: s.purpose,
       access: !on && s.access === 'refused' ? 'refused' : null,
       connected: on,
-      // The app's own connection (running a workflow from the chat): no pod receives it.
-      ...(s.appOnly === true ? { appOnly: true } : {}),
       login: on && typeof s.login === 'string' && s.login ? s.login : null,
       since: on && (typeof s.since === 'string' || typeof s.since === 'number') && s.since ? s.since : null,
       account: on ? pairOf(s.account) : null,
       workspaces: workspaces && workspaces.every((p): p is Pair => p !== null) ? workspaces : null,
       manageUrl: on ? manageUrlOf(s.manageUrl) : null,
+      apps: s.purpose === 'agents' && s.apps === true,
     });
   }
   return out;
@@ -168,26 +164,15 @@ function coversOf(row: Row | null | undefined): string {
 
 const PURPOSES: readonly Purpose[] = ['agents', 'app'];
 
-/**
- * The rows as cards: the rows of one `service` together (agents first, then the
- * app), a row with no `service` alone (a server that does not say) -- except
- * the one case an older server leaves no doubt about: exactly ONE row without a
- * `service` for the agents and exactly ONE for the app are the same service,
- * one card (the app row's label is the service's name there).  A card is
- * { key, service, rows, connected (every row), some (any row), missing (the
- * rows not connected), lead (the connected row to read the account from: the
- * agents' own, else any) }.
- */
+/** The rows as cards: the rows of one `service` together, agents first, then the app. */
 function cardsOf(rows: readonly Row[]): Card[] {
   const cards: Card[] = [];
   const byKey = new Map<string, Card>();
-  const bare = rows.filter((r) => !r.service);
-  const pair = bare.filter((r) => r.purpose === 'agents').length === 1 && bare.filter((r) => r.purpose === 'app').length === 1;
   for (const row of rows) {
-    const key = row.service ? `service:${row.service}` : pair ? 'row:pair' : `row:${row.name}`;
+    const key = row.service;
     let card = byKey.get(key);
     if (!card) {
-      card = { key, service: row.service, rows: [], connected: false, some: false, missing: [], lead: null, refused: false, title: '', named: false, host: null };
+      card = { key, rows: [], connected: false, some: false, missing: [], lead: null, refused: false, title: '', named: false, host: null };
       byKey.set(key, card);
       cards.push(card);
     }
@@ -203,10 +188,8 @@ function cardsOf(rows: readonly Row[]): Card[] {
     // The service said this team has no access: shown unavailable, with no Connect.
     card.refused = card.rows.some((r) => r.access === 'refused');
     // The title is the service's display name and nothing else: a name that is just a server's own id is no name.
-    // An older server sends no service: then a row's own label is the name, unless that is just its id.
-    const named = card.service && !card.rows.some((r) => r.name === card.service) ? card.service : card.rows.find((r) => r.label !== r.name)?.label;
-    card.title = named || CONNECT.unnamed;
-    card.named = !!named;
+    card.named = !card.rows.some((r) => r.name === card.key);
+    card.title = card.named ? card.key : CONNECT.unnamed;
     // Where access is requested: the service's host, said by any of its rows.
     card.host = card.rows.find((r) => r.host)?.host || null;
   }

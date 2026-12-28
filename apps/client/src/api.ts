@@ -1,13 +1,15 @@
 // src/api.ts -- the app's whole conversation with gateway, the host's
 // coordination server (apps/gateway/ in this repository).
 //
-// Two families of routes, both on the app's own origin:
+// Three families of routes, all on the app's own origin:
 //   /b, /b/<board>/...   the BOARDS: channels, threads, messages, reactions,
 //                        labels, attachments (an open message-board protocol
 //                        the gateway serves; its live feed is src/board-feed.ts)
 //   /w/<workspace>/...   what a board has no notion of: agents (card, log),
 //                        repositories, the overview numbers, the activity
-//                        feed, reviews, connected services
+//                        feed, reviews, a run started from a channel
+//   /connect, /integrations/<name>/...   the person's own connections, and what
+//                        they reach at an outside system with one
 //
 // Plain TypeScript: no React, no DOM, an injected `fetch`, so `node --test`
 // drives it (api.test.ts).  Every path is the app's own origin, whose Pages
@@ -256,13 +258,230 @@ export interface ActivityEvent {
   data?: ActivityData;
 }
 
-/** A workflow the person may run at a connected service. */
-export interface ChatWorkflow {
-  slug: string;
-  name?: string;
+/** Something an app of an integration needs an account for, and whether it has one. */
+export interface AccountNeed {
+  requirement: string;
+  name: string;
+  /** One account everyone there uses; otherwise it is the person's own. */
+  shared: boolean;
+  connected: boolean;
+}
+
+/** An app at an integration, with the accounts connected to it. */
+export interface IntegrationApp {
+  id: string;
+  name: string;
+  accounts: { id: string; label: string }[];
+  needs: AccountNeed[];
+}
+
+/** An integration as the person sees it: who they are there, whether they may change what is shared, and its apps. */
+export interface Integration {
+  organization: { id: string; name: string };
+  canManage: boolean;
+  /** Its apps are managed here too (the pages under `/manage`); otherwise at the integration. */
+  manages: boolean;
+  apps: IntegrationApp[];
+}
+
+/** Something the catalog of an integration can add. */
+export interface CatalogEntry {
+  id: string;
+  name: string;
+  description: string;
+  /** How its account is connected, when the integration says. */
+  way?: 'sign-in' | 'either' | 'token' | 'none';
+  /** The service's own server, which people sign in to: added by this address and not as `id`. */
+  url?: string;
+}
+
+/** Who may use an app: everyone, the people of some groups, or whoever added it. */
+export interface Audience {
+  who: 'everyone' | 'groups' | 'creator';
+  groups: string[];
+  revision: string;
+}
+
+/** Something an app does at a set time. A `shared` one runs for everyone; otherwise it is the person's own. */
+export interface Schedule {
+  name: string;
+  shared: boolean;
+  on: boolean;
+  ask: boolean;
+  every?: number;
+  cron?: string;
+  timezone?: string;
+  nextAt: string | null;
+  running: boolean;
+  /** The run that asks the person something now. */
+  waiting: string | null;
+  needsAccount: boolean;
+  last?: { status: string; at: string | null };
+}
+
+/** Something a service tells an app, at one of its accounts. No `settings`: over, and still to be removed there. */
+export interface Webhook {
+  name: string;
+  account: string;
+  accountLabel: string;
+  settings: { fields: FormField[] | null } | null;
+  id?: string;
+  status?: string;
+  failed?: boolean;
+}
+
+/** An app as it is managed (gateway's src/integrations-manage.js). */
+export interface ManagedApp {
+  id: string;
+  name: string;
+  canManage: boolean;
+  access: Audience;
+  /** The team's groups, for a manager. */
+  groups?: { id: string; name: string }[];
+  schedules: Schedule[];
+  webhooks: Webhook[];
+}
+
+/** The code of an app. A file with no `text` is not one a person reads. */
+export interface AppCode {
+  revision: string;
+  canEdit: boolean;
+  files: { path: string; text: string | null }[];
+  versions: { id: string; at: string | null; live: boolean }[];
+}
+
+/** One call of a tool, as it is told afterwards. */
+export interface ToolCall {
+  id: string;
+  at: string;
+  app: string;
+  tool: string;
+  who: string;
+  status: string;
+}
+
+export interface Group {
+  id: string;
+  name: string;
+  people: string[];
+  revision: string;
+}
+export interface Groups {
+  groups: Group[];
+  people: { id: string; name: string }[];
+}
+
+/** The apps a person's agents may use at the tools server (gateway's src/tools-manage.js). */
+export interface AgentsApps {
+  limited: boolean;
+  /** `ready` false: it still needs an account of the person's. */
+  apps: { id: string; name: string; on: boolean; ready: boolean }[];
+  /** What else signed in there as the person. */
+  others: { id: string; name: string }[];
+}
+
+/** What is left to do at the service for a webhook. */
+export type WebhookSetup =
+  | { step: 'done' }
+  | { step: 'remove'; address: string }
+  | { step: 'set'; instructions: string; address: string; revision: string; fields: FormField[]; secret?: string; asksSecret?: boolean };
+
+/** One field of a form an outside system asks for (gateway's src/fields.js). `value` is a suggestion of its own. */
+export interface FormField {
+  name: string;
+  label: string;
+  hint: string;
+  kind: 'text' | 'secret' | 'number' | 'integer' | 'yesno' | 'choice' | 'choices';
+  required: boolean;
+  options?: { value: string | number | boolean; label: string }[];
+  value?: unknown;
+}
+
+/** The team's own OAuth app at a service, for the manager who saves it: what to register there, and which one is saved. */
+export interface SignInSetup {
+  redirectUri: string;
+  guide: string;
+  clientId: string;
+  /** How much of making it the service does itself; without it, it is all done by hand (src/app/TeamApp.tsx). */
+  making?: { by: 'button'; owners: string[] } | { by: 'file' | 'form'; page: string };
+}
+
+/** One way to connect an account: something to type in, or the service's own sign-in. */
+export type AccountMethod =
+  | { id: string; kind: 'fields'; label: string; fields: FormField[] }
+  | { id: string; kind: 'sign-in'; label: string; ready: boolean; setup?: SignInSetup };
+
+/** An account on its way to being connected: with `methods` here, or at `url` when the integration names none. */
+export interface AccountConnection {
+  id: string;
+  status: 'pending' | 'completed' | 'expired';
+  app: string;
+  methods?: AccountMethod[];
+  url?: string;
+}
+
+/** The end of a sign-in at a service: the connection it was for, and whether it took. */
+interface SignInReturn {
+  connected: boolean;
+  integration: string | null;
+  connection: string;
+}
+
+/** What an agent asks its person before it goes on: to allow a call, or for an answer. */
+export type Approval =
+  | { status: 'answered' | 'unavailable' }
+  | {
+      status: 'pending';
+      approval: boolean;
+      app: string;
+      tool: string;
+      /** All of what the call was given, when it is a call to allow. */
+      input?: unknown;
+      message?: string;
+      terms?: Record<string, unknown>;
+      fields: FormField[];
+      remember: string[];
+      expiresAt: number | null;
+    };
+
+export type ApprovalAnswer = { action: 'accept'; content: Record<string, unknown>; remember?: string } | { action: 'decline' };
+
+/** A workflow the person may run at an integration. It is named within its app. */
+export interface Workflow {
+  app: string;
+  appName: string;
+  name: string;
   description?: string;
-  category?: string;
   input?: unknown;
+}
+
+/** Where a run of a workflow stands: the first four are still going. */
+export type RunStatus = 'queued' | 'running' | 'waiting' | 'paused' | 'complete' | 'errored' | 'terminated';
+
+/** A run of a workflow at an integration. */
+export interface WorkflowRun {
+  id: string;
+  app: string;
+  workflow: string;
+  status: RunStatus;
+  createdAt: string;
+  /** Why it failed, in the workflow's own words. */
+  error?: string;
+}
+
+/** What a run is started with: the workflow, its input, and where it is announced. */
+export interface RunBody {
+  app: string;
+  workflow: string;
+  input?: Record<string, unknown>;
+  channel: string;
+  threadId?: string;
+}
+
+/** A started run; `posted` is false when the channel could not be told. */
+export interface StartedRun {
+  run: WorkflowRun;
+  posted: boolean;
 }
 
 /** An answer the app hands whole to the module that reads it field by field. */
@@ -271,7 +490,7 @@ interface Passthrough {
 }
 
 /** What `fetch` is to this layer: a path and an init, an answer. Injected, so a test needs no network. */
-export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
+type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
 /** The options of one request. */
 interface RequestOptions {
@@ -279,6 +498,7 @@ interface RequestOptions {
   /** Statuses besides 2xx that are answers, not refusals. */
   okStatuses?: readonly number[];
   timeoutMs?: number;
+  headers?: Readonly<Record<string, string>>;
 }
 
 /** A value of a query string: empty ones are left out, a list is repeated, `true` is `1`. */
@@ -395,7 +615,7 @@ function createApi({ fetch: f }: { fetch?: FetchLike } = {}) {
   }
 
   async function call(method: string, path: string, body?: unknown, opts: RequestOptions = {}) {
-    const headers: Record<string, string> = { accept: 'application/json' };
+    const headers: Record<string, string> = { accept: 'application/json', ...opts.headers };
     const init: RequestInit = { method, headers, credentials: 'same-origin' };
     if (body !== undefined) {
       headers['content-type'] = 'application/json';
@@ -410,6 +630,7 @@ function createApi({ fetch: f }: { fetch?: FetchLike } = {}) {
   const patch = async <T = unknown>(path: string, body?: unknown, opts?: RequestOptions) => (await call('PATCH', path, body === undefined ? {} : body, opts)).data as T;
   const w = (ws: string, rest = ''): string => `/w/${enc(ws)}${rest}`;
   const b = boardUrl;
+  const i = (name: string, rest = ''): string => `/integrations/${enc(name)}${rest}`;
 
   return {
     // Sign-in.  `config` is public: whether sign-in is on and the workspace a
@@ -549,7 +770,7 @@ function createApi({ fetch: f }: { fetch?: FetchLike } = {}) {
     // The chosen unresolved comments (their ids), as ONE message to the agent that opened the review.
     sendReviewToAgent: (ws: string, id: string, comments: readonly (string | number)[]) => post(w(ws, `/reviews/${enc(id)}/send-to-agent`), { comments }),
 
-    // Connected services (gateway's /connect, forwarded by the worker with the
+    // The services and integrations a person connects (gateway's /connect, forwarded by the worker with the
     // session): the rows, and ending one.  Starting one is a NAVIGATION to
     // `/connect/<name>/start` (src/connect.ts `startPath`), never a call from
     // here: the worker sends the browser to the service's consent page and it
@@ -558,24 +779,63 @@ function createApi({ fetch: f }: { fetch?: FetchLike } = {}) {
     connections: () => get<unknown>('/connect'),
     disconnect: (name: string) => del(`/connect/${enc(name)}`),
 
-    // Running a workflow at a connected service from a board, as me (gateway's
-    // src/workflows.ts; the `clanker-chat` connection, which no pod receives).
-    // The list is {workspace, workspaces, workflows: [{slug, name, description,
-    // category, input}]}; a run is announced on the board named for `ws`, in
-    // the board channel `channel` (as a reply in the thread `threadId`, a board
-    // message's id, when given) by gateway, as me, and answers {runId, url,
-    // posted}.  `input` is an object of the workflow's fields.  A person who
-    // has not connected is an ApiError with code `not_connected` (409), a
-    // missing consent scope `scope_missing` (403).
-    chatWorkflows: (ws: string, { workspace }: { workspace?: string } = {}) => get<{ workspace?: string; workspaces?: unknown; workflows?: ChatWorkflow[] }>(w(ws, `/connect/clanker-chat/workflows${qs({ workspace })}`)),
-    runChatWorkflow: (ws: string, slug: string, { channel, threadId, input, name, workspace }: { channel: string; threadId?: string; input?: Record<string, unknown>; name?: string; workspace?: string }) =>
-      post<{ runId?: string; url?: string; posted?: boolean }>(w(ws, `/connect/clanker-chat/workflows/${enc(slug)}/run`), {
-        channel,
-        ...(threadId ? { threadId } : {}),
-        ...(input && Object.keys(input).length ? { input } : {}),
-        ...(name ? { name } : {}),
-        ...(workspace ? { workspace } : {}),
-      }),
+    // An integration, with the person's own connection to it (gateway's src/integrations.js). Everything is
+    // read from the integration each time. A person who has not connected it is an ApiError `not_connected`;
+    // a consent that no longer covers a call is `scope_missing`. `unread` names the apps that did not answer.
+    integration: (name: string) => get<Integration>(i(name)),
+    catalog: (name: string, search = '') => get<{ entries: CatalogEntry[] }>(i(name, `/catalog${qs({ search })}`)),
+    addApp: (name: string, entry: Pick<CatalogEntry, 'id' | 'name'>) => post<IntegrationApp>(i(name, '/apps'), { entry: entry.id, name: entry.name }),
+    removeApp: (name: string, app: string) => del(i(name, `/apps/${enc(app)}`)),
+    // Connecting an account: begun, then finished with one of its `methods` (src/app/AccountForm.tsx).
+    connectAccount: (name: string, app: string, requirement: string) => post<AccountConnection>(i(name, `/apps/${enc(app)}/accounts/${enc(requirement)}`)),
+    accountConnection: (name: string, id: string) => get<AccountConnection>(i(name, `/connections/${enc(id)}`)),
+    giveAccount: (name: string, id: string, method: string, fields: Record<string, unknown>) => post<AccountConnection>(i(name, `/connections/${enc(id)}/fields`), { method, fields }),
+    signInAccount: (name: string, id: string, method: string) => post<{ status: AccountConnection['status']; url?: string }>(i(name, `/connections/${enc(id)}/sign-in`), { method }),
+    saveSignIn: (name: string, id: string, method: string, clientId: string, clientSecret: string) => post<AccountConnection>(i(name, `/connections/${enc(id)}/client`), { method, clientId, clientSecret }),
+    // The team's app made by the service itself (gateway's src/team-apps.js): what the browser takes there, and what it came back with.
+    makeApp: (name: string, id: string, method: string, owner: string) => post<{ to: string; manifest: unknown }>(i(name, `/connections/${enc(id)}/app`), { method, owner }),
+    appMade: (name: string, id: string, code: string, state: string) => post<{ install: string }>(i(name, `/connections/${enc(id)}/app/made`), { code, state }),
+    // The tools server the gateway's host runs (gateway's src/tools-person.js): a service sent the browser back with
+    // `query`, and an agent waits for me. `search` is the link's own query.
+    signInReturned: (query: string) => post<SignInReturn>('/tools/callback', { query }),
+    approval: (id: string, search: string) => get<Approval>(`/tools/approvals/${enc(id)}?${search}`),
+    answerApproval: (id: string, search: string, answer: ApprovalAnswer) => post<Approval>(`/tools/approvals/${enc(id)}?${search}`, answer),
+    // The same two for a run of a schedule that asks first.
+    scheduledRun: (run: string) => get<Approval>(`/tools/runs/${enc(run)}`),
+    answerScheduledRun: (run: string, answer: ApprovalAnswer) => post<Approval>(`/tools/runs/${enc(run)}`, answer),
+    // The apps my agents may use there: the ids they are held to, or null for every app.
+    agentsApps: () => get<AgentsApps>('/tools/agents'),
+    holdAgents: (apps: readonly string[] | null) => post<null>('/tools/agents', { apps }),
+    endSignIn: (id: string) => del(`/tools/agents/${enc(id)}`),
+    webhookSetup: (app: string, id: string) => get<WebhookSetup>(`/tools/webhooks/${enc(app)}/${enc(id)}`),
+    finishWebhook: (app: string, id: string, given: { values: Record<string, unknown>; revision: string; secret?: string }) => post<WebhookSetup>(`/tools/webhooks/${enc(app)}/${enc(id)}`, given),
+    stopWebhook: (app: string, id: string) => del(`/tools/webhooks/${enc(app)}/${enc(id)}`),
+    webhookRemoved: (app: string, id: string) => post<WebhookSetup>(`/tools/webhooks/${enc(app)}/${enc(id)}/removed`),
+    // Managing an integration's apps (gateway's src/integrations-manage.js).
+    addServer: (name: string, server: { name: string; url: string }) => post<IntegrationApp>(i(name, '/servers'), server),
+    managedApp: (name: string, app: string) => get<ManagedApp>(i(name, `/apps/${enc(app)}`)),
+    setAudience: (name: string, app: string, to: Audience) => post<ManagedApp>(i(name, `/apps/${enc(app)}/access`), to),
+    setSchedule: (name: string, app: string, schedule: string, to: { on: boolean; ask?: boolean }) => post<ManagedApp>(i(name, `/apps/${enc(app)}/schedules/${enc(schedule)}`), to),
+    runSchedule: (name: string, app: string, schedule: string) => post<ManagedApp>(i(name, `/apps/${enc(app)}/schedules/${enc(schedule)}/run`)),
+    setWebhook: (name: string, app: string, webhook: string, account: string, values: Record<string, unknown>) => post<ManagedApp>(i(name, `/apps/${enc(app)}/webhooks/${enc(webhook)}/settings`), { account, values }),
+    retryWebhook: (name: string, app: string, id: string) => post<ManagedApp>(i(name, `/apps/${enc(app)}/webhooks/${enc(id)}/retry`)),
+    appCode: (name: string, app: string) => get<AppCode>(i(name, `/apps/${enc(app)}/code`)),
+    saveCode: (name: string, app: string, file: { revision: string; path: string; content: string }) => post<{ live: boolean; problem?: string; code: AppCode }>(i(name, `/apps/${enc(app)}/code`), file),
+    pickVersion: (name: string, app: string, version: string) => post<AppCode>(i(name, `/apps/${enc(app)}/versions/${enc(version)}`)),
+    toolCalls: (name: string, of: { app?: string; status?: string; cursor?: string }) => get<{ calls: ToolCall[]; next: string | null }>(i(name, `/activity${qs(of)}`)),
+    groups: (name: string) => get<Groups>(i(name, '/groups')),
+    saveGroup: (name: string, group: { id?: string; name: string; people: readonly string[]; revision?: string }) => {
+      const { id, ...to } = group;
+      return post<Group>(i(name, id ? `/groups/${enc(id)}` : '/groups'), to);
+    },
+    removeGroup: (name: string, id: string) => del(i(name, `/groups/${enc(id)}`)),
+    removeAccount: (name: string, account: string) => del(i(name, `/accounts/${enc(account)}`)),
+    workflows: (name: string) => get<{ workflows: Workflow[]; unread: string[] }>(i(name, '/workflows')),
+    runs: (name: string) => get<{ runs: WorkflowRun[]; unread: string[] }>(i(name, '/runs')),
+    stopRun: (name: string, app: string, run: string) => post<WorkflowRun>(i(name, `/apps/${enc(app)}/runs/${enc(run)}/stop`)),
+    // A run is announced on the board named for `ws`, in `channel` (as a reply when `threadId` names a message),
+    // as me. `key` is the request's own: sending it again answers the run it started.
+    startRun: (ws: string, name: string, body: RunBody, key: string) => post<StartedRun>(w(ws, `${i(name)}/runs`), body, { headers: { 'idempotency-key': key } }),
   };
 }
 

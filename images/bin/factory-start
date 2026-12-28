@@ -538,30 +538,6 @@ if [ "${FACTORY_CLAUDE_CHANNEL:-0}" = 1 ]; then
   fi
 fi
 
-# The library skills: the workspace's SHARED library skills,
-# synced from a connected service into the pod root's skill folders
-# (`factory-pod-library`, images/bin) for the harnesses of the pod that do not
-# load them over the service's own MCP server. A window only for a pod whose
-# record names a connect-backed `agents.http` server and has a folder to keep
-# (`factory-pod-library --targets`: a pod whose every harness loads MCP skills
-# has none, and its boot pass removed what an earlier one copied), in ONE
-# member (the same one the chat agent lives in): the sync keeps the shared
-# root, so every member's copy would be the same files, and its lock makes a
-# second one harmless. Unless the Procfile declared its own `library` entry.
-# Never fatal: unconnected, it changes nothing.
-LIB_ON=0
-[ -n "$(FACTORY_MANIFEST="$M" factory-pod-library --targets 2>/dev/null)" ] && LIB_ON=1
-if [ "$IN_POD" = 1 ]; then
-  LIB_HOST="$(jq -r '.coordination.space // ([.repos[]? | select(.kind == "container") | .name][0]) // empty' "$POD" 2>/dev/null)"
-  [ "$LIB_HOST" = "$ME" ] || LIB_ON=0
-else
-  LIB_ON=0
-fi
-if [ "$LIB_ON" = 1 ] && ! printf '%s\n' "$windows" | grep -Fqx "library" \
-   && ! factory_procfile_entries "$PROCFILE" | cut -f1 | grep -Fqx "library"; then
-  launch "library" "factory-pod-library --watch"
-fi
-
 # One SESSION per OTHER repo of the pod -- the sibling members and the
 # workspace clones -- a login shell opened in that directory (tmux's default
 # shell is the login shell; the env file is this repo's, so it is not

@@ -78,7 +78,7 @@ test('two people in a channel: make it, post, see it live, react, edit, reply in
   // `/` is the team's own board; the name at the top is always a menu, even with one board.
   await ada.page.locator(id('board-empty')).waitFor();
   assert.equal(new URL(ada.page.url()).pathname, '/boards/e2e');
-  assert.match(await ada.page.locator(id('board-name')).innerText(), /^\/\/ e2e$/i);
+  assert.match(await ada.page.locator(id('board-name')).innerText(), /^e2e$/i);
   await ada.page.locator(id('board-switcher')).click();
   await ada.page.locator(id('board-e2e')).waitFor();
   await ada.page.locator(id('menu-new-board')).waitFor();
@@ -154,7 +154,7 @@ test('two people in a channel: make it, post, see it live, react, edit, reply in
   await h.board('cy').post('ops', 'the deploy is out');
   await h.board('cy').post('ops', 'and verified');
   const unread = bob.page.locator(id('channel-ops-unread'));
-  await unread.filter({ hasText: '[ 2 ]' }).waitFor({ timeout: 10000 });
+  await unread.filter({ hasText: /^2$/ }).waitFor({ timeout: 10000 });
   await bob.page.locator(id('channel-ops')).click();
   await bob.page.locator(id('msg-body')).filter({ hasText: 'the deploy is out' }).waitFor();
   await unread.waitFor({ state: 'detached', timeout: 10000 });
@@ -1077,7 +1077,7 @@ test('another board: made from the board menu with one board, it has its own cha
   // (the sheet fades out; the next one is opened once it is gone)
   await ada.page.locator('[role="dialog"]').waitFor({ state: 'detached' });
   assert.equal(new URL(ada.page.url()).pathname, '/boards/design-lab');
-  assert.match(await ada.page.locator(id('board-name')).innerText(), /^\/\/ design-lab$/i);
+  assert.match(await ada.page.locator(id('board-name')).innerText(), /^design-lab$/i);
   assert.equal(await ada.page.locator(id('channel-team')).count(), 0, 'none of the first board\'s channels');
   // A channel and a thread of its own; the first board never hears of them.
   await ada.page.locator(id('empty-new-channel')).click();
@@ -1095,7 +1095,7 @@ test('another board: made from the board menu with one board, it has its own cha
   await ada.page.locator(id('board-e2e')).click();
   await ada.page.locator(id('channel-team')).waitFor({ timeout: 10000 });
   assert.match(new URL(ada.page.url()).pathname, /^\/boards\/e2e(\/|$)/);
-  assert.match(await ada.page.locator(id('board-name')).innerText(), /^\/\/ e2e$/i);
+  assert.match(await ada.page.locator(id('board-name')).innerText(), /^e2e$/i);
   // `/` is the board this browser had open last.
   await ada.page.goto(h.appUrl);
   await ada.page.locator(id('channel-team')).waitFor({ timeout: 10000 });

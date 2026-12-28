@@ -369,7 +369,7 @@ export async function fakeGithub({ users = {}, orgs = {}, app = null, foreignTok
   const webExchanges = []; // what the server posted to /login/oauth/access_token for a code
   const webSecret = "cs-test-secret";
   const calls = [];
-  const state = { membershipsDown: false };
+  const state = { membershipsDown: false, appCodes: new Set() };
   let n = 0;
   const server = http((req, res) => {
     let raw = "";
@@ -382,6 +382,9 @@ export async function fakeGithub({ users = {}, orgs = {}, app = null, foreignTok
       };
       const token = (req.headers.authorization ?? "").replace(/^Bearer /, "");
       const user = users[token];
+      // An App made with a manifest: the code is good once.
+      const manifest = req.url.match(/^\/app-manifests\/([^/]+)\/conversions$/);
+      if (req.method === "POST" && manifest) return state.appCodes.delete(manifest[1]) ? send(201, { id: 7, slug: "team-apps", client_id: "Iv1.made", client_secret: "typed-secret-made", pem: "PRIVATE-KEY", webhook_secret: null }) : send(404, { message: "Not Found" });
       if (req.method === "GET" && req.url === "/user") return user ? send(200, user) : send(401, { message: "Bad credentials" });
       // GitHub's "check a token" (POST /applications/{client_id}/token, basic auth client_id:client_secret):
       // 200 with the app the token was issued to, 404 for a token of another app (or none), 401 for a wrong secret.

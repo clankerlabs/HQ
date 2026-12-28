@@ -5,6 +5,17 @@ What stays the same between releases, and how a removal is announced, is in
 [docs/stability.md](docs/stability.md). To take a release into a copy you run, see
 [UPGRADING.md](UPGRADING.md).
 
+## v3.11.0 (2026-12-28)
+
+- fix(fleet): a host's own tools server needs no grant line
+- feat(integrations): team apps by clicks, not typed keys
+- feat(app): manage connected apps in HQ, sign-in first
+- feat(gateway): connect accounts and answer agents in HQ's app
+- feat(gateway): connected apps and workflows on your own host
+- docs(gateway): a neutral default look, light and dark
+- feat(examples): every example runs the gateway image v3.10.0
+- feat(app): a neutral default look, light and dark
+
 ## v3.9.0 (2026-12-26)
 
 - feat(examples): every example runs the gateway image v3.9.0

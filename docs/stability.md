@@ -45,15 +45,12 @@ a GitHub App key that belongs to no App. Where the record does not say which, th
 |                         | `aws`                                                     | covered by tests                                                            |
 |                         | `existing` (a server you run, or this machine)            | rehearsed (a server over ssh), **experimental**                             |
 |                         | `exec` (a program of yours hands over the machine)        | covered by tests, **experimental**                                          |
-|                         | `kind` (a kind cluster HQ makes on this machine)          | covered by tests; every verb refuses until `kubernetes` is built            |
 | Runtime (`runtime`)     | `compose`                                                 | run live                                                                    |
 |                         | `containerEngine: docker`                                 | run live                                                                    |
 |                         | `containerEngine: podman` (this machine)                  | covered by tests, **experimental**                                          |
-|                         | `kubernetes`                                              | not built: every verb refuses                                               |
 |                         | `in-place`                                                | no profile runs it: refused                                                 |
 | Transport (`transport`) | `ssh`                                                     | run live                                                                    |
 |                         | `local` (the machine `hq` runs on)                        | covered by tests, **experimental**                                          |
-|                         | `kube`                                                    | not built: every verb refuses                                               |
 | Ingress (`ingress`)     | `cloudflare-tunnel`                                       | run live                                                                    |
 |                         | `direct`                                                  | rehearsed                                                                   |
 |                         | `caddy-direct`                                            | covered by tests, **experimental**                                          |

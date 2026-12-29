@@ -2,8 +2,8 @@
 //
 //   GitHub           each project's files, the releases of what it is built on, published security problems
 //   npm's registry   which version of a package is the current one, and where the package comes from
-//   HQ               one address: {} answers the projects; {found} the ones to look for releases of; each {suggestion}
-//                    is judged there; {done} ends the check. src/release-checks.js is the other side.
+//   HQ               one address: {} answers the projects, and each {suggestion} is judged there. src/release-checks.js
+//                    is the other side.
 
 import { type Release, type Use, affected, compare, filesToRead, fixedIn, highlights, newest, oldest, projectOf, releasedBy, repositoryOf, usesOf, versionOf, worthTaking } from "./rules.ts";
 
@@ -12,9 +12,6 @@ type Found = { key: string; version: string; projects: string[]; runs: boolean; 
 type Problem = { name: string; severity: string; summary: string; fixed: string };
 
 const GITHUB = "https://api.github.com";
-const FOUND_MAX = 60;
-/** HQ takes 16 KB in one call; a large team's list, with every project's name, could be more. */
-const TOLD_MAX = 14_000;
 const AT_ONCE = 6;
 const FILE_MAX = 12_000_000;
 const SERIOUS = ["critical", "high"];
@@ -49,7 +46,7 @@ function together(all: Suggestion[]): Suggestion[] {
   return [...out.values()];
 }
 
-export async function check({ fetch, token, hq, now = Date.now() }: { fetch: Get; token: string; hq: string; now?: number }) {
+export async function check({ fetch, token, hq, lookAt, leaveOut, now = Date.now() }: { fetch: Get; token: string; hq: string; lookAt: number; leaveOut: string[]; now?: number }) {
   const problems: string[] = [];
 
   const github = (path: string, accept = "application/vnd.github+json") => fetch(`${GITHUB}${path}`, { headers: { accept, authorization: `Bearer ${token}`, "user-agent": "hq-release-checks", "x-github-api-version": "2022-11-28" } });
@@ -62,39 +59,31 @@ export async function check({ fetch, token, hq, now = Date.now() }: { fetch: Get
   };
   const tell = async (body: unknown) => {
     const res = await fetch(hq, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    if (res.status === 404) throw new Error("HQ takes no suggestions from here any more. Remove Release checks and add it again");
     if (!res.ok) throw new Error(`HQ answered ${res.status}`);
     return res.json() as Promise<any>;
   };
 
   const { projects } = (await tell({})) as { projects: string[] };
 
-  try {
-    const read_ = await each(projects, async (project) => ({ project, uses: await usesIn(project) }));
-    const found = new Map<string, Found>();
-    for (const { project, uses } of read_)
-      for (const use of uses) {
-        const had = found.get(use.key);
-        const name = project.slice(project.indexOf("/") + 1);
-        // Several versions of one thing: the oldest is the one to move.
-        found.set(use.key, had ? { key: use.key, version: oldest([had.version, use.version]), projects: [...new Set([...had.projects, name])], runs: had.runs || use.runs, count: had.count + 1 } : { key: use.key, version: use.version, projects: [name], runs: use.runs, count: 1 });
-      }
-    // Images first, then what most projects need: HQ follows the first ones until somebody chooses.
-    const all = [...found.values()].sort((a, b) => Number(b.key.startsWith("image:")) - Number(a.key.startsWith("image:")) || b.projects.length - a.projects.length || b.count - a.count || a.key.localeCompare(b.key));
-    const listed = all.slice(0, FOUND_MAX).map(({ key, version, projects: on }) => ({ key, version, projects: on.slice(0, 10) }));
-    while (new TextEncoder().encode(JSON.stringify(listed)).length > TOLD_MAX) listed.pop();
-    const { follow } = (await tell({ found: listed })) as { follow: string[] };
+  const found = new Map<string, Found>();
+  for (const { project, uses } of await each(projects, async (project) => ({ project, uses: await usesIn(project) })))
+    for (const use of uses) {
+      const had = found.get(use.key);
+      const name = project.slice(project.indexOf("/") + 1);
+      // Several versions of one thing: the oldest is the one to move.
+      found.set(use.key, had ? { key: use.key, version: oldest([had.version, use.version]), projects: [...new Set([...had.projects, name])], runs: had.runs || use.runs, count: had.count + 1 } : { key: use.key, version: use.version, projects: [name], runs: use.runs, count: 1 });
+    }
+  // Images first, then what most projects need.
+  const all = [...found.values()].sort((a, b) => Number(b.key.startsWith("image:")) - Number(a.key.startsWith("image:")) || b.projects.length - a.projects.length || b.count - a.count || a.key.localeCompare(b.key));
+  const followed = all.filter((f) => !leaveOut.includes(f.key.slice(f.key.indexOf(":") + 1))).slice(0, lookAt);
 
-    const security = await securityOf(all);
-    const followed = all.filter((f) => follow.includes(f.key));
-    const looked = await each([...new Set([...followed, ...all.filter((f) => security.has(f.key))])], async (f) => suggestionFor(f, security.get(f.key) ?? [], followed.includes(f)));
-    const worth = together(looked.flatMap((s) => (s ? [s] : []))).sort((a, b) => b.security.length - a.security.length);
-    for (const suggestion of worth) await tell({ suggestion });
-    await tell({ done: true, problems: problems.slice(0, 5) });
-    return { found: all.length, suggested: worth.length };
-  } catch (e) {
-    await tell({ done: true, problems: [clip(e instanceof Error ? e.message : "", 200) || "The check did not finish"] }).catch(() => null);
-    throw e;
-  }
+  const security = await securityOf(all);
+  const looked = await each([...new Set([...followed, ...all.filter((f) => security.has(f.key))])], async (f) => suggestionFor(f, security.get(f.key) ?? [], followed.includes(f)));
+  const worth = together(looked.flatMap((s) => (s ? [s] : []))).sort((a, b) => b.security.length - a.security.length);
+  let tasks = 0;
+  for (const suggestion of worth) if ((await tell({ suggestion })).task) tasks += 1;
+  return { found: all.length, suggested: worth.length, tasks, problems: problems.slice(0, 5) };
 
   async function usesIn(project: string): Promise<Use[]> {
     const tree = await read(`/repos/${project}/git/trees/HEAD?recursive=1`);

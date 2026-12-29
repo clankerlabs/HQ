@@ -1,8 +1,8 @@
 import { defineMachine } from "../machine/machine.js";
 
 /**
- * The two things a stage of a runtime is put through, each as ONE machine, whichever runtime it is
- * (compose: a pod's stage and the images' stage; kubernetes: a pod's stage and the host's front door).
+ * The two things a stage of a runtime is put through, each as ONE machine (a pod's stage and the
+ * images' stage).
  * `stage-run.ts` walks them; nothing else decides what comes next.
  *
  * APPLY (`stage_apply`): the stage is read back, then previewed, and only a preview that holds a change
@@ -11,7 +11,7 @@ import { defineMachine } from "../machine/machine.js";
  *   opened     the stage is open, nothing was read
  *   read       what the stage holds was read (`read`)
  *   current    the state is the machine's as it is now: a stage that holds resources is refreshed from
- *              the machine or cluster first (`sync`), so what was removed by hand shows in the preview
+ *              the machine first (`sync`), so what was removed by hand shows in the preview
  *              and is made again; a new stage has nothing to refresh
  *   previewed  the diff was read
  *   applied    the preview held a change and `up` ran
@@ -27,8 +27,8 @@ import { defineMachine } from "../machine/machine.js";
  *   listed      the removal's steps were worked out, by name
  *   previewed   a dry run: the steps were listed and nothing changed (final)
  *   nothing     the stage holds nothing to remove (final)
- *   narrowing   the stage is about to be applied with only what is kept declared (a pod's volumes or
- *               claims), so the containers, networks and workloads go in that apply
+ *   narrowing   the stage is about to be applied with only what is kept declared (a pod's
+ *               volumes), so the containers and networks go in that apply
  *   narrowed    that apply ran
  *   destroying  the stage is about to be removed as it is held
  *   removed     the stage is removed (final)

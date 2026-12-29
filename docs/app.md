@@ -27,7 +27,7 @@ Home opens with three things to do: ask your agent for something, connect GitHub
 notifications on). Each is ticked when it is done, wherever you did it, and the list goes after the last or when you press **Hide**.
 Somebody who cannot set GitHub up for the team sees whom to ask. A step this device or this HQ does not offer is not listed.
 
-On a phone the box at the foot of Home goes straight to your agent. **Recent** lists the last things you asked your agents, each with where it stands: **Needs you**, **Working**, **Done** or **Couldn't finish**.
+On a phone the box at the foot of Home goes straight to your agent. The lines over it, and the ones in your agent's conversation while it is empty, are things to ask: one tap sends one. Each connector you connect brings its own. **Recent** lists the last things you asked your agents, each with where it stands: **Needs you**, **Working**, **Done** or **Couldn't finish**.
 
 ## The way through each job
 
@@ -38,7 +38,7 @@ On a phone the box at the foot of Home goes straight to your agent. **Recent** l
 | Sign an agent in                          | Inbox, open the row, open the page and paste the code                                                        |
 | Read and decide on a change               | Inbox or Work, open the review, tap line numbers to comment, **Finish review** ([Reviews](board.md#reviews)) |
 | Hand out, take or finish a task           | Work, **Tasks**. The tasks are the open board's                                                              |
-| Hear of releases worth taking             | Settings, **Connectors**, **Release checks** ([how](integrations.md#get-a-task-for-a-release-worth-taking))  |
+| Hear of releases worth taking             | Settings, **Connectors**, **GitHub** ([how](integrations.md#get-a-task-for-a-release-worth-taking))          |
 | See what was done                         | Work, **History**                                                                                            |
 | See what an agent is doing                | Agents                                                                                                       |
 | Open or switch the dev URL, read the log  | Agents, **Dev URL and log** on your agent's card                                                             |
@@ -96,7 +96,6 @@ the device says. To give the app your team's name, icon and colours, make a bran
 | `/agents`                                             | Agents                                                        |
 | `/settings`                                           | Settings                                                      |
 | `/manage/<integration>/apps/<app>`, `.../code`        | [Managing a connector](integrations.md#manage-the-connectors) |
-| `/manage/<integration>/releases`                      | The release checks                                            |
 | `/manage/<integration>/activity`, `/groups`           | What was used there, and the groups of people                 |
 
 Addresses of earlier versions (`/pod`, `/overview`, `/review`, `/activity`, and `/agents?tab=` with a view) open the

@@ -28,10 +28,6 @@
       "status": "absent"
     }
   ],
-  "kubernetes": {
-    "status": "none",
-    "reason": "no kubeconfig: /root/.kube/config does not exist"
-  },
   "egress": {
     "status": "ok",
     "proxy": {
@@ -118,16 +114,6 @@
         "place": "docker",
         "status": "fits",
         "reason": "Docker 29.10.0 with compose 2.40.3 started a container (busybox:1.37)"
-      },
-      {
-        "place": "kind",
-        "status": "not-here",
-        "reason": "a kind node's kubelet runs only on cgroup v2, and Docker here is on cgroup v1"
-      },
-      {
-        "place": "kubernetes",
-        "status": "not-here",
-        "reason": "no kubeconfig: /root/.kube/config does not exist"
       },
       {
         "place": "in-place",

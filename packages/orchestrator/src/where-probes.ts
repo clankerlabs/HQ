@@ -3,7 +3,7 @@ import * as net from "node:net";
 import * as tls from "node:tls";
 import { proxyFromEnv } from "./transport/env-proxy.js";
 import { execProgram } from "./readiness.js";
-import type { ApiAnswer, HostAnswer, Route, WhereProbes } from "./where.js";
+import type { HostAnswer, Route, WhereProbes } from "./where.js";
 
 /**
  * THE REAL PROBES of `hq where`: programs of this machine, files, and one anonymous connection per host.
@@ -13,8 +13,7 @@ import type { ApiAnswer, HostAnswer, Route, WhereProbes } from "./where.js";
  * printed), unless `NO_PROXY` names the host. Then the TLS handshake runs over it, verifying the host's
  * certificate against the system's roots and the CA file when there is one (the probe reads the file to
  * do that and prints nothing of it), so a proxy that re-signs with a CA the machine does not trust shows as
- * `untrusted`, not as an answer. Nothing is sent after the handshake, except for a cluster's API: one
- * `GET /version`, with no credential, whose HTTP status of any kind is the answer.
+ * `untrusted`, not as an answer. Nothing is sent after the handshake.
  */
 
 /** Node's error codes of a name that does not resolve. */
@@ -169,7 +168,6 @@ function rootsOf(route: Route): string[] | undefined {
 function handshake(
   t: Tunnel,
   host: string,
-  verify: boolean,
   route: Route,
   timeoutMs: number,
 ): Promise<tls.TLSSocket | Failure> {
@@ -178,7 +176,6 @@ function handshake(
     const s = tls.connect({
       socket: t.socket,
       servername: net.isIP(host) ? undefined : host,
-      rejectUnauthorized: verify,
       ...(ca ? { ca } : {}),
     });
     const timer = setTimeout(() => {
@@ -208,7 +205,6 @@ async function reach(
   const s = await handshake(
     t,
     host,
-    true,
     route,
     Math.max(500, timeoutMs - (Date.now() - start)),
   );
@@ -218,76 +214,6 @@ async function reach(
   }
   s.destroy();
   return { state: "answers", via: t.via };
-}
-
-async function reachApi(
-  server: string,
-  route: Route,
-  timeoutMs: number,
-): Promise<ApiAnswer> {
-  const url = new URL(server);
-  const secure = url.protocol === "https:";
-  const port = Number(url.port || (secure ? 443 : 80));
-  const host = url.hostname.replace(/^\[|\]$/g, "");
-  const start = Date.now();
-  const t = await open(host, port, route, timeoutMs);
-  const why = (f: Failure): ApiAnswer => ({
-    state: "unreachable",
-    reason:
-      f.state === "refused"
-        ? `the proxy refused it (HTTP ${f.status})`
-        : f.state === "unreachable"
-          ? f.reason
-          : f.state === "untrusted"
-            ? f.reason
-            : f.state,
-  });
-  if ("state" in t) return why(t);
-  // The cluster's certificate is its own CA's, which the probe does not hold: it asks whether the API answers, not whether to trust it.
-  const conn: net.Socket | tls.TLSSocket | Failure = secure
-    ? await handshake(
-        t,
-        host,
-        false,
-        route,
-        Math.max(500, timeoutMs - (Date.now() - start)),
-      )
-    : t.socket;
-  if ("state" in conn) {
-    t.socket.destroy();
-    return why(conn);
-  }
-  return new Promise((resolve) => {
-    let head = "";
-    const timer = setTimeout(
-      () => {
-        conn.destroy();
-        resolve({ state: "unreachable", reason: "no answer" });
-      },
-      Math.max(500, timeoutMs - (Date.now() - start)),
-    );
-    conn.on("data", (c: Buffer) => {
-      head += c.toString("latin1");
-      const m = /^HTTP\/1\.[01] (\d{3})/.exec(head);
-      if (m || head.length > 64) {
-        clearTimeout(timer);
-        conn.destroy();
-        resolve(
-          m
-            ? { state: "answers", status: Number(m[1]) }
-            : { state: "unreachable", reason: "the answer is not HTTP" },
-        );
-      }
-    });
-    conn.once("error", (e) => {
-      clearTimeout(timer);
-      conn.destroy();
-      resolve({ state: "unreachable", reason: codeOf(e) });
-    });
-    conn.write(
-      `GET /version HTTP/1.1\r\nHost: ${url.host}\r\nAccept: application/json\r\nConnection: close\r\n\r\n`,
-    );
-  });
 }
 
 /** The probes of this machine. */
@@ -305,6 +231,5 @@ export function defaultWhereProbes(env: NodeJS.ProcessEnv): WhereProbes {
       }
     },
     reach,
-    reachApi,
   };
 }

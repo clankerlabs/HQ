@@ -23,7 +23,7 @@ import { setupUrl } from './FirstRun.tsx';
 const FIRST = 'GitHub';
 
 function AskSomething() {
-  const { ask, available } = useAsk();
+  const { tell, available } = useAsk();
   const link = setupUrl();
   if (!available)
     return (
@@ -37,7 +37,7 @@ function AskSomething() {
       <p>{FIRST_STEPS.askBody}</p>
       <span className="flex flex-col gap-2">
         {FIRST_STEPS.examples.map((text, i) => (
-          <Button key={text} variant="outline" className="h-auto min-h-11 justify-start py-2 text-left font-sans text-sm font-normal tracking-normal whitespace-normal normal-case" onClick={() => ask(text)} data-testid={`first-steps-example-${i}`}>{text}</Button>
+          <Button key={text} variant="outline" className="h-auto min-h-11 justify-start py-2 text-left font-sans text-sm font-normal tracking-normal whitespace-normal normal-case" onClick={() => tell(text)} data-testid={`first-steps-example-${i}`}>{text}</Button>
         ))}
       </span>
     </>

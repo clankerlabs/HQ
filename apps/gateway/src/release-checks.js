@@ -1,26 +1,17 @@
 // Release checks: what the team's projects are built on is looked at once a day, and a release worth taking becomes a
-// task on the workspace's board. The looking is an app at the tools server (lib/release-check/), which HQ puts there
-// when a manager turns the checks on; this file is what turns it on, and what decides about everything it says.
-//
-//   GET    /w/:ws/integrations/:name/release-checks          ReleaseChecks
-//   POST   /w/:ws/integrations/:name/release-checks          {channel}: 201 ReleaseChecks. A manager's
-//   PATCH  /w/:ws/integrations/:name/release-checks          {channel?, follow?: [key]}: ReleaseChecks. A manager's
-//   POST   /w/:ws/integrations/:name/release-checks/run      looks now, and every day from then on: ReleaseChecks. A
-//                                                            manager's, once GitHub is connected
-//   DELETE /w/:ws/integrations/:name/release-checks          204. A manager's
-//
-// ReleaseChecks  {on: false, canManage, projects} or {on: true, canManage, app, channel, by, stopped, connected,
-//                started, running, checkedAt, problems, found: [{key, version, projects, on}]}
+// task on the workspace's board. The looking is an app at the tools server like every other one (lib/release-check/): a
+// manager adds it from the catalog, connects its GitHub account, and turns its schedule on, all where that is done for
+// any app. This file is its entry in the catalog, how it is made when somebody adds it (`addReleaseChecks`), and what
+// decides about everything it says.
 //
 // WHAT THE APP MAY DO is what this file answers at one secret address, `POST /hooks/:id/:secret`, the same way in as an
 // incoming hook's (src/hooks.js: the MAC, the hash, one 404 for everything that is wrong):
 //
 //   {}                        {projects}: the team's repositories
-//   {found: [...]}            {follow}: which of them to look for releases of
 //   {suggestion: {...}}       {task, why?}: it is judged by the rules below. A task, a comment on one, or nothing
-//   {done: true, problems}    the check is over
 //
-// It reads nothing of the board and writes only in the one channel, as a profile of the manager who turned it on.
+// It reads nothing of the board and writes only in the one channel, as a profile of the manager who added it. Once the app is
+// removed nobody holds the address any more, and adding it again makes a new one.
 //
 // THE RULES, applied to the board's own tasks and to nothing kept beside them:
 //   - one version of one thing is suggested once, ever: its task's id is made of the two;
@@ -36,21 +27,21 @@ import { sha256 } from "./auth.js";
 import { clean, isObject } from "./fields.js";
 import { gateRepos } from "./github-app.js";
 import { hookError, hookNotFound, mintHookSecret, randomHex, sameHash } from "./hooks.js";
-import { CHANGE, Upstream, ask, audit, fail, idOf, json, need, noContent, seg } from "./integration-call.js";
+import { CHANGE, READ, Upstream, ask, audit, idOf, json, need, seg } from "./integration-call.js";
 
 const MAX_OPEN = 3;
 const QUIET_MS = 30 * 24 * 60 * 60_000;
-const FOLLOW_FIRST = 12;
-const FOLLOW_MAX = 30;
-const FOUND_MAX = 60;
 const PROJECTS_MAX = 20;
 /** One check is a few calls and one for each suggestion; this leaves room for two in a minute. */
 const RATE_MAX = 90;
 const RATE_WINDOW_MS = 60_000;
-/** A check that has not ended by then will not. */
-const RUNNING_MS = 15 * 60_000;
 const PROFILE = "hook-release-checks";
-const CHANNEL_RE = /^[a-z0-9][a-z0-9_-]*(?:\/[a-z0-9][a-z0-9_-]*)*$/;
+/** The account of the app's that is this server's own key (lib/release-check/index.ts): filled in here, and nobody's to connect. */
+const OWN_KEY = "hq";
+export const isOwnKey = (requirement, def) => requirement === OWN_KEY && def?.scope === "app" && def.definition?.name === "HQ";
+export const isReleaseChecks = (app) => isOwnKey(OWN_KEY, app.requirements?.accounts?.[OWN_KEY]);
+const CHANNEL = "releases";
+const WORKSPACE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const KEY_RE = /^(npm|image):(?=.{1,214}$)@?[A-Za-z0-9][\w.-]*(?:\/[\w.-]+)*$/;
 const VERSION_RE = /^\d{1,9}\.\d{1,9}\.\d{1,9}$/;
 const DUMMY_HASH = "0".repeat(64);
@@ -64,11 +55,6 @@ CREATE TABLE IF NOT EXISTS release_checks (
   app         TEXT NOT NULL,
   channel     TEXT NOT NULL,
   created_by  TEXT NOT NULL,
-  follow      TEXT,
-  found       TEXT NOT NULL DEFAULT '[]',
-  problems    TEXT NOT NULL DEFAULT '[]',
-  started_at  INTEGER,
-  checked_at  INTEGER,
   win_start   INTEGER NOT NULL DEFAULT 0,
   win_count   INTEGER NOT NULL DEFAULT 0
 );
@@ -80,12 +66,6 @@ const list = (v, max) => (Array.isArray(v) ? v.slice(0, max) : []);
 const quoted = (v, max) => clean(v, max).replace(/@/g, "@\u200b").replace(/[<>[\]`|]/g, "").trim();
 const projectsIn = (v) => list(v, 10).flatMap((p) => (typeof p === "string" && /^[\w.-]{1,100}$/.test(p) ? [p] : []));
 const and = (names) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
-
-/** Which of what was found is followed: what the team chose, or the first ones until it does. */
-const followed = (row, found) => {
-  const chosen = row.follow === null ? null : JSON.parse(row.follow);
-  return found.filter((f, i) => (chosen ? chosen.includes(f.key) : i < FOLLOW_FIRST)).map((f) => f.key);
-};
 
 /** A suggestion as it is used, or null when the app sent something else. */
 export function suggestionOf(s) {
@@ -134,37 +114,14 @@ export class ReleaseChecks {
     return this.row()?.id === id;
   }
 
-  /** What the routes below keep here. Only this server's own Worker reaches it. */
+  /** What `addReleaseChecks` keeps here. Only this server's own Worker reaches it. */
   async internal({ op, ...a }) {
-    if (op === "make") {
-      const made = this.ws.q("INSERT INTO release_checks (slot, id, secret_hash, integration, app, channel, created_by) VALUES (1, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING id", a.id, a.hash, a.integration, a.app, a.channel, a.by);
-      return json({ made: made.length === 1 });
-    }
-    if (op === "drop") this.ws.q("DELETE FROM release_checks WHERE app = ?", a.app);
-    if (op === "started") this.ws.q("UPDATE release_checks SET started_at = ?, problems = '[]'", this.ws.now());
-    if (op === "set") {
-      if (a.channel) this.ws.q("UPDATE release_checks SET channel = ?", a.channel);
-      if (a.follow) this.ws.q("UPDATE release_checks SET follow = ?", JSON.stringify(a.follow));
-    }
-    const row = this.row();
-    if (!row) return json({ row: null });
-    const found = JSON.parse(row.found);
-    const on = followed(row, found);
-    const running = row.started_at !== null && row.started_at > (row.checked_at ?? 0) && this.ws.now() - row.started_at < RUNNING_MS;
-    return json({
-      row: {
-        integration: row.integration,
-        app: row.app,
-        channel: row.channel,
-        by: row.created_by,
-        stopped: !(await this.ws.hooks.makerAdmitted(row.created_by)),
-        started: row.started_at !== null,
-        running,
-        checkedAt: row.checked_at,
-        problems: JSON.parse(row.problems),
-        found: found.map((f) => ({ ...f, on: on.includes(f.key) })),
-      },
-    });
+    const app = this.row()?.app ?? null;
+    if (op !== "put") return json({ app });
+    // Made while somebody else was making it too: the first one stands.
+    if (app !== a.was) return json({ put: false });
+    this.ws.q("INSERT OR REPLACE INTO release_checks (slot, id, secret_hash, integration, app, channel, created_by) VALUES (1, ?, ?, ?, ?, ?, ?)", a.id, a.hash, a.integration, a.app, CHANNEL, a.by);
+    return json({ put: true });
   }
 
   /** One call of the app's: its address was already found to be one this server made. */
@@ -185,20 +142,10 @@ export class ReleaseChecks {
     const slot = this.ws.q(`UPDATE release_checks SET win_start = CASE WHEN ${over} THEN ? ELSE win_start END, win_count = CASE WHEN ${over} THEN 1 ELSE win_count + 1 END WHERE ${over} OR win_count < ? RETURNING id`, now, now, now, now, RATE_MAX);
     if (!slot.length) return hookError(429, "slow_down", `at most ${RATE_MAX} calls a minute`, { "retry-after": "60" });
 
-    if (b.found !== undefined) {
-      const found = list(b.found, FOUND_MAX).flatMap((f) => (isObject(f) && KEY_RE.test(f.key ?? "") && VERSION_RE.test(f.version ?? "") ? [{ key: f.key, version: f.version, projects: projectsIn(f.projects) }] : []));
-      this.ws.q("UPDATE release_checks SET found = ?", JSON.stringify(found));
-      return json({ follow: followed(row, found) });
-    }
     if (b.suggestion !== undefined) {
       const s = suggestionOf(b.suggestion);
       return s ? this.judge(board, row.channel, s, now) : hookError(400, "bad_suggestion", "that is not a suggestion");
     }
-    if (b.done === true) {
-      this.ws.q("UPDATE release_checks SET checked_at = ?, problems = ?", now, JSON.stringify(list(b.problems, 5).map((p) => clean(p, 200)).filter(Boolean)));
-      return json({});
-    }
-    this.ws.q("UPDATE release_checks SET started_at = ?, problems = '[]'", now);
     return json({ projects: gateRepos(this.ws.env).slice(0, PROJECTS_MAX) });
   }
 
@@ -230,7 +177,11 @@ export class ReleaseChecks {
   }
 }
 
-// ---- the routes -------------------------------------------------------------------------------------------
+// ---- adding it ------------------------------------------------------------------------------------------
+
+/** Its entry in the catalog of an integration managed from here; null where this server could not make it work. */
+export const releaseChecksEntry = (env) =>
+  env.GATEWAY_BROKER_SECRET && gateRepos(env).length ? { id: "release-checks", name: "Release checks", description: "Makes a task when something your projects use has a release worth taking.", way: "sign-in" } : null;
 
 /** What the app is made of: its files, with the one host it may write to and the time of day it runs at. */
 function filesFor(files, origin) {
@@ -240,80 +191,42 @@ function filesFor(files, origin) {
 }
 
 /**
- * One request of a signed-in person's. `conn` and `org` are theirs at the integration; `boardAs(login)` is the
- * workspace's board as somebody; `kept(op, more)` is the object above; `accountOf(app)` whether GitHub is connected.
+ * Makes the app at the integration, with its key, as `conn.person`: the id it has there. `workspace` is whose board gets
+ * the tasks. `team` is what the Worker brings: the app's `files`, this server's `origin`, `board(workspace)` as the
+ * person (null: no board), and `kept(workspace, op)`, the object above.
  */
-export async function releaseCheckRoute({ env, method, rest, body, conn, org, ws, files, origin, boardAs, kept, accountOf }) {
+export async function addReleaseChecks(conn, org, workspace, team) {
   const { login } = conn.person;
-  const projects = gateRepos(env).slice(0, PROJECTS_MAX);
-  const state = async (row) => {
-    if (!row) return { on: false, canManage: org.canManage, projects };
-    const { integration, ...said } = row;
-    // Only whoever turned it on is sure to see the app there.
-    const account = await accountOf(row.app);
-    return { on: true, canManage: org.canManage, ...said, connected: account?.connected ?? (row.by === login ? false : row.checkedAt !== null) };
-  };
-  const { row } = await kept("get");
-  if (method === "GET" && rest === "") return json(await state(row));
-  if (!["", "/run"].includes(rest)) return fail(404, "not_found", "not found");
-  if (!org.canManage) throw new Upstream(403, "manager_only", "a manager turns the release checks on, changes them and turns them off");
+  if (!org.canManage) throw new Upstream(403, "manager_only", "a manager adds the release checks");
+  const board = typeof workspace === "string" && WORKSPACE_RE.test(workspace) ? team.board(workspace) : null;
+  const seen = await board?.("GET", `/grants/explain?channel=${CHANNEL}`);
+  const may = seen?.ok ? await seen.json().catch(() => null) : null;
+  if (!may?.can?.includes?.("post")) throw new Upstream(403, "not_allowed", `the tasks go to #${CHANNEL} on the board of \`workspace\`, and you may not post there`);
 
-  const mayPost = async (channel, who) => {
-    if (typeof channel !== "string" || channel.length > 200 || !CHANNEL_RE.test(channel)) throw new Upstream(400, "bad_channel", "`channel` is a channel of the board");
-    for (const person of new Set([login, who])) {
-      const seen = await boardAs(person)?.("GET", `/grants/explain?channel=${seg(channel)}`);
-      const may = seen?.ok ? await seen.json().catch(() => null) : null;
-      if (!may?.can?.includes?.("post")) throw new Upstream(403, "not_allowed", "no such channel for you");
-    }
-  };
-
-  if (method === "POST" && rest === "") {
-    if (row) return fail(409, "already_on", "the release checks are on already");
-    if (!projects.length) return fail(409, "no_projects", "this server knows no repositories of the team's to look at");
-    if (!env.GATEWAY_BROKER_SECRET) return fail(501, "no_key", "this gateway holds no broker secret (GATEWAY_BROKER_SECRET), so it cannot sign the address the tasks come to");
-    await mayPost(body.channel, login);
-    const id = `${ws}~h${randomHex(8)}`;
-    const secret = await mintHookSecret(env, id);
-    const app = need(conn, idOf((await ask(conn, "POST", `${org.at}/apps`, CHANGE, { body: { name: "Release checks", files: filesFor(files, origin) } })).id));
-    const at = `${org.at}/apps/${seg(app)}`;
-    try {
-      await ask(conn, "POST", `${at}/deploy`, CHANGE, { body: { files: filesFor(files, origin) } });
-      const key = await ask(conn, "POST", `${at}/accounts/app/hq/connections`, CHANGE, { body: {} });
-      await ask(conn, "POST", `${org.at}/connections/${seg(need(conn, idOf(key.id)))}/submit`, CHANGE, { body: { method: "key", fields: { address: `${origin}/hooks/${id}`, key: secret } } });
-      if (!(await kept("make", { id, hash: await sha256(secret), integration: conn.server.name, app, channel: body.channel, by: login })).made) throw new Upstream(409, "already_on", "the release checks are on already");
-    } catch (e) {
-      // Half of it is worse than none: the app goes again, and the reason is said.
-      await ask(conn, "DELETE", at, CHANGE).catch(() => null);
+  const { app: was } = await team.kept(workspace, { op: "get" });
+  if (was) {
+    const there = await ask(conn, "GET", `${org.at}/apps/${seg(was)}`, READ).catch((e) => {
+      if (e instanceof Upstream && e.code === "not_found") return null;
       throw e;
-    }
-    audit(conn.server.name, login, "release_checks_on", { app });
-    return json(await state((await kept("get")).row), 201);
+    });
+    if (there) throw new Upstream(409, "already_on", "this team has the release checks already");
   }
 
-  if (!row) return fail(409, "off", "the release checks are off");
-  if (method === "PATCH" && rest === "") {
-    const follow = body.follow === undefined ? undefined : list(body.follow, FOLLOW_MAX + 1);
-    if (follow && (follow.length > FOLLOW_MAX || !follow.every((k) => KEY_RE.test(k)))) return fail(400, "invalid_input", `\`follow\` is at most ${FOLLOW_MAX} of what was found`);
-    if (body.channel !== undefined) await mayPost(body.channel, row.by);
-    audit(conn.server.name, login, "release_checks_changed", { app: row.app });
-    return json(await state((await kept("set", { channel: body.channel, follow })).row));
+  const id = `${workspace}~h${randomHex(8)}`;
+  const secret = await mintHookSecret(conn.env, id);
+  const files = filesFor(team.files, team.origin);
+  const app = need(conn, idOf((await ask(conn, "POST", `${org.at}/apps`, CHANGE, { body: { name: releaseChecksEntry(conn.env).name, files } })).id));
+  const at = `${org.at}/apps/${seg(app)}`;
+  try {
+    await ask(conn, "POST", `${at}/deploy`, CHANGE, { body: { files } });
+    const key = await ask(conn, "POST", `${at}/accounts/app/${OWN_KEY}/connections`, CHANGE, { body: {} });
+    await ask(conn, "POST", `${org.at}/connections/${seg(need(conn, idOf(key.id)))}/submit`, CHANGE, { body: { method: "key", fields: { address: `${team.origin}/hooks/${id}`, key: secret } } });
+    if (!(await team.kept(workspace, { op: "put", was, id, hash: await sha256(secret), integration: conn.server.name, app, by: login })).put) throw new Upstream(409, "already_on", "this team has the release checks already");
+  } catch (e) {
+    // Half of it is worse than none: the app goes again, and the reason is said.
+    await ask(conn, "DELETE", at, CHANGE).catch(() => null);
+    throw e;
   }
-  if (method === "POST") {
-    // Its timer can only be set once both its accounts are there, so the first look sets it, and each one after leaves it so.
-    const daily = `${org.at}/apps/${seg(row.app)}/schedules/daily`;
-    await ask(conn, "PATCH", daily, CHANGE, { body: { enabled: true, scope: "app" } });
-    await ask(conn, "POST", `${daily}/run`, CHANGE);
-    audit(conn.server.name, login, "release_checks_run", { app: row.app });
-    return json(await state((await kept("started")).row));
-  }
-  if (method === "DELETE" && rest === "") {
-    // One that somebody already removed among the connectors is off all the same.
-    await ask(conn, "DELETE", `${org.at}/apps/${seg(row.app)}`, CHANGE).catch((e) => {
-      if (!(e instanceof Upstream) || e.code !== "not_found") throw e;
-    });
-    await kept("drop", { app: row.app });
-    audit(conn.server.name, login, "release_checks_off", { app: row.app });
-    return noContent();
-  }
-  return fail(405, "method_not_allowed", "this takes GET, POST, PATCH or DELETE");
+  audit(conn.server.name, login, "release_checks_added", { app });
+  return app;
 }

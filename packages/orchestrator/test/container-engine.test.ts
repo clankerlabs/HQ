@@ -242,8 +242,8 @@ docker ps
       expect(
         refusal({
           containerEngine: "docker",
-          runtime: "kubernetes",
-          transport: { provider: "kube" },
+          runtime: "in-place",
+          transport: { provider: "local" },
         }),
       ).toMatch(/`containerEngine` is the engine of `runtime: compose`/);
     });

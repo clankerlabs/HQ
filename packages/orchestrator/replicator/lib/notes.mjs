@@ -178,7 +178,9 @@ export function scrubSubject(subject, deny = []) {
 
 /**
  * The commits in `from..to` (or all of `to` when there is no `from`), newest first, as `{ subject, public }`:
- * the subject, and whether the commit carries a `Public: yes` trailer. Nothing else of a commit is read.
+ * the subject, and whether the commit carries a `Public: yes` trailer. A commit that a later one in the range
+ * names in an `Unpublish: <full commit id>` trailer is left out, whatever its subject says: history on the
+ * trunk is never rewritten, so this is how a line is taken back. Nothing else of a commit is read.
  */
 export function commitEntries(cwd, from, to) {
   const range = from ? `${from}..${to}` : to;
@@ -188,16 +190,23 @@ export function commitEntries(cwd, from, to) {
       "log",
       "--no-merges",
       "-z",
-      "--format=%s%x1f%(trailers:key=Public,valueonly,separator=%x1e)",
+      "--format=%H%x1f%s%x1f%(trailers:key=Public,valueonly,separator=%x1e)%x1f%(trailers:key=Unpublish,valueonly,separator=%x1e)",
       range,
     ],
     { cwd, encoding: "utf8", maxBuffer: 1 << 28 },
   );
-  return out
+  const commits = out
     .split("\0")
     .filter(Boolean)
-    .map((entry) => {
-      const [subject, values = ""] = entry.split("\x1f");
+    .map((entry) => entry.split("\x1f"));
+  const unpublished = new Set(
+    commits.flatMap(([, , , ids = ""]) =>
+      ids.split(RECORD_OR_LINE).map((id) => id.trim()),
+    ),
+  );
+  return commits
+    .filter(([id]) => !unpublished.has(id))
+    .map(([, subject, values = ""]) => {
       return {
         subject,
         public: values

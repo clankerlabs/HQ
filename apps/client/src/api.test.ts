@@ -308,7 +308,7 @@ test('an integration: every call is a path of it, encoded, and what it takes is 
   await api.integration('a b');
   await api.catalog('tools');
   await api.catalog('tools', 'git hub');
-  await api.addApp('tools', { id: 'github', name: 'GitHub' });
+  await api.addApp('tools', { id: 'github', name: 'GitHub' }, 'team');
   await api.connectAccount('tools', 'app/1', 'account');
   await api.accountConnection('tools', 'con/1');
   await api.giveAccount('tools', 'con/1', 'key', { token: 't' });
@@ -325,7 +325,7 @@ test('an integration: every call is a path of it, encoded, and what it takes is 
       ['GET', '/integrations/a%20b', null],
       ['GET', '/integrations/tools/catalog', null],
       ['GET', '/integrations/tools/catalog?search=git%20hub', null],
-      ['POST', '/integrations/tools/apps', '{"entry":"github","name":"GitHub"}'],
+      ['POST', '/integrations/tools/apps', '{"entry":"github","name":"GitHub","workspace":"team"}'],
       ['POST', '/integrations/tools/apps/app%2F1/accounts/account', '{}'],
       ['GET', '/integrations/tools/connections/con%2F1', null],
       ['POST', '/integrations/tools/connections/con%2F1/fields', '{"method":"key","fields":{"token":"t"}}'],

@@ -5,6 +5,10 @@ What stays the same between releases, and how a removal is announced, is in
 [docs/stability.md](docs/stability.md). To take a release into a copy you run, see
 [UPGRADING.md](UPGRADING.md).
 
+## v3.15.0 (2026-12-29)
+
+- feat(gateway): suggest what to ask in an empty conversation
+
 ## v3.14.0 (2026-12-29)
 
 - feat(gateway): suggest releases worth taking as board tasks

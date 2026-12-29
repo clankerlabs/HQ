@@ -20,10 +20,8 @@ import { PROFILES as PROFILE_TABLE } from "../src/profiles.js";
  *   2. words a person reads name the PLACE: "this machine", or another host by its
  *      id; prose never says "local" for a host and never "mode" for a profile;
  *   3. a profile is ONE word, the mechanism or the vendor you hand HQ: `docker`
- *      (Docker on the machine hq runs on), `kind` (a kind cluster HQ makes there),
- *      `ssh` (a server you have), `kubernetes` (a cluster from your kubeconfig),
- *      or a vendor HQ creates and pays for the server on (`hetzner`, `aws`). The
- *      list is closed: a seventh is a decision, then a change of this test.
+ *      (Docker on the machine hq runs on), `ssh` (a server you have) or a vendor HQ creates and pays for the server on (`hetzner`, `aws`). The
+ *      list is closed: a fifth is a decision, then a change of this test.
  * The checkers below are what the tests hold the engine to, and each is shown to
  * refuse a name outside the convention.
  */
@@ -31,14 +29,7 @@ import { PROFILES as PROFILE_TABLE } from "../src/profiles.js";
 const KEBAB = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 /** The profiles, in the order a person is offered them. */
-const PROFILES = [
-  "docker",
-  "kind",
-  "ssh",
-  "kubernetes",
-  "hetzner",
-  "aws",
-] as const;
+const PROFILES = ["docker", "ssh", "hetzner", "aws"] as const;
 
 /** The vendors among them: HQ creates the machine there (a value of `machine.provider`). */
 const VENDOR_PROFILES = ["hetzner", "aws"] as const;
@@ -110,7 +101,7 @@ const PROSE = [
   /\blocal mode\b/i,
   /\b(a|the) local (host|server|profile)\b/i,
   /\blocal (host|server)s?\b/i,
-  /\b(docker|kind|ssh|kubernetes|hetzner|aws) mode\b/i,
+  /\b(docker|ssh|hetzner|aws) mode\b/i,
 ];
 
 function proseViolations(name: string, text: string): string[] {
@@ -136,7 +127,7 @@ function files(dir: string, ext: RegExp, skip: RegExp = /$^/): string[] {
 }
 
 describe("the naming convention of hosts", () => {
-  it("the profiles are exactly the six, and the check refuses any other name", () => {
+  it("the profiles are exactly the four, and the check refuses any other name", () => {
     // The table is where every reader takes them from (`profiles --json`, `init host`, the schema).
     const ids = PROFILE_TABLE.map((p) => p.id);
     expect(ids).toEqual([...PROFILES]);
@@ -160,8 +151,8 @@ describe("the naming convention of hosts", () => {
     ]);
   });
 
-  it("a profile HQ makes the machine for is a machine provider, and the table says so: the vendors, and kind", () => {
-    const making = [...VENDOR_PROFILES, "kind"];
+  it("a profile HQ makes the machine for is a machine provider, and the table says so: the vendors", () => {
+    const making: readonly string[] = VENDOR_PROFILES;
     for (const p of making) {
       expect(MACHINE_PROVIDERS as readonly string[]).toContain(p);
       expect(PROFILE_TABLE.find((r) => r.id === p)?.machine).toEqual([p]);

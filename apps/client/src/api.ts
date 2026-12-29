@@ -267,37 +267,11 @@ export interface AccountNeed {
   connected: boolean;
 }
 
-/** Something the projects are built on (`npm:react`, `image:traefik`), as the last check found it. `on`: its releases are looked at. */
-interface FoundRelease {
-  key: string;
-  version: string;
-  projects: string[];
-  on: boolean;
-}
-
-/** The daily look for releases of what the projects are built on (gateway's src/release-checks.js). */
-export type ReleaseChecks =
-  | { on: false; canManage: boolean; projects: string[] }
-  | {
-      on: true;
-      canManage: boolean;
-      /** Its app at the integration, and whether GitHub is connected to it. */
-      app: string;
-      connected: boolean;
-      channel: string;
-      by: string;
-      /** Whoever turned it on left the team. */
-      stopped: boolean;
-      started: boolean;
-      running: boolean;
-      checkedAt: number | null;
-      problems: string[];
-      found: FoundRelease[];
-    };
-
 /** An app at an integration, with the accounts connected to it. */
 export interface IntegrationApp {
   id: string;
+  /** It is there to work by itself: connecting its account turns its schedules on. */
+  starts?: true;
   name: string;
   accounts: { id: string; label: string }[];
   needs: AccountNeed[];
@@ -824,7 +798,8 @@ function createApi({ fetch: f }: { fetch?: FetchLike } = {}) {
     // a consent that no longer covers a call is `scope_missing`. `unread` names the apps that did not answer.
     integration: (name: string) => get<Integration>(i(name)),
     catalog: (name: string, search = '') => get<{ entries: CatalogEntry[] }>(i(name, `/catalog${qs({ search })}`)),
-    addApp: (name: string, entry: Pick<CatalogEntry, 'id' | 'name'>) => post<IntegrationApp>(i(name, '/apps'), { entry: entry.id, name: entry.name }),
+    // `workspace`: whose board an app that writes on one is for.
+    addApp: (name: string, entry: Pick<CatalogEntry, 'id' | 'name'>, workspace: string | null) => post<IntegrationApp>(i(name, '/apps'), { entry: entry.id, name: entry.name, ...(workspace ? { workspace } : {}) }),
     removeApp: (name: string, app: string) => del(i(name, `/apps/${enc(app)}`)),
     // Connecting an account: begun, then finished with one of its `methods` (src/app/AccountForm.tsx).
     connectAccount: (name: string, app: string, requirement: string) => post<AccountConnection>(i(name, `/apps/${enc(app)}/accounts/${enc(requirement)}`)),
@@ -874,11 +849,6 @@ function createApi({ fetch: f }: { fetch?: FetchLike } = {}) {
     workflows: (name: string) => get<{ workflows: Workflow[]; unread: string[] }>(i(name, '/workflows')),
     runs: (name: string) => get<{ runs: WorkflowRun[]; unread: string[] }>(i(name, '/runs')),
     stopRun: (name: string, app: string, run: string) => post<WorkflowRun>(i(name, `/apps/${enc(app)}/runs/${enc(run)}/stop`)),
-    releaseChecks: (ws: string, name: string) => get<ReleaseChecks>(w(ws, `${i(name)}/release-checks`)),
-    releaseChecksOn: (ws: string, name: string, channel: string) => post<ReleaseChecks & { on: true }>(w(ws, `${i(name)}/release-checks`), { channel }),
-    changeReleaseChecks: (ws: string, name: string, to: { channel?: string; follow?: readonly string[] }) => patch<ReleaseChecks>(w(ws, `${i(name)}/release-checks`), to),
-    runReleaseChecks: (ws: string, name: string) => post<ReleaseChecks>(w(ws, `${i(name)}/release-checks/run`)),
-    releaseChecksOff: (ws: string, name: string) => del(w(ws, `${i(name)}/release-checks`)),
     // A run is announced on the board named for `ws`, in `channel` (as a reply when `threadId` names a message),
     // as me. `key` is the request's own: sending it again answers the run it started.
     startRun: (ws: string, name: string, body: RunBody, key: string) => post<StartedRun>(w(ws, `${i(name)}/runs`), body, { headers: { 'idempotency-key': key } }),

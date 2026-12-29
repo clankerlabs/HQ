@@ -36,7 +36,7 @@ import { directoryRoutes } from "./directory.js";
 import { connectRoutes } from "./connect.js";
 import { toolsRoutes } from "./tools.js";
 import { toolsPersonRoutes } from "./tools-person.js";
-import { integrationRoutes, releaseChecks, startRun } from "./integrations.js";
+import { integrationRoutes, startRun } from "./integrations.js";
 import { CardError, cardSummary, normalizeCard, servedCard } from "./card.js";
 import { parseDevice } from "./push.js";
 import { ReleaseChecks } from "./release-checks.js";
@@ -44,6 +44,7 @@ import RELEASE_CHECK_MANIFEST from "../lib/release-check/package.json?text";
 import RELEASE_CHECK_INDEX from "../lib/release-check/index.ts?text";
 import RELEASE_CHECK_CHECK from "../lib/release-check/check.ts?text";
 import RELEASE_CHECK_RULES from "../lib/release-check/rules.ts?text";
+import RELEASE_CHECK_SETTINGS from "../lib/release-check/settings.ts?text";
 import { HOOK_BODY_MAX_BYTES, HOOK_ID_RE, HOOK_SECRET_RE, Hooks, hookError, hookMacOk, hookNotFound } from "./hooks.js";
 import { WorkError, int, normalizeActivity } from "./work.js";
 import { DAY, overview as rollup } from "./overview.js";
@@ -53,7 +54,7 @@ import { branchProblem, repoUrlProblem } from "@clankerlabs/coordinator/repo-spe
 import { BODY_MAX_BYTES, boundedBody } from "./util.js";
 
 /** The app that looks for releases, as its files: handed to the tools server as they are. */
-const RELEASE_CHECK_FILES = { "package.json": RELEASE_CHECK_MANIFEST, "index.ts": RELEASE_CHECK_INDEX, "check.ts": RELEASE_CHECK_CHECK, "rules.ts": RELEASE_CHECK_RULES };
+const RELEASE_CHECK_FILES = { "package.json": RELEASE_CHECK_MANIFEST, "index.ts": RELEASE_CHECK_INDEX, "check.ts": RELEASE_CHECK_CHECK, "rules.ts": RELEASE_CHECK_RULES, "settings.ts": RELEASE_CHECK_SETTINGS };
 
 export { Auth };
 export { BoardObject, BoardRegistry } from "./board/object.js";
@@ -1158,7 +1159,7 @@ const ROUTES = [
   "POST   /connect/:name/callback       {code, state, error?, iss?}  the app finishing a connection as the signed-in person: {location} = the app's /settings?connected= or ?connect_error=; a state some other person started is spent and refused (connect_error=state)",
   "DELETE /connect/:name                revoke it at the service (a minted key: DELETE revokeUrl as the bearer; an OAuth token: the discovered RFC 7009 endpoint), then forget it: 204",
   "GET    /integrations/:name           an outside system of the fleet file (`integrations[]`), with my own connection to it: {organization, canManage, manages, apps: [{id, name, accounts, needs}]}; 409 not_connected (with a connect hint), 403 access_required",
-  "GET    /integrations/:name/catalog[?search=]   what can be added there: {entries: [{id, name, description, way?, url?}]};  POST /integrations/:name/apps {entry} adds one",
+  "GET    /integrations/:name/catalog[?search=]   what can be added there: {entries: [{id, name, description, way?, url?}]};  POST /integrations/:name/apps {entry, name, workspace?} adds one",
   "POST   /integrations/:name/apps/:app/accounts/:requirement   begin connecting an account: {id, url, status}, finished in the browser at `url`;  GET /integrations/:name/connections/:id says how it went",
   "DELETE /integrations/:name/accounts/:account   remove an account there: 204",
   "GET    /integrations/:name/workflows  {workflows: [{app, appName, name, description, input}], unread};  GET /integrations/:name/runs: {runs: [{id, app, workflow, status, createdAt, error?}], unread}",
@@ -1223,7 +1224,6 @@ const ROUTES = [
   "PATCH  /w/:ws/reviews/:id           {state: open|changes_requested|approved|closed}  a person (an agent's token: 403 person_only)",
   "POST   /w/:ws/reviews/:id/send-to-agent   {comments: [cid...]}  the selected unresolved comments as ONE message in the author agent's channel, as the person",
   "GET    /w/:ws/push                  {key}: the public key a person's browser subscribes to alerts with;  POST {subscription, app} adds this device, DELETE {endpoint} takes it away",
-  "GET    /w/:ws/integrations/:name/release-checks  the daily look for releases of what the projects are built on: POST {channel} turns it on, PATCH {channel?, follow?} changes it, POST .../run looks now, DELETE turns it off (a manager's)",
   "POST   /w/:ws/hooks                 {channel, name}  a channel's owner makes an incoming hook: 201 {id, name, channel, url}; the URL (its secret) is shown once",
   "GET    /w/:ws/hooks                 the hooks of the channels you own: {hooks: [{id, name, channel, createdAt, lastUsedAt}]}, never a secret;  DELETE /w/:ws/hooks/:id revokes",
   "POST   /hooks/:id/:secret           PUBLIC, no other credential: {text, title?, status?: running|succeeded|failed|cancelled, url?: https, source?} (body <= 16 KB, 30 a minute per hook) -> 201 {id}: a message from the app in the hook's channel; anything wrong with the id or secret is 404",
@@ -1328,7 +1328,15 @@ export default {
     if (broker) return broker;
     const connect = await connectRoutes(env, request, url);
     if (connect) return connect;
-    const integration = await integrationRoutes(env, request, url);
+    const integration = await integrationRoutes(env, request, url, (login) => ({
+      files: RELEASE_CHECK_FILES,
+      origin: env.GATEWAY_PUBLIC_ORIGIN?.trim().replace(/\/+$/, "") || url.origin,
+      board: (ws) => {
+        const boardName = boardOfWorkspace(ws);
+        return boardName && boardsAvailable(env) ? (method, path) => boardCall(env, { login, label: null }, boardName, path, { method }) : null;
+      },
+      kept: async (ws, body) => (await env.WORKSPACE.get(env.WORKSPACE.idFromName(ws)).fetch("https://workspace/_release-checks", { method: "POST", headers: { "x-gateway-hook": "1" }, body: JSON.stringify(body) })).json(),
+    }));
     if (integration) return integration;
     const tools = await toolsRoutes(env, request, url);
     if (tools) return tools;
@@ -1384,20 +1392,6 @@ export default {
         // No board of that name: the list is a person's alone, as before boards. A board: its managers'.
         if (grants.status !== 404 && !grants.ok) return error(403, "not_allowed", "changing the repository list takes managing this workspace's board");
       }
-    }
-    const checksAt = /^\/integrations\/([^/]+)\/release-checks(\/.*)?$/.exec(rest);
-    if (checksAt) {
-      const boardName = boardOfWorkspace(m[1]);
-      return releaseChecks(env, request, {
-        name: checksAt[1],
-        rest: checksAt[2] ?? "",
-        principal,
-        ws: m[1],
-        files: RELEASE_CHECK_FILES,
-        origin: env.GATEWAY_PUBLIC_ORIGIN?.trim().replace(/\/+$/, "") || url.origin,
-        boardAs: (login) => (boardName && boardsAvailable(env) ? (method, path) => boardCall(env, { login, label: null }, boardName, path, { method }) : null),
-        kept: async (op, more) => (await env.WORKSPACE.get(env.WORKSPACE.idFromName(m[1])).fetch("https://workspace/_release-checks", { method: "POST", headers: { "x-gateway-hook": "1" }, body: JSON.stringify({ op, ...more }) })).json(),
-      });
     }
     const runAt = /^\/integrations\/([^/]+)\/runs$/.exec(rest);
     if (runAt) {

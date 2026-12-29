@@ -12,7 +12,6 @@ import type { ServerPower } from "./power.js";
 import { declareExecHost } from "./exec.js";
 import { assertRuntimeBuilt } from "../../runtime/index.js";
 import { declareExistingHost, EXISTING_HOST_BOOTSTRAP } from "./existing.js";
-import { declareClusterHost } from "./existing-cluster.js";
 import {
   declareLocalHost,
   LOCAL_ADDRESS,
@@ -21,8 +20,6 @@ import {
   localHostDir,
   localUser,
 } from "./this-machine.js";
-import { declareKindHost, kindCluster, kindDownloads } from "./kind.js";
-import { KIND_NODE_IMAGE } from "./kind-pin.js";
 
 /** The host folder on a server the engine owns. */
 const SERVER_HOST_DIR = "/opt/factory";
@@ -34,9 +31,8 @@ const SERVER_HOST_DIR = "/opt/factory";
  * is one object here, its own module beside it, and a row in the schema's
  * `machine.provider` enum.
  *
- * `existing` is three objects: a machine the engine does not create is the
- * one it runs on (`transport.provider: local`), a server it logs in to (`ssh`) or
- * a cluster it reaches over its API (`kube`), and what the engine may do to it differs.
+ * `existing` is two objects: a machine the engine does not create is the
+ * one it runs on (`transport.provider: local`) or a server it logs in to (`ssh`), and what the engine may do to it differs.
  */
 export interface MachineProvider {
   readonly id: HostSpec["machine"]["provider"];
@@ -83,20 +79,8 @@ export interface MachineProvider {
   capacityHint(spec: HostSpec): string | undefined;
   /** The secret references the provider needs, with why (for the preflight report). */
   preflightSecrets(spec: HostSpec): { ref: string | undefined; why: string }[];
-  /**
-   * The cluster this provider makes, and the kubeconfig the engine reaches it with (in the host's
-   * folder); undefined for a machine that is not a cluster, or a cluster the engine did not make (its
-   * kubeconfig is the environment's).
-   */
-  cluster(spec: HostSpec): { kubeconfig: string; context: string } | undefined;
-  /** The host runs on the machine the engine runs on (its Docker, or a cluster made in it): `host images` builds there. */
+  /** The host runs on the machine the engine runs on (its Docker): `host images` builds there. */
   readonly onThisMachine: boolean;
-  /** Where an image built on this machine is loaded so the host can run it, when building is not enough (a kind cluster's node). */
-  imageLoad(spec: HostSpec): { kind: string; cluster: string } | undefined;
-  /** What the provider itself downloads on the machine the engine runs on (`hq egress hosts`). */
-  downloads(spec: HostSpec): { url: string; why: string }[];
-  /** The images the provider itself pulls (`hq egress hosts`). */
-  images(spec: HostSpec): { ref: string; why: string }[];
   /**
    * Everything in the spec the cloud bills this host's machine by (host/cost.ts): the place it runs and
    * the size it names (`<place>/<size>`, the key of `budget.hourlyUsd`), and the disk when the cloud
@@ -130,16 +114,7 @@ const NOTHING_BILLED: MachineBilling = {
     "the engine creates no machine for this host: what the machine costs is the owner's, outside the engine",
 };
 
-/** A provider that fetches nothing and makes no cluster. */
-const NO_CLUSTER = {
-  cluster: () => undefined,
-  imageLoad: () => undefined,
-  downloads: () => [],
-  images: () => [],
-} as const;
-
 const hetzner: MachineProvider = {
-  ...NO_CLUSTER,
   onThisMachine: false,
   id: "hetzner",
   declare: (ctx) => declareHetznerHost(ctx),
@@ -184,7 +159,6 @@ const hetzner: MachineProvider = {
 };
 
 const aws: MachineProvider = {
-  ...NO_CLUSTER,
   onThisMachine: false,
   id: "aws",
   declare: (ctx) => declareAwsHost(ctx),
@@ -246,7 +220,6 @@ const aws: MachineProvider = {
 
 /** `machine.provider: existing` over `ssh`: a server the owner already runs, on any cloud (providers/machine/existing.ts). */
 const existingServer: MachineProvider = {
-  ...NO_CLUSTER,
   onThisMachine: false,
   id: "existing",
   declare: (ctx) => declareExistingHost(ctx),
@@ -268,41 +241,12 @@ const existingServer: MachineProvider = {
 };
 
 /**
- * `machine.provider: existing` over `kube` — a cluster the owner already has (providers/machine/existing-cluster.ts).
- * Nothing is created and nothing sits on a machine, so there is no firewall, no key, no capacity and no bill of
- * the engine's: the cluster is reached with the kubeconfig of the environment, never one the engine writes.
- */
-const existingCluster: MachineProvider = {
-  ...NO_CLUSTER,
-  onThisMachine: false,
-  id: "existing",
-  declare: (ctx) => declareClusterHost(ctx),
-  staticAddress: () => undefined,
-  credentialEnv: () => ({}),
-  // Nobody logs in: the cluster is reached over its API.
-  sshUser: () => "",
-  ownsMachine: false,
-  hostDir: (spec) => localHostDir(spec),
-  webBind: () => undefined,
-  providerKeys: () => [],
-  capacity: () => undefined,
-  capacityHint: () => undefined,
-  firstBootScript: () => undefined,
-  createsServer: false,
-  handedOver: false,
-  ownsFirewall: false,
-  preflightSecrets: () => [],
-  billing: () => NOTHING_BILLED,
-};
-
-/**
  * `machine.provider: exec` — a program of the owner's hands the machine over (providers/machine/exec.ts).
  * The engine logs in to it as it does to a server it was given the address of; the machine's address comes
  * from the program's `acquire` and `resolve`, so none is in the spec. It mints the host's key pair (the
  * program is handed the public half) and creates no cloud resource and no firewall of its own.
  */
 const exec: MachineProvider = {
-  ...NO_CLUSTER,
   onThisMachine: false,
   id: "exec",
   declare: (ctx) => declareExecHost(ctx),
@@ -333,7 +277,6 @@ const exec: MachineProvider = {
 
 /** `machine.provider: existing` over `transport.provider: local` — the machine the engine runs on (providers/machine/this-machine.ts). */
 const thisMachine: MachineProvider = {
-  ...NO_CLUSTER,
   onThisMachine: true,
   id: "existing",
   declare: (ctx) => declareLocalHost(ctx),
@@ -354,43 +297,10 @@ const thisMachine: MachineProvider = {
   billing: () => NOTHING_BILLED,
 };
 
-/** `machine.provider: kind` — a kind cluster the engine makes on the machine it runs on (providers/machine/kind.ts). */
-const kind: MachineProvider = {
-  id: "kind",
-  declare: (ctx) => declareKindHost(ctx),
-  staticAddress: () => LOCAL_ADDRESS,
-  credentialEnv: () => ({}),
-  sshUser: (spec) => localUser(spec),
-  ownsMachine: false,
-  hostDir: (spec) => localHostDir(spec),
-  webBind: (spec) => `${LOCAL_ADDRESS}:${kindCluster(spec).port}`,
-  providerKeys: () => ["command"],
-  capacity: () => localCapacity(),
-  capacityHint: () => undefined,
-  firstBootScript: () => undefined,
-  createsServer: false,
-  handedOver: false,
-  ownsFirewall: false,
-  preflightSecrets: () => [],
-  onThisMachine: true,
-  cluster: (spec) => {
-    const c = kindCluster(spec);
-    return { kubeconfig: c.kubeconfig, context: c.context };
-  },
-  imageLoad: (spec) => {
-    const c = kindCluster(spec);
-    return { kind: c.binary, cluster: c.name };
-  },
-  downloads: () => kindDownloads(),
-  images: () => [{ ref: KIND_NODE_IMAGE, why: "the kind cluster's node" }],
-  billing: () => NOTHING_BILLED,
-};
-
 const SERVERS: Record<
   Exclude<HostSpec["machine"]["provider"], "existing">,
   MachineProvider
 > = {
-  kind,
   hetzner,
   aws,
   exec,
@@ -402,8 +312,6 @@ export function machineProvider(spec: HostSpec): MachineProvider {
   if (id !== "existing") return SERVERS[id];
   const transport = spec.transport.provider;
   switch (transport) {
-    case "kube":
-      return existingCluster;
     case "local":
       return thisMachine;
     case "ssh":

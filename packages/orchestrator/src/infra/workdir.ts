@@ -51,22 +51,14 @@ export const RUNTIME_PROVIDER_PACKAGES = [
   "@pulumi/command",
 ] as const;
 
-/**
- * The kubernetes runtime's provider (`runtime/kubernetes/`): every object of a pod's stage and of the
- * host's front door, on the cluster a kubeconfig names. Initialised only for a stage that asks for it.
- */
-export const KUBERNETES_PROVIDER_PACKAGES = ["@pulumi/kubernetes"] as const;
-
 function runtimeProviderPins(): Record<string, string> {
   const versions = engineDependencyVersions();
   return Object.fromEntries(
-    [...RUNTIME_PROVIDER_PACKAGES, ...KUBERNETES_PROVIDER_PACKAGES].map(
-      (pkg) => {
-        const v = versions[pkg];
-        if (!v) throw new Error(`the engine does not pin ${pkg}`);
-        return [pkg.slice("@pulumi/".length), v.replace(/^[~^]/, "")];
-      },
-    ),
+    RUNTIME_PROVIDER_PACKAGES.map((pkg) => {
+      const v = versions[pkg];
+      if (!v) throw new Error(`the engine does not pin ${pkg}`);
+      return [pkg.slice("@pulumi/".length), v.replace(/^[~^]/, "")];
+    }),
   );
 }
 

@@ -6,7 +6,7 @@
 //   connected  the accounts it uses
 //   ready      it needs no account
 
-import type { AccountNeed, CatalogEntry, IntegrationApp } from './api.ts';
+import type { AccountNeed, AgentsApps, CatalogEntry, Integration, IntegrationApp } from './api.ts';
 
 export type Line = { is: 'connect'; need: AccountNeed } | { is: 'ask' } | { is: 'connected'; as: string } | { is: 'ready' };
 
@@ -23,6 +23,36 @@ export const oneOf = (apps: readonly IntegrationApp[], name: string): Integratio
 
 /** The ones most teams start with that this team has not added yet. */
 export const startersOf = (names: readonly string[], apps: readonly IntegrationApp[]): string[] => names.filter((n) => !apps.some((a) => same(a.name, n)));
+
+/** What a connector is good for: lines to ask, and an automation of the catalog that is ready to be added (`entry`, its name there). */
+export interface Ideas {
+  ask: readonly string[];
+  add?: { entry: string; says: string };
+}
+/** One line of an empty conversation: asked as it reads, or `add`ing the automation of that name. */
+export interface Suggestion {
+  says: string;
+  add?: string;
+}
+
+const SUGGESTIONS = 4;
+
+/**
+ * What to suggest where a conversation begins: a line of each connector that is connected and that the person's agents may
+ * use, the one added last first, then a second of each, and general lines for the room that is left.
+ */
+export function suggestionsOf({ general, ideas, at, held }: { general: readonly string[]; ideas: Readonly<Record<string, Ideas>>; at: Integration | null; held: Pick<AgentsApps, 'limited' | 'apps'> | null }): Suggestion[] {
+  const usable = (a: IntegrationApp) => a.needs.every((n) => n.connected) && (!held?.limited || held.apps.some((h) => h.id === a.id && h.on));
+  const each = (at?.apps ?? []).filter(usable).reverse().map((a): Suggestion[] => {
+    const of = ideas[a.name.trim().toLowerCase()];
+    if (!of) return [];
+    const add = at?.manages && at.canManage && of.add && !oneOf(at.apps, of.add.entry) ? [{ says: of.add.says, add: of.add.entry }] : [];
+    return [...of.ask.map((says) => ({ says })), ...add];
+  });
+  const turns = Math.max(0, ...each.map((l) => l.length));
+  const theirs = Array.from({ length: turns }, (_, i) => each.flatMap((l) => l[i] ?? [])).flat();
+  return [...theirs, ...general.map((says) => ({ says }))].slice(0, SUGGESTIONS);
+}
 
 /** The one entry of the catalog that is `name`, or null when there is none or it is not clear which: then the person chooses. */
 export function entryOf(entries: readonly CatalogEntry[], name: string): CatalogEntry | null {

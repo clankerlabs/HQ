@@ -284,7 +284,7 @@ describe("stateFor", () => {
       }
       const dir = path.join(bucketBase, "orchestrator", rep.app, spec.id);
       const install = fs.readFileSync(path.join(dir, INSTALL_CONFIG), "utf8");
-      for (const pkg of ["cloudflare", "docker", "command", "kubernetes"])
+      for (const pkg of ["cloudflare", "docker", "command"])
         expect(install).toContain(`"${pkg}"`);
       // What the program initialises stays what it was: the install list is the wider one.
       const entry = fs.readFileSync(path.join(dir, "sst.config.ts"), "utf8");

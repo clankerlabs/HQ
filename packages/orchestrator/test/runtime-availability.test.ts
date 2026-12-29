@@ -1,7 +1,7 @@
 import { assertRuntimeBuilt, runtimeOf } from "../src/runtime/index.js";
 import type { HostSpec } from "../src/schema/host.js";
 
-const RUNTIMES: HostSpec["runtime"][] = ["compose", "kubernetes", "in-place"];
+const RUNTIMES: HostSpec["runtime"][] = ["compose", "in-place"];
 
 describe("whether a runtime is built, and why not", () => {
   it.each(RUNTIMES)(
@@ -29,9 +29,6 @@ describe("whether a runtime is built, and why not", () => {
     const spec = { id: "box", runtime: "in-place" } as HostSpec;
     const reason = runtimeOf(spec).notBuilt!;
     expect(() => runtimeOf(spec).gatewayOrigin(spec)).toThrow(
-      `host box: ${reason}`,
-    );
-    expect(() => runtimeOf(spec).gatewayData(spec)).toThrow(
       `host box: ${reason}`,
     );
   });

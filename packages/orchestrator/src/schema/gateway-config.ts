@@ -104,8 +104,6 @@ export const GATEWAY_APP_PORT = 8788;
 export const GATEWAY_PORT = 8787;
 /** The uid of the image's non-root `gateway` user (the gateway's Dockerfile): the owner of every credential file. */
 export const GATEWAY_UID = 10001;
-/** Where the image keeps ALL of the gateway's state: one SQLite file per workspace plus the token store. */
-export const GATEWAY_DATA_PATH = "/data";
 /** Where a credential's file appears inside the container (`NAME_FILE` names it). */
 export const GATEWAY_SECRETS_PATH = "/run/secrets";
 

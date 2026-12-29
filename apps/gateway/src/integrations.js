@@ -10,7 +10,9 @@
 //   GET    /integrations/:name/catalog[?search=]   {entries: [{id, name, description, way?, url?}]}: what can be added.
 //                                                  `way` is how its account is connected: sign-in, token, either or none;
 //                                                  one with a `url` is added as the server at that address
-//   POST   /integrations/:name/apps                {entry, name}: adds one from the catalog. 201 App
+//   POST   /integrations/:name/apps                {entry, name, workspace?}: adds one from the catalog. 201 App.
+//                                                  `workspace`: whose board gets the tasks of the release checks
+//                                                  (src/release-checks.js), the one entry that is this server's own
 //   DELETE /integrations/:name/apps/:app            removes one, with the accounts only it used. 204
 //   POST   /integrations/:name/apps/:app/accounts/:requirement
 //                                                  begins connecting an account: 201 Connection
@@ -29,7 +31,8 @@
 //                                                  `Idempotency-Key`: starts a run and says so in the channel
 //                                                  (or thread), as the person. 201 {run, posted, message?}
 //
-// App  {id, name, accounts: [{id, label}], needs: [{requirement, name, shared, connected}]}: `shared` is an
+// App  {id, name, accounts: [{id, label}], needs: [{requirement, name, shared, connected}], starts?}: `starts` when
+//      it is there to work by itself, so connecting it turns its schedules on; `shared` is an
 //      account everyone there uses, otherwise it is the person's own.
 // Connection {id, status, app, target?: {app, requirement}} with status pending, completed or expired; a pending one has
 //      `methods` ([Method]), or `url` when the integration names no method: its own page, where the person finishes. A
@@ -66,7 +69,7 @@ import { AuthError, authenticate, sha256 } from "./auth.js";
 import { integrationConnection } from "./connect.js";
 import { clean, fieldsOf, isObject } from "./fields.js";
 import { CHANGE, ID_RE, NAME_MAX, READ, RUN, Upstream, ask, audit, connectHint, enc, fail, idOf, json, listOf, need, noContent, seg } from "./integration-call.js";
-import { releaseCheckRoute } from "./release-checks.js";
+import { addReleaseChecks, isOwnKey, isReleaseChecks, releaseChecksEntry } from "./release-checks.js";
 import { MANAGE_ROUTES, SIGN_IN_SERVERS, addServer, shareWithEveryone, wayOf } from "./integrations-manage.js";
 import { beginApp, installed, makingOf, pendingInstall, takeApp } from "./team-apps.js";
 import { isHosted, managersOf } from "./tools.js";
@@ -87,6 +90,8 @@ const MESSAGE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const KEY_RE = /^[\x21-\x7e]{1,128}$/;
 // A board's channel: lower-case segments joined by `/`.
 const CHANNEL_RE = /^[a-z0-9][a-z0-9_-]*(?:\/[a-z0-9][a-z0-9_-]*)*$/;
+/** A workflow's name is its app's own words, spaces and all, and is only ever sent as a field. */
+const workflowName = (v) => typeof v === "string" && /^(?!\.{1,2}$)[^\u0000-\u001f\u007f]{1,200}$/.test(v) && v.trim() !== "";
 /** A manager's instructions for making the OAuth app at a service, in Markdown. */
 const GUIDE_MAX = 8000;
 /** A run's status, in the API's own words: the first four are still going, the last three are how it ended. */
@@ -117,7 +122,7 @@ function needsOf(app, linked) {
   const accounts = app.requirements?.accounts;
   if (!isObject(accounts)) return [];
   return Object.entries(accounts).flatMap(([requirement, def]) => {
-    if (!ID_RE.test(requirement) || !isObject(def)) return [];
+    if (!ID_RE.test(requirement) || !isObject(def) || isOwnKey(requirement, def)) return [];
     const shared = def.scope === "app";
     // A shared account's link names its requirement; a person's own names only the account, so its provider says which.
     const connected = linked.some((l) => (l.requirement === null ? !shared && l.provider === def.provider : l.requirement === requirement));
@@ -129,8 +134,8 @@ function needsOf(app, linked) {
 function appOf(app, linked) {
   const id = idOf(app.id);
   if (!id) return null;
-  const mine = linked.filter((l) => l.app === id);
-  return { id, name: clean(app.name, NAME_MAX) || id, accounts: mine.map((l) => ({ id: l.account, label: l.label })), needs: needsOf(app, mine) };
+  const mine = linked.filter((l) => l.app === id && !isOwnKey(l.requirement, app.requirements?.accounts?.[l.requirement]));
+  return { id, name: clean(app.name, NAME_MAX) || id, accounts: mine.map((l) => ({ id: l.account, label: l.label })), needs: needsOf(app, mine), ...(isReleaseChecks(app) ? { starts: true } : {}) };
 }
 
 /** Every account linked to an app: the shared ones (`appLinks`), and the person's own (`links`). */
@@ -219,7 +224,7 @@ async function fromEachApp(conn, org, read) {
 const workflowsOf = async (conn, org, app) =>
   app.needs.some((n) => !n.connected) ? [] :
   listOf(conn, await ask(conn, "GET", `${org.at}/apps/${seg(app.id)}/workflows`, READ)).flatMap((w) =>
-    idOf(w.name) ? [{ app: app.id, appName: app.name, name: w.name, description: clean(w.description, 300), input: inputSummary(w.inputSchema) }] : [],
+    workflowName(w.name) ? [{ app: app.id, appName: app.name, name: w.name, description: clean(w.description, 300), input: inputSummary(w.inputSchema) }] : [],
   );
 
 const runsOf = async (conn, org, app) => {
@@ -303,22 +308,28 @@ async function answer(env, name, principal, handle) {
 const catalog = async (conn, org, _args, { url }) => {
   const search = (url.searchParams.get("search") ?? "").slice(0, 100);
   const entries = await ask(conn, "GET", `${org.at}/catalog?${new URLSearchParams({ search, limit: String(CATALOG_LIMIT) })}`, READ);
+  const own = conn.manages && org.canManage ? releaseChecksEntry(conn.env) : null;
+  const wanted = own && own.name.toLowerCase().includes(search.trim().toLowerCase());
   return json({
-    entries: listOf(conn, entries).flatMap((x) => {
+    entries: [...(wanted ? [own] : []), ...listOf(conn, entries).flatMap((x) => {
       // The one an integration makes from its own API is for administering it, which is done here.
       if (!idOf(x.id) || sameOrigin(x.id, conn.server.api)) return [];
       const way = wayOf(x.auth);
       const entry = { id: x.id, name: clean(x.name, NAME_MAX) || x.id, description: clean(x.description, 300), ...(way ? { way } : {}) };
       const server = conn.manages && way === "token" && Object.hasOwn(SIGN_IN_SERVERS, x.id) ? SIGN_IN_SERVERS[x.id] : null;
       return server ? [{ ...entry, id: server, way: "sign-in", url: server }, entry] : [entry];
-    }),
+    })],
   });
 };
 
-const install = async (conn, org, _args, { body, login }) => {
+const install = async (conn, org, _args, { body, login, team }) => {
   const name = clean(body.name, NAME_MAX);
   if (!idOf(body.entry) || !name) return fail(400, "bad_entry", "`entry` and `name` are an app of the catalog");
-  const app = await ask(conn, "POST", `${org.at}/apps/install`, CHANGE, { body: { entry: body.entry, name } });
+  // The one entry that is this server's own is made from its files, and is read again once it has its key.
+  const own = conn.manages && body.entry === releaseChecksEntry(conn.env)?.id;
+  const app = own
+    ? await ask(conn, "GET", `${org.at}/apps/${seg(await addReleaseChecks(conn, org, body.workspace, team))}`, READ)
+    : await ask(conn, "POST", `${org.at}/apps/install`, CHANGE, { body: { entry: body.entry, name } });
   if (conn.manages) await shareWithEveryone(conn, org, need(conn, idOf(app.id)));
   audit(conn.server.name, login, "app_added");
   return json(need(conn, appOf(app, [])), 201);
@@ -538,8 +549,8 @@ function argsOf(match) {
   return out;
 }
 
-/** Handles `/integrations/:name...`. A Response, or null when the path is not one. */
-export async function integrationRoutes(env, request, url) {
+/** Handles `/integrations/:name...`. A Response, or null when the path is not one. `team(login)`: what `addReleaseChecks` is brought. */
+export async function integrationRoutes(env, request, url, team) {
   const m = /^\/integrations\/([^/]+)(\/.*)?$/.exec(url.pathname.replace(/\/{2,}/g, "/").replace(/(.)\/+$/, "$1"));
   if (!m) return null;
   const [, name, rest = ""] = m;
@@ -563,23 +574,7 @@ export async function integrationRoutes(env, request, url) {
     if (parsed.error) return parsed.error;
     const conn = { ...(await connectionFor(env, login, name)), env, person: principal, store: (op) => storeCall(env, op) };
     if (route.managed && !conn.manages) return fail(404, "not_managed_here", `${conn.server.label} is managed on its own pages`);
-    return route.handle(conn, await contextOf(conn), route.args, { url, login, body: parsed.body });
-  });
-}
-
-/**
- * One request about the release checks of a workspace (src/release-checks.js), with the person's own connection to the
- * integration they run at. `more` is what the Worker brings: the workspace, its board, and what is kept of them.
- */
-export async function releaseChecks(env, request, { name, principal, rest, ...more }) {
-  return answer(env, name, principal, async (login) => {
-    const parsed = ["POST", "PATCH"].includes(request.method) ? await readBody(request) : { body: {} };
-    if (parsed.error) return parsed.error;
-    const conn = { ...(await connectionFor(env, login, name)), env, person: principal };
-    if (!conn.manages) return fail(404, "not_managed_here", `${conn.server.label} is managed on its own pages`);
-    const org = await contextOf(conn);
-    const accountOf = async (app) => (await appsOf(conn, org)).find((a) => a.id === app)?.needs.find((n) => n.requirement === "github") ?? null;
-    return releaseCheckRoute({ env, method: request.method, rest, body: parsed.body, conn, org, accountOf, ...more });
+    return route.handle(conn, await contextOf(conn), route.args, { url, login, body: parsed.body, team: team(login) });
   });
 }
 
@@ -594,7 +589,7 @@ export async function startRun(env, request, { name, principal, board, appOrigin
     const parsed = await readBody(request);
     if (parsed.error) return parsed.error;
     const b = parsed.body;
-    if (!idOf(b.app) || !idOf(b.workflow)) return fail(400, "bad_workflow", "`app` and `workflow` name what to run");
+    if (!idOf(b.app) || !workflowName(b.workflow)) return fail(400, "bad_workflow", "`app` and `workflow` name what to run");
     if (typeof b.channel !== "string" || b.channel.length > 200 || !CHANNEL_RE.test(b.channel)) return fail(400, "bad_channel", "`channel` names the board channel the run is announced in");
     if (!absentOrString(b.threadId, MESSAGE_ID_RE)) return fail(400, "bad_thread", "`threadId` names a message of that channel");
     const input = b.input ?? {};

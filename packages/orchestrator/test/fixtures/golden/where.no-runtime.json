@@ -20,10 +20,6 @@
       "status": "absent"
     }
   ],
-  "kubernetes": {
-    "status": "none",
-    "reason": "no kubeconfig: /home/dev/.kube/config does not exist"
-  },
   "egress": {
     "status": "ok",
     "proxy": null,
@@ -96,16 +92,6 @@
         "place": "docker",
         "status": "not-here",
         "reason": "no `docker` command, and no other container engine answers"
-      },
-      {
-        "place": "kind",
-        "status": "not-here",
-        "reason": "a kind cluster is made in Docker, and Docker does not run containers here"
-      },
-      {
-        "place": "kubernetes",
-        "status": "not-here",
-        "reason": "no kubeconfig: /home/dev/.kube/config does not exist"
       },
       {
         "place": "in-place",

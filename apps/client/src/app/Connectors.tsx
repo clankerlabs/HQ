@@ -9,7 +9,6 @@ import { ChevronRight } from 'lucide-react';
 import { Button, Input, Label } from '@clankerlabs/common/ui';
 import type { CatalogEntry, Integration, IntegrationApp } from '@/api.ts';
 import { ResponsiveSheet } from '@/components/ui/responsive-sheet.tsx';
-import { offered } from '@/releases.ts';
 import { entryOf, lineOf, startersOf, oneOf } from '@/connectors.ts';
 import { CHAT, CONNECTORS, docsPage } from '@/copy.ts';
 import { managePath } from '@/places.ts';
@@ -18,7 +17,6 @@ import { useApp } from './AppContext.tsx';
 import { AskManager } from './AskManager.tsx';
 import { Confirmed, Problem } from './Confirmed.tsx';
 import { useConnect } from './connecting-store.ts';
-import { ReleasesLine } from './ReleasesLine.tsx';
 import { messageOf } from './hooks.ts';
 import { useRead } from './useRead.ts';
 import { useSubmit } from './useSubmit.ts';
@@ -26,7 +24,8 @@ import { useSubmit } from './useSubmit.ts';
 const TYPING_MS = 300;
 
 /** Adds an entry of the catalog to the team. */
-const adds = (api: ReturnType<typeof useApp>['api'], name: string) => (entry: CatalogEntry) => (entry.url ? api.addServer(name, { name: entry.name, url: entry.url }) : api.addApp(name, entry));
+const adds = ({ api, workspace }: Pick<ReturnType<typeof useApp>, 'api' | 'workspace'>, name: string) => (entry: CatalogEntry) =>
+  entry.url ? api.addServer(name, { name: entry.name, url: entry.url }) : api.addApp(name, entry, workspace);
 
 /** A server that is not in the catalog, by its address. */
 function ByAddress({ name, onAdded }: { name: string; onAdded: (app: IntegrationApp) => void }) {
@@ -57,7 +56,7 @@ function ByAddress({ name, onAdded }: { name: string; onAdded: (app: Integration
 
 /** The catalog, searched as the person types. */
 function Catalog({ name, manages, first, onAdded }: { name: string; manages: boolean; first: string; onAdded: (app: IntegrationApp) => void }) {
-  const { api } = useApp();
+  const { api, workspace } = useApp();
   const [typed, setTyped] = useState(first);
   const [search, setSearch] = useState(first.trim());
   useEffect(() => {
@@ -67,7 +66,7 @@ function Catalog({ name, manages, first, onAdded }: { name: string; manages: boo
   const found = useRead(async () => (await api.catalog(name, search)).entries, [api, name], [search]);
   const [byAddress, setByAddress] = useState(false);
   const adding = useSubmit();
-  const add = (entry: CatalogEntry) => adding.run(async () => onAdded(await adds(api, name)(entry)));
+  const add = (entry: CatalogEntry) => adding.run(async () => onAdded(await adds({ api, workspace }, name)(entry)));
   return (
     <div className="flex min-h-0 flex-col gap-3">
       <div className="flex flex-col gap-1.5">
@@ -127,7 +126,7 @@ function Connector({ name, at, app, onChanged }: { name: string; at: Integration
           about
         )}
         {line.is === 'connect' ? (
-          <Button size="sm" disabled={connecting.busy} onClick={() => connecting.connect(app.id, line.need.requirement)} data-testid={`connector-connect-${app.id}`}>{connecting.busy ? CONNECTORS.opening : CONNECTORS.connect}</Button>
+          <Button size="sm" disabled={connecting.busy} onClick={() => connecting.connect(app.id, line.need.requirement, { start: app.starts })} data-testid={`connector-connect-${app.id}`}>{connecting.busy ? CONNECTORS.opening : CONNECTORS.connect}</Button>
         ) : line.is === 'ask' ? (
           <AskManager small managers={at.managers ?? []} app={app.name} />
         ) : null}
@@ -138,7 +137,7 @@ function Connector({ name, at, app, onChanged }: { name: string; at: Integration
       {at.canManage && !at.manages ? (
         <Confirmed
           variant="ghost"
-          label={CONNECTORS.remove}
+          label={CONNECTORS.remove(app.name)}
           body={CONNECTORS.removeBody(app.name)}
           testID={`connector-remove-${app.id}`}
           onConfirm={async () => {
@@ -153,7 +152,7 @@ function Connector({ name, at, app, onChanged }: { name: string; at: Integration
 
 /** One most teams start with, which this team does not have yet. */
 function Starter({ name, starter, at, onAdded, onChoose }: { name: string; starter: string; at: Integration; onAdded: (app: IntegrationApp) => Promise<unknown>; onChoose: () => void }) {
-  const { api } = useApp();
+  const { api, workspace } = useApp();
   const adding = useSubmit();
   const slug = starter.toLowerCase();
   const connect = () =>
@@ -161,7 +160,7 @@ function Starter({ name, starter, at, onAdded, onChoose }: { name: string; start
       const entry = entryOf((await api.catalog(name, starter)).entries, starter);
       // More than one goes by that name, or none does: the person chooses.
       if (!entry) return onChoose();
-      return onAdded(await adds(api, name)(entry));
+      return onAdded(await adds({ api, workspace }, name)(entry));
     });
   return (
     <li className={ROW} data-testid={`starter-${slug}`}>
@@ -197,19 +196,17 @@ const whoMay = (at: Integration): string => (at.managers === undefined ? CONNECT
 
 /** The connectors of the integration `name`; `hosted` when they are the team's own. */
 export function Connectors({ name, hosted = false }: { name: string; hosted?: boolean }) {
-  const { api, navigate, workspace } = useApp();
+  const { api, navigate } = useApp();
   const read = useRead(() => api.integration(name), [api, name]);
   const connecting = useConnect(name);
   const [catalog, setCatalog] = useState<string | null>(null); // open, searched for this to begin with
   const at = read.data;
-  const may = !!at && at.manages && at.canManage && !!workspace;
-  const checks = useRead(may ? () => api.releaseChecks(workspace, name) : null, [api, name, workspace, may]).data;
   // Added: on to the account it needs, or back to the list with it there.
   const added = async (app: IntegrationApp) => {
     setCatalog(null);
     const need = app.needs.find((n) => !n.connected);
     read.again();
-    if (need) await connecting.connect(app.id, need.requirement);
+    if (need) await connecting.connect(app.id, need.requirement, { start: app.starts });
   };
   if (at === null)
     return read.state === 'failed' || read.state === 'missing' ? (
@@ -218,8 +215,7 @@ export function Connectors({ name, hosted = false }: { name: string; hosted?: bo
       <p className="text-sm text-subtle-foreground" role="status">{CONNECTORS.loading}</p>
     );
   // One that needs no account is only a manager's concern, unless a person can put a schedule of their own on it here.
-  // The release checks have a line of their own, which says more than their app's.
-  const apps = at.apps.filter((a) => !(checks?.on && a.id === checks.app)).filter((a) => at.canManage || at.manages || a.needs.length);
+  const apps = at.apps.filter((a) => at.canManage || at.manages || a.needs.length);
   // Nobody may set one up: a list of what nobody can press is no list.
   const nobody = !at.canManage && at.managers?.length === 0;
   const starters = hosted && !nobody ? startersOf(CONNECTORS.starters, apps) : [];
@@ -232,7 +228,6 @@ export function Connectors({ name, hosted = false }: { name: string; hosted?: bo
         <ul className="flex flex-col">
           {apps.map((app) => <Connector key={app.id} name={name} at={at} app={app} onChanged={read.again} />)}
           {starters.map((s) => <Starter key={s} name={name} starter={s} at={at} onAdded={added} onChoose={() => setCatalog(s)} />)}
-          {checks && offered(checks, apps) ? <ReleasesLine className={ROW} integration={name} checks={checks} /> : null}
         </ul>
       ) : nobody ? null : (
         <p className="text-sm text-body" data-testid={`connectors-none-${name}`}>{CONNECTORS.none}</p>

@@ -177,19 +177,17 @@ Both are read-only.
 With `--host <id>` the second form adds the host's **readiness**: the checks of its profile
 ([`profiles`](#profiles)), one line each, read even before there is a fleet file:
 
-| Check       | Profiles                | What it does                                                                                                                                                                                                       |
-| ----------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `docker`    | `docker`, `kind`        | `docker info` and `docker compose version` on this machine (through `sudo -n` for `runAs: root`); for `kind`, `docker info` and its cgroup version (the node's kubelet needs v2), once pods on a cluster are built |
-| `kube`      | `kind`, `kubernetes`    | `kind`: the cluster's node container runs the pinned node image (a skip until `host up` makes it), once pods on a cluster are built; until then every check of a cluster host is a skip                            |
-| `arch`      | `docker`, `kind`        | this machine's processor is one the images are built for (amd64 or arm64); another is a warning                                                                                                                    |
-| `ssh`       | `ssh`, `hetzner`, `aws` | the `ssh` client is here; for a server you run with no tailnet, one TCP connect to its port 22                                                                                                                     |
-| `tailscale` | all                     | this machine's tailnet client is installed and connected; required when the host is reached over its tailnet                                                                                                       |
-| `secrets`   | all                     | the names the host reads, checked against the store when its values are in the environment (`factory-secrets`)                                                                                                     |
-| `provider`  | `hetzner`, `aws`        | one read the vendor does not bill: for `hetzner` its list of locations, for `aws` `GetCallerIdentity`                                                                                                              |
+| Check       | Profiles                | What it does                                                                                                   |
+| ----------- | ----------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `docker`    | `docker`                | `docker info` and `docker compose version` on this machine (through `sudo -n` for `runAs: root`)               |
+| `arch`      | `docker`                | this machine's processor is one the images are built for (amd64 or arm64); another is a warning                |
+| `ssh`       | `ssh`, `hetzner`, `aws` | the `ssh` client is here; for a server you run with no tailnet, one TCP connect to its port 22                 |
+| `tailscale` | all                     | this machine's tailnet client is installed and connected; required when the host is reached over its tailnet   |
+| `secrets`   | all                     | the names the host reads, checked against the store when its values are in the environment (`factory-secrets`) |
+| `provider`  | `hetzner`, `aws`        | one read the vendor does not bill: for `hetzner` its list of locations, for `aws` `GetCallerIdentity`          |
 
 Each line is `ok`, `missing` (a program or a credential is not there), `failed` (it is there and the probe
-failed), `warning` or `skip` (not checked, and why). A host whose runtime this release does not build (a cluster,
-`kind` or `kubernetes`) is probed for nothing: each of its checks is a `skip` that says so. A probe has 10 seconds. The doctor never makes a billed
+failed), `warning` or `skip` (not checked, and why). A probe has 10 seconds. The doctor never makes a billed
 call and never opens a store: a bucket read is a metered request, so a check that needs a stored value it does not
 hold is a `skip` that names `setup plan`, which opens it. A required line that is `missing` or `failed` makes the
 host not ready, and the doctor exits `1` naming it (`doctor: host local is not ready: docker missing`). With
@@ -691,36 +689,29 @@ their files**, so push what you want to keep, then stops the host; the image sta
 ### `init host`
 
 ```sh
-hq init host --profile docker|kind [--id <id>] [--port <loopback port>] [--gateway] [--dir <repo>]
+hq init host --profile docker [--id <id>] [--port <loopback port>] [--gateway] [--dir <repo>]
 hq init host --profile ssh|hetzner|aws --id <id> --zone <dns zone> [--gateway] [--image-namespace <registry/namespace> --image-signer <owner/name@branch>]
                      [--private-images] [--dir <repo>]
-hq init host --profile kubernetes --id <id> --context <kubeconfig context> --zone <dns zone> [--allow-exec-plugins]
-                     [--load-balancer] [--tls-secret <name>] [--cert-issuer <name>] [--state file|s3|r2] [--gateway]
-                     [--image-namespace <registry/namespace>] [--private-images] [--dir <repo>]
 ```
 
 Writes `.hq/hosts/<id>.yml` for one host, checks it against the schema before writing, and
 prints what is left for a person: the secrets to store, by name, and the commands to run. It
 never overwrites.
 
-A profile is one word: what you hand HQ. `docker` is the container engine on the machine `hq` runs on, `kind` a
-kind cluster HQ makes in that engine, `ssh` a server you already have, and `hetzner` and `aws` a server HQ creates and
-pays for in that cloud account, and `kubernetes` a cluster you already have, reached with your kubeconfig. `kind` and
-`kubernetes` run pods with the `kubernetes` runtime, which is not built in this release, so both are refused with
-that reason. Each profile writes `machine`, `runtime` and `transport`
+A profile is one word: what you hand HQ. `docker` is the container engine on the machine `hq` runs on, `ssh` a server
+you already have, and `hetzner` and `aws` a server HQ creates and pays for in that cloud account. Each profile
+writes `machine`, `runtime` and `transport`
 ([Host specs](hosts.md#machine-runtime-transport)).
 
-With `--profile docker` or `kind` the id is `local` unless `--id` names another, so the file is `.hq/hosts/local.yml`. A
+With `--profile docker` the id is `local` unless `--id` names another, so the file is `.hq/hosts/local.yml`. A
 second person who adds their own computer to the same HQ gives it a name of its own (`--id bobs-laptop`).
 
-| Profile      | The host                                                                                                                                                                                                                                                                                                                                              | Also needs                                                                                                                         |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `docker`     | The container engine on the machine `hq` runs on (experimental): no server, no zone, no ssh key, no registry and no token. The images are built on this machine with `host images`, every name is under `localhost` on `127.0.0.1` only, and the state stays in your config folder. Like the others, it has a `gateway:` block only with `--gateway`. | nothing; optional `--port` when 80 is taken, `--gateway`                                                                           |
-| `kind`       | A kind cluster `host up` makes in that engine ([kind](hosts.md#a-kind-cluster-on-this-machine)): the same names, pods as Kubernetes objects; a gateway is declared but no verb runs it yet.                                                                                                                                                           | nothing; optional `--port`                                                                                                         |
-| `kubernetes` | A cluster you already have, on any cloud or none ([a cluster you already have](hosts.md#a-cluster-you-already-have)): the engine reaches its API with your kubeconfig and creates nothing outside it; you create one wildcard record at the front door's address. No vendor account is named.                                                         | `--context`, `--zone`; optional `--load-balancer`, `--tls-secret`, `--cert-issuer`, `--allow-exec-plugins`, `--state file\|s3\|r2` |
-| `ssh`        | A server you already run, on any cloud: the engine logs in over ssh, the server answers 80 and 443 itself, and you create one wildcard record. No vendor account is named.                                                                                                                                                                            | `--address`, `--email`; optional `--ssh-user`, `--state file\|s3\|r2`                                                              |
-| `aws`        | One cloud account: the instance, its firewall, a static address, one wildcard record and the state.                                                                                                                                                                                                                                                   | `--region`, `--hosted-zone`, `--email`; optional `--instance-type`                                                                 |
-| `hetzner`    | The reference host: no public port, web traffic through an outbound tunnel, ssh over a private network.                                                                                                                                                                                                                                               | `--account`; optional `--server-type`, `--location`, `--tag`                                                                       |
+| Profile   | The host                                                                                                                                                                                                                                                                                                                                              | Also needs                                                            |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `docker`  | The container engine on the machine `hq` runs on (experimental): no server, no zone, no ssh key, no registry and no token. The images are built on this machine with `host images`, every name is under `localhost` on `127.0.0.1` only, and the state stays in your config folder. Like the others, it has a `gateway:` block only with `--gateway`. | nothing; optional `--port` when 80 is taken, `--gateway`              |
+| `ssh`     | A server you already run, on any cloud: the engine logs in over ssh, the server answers 80 and 443 itself, and you create one wildcard record. No vendor account is named.                                                                                                                                                                            | `--address`, `--email`; optional `--ssh-user`, `--state file\|s3\|r2` |
+| `aws`     | One cloud account: the instance, its firewall, a static address, one wildcard record and the state.                                                                                                                                                                                                                                                   | `--region`, `--hosted-zone`, `--email`; optional `--instance-type`    |
+| `hetzner` | The reference host: no public port, web traffic through an outbound tunnel, ssh over a private network.                                                                                                                                                                                                                                               | `--account`; optional `--server-type`, `--location`, `--tag`          |
 
 `--gateway` adds the `gateway:` block: the sign-in service the host runs, which every public name needs
 (`--gateway-tag <release tag>` names the exact tag of the gateway image your HQ built; the default is the release of the engine you run).
@@ -762,14 +753,13 @@ what it reports.
 | It asks                                                                                               | What it reports                                                                                                                                                                                                                                                                                                                                                                                                           |
 | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | each container engine, the default one and Podman                                                     | installed or not, whether it answers, rootless or rootful, its cgroup version, its compose; and whether a container starts: it runs `/bin/sh -c true` in the smallest images already on this machine (at most three, `--pull=never`, no network, removed at once), so an engine that answers and cannot start a container is told from one that can. With no image here, a container is not tried, and the report says so |
-| the kubeconfig (`KUBECONFIG`, else `~/.kube/config`)                                                  | the current context, and whether the cluster's API answers one anonymous `GET /version` (any HTTP status is an answer; a `401` is the usual); nothing else of the file is read out                                                                                                                                                                                                                                        |
 | the environment's `HTTPS_PROXY`, `NO_PROXY` and CA file (`SSL_CERT_FILE`, else `NODE_EXTRA_CA_CERTS`) | the proxy, printed with no credentials, and whether it is on this machine's loopback (a container then reaches it as `host.docker.internal`); the CA file's path and whether it can be read, never its content                                                                                                                                                                                                            |
 | the hosts of `egress hosts` for `--host`, else for the host `hq init host --profile docker` writes    | whether each answers: one TLS handshake through the same proxy and CA, so a refusing proxy (`HTTP 403`), a name that does not resolve and a certificate the machine does not trust are told apart. A wildcard line is not a name and is not asked. The fleet's repositories are not in the list                                                                                                                           |
 | the environment's markers                                                                             | whether the home folder survives (`CLAUDE_CODE_REMOTE`, `GITHUB_ACTIONS` with `RUNNER_ENVIRONMENT`, `CI`; none found is read as a machine that keeps it), and whether a browser can open this machine's addresses (a desktop, or a display, and no sandbox and no remote shell)                                                                                                                                           |
 | the machine                                                                                           | the system and processor, whether the images are built for it, whether it has apt (what the sandbox setup needs), and `net.ipv4.ip_unprivileged_port_start`                                                                                                                                                                                                                                                               |
 
-It ends with the place to use and the next commands, one of `docker` (the [profile](#profiles) of that name),
-`kind`, `kubernetes` and `in-place` (`hq sandbox setup`, [Sandboxes without containers](sandboxes.md)), or
+It ends with the place to use and the next commands, one of `docker` (the [profile](#profiles) of that name)
+and `in-place` (`hq sandbox setup`, [Sandboxes without containers](sandboxes.md)), or
 `none`; each place is listed with whether it fits here and whether this release builds it, and only a place
 that fits and is built is recommended. In an agent's cloud sandbox (the platform's marker, or the record of a run of
 the setup script) `in-place` comes first, since the machine ends with the session, and no host is asked unless `--host`
@@ -785,7 +775,7 @@ and it reads no store. It exits `0` whatever it finds; the report says what is a
 hq profiles [--json]
 ```
 
-The six profiles as data, from the one table every other place reads (`init host`, the host spec's schema, the
+The four profiles as data, from the one table every other place reads (`init host`, the host spec's schema, the
 doctor): each profile's shape (`machine`, `runtime`, `transport`), what it gives in this release (`gateway`,
 `tailnet`, `podRun`, `gpu`: `yes`, `optional` or `no`, and the `arch` the images are built for), whether pods
 run on it in this release (`built`), and the readiness `checks` [`doctor --host`](#doctor) runs for it. A host

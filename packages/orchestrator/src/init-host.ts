@@ -24,7 +24,7 @@ import {
 } from "./profiles.js";
 
 /**
- * `orchestrator init host --profile <docker|kind|ssh|hetzner|aws> [--id <id>] …`
+ * `orchestrator init host --profile <docker|ssh|hetzner|aws> [--id <id>] …`
  * writes ONE file, `hosts/<id>.yml`: a host spec for the shape the profile
  * names, checked against the schema before it is written. It never overwrites,
  * and it ends with what a person still has to do — which secrets to store, by
@@ -34,13 +34,9 @@ import {
  * (`test/naming-convention.test.ts` holds the list). The ones this release
  * writes are DATA (`templates/hosts/<profile>.yml.tpl`):
  *   docker      Docker on the machine hq runs on: no server, no zone, no key, names under localhost
- *   kind        a kind cluster HQ makes in that Docker: the same, with pods as Kubernetes objects
  *   ssh         a server you already have, on any cloud, reached over ssh: its own TLS, DNS by hand
  *   hetzner     the reference host HQ creates and pays for: no public port, tunnel, tailnet
  *   aws         a server HQ creates in one AWS account: instance, firewall, address, wildcard record, state
- *   kubernetes  a cluster you already have, reached with your kubeconfig: nothing is created outside it
- * Every profile is refused, with the reason, while the runtime it writes is not
- * built (src/runtime/): `kind` and `kubernetes` run pods on a cluster.
  */
 /** Beside the repository templates, not among them: a host spec names its vendors by key. */
 const HOST_TEMPLATE_DIR = path.resolve(__dirname, "..", "templates", "hosts");
@@ -50,27 +46,21 @@ export const HOST_PROFILES = PROFILE_IDS;
 type HostProfile = ProfileId;
 
 /** The profiles whose host is the machine hq runs on: no server, no zone, names under localhost. */
-const ON_THIS_MACHINE: readonly HostProfile[] = ["docker", "kind"];
+const ON_THIS_MACHINE: readonly HostProfile[] = ["docker"];
 
 /** The id a profile on the machine hq runs on takes when `--id` is not given: the file is `hosts/local.yml`. */
 const DEFAULT_ID: Partial<Record<HostProfile, string>> = {
   docker: "local",
-  kind: "local",
 };
 
 /** The state backends each profile can be written with; the first is its default. */
 const STATE_HOMES: Partial<Record<HostProfile, readonly string[]>> = {
   ssh: ["file", "s3", "r2"],
-  kubernetes: ["file", "s3", "r2"],
   docker: ["file", "ephemeral"],
 };
 
 /** A host id: the file `hosts/<id>.yml`, the stack name, the tailnet device. */
 export const HOST_ID = /^[a-z][a-z0-9-]{0,31}$/;
-/** A kubeconfig context name: any text on one line (a managed cluster's is often an ARN or a URL). */
-const CONTEXT = /^\P{Cc}+$/u;
-/** The name of a Secret or an issuer in a cluster (a DNS subdomain). */
-const KUBE_NAME = /^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$/;
 const IMAGE_NAMESPACE = /^[a-z0-9.-]+(:\d+)?(\/[a-z0-9._-]+)+$/;
 const ZONE = /^[a-z0-9.-]+\.[a-z]{2,}$/;
 
@@ -92,18 +82,8 @@ export interface InitHostOptions {
    * then thrown away with the runner, and its state is `ephemeral` unless `--state` says otherwise.
    */
   ci?: boolean | undefined;
-  /** `docker`, `kind`: the loopback port the names answer on, when 80 is taken. */
+  /** `docker`: the loopback port the names answer on, when 80 is taken. */
   port?: string | undefined;
-  /** `kubernetes`: the kubeconfig context of the cluster. */
-  context?: string | undefined;
-  /** `kubernetes`: the context's user signs in by running a program (`transport.kube.allowExecPlugins`). */
-  allowExecPlugins?: boolean | undefined;
-  /** `kubernetes`: the front door's Service is a `LoadBalancer`. */
-  loadBalancer?: boolean | undefined;
-  /** `kubernetes`: terminate TLS at the Gateway with this Secret (default `hq-tls` when `certIssuer` is given). */
-  tlsSecret?: string | undefined;
-  /** `kubernetes`: an issuer cert-manager already has, which keeps the Gateway's Secret. */
-  certIssuer?: string | undefined;
   /** `aws`, or `--state s3`. */
   region?: string | undefined;
   instanceType?: string | undefined;
@@ -144,18 +124,12 @@ export interface InitHostResult {
 /** What each profile cannot be written without. */
 const REQUIRED: Record<HostProfile, (keyof InitHostOptions)[]> = {
   docker: [],
-  kind: [],
   ssh: ["address", "email"],
-  kubernetes: ["context"],
   hetzner: ["account"],
   aws: ["region", "hostedZone", "email"],
 };
 
 const FLAG: Partial<Record<keyof InitHostOptions, string>> = {
-  allowExecPlugins: "allow-exec-plugins",
-  certIssuer: "cert-issuer",
-  loadBalancer: "load-balancer",
-  tlsSecret: "tls-secret",
   hostedZone: "hosted-zone",
   sshUser: "ssh-user",
   instanceType: "instance-type",
@@ -222,47 +196,12 @@ export function initHost(opts: InitHostOptions): InitHostResult {
       errors.push(`--port \`${opts.port}\` is not a port (1 to 65535)`);
   } else {
     if (opts.port !== undefined)
-      errors.push("--port belongs to --profile docker or kind");
-    // A cluster you already have creates no server and holds no ssh login.
-    if (profile === "kubernetes")
-      for (const k of [
-        "email",
-        "address",
-        "sshUser",
-        "instanceType",
-        "hostedZone",
-        "serverType",
-        "location",
-        "tag",
-      ] as const)
-        if (opts[k] !== undefined)
-          errors.push(
-            `${flag(k)} belongs to the profiles with a server: --profile kubernetes creates none, and reaches the cluster's API with your kubeconfig`,
-          );
+      errors.push("--port belongs to --profile docker");
     if (!ZONE.test(zone))
       errors.push(
         "--zone is required: the DNS zone the names live in (`dev.example.com`)",
       );
   }
-  if (profile !== "kubernetes")
-    for (const k of [
-      "context",
-      "allowExecPlugins",
-      "loadBalancer",
-      "tlsSecret",
-      "certIssuer",
-    ] as const)
-      if (opts[k] !== undefined && opts[k] !== false)
-        errors.push(`${flag(k)} belongs to --profile kubernetes`);
-  if (opts.context !== undefined && !CONTEXT.test(opts.context))
-    errors.push(
-      `--context \`${opts.context}\` is not a kubeconfig context name (one line, no control characters)`,
-    );
-  for (const k of ["tlsSecret", "certIssuer"] as const)
-    if (opts[k] !== undefined && !KUBE_NAME.test(opts[k]!))
-      errors.push(
-        `${flag(k)} \`${opts[k]}\` is not a name a cluster takes (lowercase letters, digits, \`-\` and \`.\`)`,
-      );
   for (const k of REQUIRED[profile])
     if (!opts[k])
       errors.push(`${flag(k)} is required for --profile ${profile}`);
@@ -339,14 +278,6 @@ export function initHost(opts: InitHostOptions): InitHostResult {
     return fail();
   }
 
-  const cluster = {
-    tls: opts.tlsSecret !== undefined || opts.certIssuer !== undefined,
-    tlsSecret: opts.tlsSecret ?? "hq-tls",
-    any:
-      opts.loadBalancer === true ||
-      opts.tlsSecret !== undefined ||
-      opts.certIssuer !== undefined,
-  };
   const text = renderTemplate(
     fs.readFileSync(path.join(HOST_TEMPLATE_DIR, `${profile}.yml.tpl`), "utf8"),
     {
@@ -385,16 +316,6 @@ export function initHost(opts: InitHostOptions): InitHostResult {
       // A host that terminates its own TLS has no edge account to publish the
       // app to, so it serves the app itself; the reference host keeps its own.
       gatewayAppOnHost: opts.gateway && profile !== "hetzner" ? "1" : undefined,
-      // A cluster: the context is quoted (an ARN or a URL is a legal name, and a plain scalar may not be).
-      context:
-        opts.context !== undefined ? JSON.stringify(opts.context) : undefined,
-      allowExec: opts.allowExecPlugins ? "1" : undefined,
-      clusterIngress: cluster.any ? "1" : undefined,
-      loadBalancer: opts.loadBalancer ? "1" : undefined,
-      tls: cluster.tls ? "1" : undefined,
-      tlsSecret: cluster.tlsSecret,
-      certIssuer: opts.certIssuer,
-      tlsOwn: cluster.tls && opts.certIssuer === undefined ? "1" : undefined,
     },
   );
 
@@ -433,8 +354,6 @@ function nextSteps(
   defaultNamespace: boolean,
 ): string[] {
   if (profile === "docker") return machineSteps(spec);
-  if (profile === "kind") return kindSteps(spec);
-  if (profile === "kubernetes") return clusterSteps(spec, defaultNamespace);
   const next: string[] = [];
   const home = spec.state.orchestrator?.backend ?? "r2";
   if (home === "r2")
@@ -509,46 +428,6 @@ function tailnetSteps(spec: HostSpec): string[] {
     `write the fleet file if there is none (\`hq init fleet\`), then start the host: \`hq host up --host ${id} --fleet ${FLEET_FILE}\``,
     `start your pod: \`hq container provision --host ${id} --user <your GitHub login> --repo ${FLEET_FILE}\``,
     `from a device on the tailnet open ${tailnetAppOrigin(host)} and sign in with GitHub; \`hq login --server https://${host}\` signs the command line in (nothing answers outside the tailnet)`,
-  ];
-}
-
-/** The steps of a cluster you already have: what to check in the cluster, then the plan, which names every object. */
-function clusterSteps(spec: HostSpec, defaultNamespace: boolean): string[] {
-  const id = spec.id;
-  const tls = spec.ingress.cluster?.tls;
-  const ns = `${id}-system`;
-  const next = [
-    `check that your kubeconfig reaches it with the context \`${spec.transport.kube?.context ?? "(the file's current one)"}\`, as a user that may create namespaces, cluster roles and resource definitions, workloads, Services, Secrets and claims, on nodes that enforce NetworkPolicy`,
-    `see which credentials are still needed, where each comes from and who acts: \`hq setup plan --host ${id}\``,
-    `preview it: \`hq plan host ${id}\` (it names every object the host will make in the cluster; nothing is changed)`,
-  ];
-  if (tls && !tls.certManager)
-    next.push(
-      `make the certificate the Gateway serves: \`kubectl -n ${ns} create secret tls ${tls.secretName} --cert <file> --key <file>\` (the namespace exists after \`host up\`; the HTTPS listener has none until then)`,
-    );
-  if (tls?.certManager)
-    next.push(
-      `have cert-manager and the ${tls.certManager.kind === "issuer" ? "Issuer" : "ClusterIssuer"} \`${tls.certManager.issuer}\` in the cluster: the engine declares the Certificate and installs neither (a wildcard name needs an issuer that solves DNS-01)`,
-    );
-  next.push(
-    `create one wildcard record, \`*.${spec.dns.zones[0]}\`, at the front door's address (${spec.ingress.cluster?.loadBalancer ? "the load balancer's, once the cloud gives it one" : "what you put in front of it: a load balancer, a tunnel or a node's address"})`,
-    `create and configure it: \`hq host up --host ${id}\``,
-  );
-  if (defaultNamespace)
-    next.push(
-      `set \`image.namespace\` in hosts/${id}.yml to the registry namespace your own image pipeline pushes to (the cluster pulls its images from there; it names this replica's now, a default kept for one release)`,
-    );
-  return next;
-}
-
-/** The steps of a kind cluster on this machine: the cluster is a step of `host up`. */
-function kindSteps(spec: HostSpec): string[] {
-  const id = spec.id;
-  return [
-    `preview it: \`hq plan host ${id}\` (it lists the kind binary and the cluster, \`hq-${id}\`; nothing is changed)`,
-    `build the images on this machine (a few minutes, once per release): \`hq host images --host ${id}\``,
-    `make the cluster and start the host: \`hq host up --host ${id}\` (the kind binary is fetched and checked, then the cluster is made in Docker)`,
-    `remove it all, the cluster included: \`hq host down --host ${id}\``,
   ];
 }
 

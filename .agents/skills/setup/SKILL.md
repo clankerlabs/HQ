@@ -92,10 +92,9 @@ Claude app on a phone. Then:
 
 ## Steps
 
-1. Ask, in one message: what they hand HQ (this machine, `docker`; a server they run, `ssh`; a cluster, `kubernetes`,
-   or a kind cluster on this machine, `kind`; one AWS account, `aws`; or the reference host, `hetzner`), the DNS
-   zone (not for `docker` or `kind`), a contact address, the repositories that get a container, and who may hold a
-   pod (logins, or one organisation). Pods on a cluster are not built yet: `pnpm hq profiles` says which are.
+1. Ask, in one message: what they hand HQ (this machine, `docker`; a server they run, `ssh`; one AWS account,
+   `aws`; or the reference host, `hetzner`), the DNS zone (not for `docker`), a contact address, the repositories that get a container, and who may hold a
+   pod (logins, or one organisation). `pnpm hq profiles` says what each needs.
 2. Write the host file (flags: `pnpm hq init host --help`); for `docker`, follow the section above.
 
    ```sh

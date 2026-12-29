@@ -49,9 +49,6 @@ export function whereIs(path: string): Where {
 /** The pages that manage an integration's apps, all behind its card in Settings. */
 export const managePath = (integration: string, rest: string): string => `/manage/${encodeURIComponent(integration)}/${rest}`;
 
-/** The release checks, behind their line among the connectors. */
-export const releasesPath = (integration: string): string => managePath(integration, 'releases');
-
 export const workPath = (view: Exclude<WorkView, 'tasks'>): string => `/work?tab=${view}`;
 
 const isView = (v: string | null): v is WorkView => WORK_VIEWS.some((x) => x === v);

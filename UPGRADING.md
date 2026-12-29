@@ -27,12 +27,19 @@ the engine, the image sources, the actions) are the ones a release changes. Keep
 `.devcontainer/`, `orchestrator.config.ts`) out of the orchestrator's directories so a merge never
 has to touch them.
 
+## 3.15.0: suggestions in an empty conversation
+
+- **Release checks are an automation like any other.** Their own page in Settings is gone. A manager adds them from the
+  suggestions or from the list of connectors and connects an account, and they start by themselves.
+- **If you turned Release checks on in 3.14.0, remove them from the connectors and add them again.** The ones made there stop
+  working. The tasks they made stay on the board.
+- **An empty conversation with your agent suggests what to ask.** GitHub, Google and Slack add lines of their own once they are
+  connected. One tap sends the line, also in the first steps on Home.
+
 ## 3.14.0: newer proxies in front of your host
 
 - **Converge every host once.** Traefik moves to 3.8.3, `cloudflared` to 2026.12.2 and Caddy to 2.11.9, which close
   published security advisories. Each proxy restarts once, so open connections drop for a few seconds.
-- **On Kubernetes, the front door updates the Gateway API's resource definitions to 1.7.0** and Traefik's to 3.8.3, for the
-  whole cluster. If another controller manages those definitions, check that it supports them first.
 - **Requests that change protocol to unencrypted HTTP/2 (`Upgrade: h2c`) are answered as plain HTTP/1.1.** WebSockets are not
   affected.
 - **`caddy-direct` now gets certificates for the names under your zones.** Before, it asked for the zone's own name only, so
@@ -131,15 +138,12 @@ whose `.devcontainer/devcontainer.json` the fleet lists.
   | `compute.provider: custom`           | `machine.provider: exec`: a program of yours hands the engine a machine over JSON ([protocol](docs/hosts.md#a-machine-a-program-hands-over)); a module that declared your server inside the engine's program is gone |
   | `access.provider: ssh-direct`        | `access.provider: none` with `transport.provider: ssh` and `machine.firewall.ssh: true`                                                                                                                              |
 
-  (`dns.provider: custom` is unchanged.) A combination that cannot work, such as a cluster runtime over `ssh`, is
-  refused with the reason.
+  (`dns.provider: custom` is unchanged.) A combination that cannot work is refused with the reason.
 
-- **Profiles are one word.** `init host --profile` takes `docker`, `kind`, `ssh`, `kubernetes`, `hetzner` or
-  `aws`. `own-server` is now `ssh`; `aws` and `hetzner` are as they were. The names `this-machine`,
-  `this-cluster` and `own-cluster` only ever stood on `main`; they are `docker`, `kind` and `kubernetes`. A profile
-  that runs on the machine `hq` runs on (`docker`, `kind`) defaults its host id to `local`, so its file is
-  `.hq/hosts/local.yml`. `kind` and `kubernetes` are named, but every verb refuses them until pods on a cluster are
-  built. `pnpm hq profiles` prints the table, and `pnpm hq doctor --host <id>` adds the checks of the host's profile.
+- **Profiles are one word.** `init host --profile` takes `docker`, `ssh`, `hetzner` or `aws`. `own-server` is now `ssh`; `aws`
+  and `hetzner` are as they were. The name `this-machine` only ever stood on `main`; it is `docker`. That profile defaults its
+  host id to `local`, so its file is `.hq/hosts/local.yml`. `pnpm hq profiles` prints the table, and
+  `pnpm hq doctor --host <id>` adds the checks of the host's profile.
 - **State backends are named for where the state lives.** `state.orchestrator.backend` is `file`, `s3`, `r2` or
   `ephemeral`. The old `local`, `aws` and `cloudflare` are refused, naming `file`, `s3` and `r2`. Renaming `cloudflare`
   or `aws` changes nothing else: the same bucket is read. **Renaming `local` does**: a `file` state is the folder `$XDG_DATA_HOME/hq/state` (else the

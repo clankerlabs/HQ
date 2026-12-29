@@ -8,10 +8,6 @@ import type { ResolvedManifest } from "../schema/resolved.js";
 import { containerName } from "../runtime/compose/render.js";
 import * as path from "node:path";
 import { webOrigin } from "../schema/origin.js";
-import type { KubeIo, PodRef } from "../transport/kube.js";
-import { kubeTargetOf } from "../transport/kubeconfig.js";
-import { kubeTransport, type KubeTransport } from "../transport/kube.js";
-import { podNamespace } from "../runtime/kubernetes/names.js";
 import type { PodInput, VerbInput } from "./lifecycle.js";
 import type { Reach } from "./summary.js";
 
@@ -142,102 +138,4 @@ export function reachFor(input: VerbInput, cwd: string = process.cwd()): Reach {
     shell: (entry) =>
       `pnpm hq container shell --host ${spec.id} --user ${input.user} --repo ${repo}${isPod(input) ? ` --entry ${entry}` : ""}`,
   };
-}
-
-/** A shell on a host that is a cluster: the container's address on the API, and who works in it, where. */
-export interface KubeShellTarget {
-  ref: PodRef;
-  user: string;
-  dir: string;
-  label: string;
-}
-
-/**
- * Where a developer's container is on a cluster (runtime/kubernetes/render.ts): the namespace of the
- * pod's stage, the container named for its service, in the Pod of the container that owns the network
- * namespace: `net` for a member that shares the pod's, the member's own for an isolated one, and `app`
- * for a lone container (which owns its own). A Pod of a StatefulSet is `<name>-0`.
- */
-export function kubeShellTarget(
-  input: VerbInput,
-  entry?: string,
-): KubeShellTarget {
-  const host = input.spec.id;
-  if (!isPod(input)) {
-    return {
-      ref: {
-        namespace: podNamespace(host, projectName(input.manifest, input.user)),
-        pod: "app-0",
-        container: "app",
-      },
-      user: input.manifest.repo.user,
-      dir: input.manifest.repo.path,
-      label: input.manifest.repo.name,
-    };
-  }
-  const member = selectMember(input, entry);
-  const service = member.plan.service;
-  return {
-    ref: {
-      namespace: podNamespace(host, input.pod.project),
-      pod: member.plan.netns === "isolated" ? `${service}-0` : "net-0",
-      container: service,
-    },
-    user: member.manifest.repo.user,
-    dir: member.manifest.repo.path,
-    label: member.plan.slug,
-  };
-}
-
-const quote = (word: string): string => `'${word.replace(/'/g, `'\\''`)}'`;
-
-/**
- * The command the shell runs in the container. An exec on a cluster has no `--user` and no `--workdir`,
- * so the command runs as the repository's user, in the clone, through `runuser -l`; a command after
- * `--` replaces the login shell, its words quoted so no shell of ours rewrites them.
- */
-export function kubeShellCommand(
-  t: Pick<KubeShellTarget, "user" | "dir">,
-  command: readonly string[] | undefined,
-): string[] {
-  const words = command?.length ? command : ["bash", "-l"];
-  return [
-    "runuser",
-    "-l",
-    t.user,
-    "-c",
-    `cd ${quote(t.dir)} && exec ${words.map(quote).join(" ")}`,
-  ];
-}
-
-/**
- * Runs the shell on the cluster with this process's terminal and answers its exit code. On a terminal
- * the keyboard is raw for the length of the shell, so the remote end sees each key, and is restored.
- */
-export async function runKubeShell(
-  spec: HostSpec,
-  t: KubeShellTarget,
-  opts: { command?: readonly string[]; tty: boolean },
-  deps: {
-    env: NodeJS.ProcessEnv;
-    kube?:
-      | ((target: ReturnType<typeof kubeTargetOf>) => KubeTransport)
-      | undefined;
-  },
-  io: Pick<KubeIo, "stdin" | "stdout" | "stderr"> = process,
-): Promise<number> {
-  const transport = (deps.kube ?? kubeTransport)(kubeTargetOf(spec, deps.env));
-  const stdin = io.stdin as NodeJS.ReadStream;
-  const raw = opts.tty && stdin.isTTY === true;
-  if (raw) stdin.setRawMode(true);
-  try {
-    return await transport.shell(t.ref, kubeShellCommand(t, opts.command), {
-      stdin: io.stdin,
-      stdout: io.stdout,
-      stderr: io.stderr,
-      tty: opts.tty,
-    });
-  } finally {
-    if (raw) stdin.setRawMode(false);
-  }
 }

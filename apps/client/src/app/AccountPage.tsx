@@ -3,19 +3,20 @@
 // (src/connecting.ts), and each step has one thing to do and a way out. A press on Connect passes through it to the
 // service without a second one, wherever there is nothing to decide or to know first.
 
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ExternalLink } from 'lucide-react';
 import { useSearch } from 'wouter';
 
 import { Button, Segmented } from '@clankerlabs/common/ui';
 import type { AccountConnection, AccountMethod } from '@/api.ts';
 import { goesOn, keptOf, stepOf, stopOf, type Kept, type Step, type Stop } from '@/connecting.ts';
-import { CONNECTORS, RELEASES } from '@/copy.ts';
+import { CONNECTORS } from '@/copy.ts';
+import { managePath } from '@/places.ts';
 import { AskManager } from './AskManager.tsx';
 import { KeyForm, SignIn } from './AccountForm.tsx';
 import { useApp } from './AppContext.tsx';
 import { Problem } from './Confirmed.tsx';
-import { remember, tabStorage, useConnect } from './connecting-store.ts';
+import { remember, startAll, tabStorage, useConnect } from './connecting-store.ts';
 import { messageOf } from './hooks.ts';
 import { Page, Screen } from './Screen.tsx';
 import { Projects, TeamSetup } from './TeamApp.tsx';
@@ -33,6 +34,8 @@ interface At {
   managers: readonly string[];
   /** Its connectors are the ones my agents get by themselves, as far as I let them (AgentsMay.tsx). */
   hosted: boolean;
+  /** The connector's own page, where one that works by itself is turned on; null when it has none here. */
+  page: string | null;
 }
 
 /** What is said of the last try, over the step it was made at. */
@@ -133,7 +136,7 @@ function Steps({ integration, at, kept, ended, back, onLeave, onChanged }: { int
   const on = goesOn(step, kept, { shared: at.shared, ways: signIns.length });
   const stop = stopOf(step, kept, ended);
   const common = { name: integration, connection: c, onChanged };
-  const note = at.shared === null ? null : <p className="text-sm text-body" data-testid="account-whose">{at.shared ? CONNECTORS.sharedNote : CONNECTORS.ownNote}</p>;
+  const note = at.shared === null ? null : <p className="text-sm text-body" data-testid="account-whose">{kept.start ? CONNECTORS.startsNote : at.shared ? CONNECTORS.sharedNote : CONNECTORS.ownNote}</p>;
   const body: Record<Step['at'], () => ReactNode> = {
     setup: () => (step.at === 'setup' ? <TeamSetup {...common} method={step.method} setup={step.setup} /> : null),
     projects: () => (step.at === 'projects' ? <Projects {...common} install={step.install} goesOn={on} /> : null),
@@ -170,7 +173,7 @@ function Steps({ integration, at, kept, ended, back, onLeave, onChanged }: { int
       <>
         <p className="text-sm" role="alert" data-testid="account-expired">{CONNECTORS.expired}</p>
         <Problem text={again.error} testID="account-problem" />
-        {c.target ? <Button className="self-start" disabled={again.busy} onClick={() => c.target && again.connect(c.target.app, c.target.requirement, { back, page: kept.page, replace: true })} data-testid="account-start">{CONNECTORS.tryAgain}</Button> : null}
+        {c.target ? <Button className="self-start" disabled={again.busy} onClick={() => c.target && again.connect(c.target.app, c.target.requirement, { back, start: kept.start, replace: true })} data-testid="account-start">{CONNECTORS.tryAgain}</Button> : null}
       </>
     ),
   };
@@ -197,9 +200,15 @@ export function AccountPage({ integration, connection }: { integration: string; 
   const read = useRead(async (): Promise<At> => {
     const [c, there] = await Promise.all([api.accountConnection(integration, connection), api.integration(integration)]);
     const need = there.apps.find((a) => a.id === c.target?.app)?.needs.find((n) => n.requirement === c.target?.requirement);
-    // One that is a step of another page is for a service, not for the app that page is about.
-    const app = keptOf(tabStorage(), connection).page === undefined ? c.app : RELEASES.service;
-    return { connection: { ...c, app }, shared: need ? need.shared : null, managers: there.managers ?? [], hosted: there.managers !== undefined };
+    // An app that works with the team's account at a service need not be named after it: what is signed in to is the service.
+    const service = need?.shared ? c.methods?.find((m) => m.kind === 'sign-in')?.label : undefined;
+    return {
+      connection: { ...c, app: service ?? c.app },
+      shared: need ? need.shared : null,
+      managers: there.managers ?? [],
+      hosted: there.managers !== undefined,
+      page: there.manages && c.target ? managePath(integration, `apps/${c.target.app}`) : null,
+    };
   }, [api, integration, connection, shown]);
   // Back from the service with the browser's own arrow: the page as it was left is not where things are now.
   useEffect(() => {
@@ -211,17 +220,30 @@ export function AccountPage({ integration, connection }: { integration: string; 
   }, []);
   const at = read.data;
   const kept = keptOf(tabStorage(), connection);
-  const { back, page } = kept;
-  const leave = useCallback(() => navigate(page ?? back ?? '/settings'), [back, navigate, page]);
-  // A step of another page of this app: that page goes on from here.
-  const over = page !== undefined && at?.connection.status === 'completed';
+  const { back } = kept;
+  const leave = useCallback(() => navigate(back ?? '/settings'), [back, navigate]);
+  // An account of the team's is there for what the app does by itself, which its page shows and turns on.
+  const on = at?.shared && !back && at.connection.status === 'completed' ? at.page : null;
+  const app = at?.connection.target?.app;
+  const { start } = kept;
+  const gone = useRef(false);
   useEffect(() => {
-    if (over) navigate(page, { replace: true });
-  }, [navigate, over, page]);
+    if (!on || !app || gone.current) return;
+    gone.current = true;
+    const go = async () => {
+      if (start) {
+        remember(connection, { start: undefined });
+        // What could not be turned on stands there as off, with its switch.
+        await startAll(api, integration, app).catch(() => null);
+      }
+      navigate(on, { replace: true });
+    };
+    void go();
+  }, [api, app, connection, integration, navigate, on, start]);
   return (
-    <Screen title={at ? CONNECTORS.connectApp(at.connection.app) : CONNECTORS.accountTitle} back={page ?? back ?? '/settings'} deep testID="account-screen">
+    <Screen title={at ? CONNECTORS.connectApp(at.connection.app) : CONNECTORS.accountTitle} back={back ?? '/settings'} deep testID="account-screen">
       <Page narrow>
-        {over ? null : at ? (
+        {on ? null : at ? (
           <Steps key={`${shown}/${at.connection.status}`} integration={integration} at={at} kept={kept} ended={ended} back={back} onLeave={leave} onChanged={read.again} />
         ) : read.error ? (
           <div className="flex flex-col items-start gap-4">

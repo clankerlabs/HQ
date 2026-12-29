@@ -51,7 +51,7 @@ The full list of options behind these files is in the [configuration reference](
 ## Host specs
 
 Each file under `examples/.hq/hosts/` is a whole host spec you can copy to `.hq/hosts/<id>.yml`
-([Host specs](hosts.md)). `docker.yml`, `ssh.yml`, `kubernetes.yml` and `aws.yml` are exactly what `hq init host
+([Host specs](hosts.md)). `docker.yml`, `ssh.yml` and `aws.yml` are exactly what `hq init host
 --profile <name>` writes, and a test keeps them that way.
 
 | Example            | What it shows                                                                                                                      |
@@ -64,7 +64,6 @@ Each file under `examples/.hq/hosts/` is a whole host spec you can copy to `.hq/
 | `vendor-free.yml`  | A host that names no vendor: your own VM, its own certificates, names you write by hand, the state in a folder                     |
 | `caddy-direct.yml` | `vendor-free.yml` with certificates obtained the first time a name is visited                                                      |
 | `exec.yml`         | A machine a program of yours hands over, such as a server from a pool (`machine.provider: exec`)                                   |
-| `kubernetes.yml`   | A cluster you already have, reached with your kubeconfig (`--profile kubernetes`; pods on a cluster are not built yet)             |
 | `custom.yml`       | A DNS host the engine does not ship (`dns.provider: custom`), written by a module of your own, on a server you already run         |
 
 ## Teams and gateways

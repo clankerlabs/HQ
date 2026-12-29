@@ -191,8 +191,6 @@ import {
   usernsProbe,
 } from "../runtime/compose/engine.js";
 import type { ContainerEngineId } from "../schema/host.js";
-import { kubeTransport, type KubeTransport } from "../transport/kube.js";
-import type { KubeTarget } from "../transport/kubeconfig.js";
 
 /**
  * The HOST ENGINE — `orchestrator host up|down|converge`, `orchestrator resources
@@ -283,12 +281,6 @@ export interface HostEngineDeps {
   automation: Automation;
   /** The infrastructure binary's runner (infra/driver.ts); absent, the real one. Tests inject a fake. */
   infraRun?: SstRunner;
-  /**
-   * The `kube` transport (transport/kube.ts) for a cluster's kubeconfig: how a host on
-   * `transport.provider: kube` runs a command, reads a log and waits for a container. Absent, the real
-   * one, which loads the client library on first use. Tests inject one over a fake API server.
-   */
-  kube?: (target: KubeTarget) => KubeTransport;
   /**
    * Mints the host root keypair on the runner (`ssh-keygen -t ed25519`) —
    * reached only by `host up` / `plan host` when the secrets provider holds
@@ -2885,7 +2877,6 @@ export function defaultDeps(
     ssh: lazySsh(),
     automation: orchestratorAutomation(),
     keygen: defaultKeygen,
-    kube: (target) => kubeTransport(target),
     log: (line) => process.stdout.write(`${line}\n`),
     now: () => new Date(),
     root: factoryRoot(env),

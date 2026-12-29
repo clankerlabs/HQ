@@ -67,7 +67,6 @@ describe("the where verb", () => {
     expect(Object.keys(report)).toEqual([
       "machine",
       "engines",
-      "kubernetes",
       "egress",
       "hosts",
       "home",

@@ -22,6 +22,7 @@ import { useRead } from '@/app/useRead.ts';
 import { StatePanel } from '@clankerlabs/common/ui';
 import { opened, useChat } from './ChatProvider.tsx';
 import { Composer } from './Composer.tsx';
+import { Suggestions } from './Suggestions.tsx';
 import { messageOf } from './failure.ts';
 import { Message, Pending } from './Message.tsx';
 import { DayDivider, Timeline } from './Timeline.tsx';
@@ -147,7 +148,7 @@ function ThreadPane({ channel, id }: { channel: string; id: string }) {
 export function Channel({ channel, thread }: { channel: string; thread?: string | null }) {
   const narrow = useNarrow();
   const { remember, navigate } = useApp();
-  const { state, me, board, actions, live, feed, side } = useChat();
+  const { state, me, board, actions, live, feed, side, agentsHere } = useChat();
   const list = state.lists[channel];
   const read = useRead(actions && board ? () => actions.openChannel(channel) : null, [channel, board, actions]);
 
@@ -238,7 +239,7 @@ export function Channel({ channel, thread }: { channel: string; thread?: string 
             )}
             <span className="label text-sm">{title}</span>
             <p className="max-w-sm text-sm text-muted-foreground">{agent ? CHAT.agentChannelStart(store.nameOf(state, agent)) : CHAT.emptyChannel(title)}</p>
-            {empty ? <p className="max-w-sm text-xs text-muted-foreground">{agent ? CHAT.agentChannelHint : CHAT.emptyHint}</p> : null}
+            {empty && mineAgent && agentsHere ? <Suggestions agent={agent} /> : empty ? <p className="max-w-sm text-xs text-muted-foreground">{agent ? CHAT.agentChannelHint : CHAT.emptyHint}</p> : null}
           </div>
         }
       >
@@ -250,7 +251,6 @@ export function Channel({ channel, thread }: { channel: string; thread?: string 
         ))}
         {pending.map((p) => <Pending key={p.key} p={p} />)}
       </Timeline>
-      {mineAgent && empty ? <p className="px-4 pb-1 text-xs text-muted-foreground">{CHAT.slashHelp}</p> : null}
       <Composer channel={channel} placeholder={agent ? CHAT.composerAgent(store.nameOf(state, agent)) : CHAT.composer(title)} autoFocus={!narrow && !thread} />
     </div>
   );

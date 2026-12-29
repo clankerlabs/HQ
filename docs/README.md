@@ -23,7 +23,6 @@ and [CONTRIBUTING.md](../CONTRIBUTING.md) says how to open a good issue.
 | [Sandboxes](sandboxes.md)                      | One setup script for an agent's cloud sandbox, a locked-down CI or a plain VM, where no container runs  |
 | [From one repository to your team](growing.md) | Four steps with one command each: one repository, several, a server of your own, your team              |
 | [State](state.md)                              | Where a host's state and secrets live, and carrying them to another machine as one sealed file          |
-| [Pods on a cluster](kubernetes.md)             | What a pod becomes on Kubernetes, how it is declared, and what is not built yet                         |
 | [Fleet](fleet.md)                              | `.hq/factory.yml`: which repositories a host runs, and who may hold them                                |
 | [Connectors](integrations.md)                  | Services people and agents use with their own account: setting them up and using them                   |
 | [Devcontainer](devcontainer.md)                | The standard dev-container file and the orchestrator's settings in it                                   |

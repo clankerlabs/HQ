@@ -209,7 +209,7 @@ describe("orchestratorAutomation", () => {
       "vendor-free",
     );
     const install = fs.readFileSync(path.join(folder, INSTALL_CONFIG), "utf8");
-    for (const name of ["docker", "command", "kubernetes"])
+    for (const name of ["docker", "command"])
       expect(install).toContain(`"${name}"`);
     const entry = fs.readFileSync(path.join(folder, "sst.config.ts"), "utf8");
     expect(entry).toContain("providers: {}");

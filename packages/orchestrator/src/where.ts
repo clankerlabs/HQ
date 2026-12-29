@@ -1,5 +1,4 @@
 import * as path from "node:path";
-import * as yaml from "yaml";
 import { containerProxy, machineEgress } from "./pod/egress.js";
 import {
   NODE_ARCH,
@@ -12,20 +11,18 @@ import type { ProfileId } from "./profiles.js";
 /**
  * `hq where`: ONE PROBE that says what this place can do. A probe, not a guess: it asks the container
  * engines and runs a container to learn whether containers run (an image already on this machine, no
- * network, removed at once); it reads the kubeconfig and asks the cluster's API one anonymous question; it
- * reads the proxy and the CA the engine itself runs with and asks each host of `egress hosts` whether it
+ * network, removed at once); it reads the proxy and the CA the engine itself runs with and asks each host of `egress hosts` whether it
  * answers; it reads the markers a sandbox leaves in its environment. It never changes anything: nothing is
  * pulled, written, started that stays, or signed in to, and it prints no value of a variable, no credential
- * of a proxy or of a kubeconfig and nothing of a CA but its path.
+ * of a proxy and nothing of a CA but its path.
  *
  * The facts are discriminated unions, not flags that must agree: an engine is `absent`, `down` or `answers`,
- * a cluster `none`, `unreadable`, `unreachable` or `reachable`, a host's answer one of seven. The
+ * a host's answer one of seven. The
  * recommendation (`recommend`) is a pure function of the facts, which is what the golden reports hold; the
  * probes (`WhereProbes`) are the only door to the world, and the tests inject fakes through it.
  *
  * What it recommends is one of the places of the portability matrix: `docker` (Docker on this machine,
- * the `docker` profile), `kind` (a kind cluster HQ makes here), `kubernetes` (a cluster from the kubeconfig),
- * `in-place` (no container runtime: the sandbox is the environment, `hq sandbox setup`). Each is stated with
+ * the `docker` profile) or `in-place` (no container runtime: the sandbox is the environment, `hq sandbox setup`). Each is stated with
  * whether this release builds it; only a place that fits AND is built is recommended. In a cloud sandbox that is
  * `in-place` first (`sandboxOf`), so the answer is the same before and after the setup script starts Docker there.
  */
@@ -33,17 +30,15 @@ import type { ProfileId } from "./profiles.js";
 /** A program of this machine, and everything else the probe reads, as one seam. */
 export interface WhereProbes {
   exec: ReadinessProbes["exec"];
-  /** The engine's own environment (`HTTPS_PROXY`, `SSL_CERT_FILE`, `KUBECONFIG`, the sandbox markers). */
+  /** The engine's own environment (`HTTPS_PROXY`, `SSL_CERT_FILE`, the sandbox markers). */
   env: NodeJS.ProcessEnv;
   platform: NodeJS.Platform;
   /** The processor as Node names it (`process.arch`). */
   arch: string;
-  /** A text file's content, or undefined when it cannot be read. What is read is parsed for what the report names (a kubeconfig's current server, a CA file's presence) and never printed. */
+  /** A text file's content, or undefined when it cannot be read. What is read is parsed for what the report names (a CA file's presence) and never printed. */
   readText(file: string): string | undefined;
   /** Does `host` (a DNS name) answer on 443, through `route`? One anonymous TLS handshake, nothing sent. */
   reach(host: string, route: Route, timeoutMs: number): Promise<HostAnswer>;
-  /** Does a cluster's API answer at `server` (`https://host:port`)? One anonymous `GET /version`. */
-  reachApi(server: string, route: Route, timeoutMs: number): Promise<ApiAnswer>;
 }
 
 /** How a probe leaves this machine: the proxy (a URL; never printed with its credentials) and the CA file (a path). */
@@ -62,11 +57,6 @@ export type HostAnswer =
   | { state: "timeout" }
   | { state: "untrusted"; reason: string }
   | { state: "unprobed"; reason: string };
-
-/** What a cluster's API answered: an HTTP status of any kind is an answer (401 and 403 are the usual). */
-export type ApiAnswer =
-  | { state: "answers"; status: number }
-  | { state: "unreachable"; reason: string };
 
 type Engine = "docker" | "podman";
 
@@ -88,24 +78,6 @@ type EngineFact =
       /** The version of its compose, or null when it has none. */
       compose: string | null;
       run: RunProof;
-    };
-
-type KubeFact =
-  | { status: "none"; reason: string }
-  | { status: "unreadable"; file: string; reason: string }
-  | {
-      status: "unreachable";
-      file: string;
-      context: string;
-      server: string;
-      reason: string;
-    }
-  | {
-      status: "reachable";
-      file: string;
-      context: string;
-      server: string;
-      answered: number;
     };
 
 type EgressFact =
@@ -163,7 +135,7 @@ interface MachineFact {
   unprivilegedPortStart: number | null;
 }
 
-type Place = "docker" | "kind" | "kubernetes" | "in-place";
+type Place = "docker" | "in-place";
 
 /** One place, as these facts see it. `recommended` is at most one. */
 interface Option {
@@ -203,7 +175,6 @@ export type SandboxFact =
 export interface WhereReport {
   machine: MachineFact;
   engines: EngineFact[];
-  kubernetes: KubeFact;
   egress: EgressFact;
   hosts: HostsFact;
   home: HomeFact;
@@ -428,101 +399,6 @@ async function engineFact(p: WhereProbes, engine: Engine): Promise<EngineFact> {
 }
 
 // ---------------------------------------------------------------------------------------------------
-// The cluster
-
-interface Kubeconfig {
-  "current-context"?: string;
-  contexts?: { name: string; context?: { cluster?: string } }[];
-  clusters?: { name: string; cluster?: { server?: string } }[];
-}
-
-async function kubeFact(p: WhereProbes, route: Route): Promise<KubeFact> {
-  const listed = (p.env.KUBECONFIG ?? "")
-    .split(path.delimiter)
-    .filter((f) => f.trim() !== "");
-  const files =
-    listed.length > 0
-      ? listed
-      : p.env.HOME
-        ? [path.join(p.env.HOME, ".kube", "config")]
-        : [];
-  if (files.length === 0)
-    return {
-      status: "none",
-      reason: "no kubeconfig: set KUBECONFIG, or write ~/.kube/config",
-    };
-  // kubectl merges the files: the first to set the current context wins, and a name is found in any of them.
-  const docs: Kubeconfig[] = [];
-  let first: string | undefined;
-  for (const file of files) {
-    const text = p.readText(file);
-    if (text === undefined) continue;
-    first ??= file;
-    try {
-      docs.push((yaml.parse(text) ?? {}) as Kubeconfig);
-    } catch {
-      return {
-        status: "unreadable",
-        file,
-        reason: "the file is not YAML",
-      };
-    }
-  }
-  if (first === undefined)
-    return {
-      status: "none",
-      reason: `no kubeconfig: ${files.join(path.delimiter)} does not exist`,
-    };
-  const file = first;
-  const context = docs.map((d) => d["current-context"]).find((c) => !!c);
-  if (!context)
-    return {
-      status: "unreadable",
-      file,
-      reason: "the kubeconfig has no current context",
-    };
-  const cluster = docs
-    .flatMap((d) => d.contexts ?? [])
-    .find((c) => c.name === context)?.context?.cluster;
-  const server = docs
-    .flatMap((d) => d.clusters ?? [])
-    .find((c) => c.name === cluster)?.cluster?.server;
-  if (!server)
-    return {
-      status: "unreadable",
-      file,
-      reason: `the context ${context} names no cluster with a server`,
-    };
-  let origin: string;
-  try {
-    const u = new URL(server);
-    origin = `${u.protocol}//${u.host}`;
-  } catch {
-    return {
-      status: "unreadable",
-      file,
-      reason: `the context ${context}'s server is not a URL`,
-    };
-  }
-  const answer = await p.reachApi(origin, route, PROBE_MS);
-  return answer.state === "answers"
-    ? {
-        status: "reachable",
-        file,
-        context,
-        server: origin,
-        answered: answer.status,
-      }
-    : {
-        status: "unreachable",
-        file,
-        context,
-        server: origin,
-        reason: answer.reason,
-      };
-}
-
-// ---------------------------------------------------------------------------------------------------
 // The egress
 
 /** The proxy as a URL with no credentials. */
@@ -733,7 +609,6 @@ function recommend(f: Omit<WhereReport, "recommendation">): Recommendation {
   const options: Option[] = [];
 
   // docker: Docker Engine with compose, and a container that started (or none tried, which is said).
-  let dockerFits = false;
   if (docker && answering(docker)) {
     if (docker.run.state === "failed")
       options.push({
@@ -748,7 +623,6 @@ function recommend(f: Omit<WhereReport, "recommendation">): Recommendation {
         reason: `Docker ${docker.version} answers, with no compose plugin (\`docker compose\`): install it`,
       });
     else {
-      dockerFits = true;
       options.push({
         place: "docker",
         status: runtimeOf({ runtime: "compose" }).built ? "fits" : "not-built",
@@ -771,51 +645,6 @@ function recommend(f: Omit<WhereReport, "recommendation">): Recommendation {
     });
   }
 
-  // kind: HQ makes a cluster in Docker; the node's kubelet runs only on cgroup v2.
-  const kubeRuntime = runtimeOf({ runtime: "kubernetes" });
-  if (!docker || !answering(docker) || !dockerFits)
-    options.push({
-      place: "kind",
-      status: "not-here",
-      reason:
-        "a kind cluster is made in Docker, and Docker does not run containers here",
-    });
-  else if (docker.cgroup !== "2")
-    options.push({
-      place: "kind",
-      status: "not-here",
-      reason: `a kind node's kubelet runs only on cgroup v2, and Docker here is on cgroup ${docker.cgroup === "1" ? "v1" : "of an unknown version"}`,
-    });
-  else
-    options.push({
-      place: "kind",
-      status: kubeRuntime.built ? "fits" : "not-built",
-      reason: kubeRuntime.built
-        ? "Docker is on cgroup v2: a kind cluster can be made here"
-        : `Docker is on cgroup v2, so kind could run; ${kubeRuntime.notBuilt}`,
-    });
-
-  // kubernetes: a cluster from the kubeconfig that answers.
-  const kube = f.kubernetes;
-  options.push(
-    kube.status === "reachable"
-      ? {
-          place: "kubernetes",
-          status: kubeRuntime.built ? "fits" : "not-built",
-          reason: kubeRuntime.built
-            ? `the context ${kube.context} answers at ${kube.server}`
-            : `the context ${kube.context} answers at ${kube.server}; ${kubeRuntime.notBuilt}`,
-        }
-      : {
-          place: "kubernetes",
-          status: "not-here",
-          reason:
-            kube.status === "unreachable"
-              ? `the context ${kube.context} does not answer at ${kube.server} (${kube.reason})`
-              : kube.reason,
-        },
-  );
-
   // in-place: the sandbox itself; its script needs apt.
   const dist = f.machine.distribution;
   options.push(
@@ -834,10 +663,8 @@ function recommend(f: Omit<WhereReport, "recommendation">): Recommendation {
 
   const notes = notesOf(f, docker);
   // In a sandbox the environment is the setup script's, whether or not its daemon is up at the moment of asking.
-  const order: readonly Exclude<Place, "kind">[] =
-    f.sandbox.is === "yes"
-      ? ["in-place", "docker", "kubernetes"]
-      : ["docker", "kubernetes", "in-place"];
+  const order: readonly Place[] =
+    f.sandbox.is === "yes" ? ["in-place", "docker"] : ["docker", "in-place"];
   const pick = order
     .map((place) => options.find((o) => o.place === place)!)
     .find((o) => o.status === "fits");
@@ -884,16 +711,6 @@ function recommend(f: Omit<WhereReport, "recommendation">): Recommendation {
             : [
                 "`hq sandbox setup --out .hq/sandbox-setup.sh` renders the sandbox's setup script (the platform runs it)",
               ],
-        notes,
-        options,
-      };
-    default:
-      // kubernetes: reached only when its runtime is built, which no release has said yet.
-      return {
-        place: "kubernetes",
-        profile: "kubernetes",
-        why: pick.reason,
-        next: ["`hq profiles` shows the profile"],
         notes,
         options,
       };
@@ -977,10 +794,9 @@ export interface WhereInput {
 export async function gatherWhere(input: WhereInput): Promise<WhereReport> {
   const p = input.probes;
   const { fact: egress, route } = egressOf(p.env);
-  const [engines, kubernetes] = await Promise.all([
-    Promise.all((["docker", "podman"] as const).map((e) => engineFact(p, e))),
-    kubeFact(p, route),
-  ]);
+  const engines = await Promise.all(
+    (["docker", "podman"] as const).map((e) => engineFact(p, e)),
+  );
   // The CA file's own path is checked here, where the probes' reader is (a path of this machine).
   const checked: EgressFact =
     egress.status === "ok" && egress.ca
@@ -1013,7 +829,6 @@ export async function gatherWhere(input: WhereInput): Promise<WhereReport> {
   const facts = {
     machine: machineFact(p),
     engines,
-    kubernetes,
     egress: checked,
     hosts,
     home,
@@ -1070,15 +885,6 @@ export function renderWhere(r: WhereReport): string {
     `this machine: ${m.os} ${m.arch}${m.distribution ? ` (${m.distribution.id}${m.distribution.version ? ` ${m.distribution.version}` : ""})` : ""}, ${m.imageArch ? `images are built for ${m.imageArch}` : "images are not built for this processor"}`,
   );
   for (const e of r.engines) out.push(`  ${engineWords(e)}`);
-  out.push(
-    `kubernetes: ${
-      r.kubernetes.status === "reachable"
-        ? `context ${r.kubernetes.context} answers at ${r.kubernetes.server} (HTTP ${r.kubernetes.answered})`
-        : r.kubernetes.status === "unreachable"
-          ? `context ${r.kubernetes.context} does not answer at ${r.kubernetes.server} (${r.kubernetes.reason})`
-          : r.kubernetes.reason
-    }`,
-  );
   if (r.egress.status === "invalid") out.push(`egress: ${r.egress.reason}`);
   else {
     const e = r.egress;

@@ -67,9 +67,9 @@ function gatewayRef(env: string) {
  * handed to another repository (`host.ref`) without leaking.
  *
  * Three keys say what the host is: `machine` (what the engine creates:
- * `existing` | `kind` | `hetzner` | `aws` | `exec`), `runtime` (how pods run:
- * `compose` | `kubernetes` | `in-place`) and `transport` (how the engine
- * reaches it: `local` | `ssh` | `kube`). Provider seams and their
+ * `existing` | `hetzner` | `aws` | `exec`), `runtime` (how pods run:
+ * `compose` | `in-place`) and `transport` (how the engine
+ * reaches it: `local` | `ssh`). Provider seams and their
  * implementations: Ingress `cloudflare-tunnel` | `direct` | `caddy-direct` |
  * `none`; DNS `cloudflare` | `route53` | `manual` | `custom`; Access
  * `tailscale` | `none`; Secrets `orchestrator` | `factory-secrets` |
@@ -164,21 +164,20 @@ const ExecProvider = z
  * THE NAMING CONVENTION of the host spec, held by
  * `test/naming-convention.test.ts`:
  *   - a value in a file or a flag names the MECHANISM, lowercase kebab, in the
- *     standard's own word (`compose`, `kubernetes`, `ssh`, `kube`, `s3`, `r2`,
+ *     standard's own word (`compose`, `ssh`, `s3`, `r2`,
  *     `file`) or the vendor's name;
- *   - `existing` is a machine or a cluster the engine does not create;
+ *   - `existing` is a machine the engine does not create;
  *   - no value is `local` except the transport (the engine runs on the host);
  *   - prose names the place from the reader's side: "this machine", or the host's id.
  */
 export const MACHINE_PROVIDERS = [
   "existing",
-  "kind",
   "hetzner",
   "aws",
   "exec",
 ] as const;
-export const RUNTIMES = ["compose", "kubernetes", "in-place"] as const;
-export const TRANSPORTS = ["local", "ssh", "kube"] as const;
+export const RUNTIMES = ["compose", "in-place"] as const;
+export const TRANSPORTS = ["local", "ssh"] as const;
 /** The container engines of the compose runtime (`runtime/compose/engine.ts`). */
 const CONTAINER_ENGINES = ["docker", "podman"] as const;
 export type ContainerEngineId = (typeof CONTAINER_ENGINES)[number];
@@ -187,7 +186,7 @@ export const ACCESS_PROVIDERS = ["tailscale", "none"] as const;
 
 /** What an old spec's `compute:` says now: the message of the refusal names the new keys. */
 export const COMPUTE_REPLACED =
-  "`compute` is replaced by three keys: `machine.provider` (what the engine creates: `existing`, `hetzner`, `aws` or `exec`), `runtime` (how pods run: `compose`, `kubernetes` or `in-place`) and `transport.provider` (how the engine reaches the host: `local`, `ssh` or `kube`). `compute.provider: local` is `machine: { provider: existing }`, `runtime: compose`, `transport: { provider: local }`; `existing-host` is `machine: { provider: existing }`, `runtime: compose`, `transport: { provider: ssh, ssh: { address, user } }` (docs/hosts.md)";
+  "`compute` is replaced by three keys: `machine.provider` (what the engine creates: `existing`, `hetzner`, `aws` or `exec`), `runtime` (how pods run: `compose` or `in-place`) and `transport.provider` (how the engine reaches the host: `local` or `ssh`). `compute.provider: local` is `machine: { provider: existing }`, `runtime: compose`, `transport: { provider: local }`; `existing-host` is `machine: { provider: existing }`, `runtime: compose`, `transport: { provider: ssh, ssh: { address, user } }` (docs/hosts.md)";
 
 const AwsRegion = z
   .string()
@@ -207,28 +206,13 @@ const Machine = z
       .describe(
         experimental(
           experimental(
-            "What the engine creates. `hetzner` and `aws` create the server; `exec` asks a program of yours for it (any machine a program can hand over); `kind` makes a kind cluster in this machine's Docker (with `runtime: kubernetes` over `transport.provider: kube`); `existing` creates nothing: a server you already run (any cloud), this machine, or a cluster you already have. How the engine reaches it is `transport`.",
+            "What the engine creates. `hetzner` and `aws` create the server; `exec` asks a program of yours for it (any machine a program can hand over); `existing` creates nothing: a server you already run (any cloud), or this machine. How the engine reaches it is `transport`.",
             "`existing`",
           ),
           "`exec`",
         ),
       ),
     exec: ExecProvider.optional(),
-    kind: z
-      .strictObject({
-        port: z
-          .int()
-          .min(1)
-          .max(65535)
-          .optional()
-          .describe(
-            "The port on `127.0.0.1` the cluster's web answers on (`http://<pod>.localhost:<port>`). Default 80. Only on this machine's loopback. Fixed when the cluster is made: another port is a new cluster.",
-          ),
-      })
-      .optional()
-      .describe(
-        "`machine.provider: kind` only. Absent: the defaults. The cluster is `hq-<id>`, made with the kind release and node image this engine pins, its kubeconfig kept in the host's folder.",
-      ),
     aws: z
       .strictObject({
         region: AwsRegion.describe("The region the instance runs in."),
@@ -350,7 +334,7 @@ const Machine = z
           path: [vendor],
           message: `\`machine.provider: ${vendor}\` needs ${vendor === "aws" ? "an `aws` block (region)" : "an `exec` block (the program: `command`)"}`,
         });
-    for (const vendor of ["aws", "exec", "hetzner", "kind"] as const)
+    for (const vendor of ["aws", "exec", "hetzner"] as const)
       if (m.provider !== vendor && m[vendor])
         ctx.addIssue({
           code: "custom",
@@ -362,10 +346,10 @@ const Machine = z
 const Runtime = z
   .enum(RUNTIMES, {
     error: () =>
-      `one of ${RUNTIMES.join(", ")}: how pods run (\`compose\` on a machine with Docker, \`kubernetes\` on a cluster, \`in-place\` where the sandbox itself is the developer environment)`,
+      `one of ${RUNTIMES.join(", ")}: how pods run (\`compose\` on a machine with Docker, \`in-place\` where the sandbox itself is the developer environment)`,
   })
   .describe(
-    "How pods run. `compose`: each pod is a Compose project on the host's Docker Engine. `kubernetes`: each pod is a set of objects in a cluster, reached with `transport.provider: kube`. `in-place`: the place the engine runs in is the developer environment itself, for a sandbox with no container runtime (no isolation between repositories, one person). `kubernetes` is not built in this release: the schema takes it so a spec can be written, and every verb that acts refuses it. `in-place` is no profile's host (`hq profiles`), so a spec that says it is refused.",
+    "How pods run. `compose`: each pod is a Compose project on the host's Docker Engine. `in-place`: the place the engine runs in is the developer environment itself, for a sandbox with no container runtime (no isolation between repositories, one person). `in-place` is no profile's host (`hq profiles`), so a spec that says it is refused.",
   );
 
 const ContainerEngine = z
@@ -385,11 +369,11 @@ const Transport = z
     provider: z
       .enum(TRANSPORTS, {
         error: () =>
-          `one of ${TRANSPORTS.join(", ")}: how the engine reaches the host (\`local\` when it runs on it, \`ssh\` to a server, \`kube\` to a cluster's API)`,
+          `one of ${TRANSPORTS.join(", ")}: how the engine reaches the host (\`local\` when it runs on it, \`ssh\` to a server)`,
       })
       .describe(
         experimental(
-          "How the engine reaches the host. `local`: the engine runs on it (this machine), with no ssh and no key, and changes nothing outside the host's own folder and its containers. `ssh`: a server, logged in to with the key pair under `ssh.keyFrom`. `kube`: a cluster's API over HTTPS, with the kubeconfig the environment provides: a command in a container, its logs and the wait for it go through the API, with no ssh and no `kubectl`. A kubeconfig user that signs in by running a program is refused unless `kube.allowExecPlugins` says it may run. Reaches a cluster with `runtime: kubernetes`, which is not built in this release.",
+          "How the engine reaches the host. `local`: the engine runs on it (this machine), with no ssh and no key, and changes nothing outside the host's own folder and its containers. `ssh`: a server, logged in to with the key pair under `ssh.keyFrom`.",
           "`local`",
         ),
       ),
@@ -452,29 +436,9 @@ const Transport = z
       .describe(
         "`transport.provider: local` only. Absent: the defaults. Nothing here names an address or a key: there is no network between the engine and this host.",
       ),
-    kube: z
-      .strictObject({
-        context: z
-          .string()
-          .min(1)
-          .optional()
-          .describe(
-            "The kubeconfig context of the cluster (the file is the standard `KUBECONFIG`, else `~/.kube/config`). Absent: the file's current context.",
-          ),
-        allowExecPlugins: z
-          .boolean()
-          .default(false)
-          .describe(
-            "Let the context's user sign in by running a program (`exec`) or an auth plugin (`auth-provider`), such as `aws eks get-token`. Default `false`: a program the engine would run inside its stage is refused, with the reason.",
-          ),
-      })
-      .optional()
-      .describe(
-        "`transport.provider: kube` only. Absent: the kubeconfig's current context, and no exec plugin.",
-      ),
   })
   .superRefine((t, ctx) => {
-    for (const key of ["ssh", "local", "kube"] as const)
+    for (const key of ["ssh", "local"] as const)
       if (t.provider !== key && t[key])
         ctx.addIssue({
           code: "custom",
@@ -508,26 +472,15 @@ type ShapeProblem = { path: (string | number)[]; message: string };
 /**
  * The combinations the three keys may take, each refusal with its reason:
  *   - `compose` runs on a machine the engine reaches `local`ly or over `ssh`;
- *   - `kubernetes` is a cluster's API, so it is reached over `kube`, and `kube` only reaches a cluster;
  *   - `in-place` is the place the engine runs in, so it is `local`;
- *   - `local` reaches the machine the engine runs on (`existing`), `kube` a cluster you have (`existing`)
- *     or a kind cluster the engine makes on this machine (`kind`, which is only that), and a server the
- *     engine creates is reached over `ssh`;
+ *   - `local` reaches the machine the engine runs on (`existing`), and a server the engine creates is
+ *     reached over `ssh`;
  *   - `ssh.address` is the address of a server the engine does not create, and the login of a server it
- *     creates is the engine's to know;
- *   - on `kubernetes` the gateway runs on the cluster: a gateway on another host (`gateway.remote`) and a
- *     node of a gateway cluster (`gateway.cluster`) are a machine's.
+ *     creates is the engine's to know.
  */
 function hostShapeProblems(h: {
   machine: { provider: string };
   runtime: string;
-  gateway?:
-    | {
-        remote?: boolean | undefined;
-        cluster?: unknown;
-        tools?: unknown;
-      }
-    | undefined;
   transport: {
     provider: string;
     ssh?:
@@ -539,17 +492,6 @@ function hostShapeProblems(h: {
   const { runtime } = h;
   const transport = h.transport.provider;
   const machine = h.machine.provider;
-  if (runtime === "compose" && transport === "kube")
-    out.push({
-      path: ["transport", "provider"],
-      message:
-        "`runtime: compose` runs pods on a machine's Docker, and `kube` reaches a cluster's API: use `transport.provider: local` or `ssh`, or `runtime: kubernetes`",
-    });
-  if (runtime === "kubernetes" && transport !== "kube")
-    out.push({
-      path: ["transport", "provider"],
-      message: `\`runtime: kubernetes\` runs pods through a cluster's API, which only \`transport.provider: kube\` reaches (not \`${transport}\`)`,
-    });
   if (runtime === "in-place" && transport !== "local")
     out.push({
       path: ["transport", "provider"],
@@ -559,35 +501,6 @@ function hostShapeProblems(h: {
     out.push({
       path: ["machine", "provider"],
       message: `\`transport.provider: local\` is the machine the engine runs on, which it does not create: use \`machine.provider: existing\` (not \`${machine}\`)`,
-    });
-  if (transport === "kube" && machine !== "existing" && machine !== "kind")
-    out.push({
-      path: ["machine", "provider"],
-      message: `\`transport.provider: kube\` reaches a cluster: one you already have (\`machine.provider: existing\`) or a kind cluster the engine makes on this machine (\`kind\`); the engine does not create a cluster on \`${machine}\``,
-    });
-  if (machine === "kind" && (runtime !== "kubernetes" || transport !== "kube"))
-    out.push({
-      path: runtime !== "kubernetes" ? ["runtime"] : ["transport", "provider"],
-      message:
-        "`machine.provider: kind` makes a kind cluster, which runs pods with `runtime: kubernetes` and is reached over its API with `transport.provider: kube`",
-    });
-  if (runtime === "kubernetes" && h.gateway?.remote)
-    out.push({
-      path: ["gateway", "remote"],
-      message:
-        "`gateway.remote` points a host's pods at a gateway that runs on another host, and a cluster's pods reach a gateway as a Service of their own cluster: run the gateway on this cluster (leave `remote` out), or use `runtime: compose`",
-    });
-  if (runtime === "kubernetes" && h.gateway?.cluster !== undefined)
-    out.push({
-      path: ["gateway", "cluster"],
-      message:
-        "`gateway.cluster` makes this host one node of a gateway cluster, which publishes its port on the host's tailnet address and relies on the host's firewall; a cluster has neither: use `runtime: compose` on each node",
-    });
-  if (runtime === "kubernetes" && h.gateway?.tools !== undefined)
-    out.push({
-      path: ["gateway", "tools"],
-      message:
-        "`gateway.tools` is a container of the host's compose runtime: on a cluster, run the tools server yourself and list it in the fleet file's `integrations`",
     });
   const ssh = h.transport.ssh;
   if (transport === "ssh" && machine === "existing" && !ssh?.address)
@@ -625,61 +538,6 @@ const TailscaleOAuth = z
     clientId: DEFAULT_SECRET_NAMES.tailscaleOAuthClientId,
     clientSecret: DEFAULT_SECRET_NAMES.tailscaleOAuthClientSecret,
   });
-/** A name a cluster takes for an object (a DNS subdomain). */
-const KUBE_NAME = /^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$/;
-
-/**
- * The front door of a host on a cluster, from outside (`ingress.cluster`): whether the cloud gives it an
- * address, and where its certificate comes from. The Gateway terminates TLS with the one certificate Secret
- * the block names: a Secret you made (`kubectl create secret tls`), or one cert-manager keeps when the
- * block names an issuer that cluster already has.
- */
-const ClusterFrontDoor = z
-  .strictObject({
-    loadBalancer: z
-      .boolean()
-      .default(false)
-      .describe(
-        "Make the front door's Service a `LoadBalancer`: the cluster's cloud gives it an address (a hostname on some clouds) on ports 80 and, with `tls`, 443. Default false: a Service inside the cluster.",
-      ),
-    tls: z
-      .strictObject({
-        secretName: z
-          .string()
-          .regex(KUBE_NAME, "a Secret's name (lowercase letters, digits, `-`)")
-          .default("hq-tls")
-          .describe(
-            "The `kubernetes.io/tls` Secret, in the host's namespace (`<id>-system`), that the Gateway's HTTPS listener serves. Without `certManager` it is yours to create there: the listener has no certificate until you do, and the engine never writes one.",
-          ),
-        certManager: z
-          .strictObject({
-            issuer: z
-              .string()
-              .regex(KUBE_NAME, "the name of an issuer cert-manager has")
-              .describe(
-                "An issuer the cluster's cert-manager already holds. The engine declares one Certificate for `*.<zone>` of each of `dns.zones`, kept in `secretName`; a wildcard name needs an issuer that solves DNS-01. The engine installs no cert-manager and creates no issuer.",
-              ),
-            kind: z
-              .enum(["cluster-issuer", "issuer"])
-              .default("cluster-issuer")
-              .describe(
-                "`cluster-issuer` (cert-manager's `ClusterIssuer`, cluster-wide) or `issuer` (an `Issuer` of the host's namespace).",
-              ),
-          })
-          .optional()
-          .describe(
-            "Let cert-manager keep the certificate. Absent: the Secret is yours.",
-          ),
-      })
-      .optional()
-      .describe(
-        "Terminate TLS at the Gateway: an HTTPS listener on 443 that serves `secretName`. Absent: the front door answers plain HTTP, and TLS ends before it.",
-      ),
-  })
-  .describe(
-    "How the front door of a host on a cluster is reached from outside it.",
-  );
-
 const Ingress = z
   .object({
     provider: z
@@ -762,9 +620,6 @@ const Ingress = z
       .describe(
         "`tailnet` only: the tailnet the gateway's device joins. HTTPS certificates must be switched on once in the tailnet's settings (DNS, HTTPS certificates); `host up` checks it and says so.",
       ),
-    cluster: ClusterFrontDoor.optional().describe(
-      "`runtime: kubernetes` only: how the host's front door (Traefik, the Gateway every pod's routes attach to) is reached from outside the cluster. Absent: it is a Service inside the cluster and nothing more, which is a kind cluster's, or one you put your own load balancer or tunnel in front of.",
-    ),
   })
   .strict()
   .superRefine((i, ctx) => {
@@ -1903,64 +1758,7 @@ const Gateway = z
  */
 type LocalHostProblem = { path: (string | number)[]; message: string };
 
-/**
- * The front door of a host on a cluster is Traefik's Gateway, reached as `ingress.cluster` says, so the
- * ingress providers that front a machine's Traefik (a tunnel, a Traefik or Caddy that terminates TLS on the
- * machine's own ports) have nothing to front; `ingress.cluster` has no meaning on a machine; and a
- * certificate for the zones needs a zone.
- */
-function clusterIngressProblems(h: {
-  runtime: string;
-  machine: { provider: string };
-  ingress: {
-    provider: string;
-    cluster?: { tls?: { certManager?: unknown } | undefined } | undefined;
-  };
-  dns: { provider: string; zones: readonly string[] };
-}): LocalHostProblem[] {
-  const out: LocalHostProblem[] = [];
-  // A cluster you already have has no address in its spec: it is the front door's load balancer's, which the
-  // engine does not yet read back from the Service, so no DNS provider has a record to write. `manual` says
-  // which record to make.
-  if (
-    h.runtime === "kubernetes" &&
-    h.machine.provider === "existing" &&
-    h.dns.provider !== "manual"
-  )
-    out.push({
-      path: ["dns", "provider"],
-      message: `a cluster you already have has no address for \`dns.provider: ${h.dns.provider}\` to write: the front door's load balancer gives it, and the engine does not read it back yet. Use \`manual\` (it names the one wildcard record per zone to make at that address)`,
-    });
-  if (h.runtime === "kubernetes" && h.ingress.provider !== "none")
-    out.push({
-      path: ["ingress", "provider"],
-      message: `\`runtime: kubernetes\` reaches its front door through the cluster, which \`ingress.provider: ${h.ingress.provider}\` does not front: use \`none\`, and say how the cluster's front door is reached outside it with \`ingress.cluster\``,
-    });
-  if (h.runtime !== "kubernetes" && h.ingress.cluster)
-    out.push({
-      path: ["ingress", "cluster"],
-      message:
-        "`ingress.cluster` is how a cluster's front door is reached, and belongs to `runtime: kubernetes`",
-    });
-  if (h.ingress.cluster?.tls?.certManager && h.dns.zones.length === 0)
-    out.push({
-      path: ["ingress", "cluster", "tls", "certManager"],
-      message:
-        "`certManager` asks for a certificate for `*.<zone>` of each of `dns.zones`, and the host has none",
-    });
-  return out;
-}
-
-const ON_THIS_MACHINE =
-  "`transport.provider: local` (this machine) or `machine.provider: kind` (a kind cluster on it)";
-
-/** The host runs on the machine the engine runs on: its own Docker, or a kind cluster the engine makes there. */
-function onThisMachine(h: {
-  machine: { provider: string };
-  transport: { provider: string };
-}): boolean {
-  return h.transport.provider === "local" || h.machine.provider === "kind";
-}
+const ON_THIS_MACHINE = "`transport.provider: local` (this machine)";
 
 /**
  * The `localhost` zone names this machine's loopback to whoever resolves it, so it belongs to a host that is
@@ -1976,7 +1774,7 @@ function loopbackZoneProblems(h: {
   if (!h.dns.zones.includes(LOOPBACK_ZONE)) return [];
   const why = `\`${LOOPBACK_ZONE}\` is the loopback of whoever resolves it`;
   const out: LocalHostProblem[] = [];
-  if (!onThisMachine(h))
+  if (h.transport.provider !== "local")
     out.push({
       path: ["dns", "zones"],
       message: `${why}, so only a host that is this machine (${ON_THIS_MACHINE}) can use it`,
@@ -2027,7 +1825,7 @@ function machineImageProblems(h: {
   for (const [path, ref] of named) {
     if (ref === undefined || !isMachineImage(ref)) continue;
     any = true;
-    if (!onThisMachine(h))
+    if (h.transport.provider !== "local")
       out.push({
         path,
         message: `\`${ref}\` is an image built on one machine (\`localhost/…\`), and only a host that is that machine can run it: use ${ON_THIS_MACHINE}, or a registry your image pipeline pushes to`,
@@ -2246,7 +2044,7 @@ export const HostSpecSchema = z
             )
             .optional()
             .describe(
-              "The registry namespace this host's images come from: the one your own image pipeline pushes to (`ghcr.io/acme`). `gateway.image` defaults to `<namespace>/factory-gateway` and `image.netImage` to `<namespace>/factory-base:<float>`. Absent: this replica's own namespace (`replica.json`), kept as the default for one release; `hq doctor` warns while a host relies on it. `localhost/hq` (for a host on this machine: `transport.provider: local`, or a kind cluster made in it): the images are built on the machine with `hq host images` and never pulled.",
+              "The registry namespace this host's images come from: the one your own image pipeline pushes to (`ghcr.io/acme`). `gateway.image` defaults to `<namespace>/factory-gateway` and `image.netImage` to `<namespace>/factory-base:<float>`. Absent: this replica's own namespace (`replica.json`), kept as the default for one release; `hq doctor` warns while a host relies on it. `localhost/hq` (for a host on this machine: `transport.provider: local`): the images are built on the machine with `hq host images` and never pulled.",
             ),
           netImage: z
             .string()
@@ -2459,8 +2257,6 @@ export const HostSpecSchema = z
           : ["runtime"],
         message: `\`machine.provider: ${h.machine.provider}\`, \`runtime: ${h.runtime}\`, \`transport.provider: ${h.transport.provider}\` is no profile's host: a host is one of ${PROFILES.map((p) => `${p.id} (${shapeOf(p)})`).join("; ")}`,
       });
-    for (const p of clusterIngressProblems(h))
-      ctx.addIssue({ code: "custom", path: p.path, message: p.message });
     // A budget bounds what the engine creates; on a machine it does not create there is nothing to bound.
     if (h.budget && h.machine.provider === "existing")
       ctx.addIssue({

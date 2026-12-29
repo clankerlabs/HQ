@@ -7,7 +7,7 @@ import { useState, type FormEvent } from 'react';
 import { ChevronRight } from 'lucide-react';
 
 import { Badge, Button, Label, Segmented, Switch } from '@clankerlabs/common/ui';
-import type { Audience, ManagedApp, Schedule, Webhook } from '@/api.ts';
+import type { Audience, Integration, IntegrationApp, ManagedApp, Schedule, Webhook } from '@/api.ts';
 import { lineOf } from '@/connectors.ts';
 import { CONNECTORS, MANAGE } from '@/copy.ts';
 import { toggled } from '@/form-fields.ts';
@@ -37,14 +37,8 @@ interface Part {
 }
 
 /** Whose account it uses, and connecting one: the same as on its line in Settings. Nothing where it needs none. */
-function Account({ integration, app: id }: { integration: string; app: string }) {
-  const { api } = useApp();
-  const read = useRead(() => api.integration(integration), [api, integration]);
+function Account({ integration, at, app, onChanged }: { integration: string; at: Integration; app: IntegrationApp; onChanged: () => void }) {
   const connecting = useConnect(integration);
-  const at = read.data;
-  const app = at?.apps.find((a) => a.id === id);
-  if (at === null) return read.error ? <Section title={CONNECTORS.account}><Unshown again={read.again} /></Section> : null;
-  if (!app?.needs.length) return null;
   const line = lineOf(app, at.canManage);
   return (
     <Section title={CONNECTORS.account} testID="manage-account">
@@ -52,7 +46,7 @@ function Account({ integration, app: id }: { integration: string; app: string })
         <>
           <p className="text-sm text-body">{CONNECTORS.waits}</p>
           <Problem text={connecting.error} testID="manage-connect-problem" />
-          <Button className="self-start" disabled={connecting.busy} onClick={() => connecting.connect(id, line.need.requirement)} data-testid="manage-connect">{connecting.busy ? CONNECTORS.opening : CONNECTORS.connect}</Button>
+          <Button className="self-start" disabled={connecting.busy} onClick={() => connecting.connect(app.id, line.need.requirement, { start: app.starts })} data-testid="manage-connect">{connecting.busy ? CONNECTORS.opening : CONNECTORS.connect}</Button>
         </>
       ) : line.is === 'ask' ? (
         <>
@@ -60,7 +54,7 @@ function Account({ integration, app: id }: { integration: string; app: string })
           <AskManager managers={at.managers ?? []} app={app.name} />
         </>
       ) : null}
-      <AccountsOf name={integration} app={app} canManage={at.canManage} onChanged={read.again} />
+      <AccountsOf name={integration} app={app} canManage={at.canManage} onChanged={onChanged} />
     </Section>
   );
 }
@@ -103,7 +97,7 @@ function ScheduleRow({ integration, app, onChanged, schedule: s, now }: Part & {
   const own = (ask: boolean) => (s.shared ? {} : { ask });
   const id = `schedule-${s.name}`;
   const said = [
-    timingOf(s),
+    timingOf(s, now),
     s.shared ? MANAGE.shared : MANAGE.mine,
     s.running && !s.waiting ? MANAGE.running : s.nextAt ? MANAGE.next(until(now, Date.parse(s.nextAt))) : null,
     s.last?.at ? MANAGE.last(MANAGE.went[s.last.status] ?? MANAGE.ended, ago(now, Date.parse(s.last.at))) : null,
@@ -206,6 +200,7 @@ export function ManageApp({ integration, app: id }: { integration: string; app: 
   const { api, navigate } = useApp();
   const now = useNow(TICK_MS);
   const read = useRead(() => api.managedApp(integration, id), [api, integration, id]);
+  const there = useRead(() => api.integration(integration), [api, integration]);
   const [changed, setChanged] = useState<ManagedApp | null>(null);
   const app = changed ?? read.data;
   if (app === null)
@@ -214,12 +209,17 @@ export function ManageApp({ integration, app: id }: { integration: string; app: 
         <Unread read={read} testID="manage-app-read" />
       </Screen>
     );
+  const at = there.data;
+  const listed = at?.apps.find((a) => a.id === id);
+  const account = at && listed?.needs.length ? <Account integration={integration} at={at} app={listed} onChanged={there.again} /> : null;
+  // An account that is missing is what there is to do; one that is there comes after what the connector does.
+  const missing = !!listed && !!at && ['connect', 'ask'].includes(lineOf(listed, at.canManage).is);
   const part: Part = { integration, app, onChanged: setChanged };
   return (
     <Screen title={app.name} back="/settings" deep testID="manage-app">
       <Page narrow>
-        <Account integration={integration} app={app.id} />
-        {app.canManage ? <WhoMayUse key={app.access.revision} {...part} /> : null}
+        {at === null && there.error ? <Section title={CONNECTORS.account}><Unshown again={there.again} /></Section> : null}
+        {missing ? account : null}
         {app.schedules.length ? (
           <Section title={MANAGE.schedules} testID="manage-schedules">
             <ul className="flex flex-col gap-4">{app.schedules.map((s) => <ScheduleRow key={s.name} {...part} schedule={s} now={now} />)}</ul>
@@ -231,19 +231,14 @@ export function ManageApp({ integration, app: id }: { integration: string; app: 
           </Section>
         ) : null}
         {app.schedules.length || app.webhooks.length ? null : <p className="px-1 text-sm text-subtle-foreground" data-testid="manage-nothing">{MANAGE.nothing}</p>}
-        {app.canManage ? (
-          <Section title={MANAGE.code}>
-            <p className="text-sm text-body">{MANAGE.codeBody}</p>
-            <Button variant="outline" className="self-start" onClick={() => navigate(managePath(integration, `apps/${app.id}/code`))} data-testid="manage-code">
-              {MANAGE.codeOpen}
-              <ChevronRight />
-            </Button>
-          </Section>
-        ) : null}
+        {missing ? null : account}
+        {/* What works by itself is used by nobody. */}
+        {app.canManage && !listed?.starts ? <WhoMayUse key={app.access.revision} {...part} /> : null}
+        {app.canManage ? <button type="button" className="link-action self-start px-1" onClick={() => navigate(managePath(integration, `apps/${app.id}/code`))} data-testid="manage-code">{MANAGE.codeOpen}</button> : null}
         {app.canManage ? (
           <Confirmed
             variant="outline"
-            label={CONNECTORS.remove}
+            label={CONNECTORS.remove(app.name)}
             body={CONNECTORS.removeBody(app.name)}
             testID="manage-remove"
             onConfirm={async () => {

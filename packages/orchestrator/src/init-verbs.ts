@@ -200,7 +200,7 @@ export function hostInitOptions(
   // GitHub makes a package private, so the host also needs the token that reads them.
   const own =
     profile !== undefined &&
-    !["docker", "kind"].includes(profile) &&
+    profile !== "docker" &&
     str("image-namespace") === undefined &&
     str("image-signer") === undefined
       ? hqImages(dir)
@@ -234,11 +234,6 @@ export function hostInitOptions(
     imageSigner: own?.signer ?? str("image-signer"),
     privateImages: own !== undefined || flags["private-images"] === true,
     port: str("port"),
-    context: str("context"),
-    allowExecPlugins: flags["allow-exec-plugins"] === true,
-    loadBalancer: flags["load-balancer"] === true,
-    tlsSecret: str("tls-secret"),
-    certIssuer: str("cert-issuer"),
     ci: ci !== "" && ci !== "false" && ci !== "0",
   };
 }

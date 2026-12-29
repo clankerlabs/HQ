@@ -18,10 +18,6 @@ import { renderMachineImageBuild, type MachineImage } from "./image-build.js";
  * Dockerfiles take it as the named build context `egress`, which only `docker build` can be given. A
  * host with a CA therefore builds each image with that command (`image-build.ts`), declared as a
  * command resource that runs on every `host images` (an image the machine lost is built again).
- *
- * On a kind cluster the engine made on this machine, each image is also loaded into the cluster's node
- * (`kind load docker-image`, a Command resource run again when the image's id changes), so the cluster
- * runs it without a registry.
  */
 export interface ImagesStageInput {
   /** The engine checkout every image is built from. */
@@ -40,12 +36,7 @@ export interface ImagesStageInput {
   };
   /** Changes on every apply: what makes a command-built image run again. */
   runId?: string;
-  /** A kind cluster on this machine to load each image into: kind's binary and the cluster's name. */
-  loadInto?: { kind: string; cluster: string } | undefined;
 }
-
-/** Loads an image into a kind cluster's node again whenever the image's id changes. */
-export const KIND_LOAD = `"$KIND" load docker-image "$REF" --name "$CLUSTER"`;
 
 /**
  * Runs the build script. The provider runs a command with `/bin/sh`, which is dash on Debian and Ubuntu
@@ -57,25 +48,6 @@ const RUN_BUILD_SCRIPT = "exec bash -s";
 /** The logical name of an image's resource: its reference, readable. */
 const imageResourceName = (ref: string): string =>
   ref.replace(/[^A-Za-z0-9._-]+/g, "-");
-
-/** One image into the cluster's node, run again when its trigger changes (a built image's digest, else the apply). */
-function loadIntoKind(
-  ref: string,
-  into: { kind: string; cluster: string },
-  input: ImagesStageInput,
-  after: pulumi.Resource,
-  trigger?: pulumi.Input<string>,
-): void {
-  new command.local.Command(
-    `kind-load-${imageResourceName(ref)}`,
-    {
-      create: KIND_LOAD,
-      environment: { KIND: into.kind, CLUSTER: into.cluster, REF: ref },
-      triggers: [trigger ?? input.runId ?? input.revision],
-    },
-    { dependsOn: [after] },
-  );
-}
 
 export function declareMachineImages(
   input: ImagesStageInput,
@@ -106,16 +78,13 @@ export function declareMachineImages(
       },
       input.args ?? {},
     );
-    const build = new command.local.Command("images", {
+    new command.local.Command("images", {
       create: RUN_BUILD_SCRIPT,
       update: RUN_BUILD_SCRIPT,
       stdin: pulumi.secret(script),
       triggers: [input.revision, input.runId ?? ""],
     });
-    return input.images.map((i) => {
-      if (input.loadInto) loadIntoKind(i.ref, input.loadInto, input, build);
-      return i.ref;
-    });
+    return input.images.map((i) => i.ref);
   }
   const proxyArgs: Record<string, pulumi.Input<string>> = {};
   if (egress.proxy) {
@@ -130,7 +99,7 @@ export function declareMachineImages(
       if (name in vars) proxyArgs[name] = pulumi.secret(vars[name]!);
   }
   return input.images.map((i) => {
-    const image = new docker.Image(
+    new docker.Image(
       imageResourceName(i.ref),
       {
         imageName: i.ref,
@@ -149,8 +118,6 @@ export function declareMachineImages(
       },
       { retainOnDelete: true },
     );
-    if (input.loadInto)
-      loadIntoKind(i.ref, input.loadInto, input, image, image.repoDigest);
     return i.ref;
   });
 }

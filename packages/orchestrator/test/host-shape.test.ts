@@ -4,8 +4,6 @@ import {
   COMPUTE_REPLACED,
   type HostSpecInput,
 } from "../src/schema/host.js";
-import { machineProvider } from "../src/providers/machine/index.js";
-import { assertRuntimeBuilt, runtimeOf } from "../src/runtime/index.js";
 import { shellArgv } from "../src/container/shell.js";
 import { PROFILE_IDS } from "../src/profiles.js";
 
@@ -13,7 +11,7 @@ import { PROFILE_IDS } from "../src/profiles.js";
  * The host spec says what the host is with three keys: `machine` (what the engine creates), `runtime` (how pods
  * run) and `transport` (how the engine reaches it). A combination that cannot work is refused with its reason;
  * an old spec's `compute:` and the values it used are refused with the new shape in the message, and there is
- * no alias. `kubernetes` is named by the schema and refused by every verb until it is built. A host is one of the
+ * no alias. A host is one of the
  * profiles (`src/profiles.ts`): a combination no profile has, such as `in-place`, is refused by the schema.
  */
 const spec = (over: Record<string, unknown> = {}): HostSpecInput =>
@@ -46,16 +44,6 @@ describe("machine, runtime and transport", () => {
 
   it.each([
     [
-      "compose over kube",
-      { transport: { provider: "kube" } },
-      /^transport\.provider: `runtime: compose` runs pods on a machine's Docker, and `kube` reaches a cluster's API/,
-    ],
-    [
-      "kubernetes without kube",
-      { runtime: "kubernetes" },
-      /^transport\.provider: `runtime: kubernetes` runs pods through a cluster's API, which only `transport\.provider: kube` reaches \(not `ssh`\)/,
-    ],
-    [
       "in-place over ssh",
       { runtime: "in-place" },
       /^transport\.provider: `runtime: in-place` .*`ssh` would reach another one/,
@@ -67,15 +55,6 @@ describe("machine, runtime and transport", () => {
         transport: { provider: "local" },
       },
       /^machine\.provider: `transport\.provider: local` is the machine the engine runs on, which it does not create/,
-    ],
-    [
-      "a cluster created on a cloud",
-      {
-        machine: { provider: "hetzner" },
-        runtime: "kubernetes",
-        transport: { provider: "kube" },
-      },
-      /^machine\.provider: `transport\.provider: kube` reaches a cluster: one you already have \(`machine\.provider: existing`\) or a kind cluster the engine makes on this machine/,
     ],
     [
       "a server you run with no address",
@@ -97,34 +76,6 @@ describe("machine, runtime and transport", () => {
         transport: { provider: "ssh", ssh: { user: "admin" } },
       },
       /^transport\.ssh\.user: `machine\.provider: aws` creates the server with its own login/,
-    ],
-    [
-      "a kind cluster run with Compose",
-      {
-        machine: { provider: "kind" },
-        transport: { provider: "local" },
-      },
-      /^runtime: `machine\.provider: kind` makes a kind cluster, which runs pods with `runtime: kubernetes`/,
-    ],
-    [
-      "a kind cluster reached over ssh",
-      {
-        machine: { provider: "kind" },
-        runtime: "kubernetes",
-        transport: { provider: "ssh" },
-      },
-      /^transport\.provider: `machine\.provider: kind` makes a kind cluster, which .* is reached over its API with `transport\.provider: kube`/,
-    ],
-    [
-      "a kind block under another machine",
-      {
-        machine: {
-          provider: "existing",
-          firewall: { ssh: true },
-          kind: { port: 8080 },
-        },
-      },
-      /^machine\.kind: `machine\.kind` belongs to `machine\.provider: kind`/,
     ],
     [
       "a vendor block under another machine",
@@ -220,7 +171,7 @@ describe("machine, runtime and transport", () => {
       },
       /^state\.orchestrator\.backend: .*`s3`/,
     ],
-    [{ runtime: "docker" }, /^runtime: one of compose, kubernetes, in-place/],
+    [{ runtime: "docker" }, /^runtime: one of compose, in-place/],
   ])(
     "refuses an old or unknown value with the new one in the message",
     (over, reason) => {
@@ -228,27 +179,7 @@ describe("machine, runtime and transport", () => {
     },
   );
 
-  it("names kubernetes, and every verb refuses it until it is built", () => {
-    const cluster = HostSpecSchema.parse(
-      spec({
-        runtime: "kubernetes",
-        transport: { provider: "kube" },
-        machine: { provider: "existing" },
-      }),
-    );
-    expect(runtimeOf(cluster).built).toBe(false);
-    expect(() => assertRuntimeBuilt(cluster)).toThrow(
-      /^host box: pods on a cluster \(`runtime: kubernetes`\) are not built in this release/,
-    );
-    expect(() => machineProvider(cluster)).toThrow(/not built in this release/);
-    const target = { container: "c", user: "u", dir: "/w", label: "o/r" };
-    expect(() => shellArgv(cluster, target, { tty: false })).toThrow(
-      /runtime: kubernetes.*not built/,
-    );
-    expect(runtimeOf(HostSpecSchema.parse(spec())).built).toBe(true);
-  });
-
-  it("refuses a combination that is no profile's host, naming the six shapes", () => {
+  it("refuses a combination that is no profile's host, naming the four shapes", () => {
     const found = issues(
       spec({
         runtime: "in-place",
@@ -258,7 +189,7 @@ describe("machine, runtime and transport", () => {
     );
     expect(found).toHaveLength(1);
     expect(found[0]).toMatch(
-      /^runtime: `machine\.provider: existing`, `runtime: in-place`, `transport\.provider: local` is no profile's host: a host is one of docker \(machine existing, runtime compose, transport local\); kind /,
+      /^runtime: `machine\.provider: existing`, `runtime: in-place`, `transport\.provider: local` is no profile's host: a host is one of docker \(machine existing, runtime compose, transport local\); ssh /,
     );
     for (const id of PROFILE_IDS) expect(found[0]).toContain(`${id} (`);
     // A server your own program hands over is the ssh profile's shape.

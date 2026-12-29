@@ -16,8 +16,6 @@ import {
   publishedPorts,
 } from "./runtime/compose/engine.js";
 import { usesPrivateNetwork } from "./providers/access/index.js";
-import { kindClusterOf, kindNodeContainer } from "./providers/machine/kind.js";
-import { kubeTargetOf } from "./transport/kubeconfig.js";
 import {
   READINESS_CHECKS,
   profilesOf,
@@ -56,7 +54,7 @@ interface ReadinessLine {
 
 export interface ReadinessReport {
   host: string;
-  /** The profiles the host spec is (`kind` is the one whose machine is `kind`). */
+  /** The profiles the host spec is . */
   profiles: ProfileId[];
   lines: ReadinessLine[];
   ok: boolean;
@@ -164,26 +162,6 @@ const engine: Check = async (spec, p) => {
       message: `\`${e.binary} info\` fails (${firstLine(info.err)}): start the container engine and make this user able to use it ${e.access}`,
     };
   const { version, rootless, socket } = parseInfo(info.out);
-  // A kind cluster runs in Docker with no compose; its node's kubelet needs cgroup v2.
-  if (kindClusterOf(spec)) {
-    const cgroup = await p.exec(
-      cmd!,
-      [...pre, "info", "--format", "{{.CgroupVersion}}"],
-      limit(p),
-    );
-    const v = cgroup.code === 0 ? firstLine(cgroup.out) : "";
-    return v === "2"
-      ? {
-          status: "ok",
-          required: true,
-          message: `${e.label} ${version} answers, on cgroup v2 (what the kind node's kubelet needs)`,
-        }
-      : {
-          status: "failed",
-          required: true,
-          message: `${e.label} ${version} answers on cgroup ${v || "version unknown"}, and the kind node's kubelet runs only on cgroup v2: use a machine whose kernel mounts cgroup v2 (the default of every current Linux distribution), or \`--profile docker\` here`,
-        };
-  }
   const compose = await p.exec(
     cmd!,
     [...pre, "compose", "version", "--short"],
@@ -236,59 +214,6 @@ const engine: Check = async (spec, p) => {
     status: "ok",
     required: true,
     message: `${e.label} ${version}${rootless ? " (rootless)" : ""} answers, with compose ${firstLine(compose.out)}`,
-  };
-};
-
-const kube: Check = async (spec, p) => {
-  const c = kindClusterOf(spec);
-  if (!c) {
-    // A cluster from your kubeconfig: the file, the context and who signs in are read from disk (the
-    // transport's own reader refuses what it would refuse); nothing is asked of the cluster's API here.
-    try {
-      const t = kubeTargetOf(spec, p.env);
-      return {
-        status: "ok",
-        required: true,
-        message: `${t.kubeconfig} has the context ${t.context ?? "it is set to (its current one)"}${t.allowExecPlugins ? ", whose user may sign in by running a program (`transport.kube.allowExecPlugins`)" : ""}`,
-      };
-    } catch (e) {
-      return {
-        status: "failed",
-        required: true,
-        message: (e as Error).message,
-      };
-    }
-  }
-  // The cluster HQ makes on this machine: its node is a container of this machine's Docker.
-  const node = kindNodeContainer(c);
-  const r = await p.exec(
-    engineRequirement(spec.containerEngine).binary,
-    ["inspect", "--format", "{{.State.Running}} {{.Config.Image}}", node],
-    limit(p),
-  );
-  if (r.code !== 0)
-    return {
-      status: "skip",
-      required: false,
-      message: `the cluster ${c.name} is not made yet: \`hq host up --host ${spec.id}\` makes it in this machine's Docker`,
-    };
-  const [running, image] = firstLine(r.out).split(" ");
-  if (running !== "true")
-    return {
-      status: "failed",
-      required: true,
-      message: `the cluster ${c.name}'s node (${node}) is stopped: \`docker start ${node}\` starts it again`,
-    };
-  if (image !== c.nodeImage)
-    return {
-      status: "warning",
-      required: false,
-      message: `the cluster ${c.name} runs ${image ?? "an unknown node image"}, and host ${spec.id} makes it with ${c.nodeImage}: \`host up\` refuses it until \`hq host down --host ${spec.id}\` deletes it`,
-    };
-  return {
-    status: "ok",
-    required: true,
-    message: `the cluster ${c.name}'s node runs (${node}), its kubeconfig ${c.kubeconfig}`,
   };
 };
 
@@ -590,7 +515,6 @@ const provider: Check = async (spec, p) => {
 
 const CHECKS: Record<ReadinessCheckId, Check> = {
   engine,
-  kube,
   arch,
   ssh,
   tailscale,
@@ -610,9 +534,8 @@ export async function readiness(
   const supported = [
     ...new Set(profiles.flatMap((pr) => pr.features.arch)),
   ] as Arch[];
-  // A runtime this release does not build (`kind` and `kubernetes`, a cluster) has nothing to be ready for: one
-  // skip line per check, naming why, and no probe is run. Running the checks of the shapes it shares would
-  // demand Docker of a cluster host, and its secret names are the runtime's refusal.
+  // A runtime this release does not build has nothing to be ready for: one skip line per check, naming why,
+  // and no probe is run.
   const runtime = runtimeOf(spec);
   if (!runtime.built)
     return {

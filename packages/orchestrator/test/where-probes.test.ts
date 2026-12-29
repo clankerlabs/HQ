@@ -34,7 +34,7 @@ execFileSync(
     "-subj",
     "/CN=api.test",
     "-addext",
-    "subjectAltName=DNS:api.test,DNS:cluster.test,IP:127.0.0.1",
+    "subjectAltName=DNS:api.test,IP:127.0.0.1",
   ],
   { stdio: "ignore" },
 );
@@ -47,10 +47,8 @@ interface Seen {
 }
 
 let tlsServer: https.Server;
-let plainServer: http.Server;
 let proxy: http.Server;
 let tlsPort = 0;
-let plainPort = 0;
 let proxyPort = 0;
 const seen: Seen = { connect: [], auth: [] };
 let proxyMode: "tunnel" | "silent" | "garbage" = "tunnel";
@@ -75,15 +73,8 @@ const listen = (s: net.Server): Promise<number> => {
 beforeAll(async () => {
   tlsServer = https.createServer(
     { key: fs.readFileSync(key), cert: fs.readFileSync(CA_FILE) },
-    (req, res) => {
-      res.statusCode = req.url === "/version" ? 401 : 404;
-      res.end("{}");
-    },
+    (_req, res) => res.end("{}"),
   );
-  plainServer = http.createServer((_req, res) => {
-    res.statusCode = 200;
-    res.end("{}");
-  });
   proxy = http.createServer();
   proxy.on("connect", (req, socket) => {
     seen.connect.push(req.url ?? "");
@@ -98,12 +89,7 @@ beforeAll(async () => {
       socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
       return;
     }
-    const upstream = track(
-      net.connect(
-        target.startsWith("plain.test:") ? plainPort : tlsPort,
-        "127.0.0.1",
-      ),
-    );
+    const upstream = track(net.connect(tlsPort, "127.0.0.1"));
     upstream.once("connect", () => {
       socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
       upstream.pipe(socket);
@@ -112,19 +98,13 @@ beforeAll(async () => {
     upstream.on("error", () => socket.destroy());
     socket.on("error", () => upstream.destroy());
   });
-  [tlsPort, plainPort, proxyPort] = await Promise.all([
-    listen(tlsServer),
-    listen(plainServer),
-    listen(proxy),
-  ]);
+  [tlsPort, proxyPort] = await Promise.all([listen(tlsServer), listen(proxy)]);
 });
 
 afterAll(async () => {
   for (const s of sockets) s.destroy();
   await Promise.all(
-    [tlsServer, plainServer, proxy].map(
-      (s) => new Promise<void>((r) => s.close(() => r())),
-    ),
+    [tlsServer, proxy].map((s) => new Promise<void>((r) => s.close(() => r()))),
   );
   fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -230,46 +210,6 @@ describe("a host, asked through a proxy", () => {
     );
     expect(a).toEqual({ state: "unresolved" });
     expect(seen.connect).toEqual([]);
-  });
-});
-
-describe("a cluster's API", () => {
-  it("answers with whatever status it gives, without trusting its certificate, and sends no credential", async () => {
-    expect(
-      await probes.reachApi(`https://127.0.0.1:${tlsPort}`, {}, 5000),
-    ).toEqual({ state: "answers", status: 401 });
-  });
-
-  it("is reached through the proxy by CONNECT to its own port", async () => {
-    expect(
-      await probes.reachApi("https://cluster.test:6443", via(), 5000),
-    ).toEqual({ state: "answers", status: 401 });
-    expect(seen.connect).toEqual(["cluster.test:6443"]);
-  });
-
-  it("speaks plain HTTP to a server that is not https", async () => {
-    expect(
-      await probes.reachApi(`http://127.0.0.1:${plainPort}`, {}, 5000),
-    ).toEqual({ state: "answers", status: 200 });
-    expect(await probes.reachApi("http://plain.test:80", via(), 5000)).toEqual({
-      state: "answers",
-      status: 200,
-    });
-  });
-
-  it("says what stopped it: a closed port, a refusing proxy", async () => {
-    const closed = net.createServer();
-    const port = await listen(closed);
-    await new Promise((r) => closed.close(r));
-    expect(
-      await probes.reachApi(`https://127.0.0.1:${port}`, {}, 3000),
-    ).toEqual({ state: "unreachable", reason: "ECONNREFUSED" });
-    expect(
-      await probes.reachApi("https://blocked.test:6443", via(), 3000),
-    ).toEqual({
-      state: "unreachable",
-      reason: "the proxy refused it (HTTP 403)",
-    });
   });
 });
 

@@ -23,7 +23,6 @@
         "src/infra/host-entry.ts",
         "src/infra/repo-entry.ts",
         "src/runtime/compose/entry.ts",
-        "src/runtime/kubernetes/entry.ts",
         "scripts/*.mjs",
         "test/helpers/*.mjs",
         "src/mail/service/entry.ts",

@@ -241,7 +241,7 @@ export function checkAppDir(dir) {
 }
 
 // Every setting from an environment, where NAME_FILE (a path) stands in for
-// NAME, as compose and Kubernetes secrets mount them.
+// NAME, as compose mounts secrets.
 export function settingsFromEnv(env = process.env, names = [...GITHUB_SETTINGS, ...SECRET_SETTINGS]) {
   const out = {};
   for (const k of names) {

@@ -25,9 +25,6 @@ export const PROGRAMS = {
   },
   "ghcr.io/versity/versitygw": { module: "github.com/versity/versitygw" },
   "ironsh/iron-proxy": { module: "github.com/ironsh/iron-proxy" },
-  "kindest/node": {
-    unread: "Kubernetes for a cluster on a developer's own machine",
-  },
   redis: { unread: "not a Go program" },
   "hiett/serverless-redis-http": { unread: "not a Go program" },
   "public.ecr.aws/aws-cli/aws-cli": { unread: "not a Go program" },

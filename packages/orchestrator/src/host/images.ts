@@ -34,7 +34,7 @@ export {
  *
  * The images are resources of their own stage (`<host>-images`, runtime/compose/images.ts):
  * built again only when their build context changed, and kept on the machine when `host down`
- * removes the stage. On a kind cluster the engine made here, each is loaded into the cluster's node.
+ * removes the stage.
  *
  * Behind the machine's proxy (pod/egress.ts `machineEgress`: the host spec's `egress`, else the
  * standard variables the engine runs with) the build gets it the standard way: the proxy as
@@ -97,11 +97,10 @@ export async function hostImages(
       `host ${spec.id}: its images come from ${registryHost(hostNetImage(spec))}, so your image pipeline builds them; name them under \`localhost/\` (\`image.namespace: localhost/hq\`) to build them here`,
     );
   const context = deps.engineRoot ?? replicaRoot();
-  const load = machine.imageLoad(spec);
   const egress = buildEgress(machineEgress(spec, deps.env));
   // The images stage's provider drives Docker's API: a host the compose runtime does not declare (Podman) builds with
   // the script, as `features build` does.
-  if (load === undefined && !declaresComposeRuntime(spec)) {
+  if (!declaresComposeRuntime(spec)) {
     if (!deps.ssh)
       throw new Error(
         "a Podman host's images are built by a script: no runner was given",
@@ -128,7 +127,6 @@ export async function hostImages(
       context,
       revision: (deps.revision ?? engineRevision)(context),
       images,
-      ...(load ? { loadInto: load } : {}),
       args: machineBuildArgs(spec),
       egress: {
         proxy: egress.proxy !== undefined,

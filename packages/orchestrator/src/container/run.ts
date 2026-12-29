@@ -717,7 +717,6 @@ function runSummary(r: Omit<RunRecord, "summary">): string {
  * THE call to the host. Every step of a run is one script on the host transport's exec path
  * (transport/ssh.ts, transport/local.ts): stdout and stderr stream through `log` line by line, and
  * the script itself reports the command's exit code (the transport answers only success or not).
- * A direct exec client (the kube transport's) replaces this one function.
  */
 function hostExec(
   deps: Pick<ContainerDeps, "ssh">,

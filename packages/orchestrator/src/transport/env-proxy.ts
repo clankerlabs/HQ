@@ -4,8 +4,7 @@ import { BlockList, isIP } from "node:net";
  * THE PROXY a process is told to use, from the environment, for one server: `HTTPS_PROXY` for an
  * `https:` server and `HTTP_PROXY` for an `http:` one (either spelling of the name), unless `NO_PROXY`
  * names the server. A sandbox that reaches the network only through an HTTPS proxy (a cloud agent)
- * sets these; the client library of the `kube` transport reads a proxy only from the kubeconfig's
- * `proxy-url`, so the transport hands it this one when the kubeconfig names none.
+ * sets these.
  *
  * `NO_PROXY` is a comma or space separated list, as every client reads it: `*` is every host; `host`
  * is that host and the names under it; `.suffix` and `*.suffix` are the names under it; `host:port`

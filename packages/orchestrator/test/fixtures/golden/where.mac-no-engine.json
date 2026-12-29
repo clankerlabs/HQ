@@ -16,13 +16,6 @@
       "status": "absent"
     }
   ],
-  "kubernetes": {
-    "status": "reachable",
-    "file": "/home/dev/.kube/config",
-    "context": "prod",
-    "server": "https://203.0.113.7:6443",
-    "answered": 401
-  },
   "egress": {
     "status": "ok",
     "proxy": null,
@@ -57,16 +50,6 @@
         "place": "docker",
         "status": "not-here",
         "reason": "no `docker` command, and no other container engine answers"
-      },
-      {
-        "place": "kind",
-        "status": "not-here",
-        "reason": "a kind cluster is made in Docker, and Docker does not run containers here"
-      },
-      {
-        "place": "kubernetes",
-        "status": "not-built",
-        "reason": "the context prod answers at https://203.0.113.7:6443; pods on a cluster (`runtime: kubernetes`) are not built in this release: a pod's objects are declared as its stage and the `kube` transport (exec, logs, attach and waits over the cluster's API) is built, but no verb provisions a pod on a cluster yet; use `runtime: compose` on a machine with Docker"
       },
       {
         "place": "in-place",

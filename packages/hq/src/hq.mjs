@@ -272,7 +272,7 @@ function usage(env) {
             ([c, s], i) => `  ${c.padEnd(w)}  ${i + 1}. ${s.name}: ${s.gives}`,
           ),
           "  A pod is your repositories in containers. <login> is a GitHub login. <name> is what you have:",
-          "  docker, ssh, hetzner, aws, kubernetes or kind (hq profiles says what each needs).",
+          "  docker, ssh, hetzner or aws (hq profiles says what each needs).",
         ]
       : []),
     "",

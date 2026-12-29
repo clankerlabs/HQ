@@ -43,13 +43,7 @@ import {
   type FleetSyncResult,
 } from "./fleet-sync.js";
 import { loadContainerInput, type ContainerVerb } from "./input.js";
-import {
-  kubeShellTarget,
-  runKubeShell,
-  runShell,
-  shellArgv,
-  shellTarget,
-} from "./shell.js";
+import { runShell, shellArgv, shellTarget } from "./shell.js";
 import { pruneCacheVolumes, renderCachePrune } from "./cache.js";
 import {
   forwardedEnv,
@@ -277,14 +271,6 @@ export async function containerShellVerb(ctx: VerbContext): Promise<number> {
   const dash = ctx.argv.indexOf("--");
   const command = dash >= 0 ? ctx.argv.slice(dash + 1) : [];
   const tty = process.stdin.isTTY === true && process.stdout.isTTY === true;
-  // A host that is a cluster: the shell is an exec over the cluster's API (transport/kube.ts), no ssh.
-  if (loaded.input.spec.transport.provider === "kube") {
-    const k = kubeShellTarget(loaded.input, flagString(flags, "entry"));
-    io.err(
-      `${k.label}: ${k.user}@${k.ref.namespace}/${k.ref.pod}/${k.ref.container}:${k.dir}`,
-    );
-    return runKubeShell(loaded.input.spec, k, { command, tty }, deps);
-  }
   const target = shellTarget(loaded.input, flagString(flags, "entry"));
   const argv = shellArgv(loaded.input.spec, target, {
     command,

@@ -29,7 +29,7 @@ before(async () => {
   svc = await startFakeIntegration();
   h = await startHarness({ gateway: { users: { ghp_ada: { login: 'ada', id: 1001 } }, ...declared(svc, { manage: true }) } });
   browser = await launchBrowser(chromium);
-  context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+  context = await browser.newContext({ timezoneId: 'America/Sao_Paulo', viewport: { width: 1280, height: 860 } });
   await context.addCookies([{ name: 'e2e_user', value: 'ada', url: h.appUrl }]);
   page = await context.newPage();
   page.setDefaultTimeout(WAIT);

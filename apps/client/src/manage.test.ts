@@ -15,10 +15,13 @@ test('when a schedule runs: a span in its largest whole unit, one time a day as 
     [{ every: 90 * 60_000 }, 'Every 90 minutes'],
     [{ every: 2 * 86_400_000 }, 'Every 2 days'],
     [{ every: 0 }, ''],
-    [{ cron: '30 9 * * *', timezone: 'America/Sao_Paulo' }, 'Every day at 09:30 (America/Sao_Paulo)'],
+    [{ cron: '30 9 * * *', timezone: 'America/Sao_Paulo' }, 'Every day at 09:30'],
+    [{ cron: '12 5 * * *', timezone: 'UTC' }, 'Every day at 02:12'],
+    [{ cron: '12 1 * * *' }, 'Every day at 22:12'],
+    [{ cron: '30 9 * * *', timezone: 'Nowhere/Known' }, 'Every day at 09:30 (Nowhere/Known)'],
     [{ cron: '0 9 * * 1-5' }, 'On the timetable 0 9 * * 1-5'],
   ] as const;
-  for (const [schedule, said] of table) assert.equal(timingOf(schedule), said);
+  for (const [schedule, said] of table) assert.equal(timingOf(schedule, Date.UTC(2026, 11, 29), 'America/Sao_Paulo'), said);
 });
 
 test('what a webhook shows: over once only its removal is left, off before it is made, and a failure before anything it was', () => {

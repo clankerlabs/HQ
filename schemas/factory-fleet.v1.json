@@ -51,12 +51,11 @@
                   "type": "string",
                   "enum": [
                     "existing",
-                    "kind",
                     "hetzner",
                     "aws",
                     "exec"
                   ],
-                  "description": "What the engine creates. `hetzner` and `aws` create the server; `exec` asks a program of yours for it (any machine a program can hand over); `kind` makes a kind cluster in this machine's Docker (with `runtime: kubernetes` over `transport.provider: kube`); `existing` creates nothing: a server you already run (any cloud), this machine, or a cluster you already have. How the engine reaches it is `transport`. `existing` is experimental: built and tested under mocks only, not yet run on real infrastructure. `exec` is experimental: built and tested under mocks only, not yet run on real infrastructure."
+                  "description": "What the engine creates. `hetzner` and `aws` create the server; `exec` asks a program of yours for it (any machine a program can hand over); `existing` creates nothing: a server you already run (any cloud), or this machine. How the engine reaches it is `transport`. `existing` is experimental: built and tested under mocks only, not yet run on real infrastructure. `exec` is experimental: built and tested under mocks only, not yet run on real infrastructure."
                 },
                 "exec": {
                   "type": "object",
@@ -106,19 +105,6 @@
                   ],
                   "additionalProperties": false,
                   "description": "`machine.provider: exec` only: the program that hands the engine a machine. `acquire` is idempotent on the host id and returns an ssh address; the engine logs in with the host's own key pair, and the rest of the converge is the `ssh` profile's."
-                },
-                "kind": {
-                  "description": "`machine.provider: kind` only. Absent: the defaults. The cluster is `hq-<id>`, made with the kind release and node image this engine pins, its kubeconfig kept in the host's folder.",
-                  "type": "object",
-                  "properties": {
-                    "port": {
-                      "description": "The port on `127.0.0.1` the cluster's web answers on (`http://<pod>.localhost:<port>`). Default 80. Only on this machine's loopback. Fixed when the cluster is made: another port is a new cluster.",
-                      "type": "integer",
-                      "minimum": 1,
-                      "maximum": 65535
-                    }
-                  },
-                  "additionalProperties": false
                 },
                 "aws": {
                   "type": "object",
@@ -284,10 +270,9 @@
               "type": "string",
               "enum": [
                 "compose",
-                "kubernetes",
                 "in-place"
               ],
-              "description": "How pods run. `compose`: each pod is a Compose project on the host's Docker Engine. `kubernetes`: each pod is a set of objects in a cluster, reached with `transport.provider: kube`. `in-place`: the place the engine runs in is the developer environment itself, for a sandbox with no container runtime (no isolation between repositories, one person). `kubernetes` is not built in this release: the schema takes it so a spec can be written, and every verb that acts refuses it. `in-place` is no profile's host (`hq profiles`), so a spec that says it is refused."
+              "description": "How pods run. `compose`: each pod is a Compose project on the host's Docker Engine. `in-place`: the place the engine runs in is the developer environment itself, for a sandbox with no container runtime (no isolation between repositories, one person). `in-place` is no profile's host (`hq profiles`), so a spec that says it is refused."
             },
             "containerEngine": {
               "type": "string",
@@ -304,10 +289,9 @@
                   "type": "string",
                   "enum": [
                     "local",
-                    "ssh",
-                    "kube"
+                    "ssh"
                   ],
-                  "description": "How the engine reaches the host. `local`: the engine runs on it (this machine), with no ssh and no key, and changes nothing outside the host's own folder and its containers. `ssh`: a server, logged in to with the key pair under `ssh.keyFrom`. `kube`: a cluster's API over HTTPS, with the kubeconfig the environment provides: a command in a container, its logs and the wait for it go through the API, with no ssh and no `kubectl`. A kubeconfig user that signs in by running a program is refused unless `kube.allowExecPlugins` says it may run. Reaches a cluster with `runtime: kubernetes`, which is not built in this release. `local` is experimental: built and tested under mocks only, not yet run on real infrastructure."
+                  "description": "How the engine reaches the host. `local`: the engine runs on it (this machine), with no ssh and no key, and changes nothing outside the host's own folder and its containers. `ssh`: a server, logged in to with the key pair under `ssh.keyFrom`. `local` is experimental: built and tested under mocks only, not yet run on real infrastructure."
                 },
                 "ssh": {
                   "description": "`transport.provider: ssh` only. Absent: the default key names and login.",
@@ -367,23 +351,6 @@
                       "type": "integer",
                       "minimum": 1,
                       "maximum": 65535
-                    }
-                  },
-                  "additionalProperties": false
-                },
-                "kube": {
-                  "description": "`transport.provider: kube` only. Absent: the kubeconfig's current context, and no exec plugin.",
-                  "type": "object",
-                  "properties": {
-                    "context": {
-                      "description": "The kubeconfig context of the cluster (the file is the standard `KUBECONFIG`, else `~/.kube/config`). Absent: the file's current context.",
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "allowExecPlugins": {
-                      "default": false,
-                      "description": "Let the context's user sign in by running a program (`exec`) or an auth plugin (`auth-provider`), such as `aws eks get-token`. Default `false`: a program the engine would run inside its stage is refused, with the reason.",
-                      "type": "boolean"
                     }
                   },
                   "additionalProperties": false
@@ -487,55 +454,6 @@
                     "domain",
                     "tag"
                   ],
-                  "additionalProperties": false
-                },
-                "cluster": {
-                  "description": "`runtime: kubernetes` only: how the host's front door (Traefik, the Gateway every pod's routes attach to) is reached from outside the cluster. Absent: it is a Service inside the cluster and nothing more, which is a kind cluster's, or one you put your own load balancer or tunnel in front of.",
-                  "type": "object",
-                  "properties": {
-                    "loadBalancer": {
-                      "default": false,
-                      "description": "Make the front door's Service a `LoadBalancer`: the cluster's cloud gives it an address (a hostname on some clouds) on ports 80 and, with `tls`, 443. Default false: a Service inside the cluster.",
-                      "type": "boolean"
-                    },
-                    "tls": {
-                      "description": "Terminate TLS at the Gateway: an HTTPS listener on 443 that serves `secretName`. Absent: the front door answers plain HTTP, and TLS ends before it.",
-                      "type": "object",
-                      "properties": {
-                        "secretName": {
-                          "default": "hq-tls",
-                          "description": "The `kubernetes.io/tls` Secret, in the host's namespace (`<id>-system`), that the Gateway's HTTPS listener serves. Without `certManager` it is yours to create there: the listener has no certificate until you do, and the engine never writes one.",
-                          "type": "string",
-                          "pattern": "^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$"
-                        },
-                        "certManager": {
-                          "description": "Let cert-manager keep the certificate. Absent: the Secret is yours.",
-                          "type": "object",
-                          "properties": {
-                            "issuer": {
-                              "type": "string",
-                              "pattern": "^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$",
-                              "description": "An issuer the cluster's cert-manager already holds. The engine declares one Certificate for `*.<zone>` of each of `dns.zones`, kept in `secretName`; a wildcard name needs an issuer that solves DNS-01. The engine installs no cert-manager and creates no issuer."
-                            },
-                            "kind": {
-                              "default": "cluster-issuer",
-                              "description": "`cluster-issuer` (cert-manager's `ClusterIssuer`, cluster-wide) or `issuer` (an `Issuer` of the host's namespace).",
-                              "type": "string",
-                              "enum": [
-                                "cluster-issuer",
-                                "issuer"
-                              ]
-                            }
-                          },
-                          "required": [
-                            "issuer"
-                          ],
-                          "additionalProperties": false
-                        }
-                      },
-                      "additionalProperties": false
-                    }
-                  },
                   "additionalProperties": false
                 }
               },
@@ -870,7 +788,7 @@
               "type": "object",
               "properties": {
                 "namespace": {
-                  "description": "The registry namespace this host's images come from: the one your own image pipeline pushes to (`ghcr.io/acme`). `gateway.image` defaults to `<namespace>/factory-gateway` and `image.netImage` to `<namespace>/factory-base:<float>`. Absent: this replica's own namespace (`replica.json`), kept as the default for one release; `hq doctor` warns while a host relies on it. `localhost/hq` (for a host on this machine: `transport.provider: local`, or a kind cluster made in it): the images are built on the machine with `hq host images` and never pulled.",
+                  "description": "The registry namespace this host's images come from: the one your own image pipeline pushes to (`ghcr.io/acme`). `gateway.image` defaults to `<namespace>/factory-gateway` and `image.netImage` to `<namespace>/factory-base:<float>`. Absent: this replica's own namespace (`replica.json`), kept as the default for one release; `hq doctor` warns while a host relies on it. `localhost/hq` (for a host on this machine: `transport.provider: local`): the images are built on the machine with `hq host images` and never pulled.",
                   "type": "string",
                   "pattern": "^[a-z0-9.-]+(:\\d+)?(\\/[a-z0-9._-]+)+$"
                 },
@@ -1723,12 +1641,11 @@
                     "type": "string",
                     "enum": [
                       "existing",
-                      "kind",
                       "hetzner",
                       "aws",
                       "exec"
                     ],
-                    "description": "What the engine creates. `hetzner` and `aws` create the server; `exec` asks a program of yours for it (any machine a program can hand over); `kind` makes a kind cluster in this machine's Docker (with `runtime: kubernetes` over `transport.provider: kube`); `existing` creates nothing: a server you already run (any cloud), this machine, or a cluster you already have. How the engine reaches it is `transport`. `existing` is experimental: built and tested under mocks only, not yet run on real infrastructure. `exec` is experimental: built and tested under mocks only, not yet run on real infrastructure."
+                    "description": "What the engine creates. `hetzner` and `aws` create the server; `exec` asks a program of yours for it (any machine a program can hand over); `existing` creates nothing: a server you already run (any cloud), or this machine. How the engine reaches it is `transport`. `existing` is experimental: built and tested under mocks only, not yet run on real infrastructure. `exec` is experimental: built and tested under mocks only, not yet run on real infrastructure."
                   },
                   "exec": {
                     "type": "object",
@@ -1778,19 +1695,6 @@
                     ],
                     "additionalProperties": false,
                     "description": "`machine.provider: exec` only: the program that hands the engine a machine. `acquire` is idempotent on the host id and returns an ssh address; the engine logs in with the host's own key pair, and the rest of the converge is the `ssh` profile's."
-                  },
-                  "kind": {
-                    "description": "`machine.provider: kind` only. Absent: the defaults. The cluster is `hq-<id>`, made with the kind release and node image this engine pins, its kubeconfig kept in the host's folder.",
-                    "type": "object",
-                    "properties": {
-                      "port": {
-                        "description": "The port on `127.0.0.1` the cluster's web answers on (`http://<pod>.localhost:<port>`). Default 80. Only on this machine's loopback. Fixed when the cluster is made: another port is a new cluster.",
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": 65535
-                      }
-                    },
-                    "additionalProperties": false
                   },
                   "aws": {
                     "type": "object",
@@ -1956,10 +1860,9 @@
                 "type": "string",
                 "enum": [
                   "compose",
-                  "kubernetes",
                   "in-place"
                 ],
-                "description": "How pods run. `compose`: each pod is a Compose project on the host's Docker Engine. `kubernetes`: each pod is a set of objects in a cluster, reached with `transport.provider: kube`. `in-place`: the place the engine runs in is the developer environment itself, for a sandbox with no container runtime (no isolation between repositories, one person). `kubernetes` is not built in this release: the schema takes it so a spec can be written, and every verb that acts refuses it. `in-place` is no profile's host (`hq profiles`), so a spec that says it is refused."
+                "description": "How pods run. `compose`: each pod is a Compose project on the host's Docker Engine. `in-place`: the place the engine runs in is the developer environment itself, for a sandbox with no container runtime (no isolation between repositories, one person). `in-place` is no profile's host (`hq profiles`), so a spec that says it is refused."
               },
               "containerEngine": {
                 "type": "string",
@@ -1976,10 +1879,9 @@
                     "type": "string",
                     "enum": [
                       "local",
-                      "ssh",
-                      "kube"
+                      "ssh"
                     ],
-                    "description": "How the engine reaches the host. `local`: the engine runs on it (this machine), with no ssh and no key, and changes nothing outside the host's own folder and its containers. `ssh`: a server, logged in to with the key pair under `ssh.keyFrom`. `kube`: a cluster's API over HTTPS, with the kubeconfig the environment provides: a command in a container, its logs and the wait for it go through the API, with no ssh and no `kubectl`. A kubeconfig user that signs in by running a program is refused unless `kube.allowExecPlugins` says it may run. Reaches a cluster with `runtime: kubernetes`, which is not built in this release. `local` is experimental: built and tested under mocks only, not yet run on real infrastructure."
+                    "description": "How the engine reaches the host. `local`: the engine runs on it (this machine), with no ssh and no key, and changes nothing outside the host's own folder and its containers. `ssh`: a server, logged in to with the key pair under `ssh.keyFrom`. `local` is experimental: built and tested under mocks only, not yet run on real infrastructure."
                   },
                   "ssh": {
                     "description": "`transport.provider: ssh` only. Absent: the default key names and login.",
@@ -2039,23 +1941,6 @@
                         "type": "integer",
                         "minimum": 1,
                         "maximum": 65535
-                      }
-                    },
-                    "additionalProperties": false
-                  },
-                  "kube": {
-                    "description": "`transport.provider: kube` only. Absent: the kubeconfig's current context, and no exec plugin.",
-                    "type": "object",
-                    "properties": {
-                      "context": {
-                        "description": "The kubeconfig context of the cluster (the file is the standard `KUBECONFIG`, else `~/.kube/config`). Absent: the file's current context.",
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      "allowExecPlugins": {
-                        "default": false,
-                        "description": "Let the context's user sign in by running a program (`exec`) or an auth plugin (`auth-provider`), such as `aws eks get-token`. Default `false`: a program the engine would run inside its stage is refused, with the reason.",
-                        "type": "boolean"
                       }
                     },
                     "additionalProperties": false
@@ -2159,55 +2044,6 @@
                       "domain",
                       "tag"
                     ],
-                    "additionalProperties": false
-                  },
-                  "cluster": {
-                    "description": "`runtime: kubernetes` only: how the host's front door (Traefik, the Gateway every pod's routes attach to) is reached from outside the cluster. Absent: it is a Service inside the cluster and nothing more, which is a kind cluster's, or one you put your own load balancer or tunnel in front of.",
-                    "type": "object",
-                    "properties": {
-                      "loadBalancer": {
-                        "default": false,
-                        "description": "Make the front door's Service a `LoadBalancer`: the cluster's cloud gives it an address (a hostname on some clouds) on ports 80 and, with `tls`, 443. Default false: a Service inside the cluster.",
-                        "type": "boolean"
-                      },
-                      "tls": {
-                        "description": "Terminate TLS at the Gateway: an HTTPS listener on 443 that serves `secretName`. Absent: the front door answers plain HTTP, and TLS ends before it.",
-                        "type": "object",
-                        "properties": {
-                          "secretName": {
-                            "default": "hq-tls",
-                            "description": "The `kubernetes.io/tls` Secret, in the host's namespace (`<id>-system`), that the Gateway's HTTPS listener serves. Without `certManager` it is yours to create there: the listener has no certificate until you do, and the engine never writes one.",
-                            "type": "string",
-                            "pattern": "^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$"
-                          },
-                          "certManager": {
-                            "description": "Let cert-manager keep the certificate. Absent: the Secret is yours.",
-                            "type": "object",
-                            "properties": {
-                              "issuer": {
-                                "type": "string",
-                                "pattern": "^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$",
-                                "description": "An issuer the cluster's cert-manager already holds. The engine declares one Certificate for `*.<zone>` of each of `dns.zones`, kept in `secretName`; a wildcard name needs an issuer that solves DNS-01. The engine installs no cert-manager and creates no issuer."
-                              },
-                              "kind": {
-                                "default": "cluster-issuer",
-                                "description": "`cluster-issuer` (cert-manager's `ClusterIssuer`, cluster-wide) or `issuer` (an `Issuer` of the host's namespace).",
-                                "type": "string",
-                                "enum": [
-                                  "cluster-issuer",
-                                  "issuer"
-                                ]
-                              }
-                            },
-                            "required": [
-                              "issuer"
-                            ],
-                            "additionalProperties": false
-                          }
-                        },
-                        "additionalProperties": false
-                      }
-                    },
                     "additionalProperties": false
                   }
                 },
@@ -2542,7 +2378,7 @@
                 "type": "object",
                 "properties": {
                   "namespace": {
-                    "description": "The registry namespace this host's images come from: the one your own image pipeline pushes to (`ghcr.io/acme`). `gateway.image` defaults to `<namespace>/factory-gateway` and `image.netImage` to `<namespace>/factory-base:<float>`. Absent: this replica's own namespace (`replica.json`), kept as the default for one release; `hq doctor` warns while a host relies on it. `localhost/hq` (for a host on this machine: `transport.provider: local`, or a kind cluster made in it): the images are built on the machine with `hq host images` and never pulled.",
+                    "description": "The registry namespace this host's images come from: the one your own image pipeline pushes to (`ghcr.io/acme`). `gateway.image` defaults to `<namespace>/factory-gateway` and `image.netImage` to `<namespace>/factory-base:<float>`. Absent: this replica's own namespace (`replica.json`), kept as the default for one release; `hq doctor` warns while a host relies on it. `localhost/hq` (for a host on this machine: `transport.provider: local`): the images are built on the machine with `hq host images` and never pulled.",
                     "type": "string",
                     "pattern": "^[a-z0-9.-]+(:\\d+)?(\\/[a-z0-9._-]+)+$"
                   },

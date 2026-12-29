@@ -36,13 +36,22 @@ export function useConnect(integration: string) {
   const { api, navigate } = useApp();
   const { run, busy, error } = useSubmit();
   const connect = useCallback(
-    (app: IntegrationApp['id'], requirement: AccountNeed['requirement'], options: { back?: string | undefined; page?: string | undefined; replace?: boolean } = {}) =>
+    (app: IntegrationApp['id'], requirement: AccountNeed['requirement'], options: { back?: string | undefined; start?: boolean | undefined; replace?: boolean } = {}) =>
       run(async () => {
         const begun = await api.connectAccount(integration, app, requirement);
-        remember(begun.id, { go: 'sign-in', ...(options.back ? { back: options.back } : {}), ...(options.page ? { page: options.page } : {}) });
+        remember(begun.id, { go: 'sign-in', ...(options.back ? { back: options.back } : {}), ...(options.start ? { start: true } : {}) });
         navigate(accountPath(integration, begun.id), { replace: options.replace === true });
       }),
     [api, integration, navigate, run],
   );
   return { connect, busy, error };
+}
+
+/** Turns on what an app does for everyone at a set time, and does it once now. */
+export async function startAll(api: ReturnType<typeof useApp>['api'], integration: string, app: string) {
+  const { schedules } = await api.managedApp(integration, app);
+  for (const s of schedules.filter((x) => x.shared && !x.on)) {
+    await api.setSchedule(integration, app, s.name, { on: true });
+    await api.runSchedule(integration, app, s.name);
+  }
 }

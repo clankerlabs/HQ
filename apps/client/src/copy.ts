@@ -13,6 +13,7 @@
 // PLAIN JavaScript, so a test reads APP_NAME from here rather than carrying a
 // copy, and the title it asserts is the title the app sets.
 
+import type { Ideas } from './connectors.ts';
 import brand from '@brand/brand.json' with { type: 'json' };
 
 /** What a connection is for: the key the pod's agents use, or the app's own. */
@@ -277,7 +278,8 @@ const CHAT = {
     help: 'What these commands do',
   },
   slashHint: '/ commands',
-  slashHelp: 'Type / to see what you can ask your agent to do.',
+  suggestions: 'Things to ask',
+  suggestionGone: 'That automation could not be found. Add it in Settings, Connectors.',
 };
 
 // A service that has given the team no access (gateway: `access`, `access_required`).
@@ -421,6 +423,7 @@ const CONNECTORS = {
   projectsDone: 'I already chose them',
   signInBody: (app: string) => `Connect your own ${app} account.`,
   sharedNote: 'Everyone here will use this account.',
+  startsNote: 'Once you sign in, HQ does this by itself with that account. You can turn it off any time.',
   ownNote: 'Only you and your agents will use this account.',
   cancelled: (app: string) => `You cancelled at ${app}. Nothing was connected.`,
   unfinished: (app: string) => `You did not finish at ${app}. Nothing was connected.`,
@@ -478,36 +481,15 @@ const CONNECTORS = {
   disconnect: 'Disconnect',
   disconnectOwn: (app: string) => `Disconnect ${app}? Your agents stop using your account. The team’s setup stays.`,
   disconnectShared: (app: string) => `Disconnect ${app}? Everyone here stops using this account. The team’s setup stays.`,
-  remove: 'Remove this connector',
+  remove: (app: string) => `Remove ${app}`,
   removeBody: (app: string) => `${app} is removed for everyone here, with the accounts it uses. You can add it again.`,
 };
 
-// Release checks: a daily look at what the projects are built on, and a task for what is worth taking.
-const RELEASES = {
-  title: 'Release checks',
-  service: 'GitHub',
-  offer: 'Get a task when something your projects use has a release worth taking.',
-  turnOn: 'Turn on',
-  body: 'Once a day, HQ looks at what your projects are built on. A release worth taking becomes a task, and you decide what to do with it.',
-  channel: 'Where the tasks go',
-  newChannel: (name: string) => `#${name} (new)`,
-  account: 'GitHub asks you to sign in once more, so HQ can look while you are away. HQ reads your projects as you and changes nothing.',
-  signIn: 'Go on to GitHub',
-  signInAgain: 'Sign in to GitHub again',
-  waits: 'Sign in to GitHub to finish turning this on.',
-  looking: 'Looking now…',
-  looked: (when: string) => `Last looked ${when}`,
-  notYet: 'Not looked yet',
-  lookNow: 'Look now',
-  stopped: (login: string) => `This stopped because @${login} is no longer on the team. Turn it off, then on again.`,
-  problem: 'The last look did not go well',
-  when: 'Every day',
-  follow: 'What to look at',
-  followBody: 'New features are suggested only for what you choose here. Security fixes are always suggested.',
-  usedIn: (projects: readonly string[]) => projects.join(', '),
-  nothing: 'We found nothing with releases in your projects.',
-  turnOff: 'Turn off',
-  turnOffBody: 'HQ stops looking for releases. The tasks it made stay.',
+// What to ask with a connector, in an empty conversation once it is connected (src/connectors.ts `suggestionsOf`), by its name.
+const IDEAS: Readonly<Record<string, Ideas>> = {
+  github: { ask: ['Show me what is waiting for my review.', 'Which of my issues should I start with?'], add: { entry: 'Release checks', says: 'Make a task when a release is worth taking.' } },
+  google: { ask: ['What is on my calendar tomorrow?', 'Find the document I worked on last week.'] },
+  slack: { ask: ['Tell me what I missed in Slack today.', 'Find what we decided last week, and who has something to do.'] },
 };
 
 // One connector, on pages of its own behind its line in Settings.
@@ -564,7 +546,6 @@ const MANAGE = {
   webhookBack: 'Done',
   // its code
   code: 'Code',
-  codeBody: 'What it does, as code. Your agents can change it too.',
   codeOpen: 'See the code',
   file: 'File',
   notText: 'This file is not text.',
@@ -744,6 +725,7 @@ const ERRORS = {
   claimLost: 'This task is no longer yours. Open it to see who has it.',
   taken: 'Someone else took that task first. Choose another one.',
   notYourTask: 'You can’t say no to this task. Ask whoever turned on the release checks.',
+  haveIt: 'Your team has this one already. Find it in Settings, under Connectors.',
   finished: 'That task is already finished. There is nothing left to do.',
   lockout: 'That would lock you out of the channel. Keep yourself among its people.',
   needsToken: 'That address takes only a key, and has no sign-in. Ask one of your agents to make a connector for it.',
@@ -780,7 +762,7 @@ const ERRORS = {
     unusable_server: 'unusableServer',
     changed_meanwhile: 'changed',
     too_many: 'tooManyApps',
-    already_on: 'changed',
+    already_on: 'haveIt',
     task_not_owned: 'notYourTask',
   },
 };
@@ -993,4 +975,4 @@ const GATEWAYS = {
   signOutFailed: 'Could not sign out of that team. Try again.',
 };
 
-export { APP_NAME, DOCS_URL, TITLES, TABS, SERVER, LOGIN, LOGIN_PATH, CHAT, CONNECT, CONNECTORS, RELEASES, MANAGE, APPROVE, RUNS, RUN, TASKS, SHARING, INCOMING, WORK, AGENTS, REVIEWS, HOME, FIRST_STEPS, SETTINGS, GATEWAYS, DETAILS, ERRORS };
+export { APP_NAME, DOCS_URL, TITLES, TABS, SERVER, LOGIN, LOGIN_PATH, CHAT, CONNECT, CONNECTORS, IDEAS, MANAGE, APPROVE, RUNS, RUN, TASKS, SHARING, INCOMING, WORK, AGENTS, REVIEWS, HOME, FIRST_STEPS, SETTINGS, GATEWAYS, DETAILS, ERRORS };

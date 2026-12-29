@@ -212,7 +212,7 @@ function hostToSetUp(
   if (typeof named === "string" && named.startsWith("./hosts/"))
     return path.basename(named, ".yml");
   if (profile === undefined) return undefined;
-  return profile === "docker" || profile === "kind" ? "local" : "dev-host";
+  return profile === "docker" ? "local" : "dev-host";
 }
 
 /** A fleet file that names no server gets `host:`, after its `version:` line; every other byte stays. */

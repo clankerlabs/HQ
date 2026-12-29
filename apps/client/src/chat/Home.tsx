@@ -14,6 +14,7 @@ import { useNow } from '@/app/hooks.ts';
 import { useRead } from '@/app/useRead.ts';
 import { useChat } from './ChatProvider.tsx';
 import { Composer } from './Composer.tsx';
+import { Suggestions } from './Suggestions.tsx';
 
 const TONE: Record<Standing, 'default' | 'success' | 'warning' | 'destructive' | 'secondary'> = {
   needs: 'default',
@@ -61,9 +62,15 @@ export function Recent({ open }: { open: string | null }) {
 /** The message box to my first agent. What is sent opens in the agent's conversation. */
 export function AskBox() {
   const { state, sidebar, defaultBoard } = useChat();
-  const { navigate } = useApp();
+  const { navigate, settings } = useApp();
   const agent = sidebar.myAgents[0];
   if (!agent || !defaultBoard) return null;
   const channel = store.agentChannel(agent.id);
-  return <Composer channel={channel} placeholder={HOME.ask(store.nameOf(state, agent.id))} testID="home-composer" onSent={() => navigate(boardPath(defaultBoard, { channel }))} />;
+  return (
+    <>
+      {/* While the first steps are there, they hold the examples. */}
+      {settings?.firstSteps ? <Suggestions agent={agent.id} row /> : null}
+      <Composer channel={channel} placeholder={HOME.ask(store.nameOf(state, agent.id))} testID="home-composer" onSent={() => navigate(boardPath(defaultBoard, { channel }))} />
+    </>
+  );
 }

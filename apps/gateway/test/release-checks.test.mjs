@@ -1,4 +1,4 @@
-// Release checks, HQ's side (src/release-checks.js): a manager turns them on, the app at the integration may write tasks
+// Release checks, HQ's side (src/release-checks.js): a manager adds them from the catalog like any app, it at the integration may write tasks
 // in one channel and do nothing else, and what it suggests is judged by the rules at the top of that file. The app's
 // own code runs here too (lib/release-check), against a made-up GitHub, writing to this server's real boards.
 import test, { after, before } from "node:test";
@@ -22,10 +22,11 @@ const call = async (who, method, p, body) => {
   assert.ok(!/SECRET-SERVICE-TEXT|itok-/.test(text), text);
   return { status: r.status, data: text ? JSON.parse(text) : null };
 };
-const AT = `/w/${WS}/integrations/tools/release-checks`;
-const checks = (method, rest = "", body, who = "ada") => call(who, method, AT + rest, body);
+const at = (method, rest, body, who = "ada") => call(who, method, `/integrations/tools${rest}`, body);
+const add = (who = "ada", workspace = WS) => at("POST", "/apps", { entry: "release-checks", name: "Release checks", workspace }, who);
+const entries = async (search = "") => (await at("GET", `/catalog?search=${search}`)).data.entries.map((e) => e.id);
 const board = async (method, p, body, who = "ada") => (await call(who, method, `/b/${WS}${p}`, body)).data;
-const tasks = async (state = "all") => (await board("GET", `/tasks?channel=ops&state=${state}&limit=100`)).tasks.map((t) => t.message);
+const tasks = async (state = "all") => (await board("GET", `/tasks?channel=releases&state=${state}&limit=100`)).tasks.map((t) => t.message);
 const app = () => fake.state.managed.made.at(-1);
 const address = () => app().accounts.hq;
 /** What the app posts, as the integration sends it: the key put in by its network. */
@@ -74,45 +75,57 @@ after(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-test("off until a manager turns them on, in a channel they may post in", async () => {
-  assert.deepEqual((await checks("GET")).data, { on: false, canManage: true, projects: ["acme/shop", "acme/site"] });
+test("in the catalog of whoever may add apps, and added only by who may post where its tasks go", async () => {
+  assert.equal((await entries())[0], "release-checks");
+  assert.equal((await entries("Release"))[0], "release-checks");
+  assert.ok(!(await entries("mail")).includes("release-checks"));
   fake.state.role = "member";
-  assert.equal((await checks("GET")).data.canManage, false);
-  assert.deepEqual([(await checks("POST", "", { channel: "ops" })).data.code, (await checks("POST", "/run")).data.code], ["manager_only", "manager_only"]);
+  assert.ok(!(await entries()).includes("release-checks"));
+  assert.equal((await add()).data.code, "manager_only");
   fake.state.role = "owner";
-  assert.equal((await checks("POST", "", { channel: "not a channel" })).data.code, "bad_channel");
-  await board("POST", "/grants/batch", { grants: [{ principals: [{ kind: "user", userId: "ada" }], can: { closed: "all" } }, { principals: [{ kind: "everyone" }], can: { closed: [] } }] });
-  assert.equal((await checks("POST", "", { channel: "closed" }, "bob")).data.code, "not_allowed", "a channel that is not bob's");
-  assert.equal((await checks("POST", "/run")).data.code, "off");
+  await board("POST", "/grants/batch", { grants: [{ principals: [{ kind: "user", userId: "ada" }], can: { releases: "all" } }, { principals: [{ kind: "everyone" }], can: { releases: [] } }] });
+  assert.equal((await add("bob")).data.code, "not_allowed", "a channel that is not bob's");
+  for (const workspace of [null, 7, "../x", "nowhere"]) assert.equal((await add("ada", workspace)).data.code, "not_allowed", String(workspace));
   assert.equal(fake.state.managed.made.length, 0, "nothing was made on the way to a refusal");
 });
 
 test("half of it is never left behind", async () => {
-  const at = `POST /apps/app_made_1/deploy`;
-  fake.state.refuse[at] = { status: 500 };
-  assert.equal((await checks("POST", "", { channel: "ops" })).status, 502);
-  delete fake.state.refuse[at];
+  const deploy = "POST /apps/app_made_1/deploy";
+  fake.state.refuse[deploy] = { status: 500 };
+  assert.equal((await add()).status, 502);
+  delete fake.state.refuse[deploy];
   assert.equal(fake.state.managed.made.length, 0);
-  assert.equal((await checks("GET")).data.on, false);
 });
 
-test("turned on: the app is there with its key, GitHub is left for the manager, and the first look sets its timer", async () => {
-  const on = await checks("POST", "", { channel: "ops" });
-  assert.equal(on.status, 201, JSON.stringify(on.data));
-  assert.deepEqual(on.data, { on: true, canManage: true, app: app().id, channel: "ops", by: "ada", stopped: false, started: false, running: false, checkedAt: null, problems: [], found: [], connected: false });
+test("added: an app like any other, with GitHub left to connect and its own key nobody's concern", async () => {
+  const added = await add();
+  assert.equal(added.status, 201, JSON.stringify(added.data));
+  const github = { requirement: "github", name: "GitHub", shared: true, connected: false };
+  assert.deepEqual(added.data, { id: app().id, name: "Release checks", accounts: [], needs: [github], starts: true });
   const files = Object.fromEntries(app().files.map((f) => [f.path, f.content]));
-  assert.deepEqual(Object.keys(files).sort(), ["check.ts", "index.ts", "package.json", "rules.ts"]);
+  assert.deepEqual(Object.keys(files).sort(), ["check.ts", "index.ts", "package.json", "rules.ts", "settings.ts"]);
   assert.match(files["index.ts"], /hosts: \["api\.clanker\.test"\]/);
   assert.match(files["index.ts"], /expression: "\d+ [4-7] \* \* \*"/);
   assert.match(address().address, /^https:\/\/api\.clanker\.test\/hooks\/team~h[0-9a-f]{16}$/);
-  assert.ok(!JSON.stringify(on.data).includes(address().key), "the key is the app's alone");
-  assert.equal((await checks("POST", "", { channel: "ops" })).data.code, "already_on");
+  assert.equal(fake.state.managed.access.get(app().id).audience.kind, "everyone");
+  assert.equal((await add()).data.code, "already_on");
+  assert.equal(fake.state.managed.made.length, 1);
 
-  assert.equal((await checks("POST", "/run")).status, 409, "not before GitHub is connected");
   await fetch(`${fake.url}/finish/con_${app().id}_github`);
-  assert.equal((await checks("GET")).data.connected, true);
-  const ran = (await checks("POST", "/run")).data;
-  assert.deepEqual([ran.started, ran.running, app().daily, app().ran], [true, true, true, 1]);
+  const listed = (await at("GET", "")).data;
+  assert.deepEqual(listed.apps.find((a) => a.id === app().id), { ...added.data, accounts: [{ id: `acc_${app().id}_github`, label: "ada" }], needs: [{ ...github, connected: true }] });
+  assert.ok(!JSON.stringify(listed).includes(address().key));
+});
+
+test("its schedule and its workflow are where every app's are", async () => {
+  const { schedules } = (await at("GET", `/apps/${app().id}`)).data;
+  assert.deepEqual(schedules.map((x) => [x.name, x.shared, x.on]), [["makeTasksForReleases", true, false]]);
+  const on = await at("POST", `/apps/${app().id}/schedules/makeTasksForReleases`, { on: true });
+  assert.equal(on.data.schedules[0].on, true);
+  assert.equal((await at("POST", `/apps/${app().id}/schedules/makeTasksForReleases/run`)).status, 200);
+  assert.equal(app().ran, 1);
+  const { workflows } = (await at("GET", "/workflows")).data;
+  assert.deepEqual(workflows.filter((w) => w.app === app().id), [{ app: app().id, appName: "Release checks", name: "Release checks", description: "Looks for new releases.", input: null }]);
 });
 
 test("its address takes the app's words and nothing else", async () => {
@@ -122,14 +135,14 @@ test("its address takes the app's words and nothing else", async () => {
   assert.equal((await post({ suggestion: { key: "npm:x", from: "1.0.0", to: "latest" } })).status, 400);
   assert.equal((await post([])).status, 400);
   assert.deepEqual((await post({ text: "hello", channel: "general" })).data, { projects: ["acme/shop", "acme/site"] }, "it cannot post a message as an incoming hook does");
-  assert.deepEqual((await board("GET", "/messages?channel=ops")).messages, []);
+  assert.deepEqual((await board("GET", "/messages?channel=releases")).messages, []);
 });
 
-test("a whole check, with the app's own code: tasks for what is worth it, and what it found to choose from", async () => {
+test("a whole check, with the app's own code: tasks for what is worth it", async () => {
   const world = publicWorld();
   const hq = "https://hq.test/";
-  const once = () => check({ now, token: "t", hq, fetch: async (url, init) => (url === hq ? post(JSON.parse(init.body)).then((r) => Response.json(r.data, { status: r.status })) : world(url)) });
-  assert.deepEqual(await once(), { found: 7, suggested: 4 });
+  const once = () => check({ now, token: "t", hq, lookAt: 12, leaveOut: [], fetch: async (url, init) => (url === hq ? post(JSON.parse(init.body)).then((r) => Response.json(r.data, { status: r.status })) : world(url)) });
+  assert.deepEqual(await once(), { found: 7, suggested: 4, tasks: 3, problems: [] });
   const made = await tasks();
   assert.deepEqual(made.map((m) => [m.text.split("\n")[0], m.labels.release, m.labels.version, m.labels.security ?? "no", m.task.state]), [
     ["Security: upgrade traefik from 3.3.7 to 3.8.3", "image:traefik", "3.8.3", "yes", "ready"],
@@ -140,12 +153,7 @@ test("a whole check, with the app's own code: tasks for what is worth it, and wh
   assert.match(made[0].text, /Requests can skip the sign-in \(critical\)/);
   assert.match(made[2].text, /Used in shop and site\. \[Release notes\]\(https:\/\/github\.com\/facebook\/react\/releases\/tag\/v19\.1\.0\)/);
 
-  const state = (await checks("GET")).data;
-  assert.equal(state.running, false);
-  assert.ok(state.checkedAt > 0);
-  assert.deepEqual(state.found.find((f) => f.key === "npm:react"), { key: "npm:react", version: "19.0.0", projects: ["shop", "site"], on: true });
-
-  assert.deepEqual(await once(), { found: 7, suggested: 4 });
+  assert.deepEqual(await once(), { found: 7, suggested: 4, tasks: 0, problems: [] });
   assert.equal((await tasks()).length, 3, "the next day says nothing twice, and three are enough");
 });
 
@@ -176,36 +184,15 @@ test("what others wrote mentions nobody and hides nothing", async () => {
   assert.ok(!/@ada/.test(text) && !/evil\.test\/x|\]\(|<b>|\n#/.test(text), text);
 });
 
-test("what to follow and where to say it are changed by a manager; the maker has to be able to post there", async () => {
-  const set = (await checks("PATCH", "", { follow: ["npm:parser"], channel: "releases" })).data;
-  assert.equal(set.channel, "releases");
-  assert.deepEqual(set.found.filter((f) => f.on).map((f) => f.key), ["npm:parser"]);
-  assert.deepEqual((await post({ found: [{ key: "npm:parser", version: "1.4.0", projects: [] }, { key: "npm:react", version: "19.0.0", projects: [] }] })).data, { follow: ["npm:parser"] });
-  assert.equal((await checks("PATCH", "", { follow: ["../x"] })).status, 400);
-  assert.equal((await checks("PATCH", "", { channel: "closed" }, "bob")).status, 403);
-  assert.equal((await checks("PUT", "", {})).status, 405);
-});
-
-test("what went wrong is said on the page", async () => {
-  await post({ done: true, problems: ["acme/gone could not be read with this GitHub account"] });
-  assert.deepEqual((await checks("GET")).data.problems, ["acme/gone could not be read with this GitHub account"]);
-});
-
-test("turned off: the app is gone, its address answers nobody, the tasks stay", async () => {
+test("removed like any app: the tasks stay, and it can be added again with an address of its own", async () => {
   const was = address();
-  assert.equal((await checks("DELETE")).status, 204);
+  assert.equal((await at("DELETE", `/apps/${app().id}`)).status, 204);
   assert.equal(fake.state.managed.made.length, 0);
+  assert.equal((await add()).status, 201);
+  assert.notEqual(address().address, was.address);
   assert.equal((await post({}, was)).status, 404);
-  assert.equal((await checks("GET")).data.on, false);
+  assert.equal((await post({})).status, 200);
   assert.ok((await tasks()).length >= 4);
-});
-
-test("removed among the connectors instead: it can still be turned off, and on again", async () => {
-  assert.equal((await checks("POST", "", { channel: "ops" })).status, 201);
-  fake.state.managed.made = [];
-  assert.equal((await checks("GET")).data.connected, false);
-  assert.equal((await checks("DELETE")).status, 204);
-  assert.equal((await checks("POST", "", { channel: "ops" })).status, 201);
 });
 
 test("only a suggestion of the right shape is one, and it is cut to size", () => {

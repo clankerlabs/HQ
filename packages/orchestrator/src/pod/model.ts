@@ -6,16 +6,14 @@ import type { EgressPlan } from "../container/egress.js";
  *
  * `build.ts` makes one from the pod plan and every member's resolved dev-container file; each
  * runtime renders it in its own terms. Today that is one renderer, `runtime/compose/render.ts`
- * (the Compose spec, for Docker); a Kubernetes renderer reads the same model as a Pod of
- * containers, PersistentVolumeClaims, Services, `HTTPRoute`s and Secrets. Nothing under
+ * (the Compose spec, for Docker). Nothing under
  * `src/pod/` imports a runtime, a runtime client or a serialiser
  * (`tests/pod-model-boundary.test.ts`), so the model cannot grow a Compose key by accident.
  *
  * The concepts, and how a runtime reads each:
  *
  *   - containers: one per process tree. A container either OWNS a network namespace
- *     (`network.mode: own`) or JOINS another's (`join`), which is what a Kubernetes Pod's
- *     containers always do. A pod's `net` owns the namespace every shared member joins.
+ *     (`network.mode: own`) or JOINS another's (`join`). A pod's `net` owns the namespace every shared member joins.
  *   - networks: the pod's own networks. `ingress` means the host's front door (Traefik) is
  *     attached to it; `internal` means nothing on it reaches beyond it.
  *   - volumes: named, persistent; `mounts` reference them by key, or a file the engine wrote

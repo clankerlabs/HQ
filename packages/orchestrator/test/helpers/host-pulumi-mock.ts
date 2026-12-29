@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import * as pulumi from "@pulumi/pulumi";
 
 /**
@@ -66,31 +65,6 @@ function fakeState(
       };
     case "aws:ec2/securityGroup:SecurityGroup":
       return { id: "sg-0123", state: inputs };
-    case "kubernetes:core/v1:Service": {
-      // A cluster IP the API would assign, one per Service name, so a value that names it can be read.
-      const spec = (inputs.spec ?? {}) as Record<string, unknown>;
-      const n =
-        [...name].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) % 250, 7) + 2;
-      return {
-        id,
-        state: {
-          ...inputs,
-          spec: { ...spec, clusterIP: spec.clusterIP ?? `10.96.0.${n}` },
-        },
-      };
-    }
-    case "kubernetes:core/v1:Secret": {
-      // The version the API would give the object: it changes when what it holds changes.
-      const meta = (inputs.metadata ?? {}) as Record<string, unknown>;
-      const version = createHash("sha256")
-        .update(JSON.stringify(inputs.stringData ?? {}))
-        .digest("hex")
-        .slice(0, 8);
-      return {
-        id,
-        state: { ...inputs, metadata: { ...meta, resourceVersion: version } },
-      };
-    }
     case "random:index/randomBytes:RandomBytes":
       return {
         id,

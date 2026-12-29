@@ -21,12 +21,30 @@ const UNITS: readonly (readonly [number, string])[] = [
   [1000, 'second'],
 ];
 
-/** When it runs. A timetable that is not one time each day is said as it is written: every word for it would be a guess. */
-export function timingOf({ every, cron, timezone }: Pick<Schedule, 'every' | 'cron' | 'timezone'>): string {
+/** Minutes `zone` is ahead of UTC at `at`; null for a name this browser does not know. */
+function aheadOf(zone: string | undefined, at: number): number | null {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' }).formatToParts(at);
+    const n = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+    return Math.round(Date.UTC(n('year'), n('month') - 1, n('day'), n('hour'), n('minute')) / 60_000 - Math.floor(at / 60_000));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * When it runs. One time each day is said on the clock of whoever reads it (`here`, or this device's). Another timetable is
+ * said as it is written: every word for it would be a guess.
+ */
+export function timingOf({ every, cron, timezone }: Pick<Schedule, 'every' | 'cron' | 'timezone'>, now: number, here?: string): string {
   if (cron) {
     const zone = timezone ? ` (${timezone})` : '';
     const daily = /^(\d{1,2}) (\d{1,2}) \* \* \*$/.exec(cron);
-    return daily ? `Every day at ${(daily[2] ?? '').padStart(2, '0')}:${(daily[1] ?? '').padStart(2, '0')}${zone}` : `On the timetable ${cron}${zone}`;
+    if (!daily) return `On the timetable ${cron}${zone}`;
+    const [there, mine] = [aheadOf(timezone || 'UTC', now), aheadOf(here, now)];
+    const known = there !== null && mine !== null;
+    const at = (Number(daily[2]) * 60 + Number(daily[1]) + (known ? mine - there : 0) + 2880) % 1440;
+    return `Every day at ${String(Math.floor(at / 60)).padStart(2, '0')}:${String(at % 60).padStart(2, '0')}${known ? '' : zone}`;
   }
   const ms = every ?? 0;
   const unit = UNITS.find(([size]) => ms >= size && ms % size === 0);

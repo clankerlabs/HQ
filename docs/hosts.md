@@ -53,15 +53,12 @@ replace and a `host-down` would destroy.
 Three keys say what the host is, each one question:
 
 - **`machine`**: what the engine creates. `hetzner` and `aws` create a server in your account; `exec` asks
-  [a program of yours](#a-machine-a-program-hands-over) for one (any machine a program can hand over); `kind`
-  makes a kind cluster in this machine's container engine ([below](#a-kind-cluster-on-this-machine)); `existing` creates
-  nothing: a server you already run (on any cloud), this machine, or [a cluster you already have](#a-cluster-you-already-have).
-- **`runtime`**: how pods run. `compose`: Compose on the machine's container engine. `kubernetes` (a cluster you already
-  have) is named and checked by the schema, and refused by every verb: it is not built in this release. `in-place`
+  [a program of yours](#a-machine-a-program-hands-over) for one (any machine a program can hand over);
+  `existing` creates nothing: a server you already run (on any cloud), or this machine.
+- **`runtime`**: how pods run. `compose`: Compose on the machine's container engine. `in-place`
   (the place the engine runs in is the developer environment) is no profile's host, so the schema refuses it.
 - **`transport`**: how the engine reaches the host. `local`: the engine runs on it (this machine), with no ssh and
-  no key. `ssh`: it logs in to a server with the key pair under `transport.ssh.keyFrom`. `kube`: a cluster's API over HTTPS, with the
-  kubeconfig's credentials: exec, logs and waits with no ssh (with `runtime: kubernetes`, [pods on a cluster](kubernetes.md)).
+  no key. `ssh`: it logs in to a server with the key pair under `transport.ssh.keyFrom`.
 
 A fourth, optional key names the engine on this machine. **Experimental:** `containerEngine: docker` (the default
 when the key is absent) or `containerEngine: podman`, Podman rootful or rootless, and only with `runtime: compose`
@@ -90,11 +87,10 @@ to `podman` for a Podman host, so the scripts of a host on the default engine ar
   label with `inspect`, a network's members with `ps --filter network=`, and the gateway and the user-id remapping per
   engine; each was run against a real Podman.
 
-`hq init host --profile <docker|kind|ssh|kubernetes|hetzner|aws>` writes the three for the thing you hand HQ: the
-container engine on this machine (`docker`, `.hq/hosts/local.yml`), a kind cluster HQ makes there (`kind`, the same
-file name), a server you have (`ssh`), a cluster you have (`kubernetes`), or a server HQ creates in that cloud
-account (`hetzner`, `aws`)
-([`init host`](cli.md#init-host)). The six profiles are one table: [`hq profiles --json`](cli.md#profiles) prints
+`hq init host --profile <docker|ssh|hetzner|aws>` writes the three for the thing you hand HQ: the
+container engine on this machine (`docker`, `.hq/hosts/local.yml`), a server you have (`ssh`), or a server HQ
+creates in that cloud account (`hetzner`, `aws`)
+([`init host`](cli.md#init-host)). The four profiles are one table: [`hq profiles --json`](cli.md#profiles) prints
 each one's shape and what it gives, a host spec is one of those shapes or is refused, and
 [`hq doctor --host <id>`](cli.md#doctor) checks what the host's profile needs from this machine and its accounts.
 
@@ -111,18 +107,14 @@ transport:
 
 A combination that cannot work is refused with the reason, before any cloud is touched:
 
-| Refused                                                                           | Why                                                                          |
-| --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `runtime: compose` with `transport.provider: kube`                                | Compose runs on a machine's container engine; `kube` reaches a cluster's API |
-| `runtime: kubernetes` with `transport.provider` `local` or `ssh`                  | A cluster's API is reached over `kube` only                                  |
-| `runtime: in-place` with `transport.provider` `ssh` or `kube`                     | In place is where the engine runs, reached `local`ly                         |
-| `transport.provider: local` with `machine.provider` other than existing           | The engine does not create the machine it runs on                            |
-| `transport.provider: kube` with `machine.provider` other than existing or kind    | The one cluster the engine makes is a kind cluster on this machine           |
-| `machine.provider: kind` with a runtime other than kubernetes, or not over `kube` | A kind cluster runs pods as Kubernetes objects, reached over its API         |
-| `machine.provider: existing` over `ssh` without `transport.ssh.address`           | A server the engine did not create has an address only the spec knows        |
-| `transport.ssh.address` with a machine the engine creates                         | Its address is the one the stack records                                     |
-| `transport.ssh.user` with `hetzner` or `aws`                                      | The engine creates the server with its own login                             |
-| Any other combination that is none of the six profiles' shapes                    | A host is one of the profiles (`hq profiles` lists their shapes)             |
+| Refused                                                                 | Why                                                                   |
+| ----------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `runtime: in-place` with `transport.provider: ssh`                      | In place is where the engine runs, reached `local`ly                  |
+| `transport.provider: local` with `machine.provider` other than existing | The engine does not create the machine it runs on                     |
+| `machine.provider: existing` over `ssh` without `transport.ssh.address` | A server the engine did not create has an address only the spec knows |
+| `transport.ssh.address` with a machine the engine creates               | Its address is the one the stack records                              |
+| `transport.ssh.user` with `hetzner` or `aws`                            | The engine creates the server with its own login                      |
+| Any other combination that is none of the four profiles' shapes         | A host is one of the profiles (`hq profiles` lists their shapes)      |
 
 A spec that still says `compute:` is refused with these three keys in the message. There is no alias:
 `transport.provider: local` is `machine: { provider: existing }`, `runtime: compose`,
@@ -133,38 +125,36 @@ that hands over a machine is `exec`, and a module of your own that writes names 
 
 #### `machine`
 
-| Key                   | Type                                                 | Default                       | Meaning                                                                                                                                                                                                                                                                                     |
-| --------------------- | ---------------------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `provider`            | `existing` \| `kind` \| `hetzner` \| `aws` \| `exec` | —                             | Create the server in your cloud provider's project or account, ask [a program of yours](#a-machine-a-program-hands-over) for a machine (`exec`), make a kind cluster in this machine's container engine (`kind`), or create nothing (`existing`: a server you already run, or this machine) |
-| `exec.command`        | list of strings                                      | —                             | Required for `exec`: the program and its arguments, never a shell line. A first element with a `/` is relative to the host spec's folder; a bare name is looked up on `PATH`                                                                                                                |
-| `exec.env`            | `NAME: secret:NAME` map                              | `{}`                          | Environment variables the program reads its credential from, each from the host's secret store. It gets these and a short allowlist, nothing else                                                                                                                                           |
-| `exec.settings`       | map                                                  | `{}`                          | Anything the program needs (a pool, a region, a size). Handed to it as `config` on every call, untouched; never a secret                                                                                                                                                                    |
-| `exec.timeoutSeconds` | 1 to 3600                                            | `300`                         | How long one call may take; the program is stopped at the deadline                                                                                                                                                                                                                          |
-| `kind.port`           | port                                                 | `80`                          | `kind` only: the port of this machine's loopback the cluster's web answers on. Fixed when the cluster is made                                                                                                                                                                               |
-| `aws.region`          | region name                                          | —                             | Required for `aws`: where the instance runs                                                                                                                                                                                                                                                 |
-| `aws.instanceType`    | type name                                            | `t3.large`                    |                                                                                                                                                                                                                                                                                             |
-| `aws.architecture`    | `amd64` \| `arm64`                                   | `amd64`                       | The instance type's processor architecture; it picks the default image                                                                                                                                                                                                                      |
-| `aws.diskGb`          | 20–2000                                              | `80`                          | The root volume (encrypted). Pod volumes live on it                                                                                                                                                                                                                                         |
-| `aws.ami`             | `ami-…` \| `ssm:/path`                               | Ubuntu 24.04, looked up       | An image id, or a parameter that holds one. A running host is never replaced for a newer image                                                                                                                                                                                              |
-| `aws.credentialsFrom` | two `secret:NAME`                                    | — (the environment's own)     | `accessKeyId` and `secretAccessKey`, when the runner has no role or profile to use                                                                                                                                                                                                          |
-| `hetzner.serverType`  | slug                                                 | `cpx32`                       |                                                                                                                                                                                                                                                                                             |
-| `hetzner.location`    | slug                                                 | `hel1`                        | A location slug of the server provider, such as `nbg1` or `ash`; the ones your account may use are the provider's to say                                                                                                                                                                    |
-| `hetzner.image`       | string                                               | `ubuntu-24.04`                | The host setup targets Ubuntu 24.04                                                                                                                                                                                                                                                         |
-| `hetzner.tokenFrom`   | `secret:NAME`                                        | `secret:hetznerToken`         |                                                                                                                                                                                                                                                                                             |
-| `firewall.sshFrom`    | list of CIDR ranges                                  | anyone                        | Who may open port 22 when it is open: these ranges only, in the cloud's firewall and in the host's own table. Name the range your converge runs from                                                                                                                                        |
-| `firewall.ssh`        | boolean                                              | — (closed)                    | Open port 22 publicly. Closed by default: the converge reaches the host over the tailnet. **Must be explicitly `true`** for `transport.provider: ssh` with `access.provider: none`                                                                                                          |
-| `firewall.mosh`       | boolean                                              | `false`                       | Open the mosh port range on the public address. Mosh over the tailnet needs no rule                                                                                                                                                                                                         |
-| `firewall.web`        | boolean                                              | — (closed)                    | Open ports 80 and 443 publicly. **Must be explicitly `true`** for `ingress.provider: direct` on a host whose firewall the engine owns                                                                                                                                                       |
-| `firewall.host`       | boolean                                              | on over the tailnet, else off | Harden the host itself, behind the cloud firewall: a table of its own that drops everything inbound but the tailnet's ssh and the lines above, keeps containers from the host's ssh and from its own tailnet identity, and an ssh drop-in (keys only, no forwarding). See below             |
-| `capacity`            | `{ cpus, memoryGb, diskGb }`                         | —                             | What this host can hold, stated by you, for any machine. A repository's `hostRequirements` are checked against it; without it the engine uses what it knows about the size the spec names, and says so when it knows nothing                                                                |
+| Key                   | Type                                       | Default                       | Meaning                                                                                                                                                                                                                                                                         |
+| --------------------- | ------------------------------------------ | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `provider`            | `existing` \| `hetzner` \| `aws` \| `exec` | —                             | Create the server in your cloud provider's project or account, ask [a program of yours](#a-machine-a-program-hands-over) for a machine (`exec`), or create nothing (`existing`: a server you already run, or this machine)                                                      |
+| `exec.command`        | list of strings                            | —                             | Required for `exec`: the program and its arguments, never a shell line. A first element with a `/` is relative to the host spec's folder; a bare name is looked up on `PATH`                                                                                                    |
+| `exec.env`            | `NAME: secret:NAME` map                    | `{}`                          | Environment variables the program reads its credential from, each from the host's secret store. It gets these and a short allowlist, nothing else                                                                                                                               |
+| `exec.settings`       | map                                        | `{}`                          | Anything the program needs (a pool, a region, a size). Handed to it as `config` on every call, untouched; never a secret                                                                                                                                                        |
+| `exec.timeoutSeconds` | 1 to 3600                                  | `300`                         | How long one call may take; the program is stopped at the deadline                                                                                                                                                                                                              |
+| `aws.region`          | region name                                | —                             | Required for `aws`: where the instance runs                                                                                                                                                                                                                                     |
+| `aws.instanceType`    | type name                                  | `t3.large`                    |                                                                                                                                                                                                                                                                                 |
+| `aws.architecture`    | `amd64` \| `arm64`                         | `amd64`                       | The instance type's processor architecture; it picks the default image                                                                                                                                                                                                          |
+| `aws.diskGb`          | 20–2000                                    | `80`                          | The root volume (encrypted). Pod volumes live on it                                                                                                                                                                                                                             |
+| `aws.ami`             | `ami-…` \| `ssm:/path`                     | Ubuntu 24.04, looked up       | An image id, or a parameter that holds one. A running host is never replaced for a newer image                                                                                                                                                                                  |
+| `aws.credentialsFrom` | two `secret:NAME`                          | — (the environment's own)     | `accessKeyId` and `secretAccessKey`, when the runner has no role or profile to use                                                                                                                                                                                              |
+| `hetzner.serverType`  | slug                                       | `cpx32`                       |                                                                                                                                                                                                                                                                                 |
+| `hetzner.location`    | slug                                       | `hel1`                        | A location slug of the server provider, such as `nbg1` or `ash`; the ones your account may use are the provider's to say                                                                                                                                                        |
+| `hetzner.image`       | string                                     | `ubuntu-24.04`                | The host setup targets Ubuntu 24.04                                                                                                                                                                                                                                             |
+| `hetzner.tokenFrom`   | `secret:NAME`                              | `secret:hetznerToken`         |                                                                                                                                                                                                                                                                                 |
+| `firewall.sshFrom`    | list of CIDR ranges                        | anyone                        | Who may open port 22 when it is open: these ranges only, in the cloud's firewall and in the host's own table. Name the range your converge runs from                                                                                                                            |
+| `firewall.ssh`        | boolean                                    | — (closed)                    | Open port 22 publicly. Closed by default: the converge reaches the host over the tailnet. **Must be explicitly `true`** for `transport.provider: ssh` with `access.provider: none`                                                                                              |
+| `firewall.mosh`       | boolean                                    | `false`                       | Open the mosh port range on the public address. Mosh over the tailnet needs no rule                                                                                                                                                                                             |
+| `firewall.web`        | boolean                                    | — (closed)                    | Open ports 80 and 443 publicly. **Must be explicitly `true`** for `ingress.provider: direct` on a host whose firewall the engine owns                                                                                                                                           |
+| `firewall.host`       | boolean                                    | on over the tailnet, else off | Harden the host itself, behind the cloud firewall: a table of its own that drops everything inbound but the tailnet's ssh and the lines above, keeps containers from the host's ssh and from its own tailnet identity, and an ssh drop-in (keys only, no forwarding). See below |
+| `capacity`            | `{ cpus, memoryGb, diskGb }`               | —                             | What this host can hold, stated by you, for any machine. A repository's `hostRequirements` are checked against it; without it the engine uses what it knows about the size the spec names, and says so when it knows nothing                                                    |
 
 #### `runtime`
 
-| Value        | Meaning                                                                                                                                                                                                             |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `compose`    | Every pod is a Compose project on the machine's container engine. The one runtime built in this release                                                                                                             |
-| `kubernetes` | Pods on a cluster you already have, reached over `transport.provider: kube`. Not built: every verb refuses ([what a pod becomes](kubernetes.md))                                                                    |
-| `in-place`   | The place the engine runs in is the developer environment. No profile runs it and the schema refuses it: where there is no container runtime, [`hq sandbox setup`](sandboxes.md) renders the sandbox's setup script |
+| Value      | Meaning                                                                                                                                                                                                             |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `compose`  | Every pod is a Compose project on the machine's container engine. The one runtime built in this release                                                                                                             |
+| `in-place` | The place the engine runs in is the developer environment. No profile runs it and the schema refuses it: where there is no container runtime, [`hq sandbox setup`](sandboxes.md) renders the sandbox's setup script |
 
 On a host that is this machine (`runtime: compose` with `transport.provider: local`), what the runtime runs is
 declared like every other resource of the host, so a preview lists it and a removal takes it away:
@@ -186,17 +176,15 @@ the rest of the host is removed and a warning says that nothing on the server wa
 
 #### `transport`
 
-| Key                      | Type                       | Default                    | Meaning                                                                                                                                                                                                                                                             |
-| ------------------------ | -------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `provider`               | `local` \| `ssh` \| `kube` | —                          | `local`: the engine runs on the host (this machine). `ssh`: it logs in to a server. `kube`: a cluster's API                                                                                                                                                         |
-| `ssh.address`            | host name or address       | —                          | Required for `machine.provider: existing` over `ssh`: where the server is                                                                                                                                                                                           |
-| `ssh.user`               | login name                 | `root`                     | The login of a server you run, or of the machine your `exec` program hands over (it is told this login): root, or a user with passwordless `sudo`. A server `hetzner` or `aws` creates has its own                                                                  |
-| `ssh.keyFrom.privateKey` | `secret:NAME`              | `secret:hostSshPrivateKey` | The host's root key, in the secrets store. **Minted by the first `host-up`** when both names are unset; half a pair is refused                                                                                                                                      |
-| `ssh.keyFrom.publicKey`  | `secret:NAME`              | `secret:hostSshPublicKey`  | For `machine.provider: existing` the pair is yours to set (the orchestrator mints only for hosts it creates)                                                                                                                                                        |
-| `kube.context`           | name                       | the kubeconfig's current   | `transport.provider: kube` only: the context of the cluster (the file is the standard `KUBECONFIG`, else `~/.kube/config`; one file, not a list)                                                                                                                    |
-| `kube.allowExecPlugins`  | `true` \| `false`          | `false`                    | `transport.provider: kube` only: let the context's user sign in by running a program (`exec`, such as `aws eks get-token`) or an auth plugin. Refused by default, with the reason: it is a program the engine would run                                             |
-| `local.runAs`            | `self` \| `root`           | `self`                     | `transport.provider: local` only: run the converge as the user who runs the verbs (a user who can use the container engine), or as root, with the folder `/opt/factory` and hq itself run as root (its containers, networks and files are made by hq's own process) |
-| `local.port`             | port                       | `80`                       | `transport.provider: local` with `ingress.provider: none` only: the port of this machine's loopback the web answers on                                                                                                                                              |
+| Key                      | Type                 | Default                    | Meaning                                                                                                                                                                                                                                                             |
+| ------------------------ | -------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `provider`               | `local` \| `ssh`     | —                          | `local`: the engine runs on the host (this machine). `ssh`: it logs in to a server                                                                                                                                                                                  |
+| `ssh.address`            | host name or address | —                          | Required for `machine.provider: existing` over `ssh`: where the server is                                                                                                                                                                                           |
+| `ssh.user`               | login name           | `root`                     | The login of a server you run, or of the machine your `exec` program hands over (it is told this login): root, or a user with passwordless `sudo`. A server `hetzner` or `aws` creates has its own                                                                  |
+| `ssh.keyFrom.privateKey` | `secret:NAME`        | `secret:hostSshPrivateKey` | The host's root key, in the secrets store. **Minted by the first `host-up`** when both names are unset; half a pair is refused                                                                                                                                      |
+| `ssh.keyFrom.publicKey`  | `secret:NAME`        | `secret:hostSshPublicKey`  | For `machine.provider: existing` the pair is yours to set (the orchestrator mints only for hosts it creates)                                                                                                                                                        |
+| `local.runAs`            | `self` \| `root`     | `self`                     | `transport.provider: local` only: run the converge as the user who runs the verbs (a user who can use the container engine), or as root, with the folder `/opt/factory` and hq itself run as root (its containers, networks and files are made by hq's own process) |
+| `local.port`             | port                 | `80`                       | `transport.provider: local` with `ingress.provider: none` only: the port of this machine's loopback the web answers on                                                                                                                                              |
 
 **The host's own firewall.** The cloud firewall sits outside the machine, so it
 says nothing about what a container on it can reach. Over the tailnet,
@@ -257,72 +245,6 @@ answers session tokens only. It uses the credentials your cloud tooling already
 finds (a role, a profile, the environment), and stores none unless you name
 them with `credentialsFrom`. The state bucket, when it is in the same cloud
 account, must be in the same region.
-
-#### A kind cluster on this machine
-
-`machine.provider: kind` (the `kind` profile) makes the host a kind cluster in this machine's container engine, with
-`runtime: kubernetes` and `transport.provider: kube`. Two resources of the host's stack, so `plan host` names
-them and `host down` removes them:
-
-- `kind-<version>`: kind's binary, from its release on GitHub, checked against the SHA-256 the engine pins, kept in
-  the host's folder (`$XDG_DATA_HOME/hq/hosts/<id>/bin`). A newer engine fetches the new one, then removes the old.
-- `hq-<id>`: the cluster, made with the node image the engine pins by digest when no cluster of that name exists.
-  Its kubeconfig is written to the host's folder (`kubeconfig`, context `kind-hq-<id>`); your own
-  `~/.kube/config` is left alone. Its node's web port is published on `127.0.0.1` alone (`kind.port`), and its
-  API server answers on the loopback too.
-
-A cluster of that name that runs another node image or another port is refused, with the command that removes it,
-and never made again behind your back: that would drop every pod on it. Pods on the cluster need the `kubernetes`
-runtime, which is not built in this release: until it is, every verb refuses a `kind` host (`host up`, `host
-images`, `init host --profile kind` and the doctor's checks included), so nothing below runs yet. Once it is
-built, `host images` builds the images on this machine and loads each into the cluster's node. The node's kubelet
-runs only on cgroup v2, so a machine whose container engine reports cgroup v1 is refused before kind is asked anything, and
-`hq doctor --host <id>` then also reads the same cgroup version, and whether the cluster's node runs the pinned
-image.
-
-#### A cluster you already have
-
-`machine.provider: existing` with `runtime: kubernetes` and `transport.provider: kube` (the `kubernetes` profile,
-`hq init host --profile kubernetes --id <id> --context <name> --zone <zone>`) is a cluster that is already there: a
-managed one on any cloud, k3s on a server, a kind cluster of your own. The engine reaches its API with the kubeconfig
-of the machine it runs on (`KUBECONFIG`, else `~/.kube/config`, the context `transport.kube.context` names) and makes
-every object inside the cluster. It creates **no machine, no node pool and no cluster**, and puts nothing outside the
-cluster: `host down` removes only what a stage of this host made (the resource definitions and the gateway's data stay,
-[Pods on a cluster](kubernetes.md#the-gateway)). It needs:
-
-- a context whose user holds a token or a client certificate. A user that signs in by running a program (`aws eks
-get-token`) is refused unless `transport.kube.allowExecPlugins: true` says the engine may run it
-  (`--allow-exec-plugins` writes it);
-- a user that may create namespaces, cluster roles and resource definitions, Deployments, StatefulSets, Services,
-  Secrets, claims and Gateway API routes, on nodes that enforce NetworkPolicy and with a StorageClass for the claims;
-- the images in a registry the cluster pulls from (`image.namespace`): a cluster cannot build them;
-- **DNS**: the host's names are `<pod>.<zone>`, so one wildcard record per zone at the front door's address.
-  Only `dns.provider: manual` is accepted: the address is the load balancer's, which the engine does not read back
-  from the Service yet, so no provider has a record to write. `manual` writes nothing and names the record to make.
-
-How the front door (the proxy's Gateway, in the namespace `<id>-system`) is reached from outside the cluster is the one
-thing a cluster host adds to `ingress`: `ingress.provider` is `none`, and `ingress.cluster` says the rest. The ingresses
-that front a machine's proxy (a tunnel, ports 80 and 443 of the machine) have nothing to front on a cluster, so
-`direct`, `caddy-direct` and `cloudflare-tunnel` are refused with `runtime: kubernetes`.
-
-| Key                                      | Type                         | Default          | Meaning                                                                                                                                                                                                                        |
-| ---------------------------------------- | ---------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `ingress.cluster.loadBalancer`           | boolean                      | `false`          | The front door's Service is a `LoadBalancer`: the cluster's cloud gives it an address (a hostname on some clouds), on 80 and, with `tls`, 443. Absent: a Service inside the cluster, for a load balancer or tunnel of your own |
-| `ingress.cluster.tls.secretName`         | Secret name                  | `hq-tls`         | The `kubernetes.io/tls` Secret of the host's namespace the Gateway's HTTPS listener (443) serves. Without `certManager` it is yours to create there; the engine never writes a certificate                                     |
-| `ingress.cluster.tls.certManager.issuer` | issuer name                  | —                | An issuer the cluster's cert-manager already has. The engine declares one `Certificate` for `*.<zone>` of each of `dns.zones`, kept in `secretName`. A wildcard name needs an issuer that solves DNS-01                        |
-| `ingress.cluster.tls.certManager.kind`   | `cluster-issuer` \| `issuer` | `cluster-issuer` | cert-manager's `ClusterIssuer`, or an `Issuer` of the host's namespace                                                                                                                                                         |
-
-TLS is cert-manager's when the spec names an issuer, and otherwise the Gateway's own certificate: a Secret you made
-(`kubectl -n <id>-system create secret tls hq-tls --cert … --key …`, after `host up` has made the namespace; the
-listener has none until then). The engine installs neither cert-manager nor an issuer and tells a missing one by the
-Certificate that never becomes ready. With no `tls` the front door answers plain HTTP and TLS ends before it.
-
-`hq doctor --host <id>` reads the kubeconfig and the context the way the engine's transport does and refuses what it
-would refuse; it asks the cluster's API nothing. **Experimental, and not built end to end:** the host's objects, the
-front door's exposure and `init host` are built and tested under mocks and against the API's schemas, and no verb
-reaches the cluster yet (`runtime: kubernetes` is not built in this release, so `init host --profile kubernetes`,
-`plan host` and `host up` refuse a cluster host with that reason). A live run on one managed cluster comes before the
-profile loses the label ([Pods on a cluster](kubernetes.md#a-cluster-you-already-have)).
 
 A server you already run (`machine.provider: existing` over `ssh`) may log in as root or as any user with
 passwordless `sudo`. **Experimental:** `machine.provider: existing` has no end-to-end test against a VM of your own, so try `host-up` on a throwaway VM first
@@ -1205,20 +1127,10 @@ What the engine refuses, and why:
 | hosts of one gateway with different buckets, prefixes or keys                                              | They would be separate clusters under one name                              |
 | two gateways on one bucket and prefix                                                                      | They would be one gateway                                                   |
 | a gateway that already holds data, turned into a cluster node                                              | A cluster node cannot start from it                                         |
-| `gateway.remote` or `gateway.cluster` with `runtime: kubernetes`                                           | The gateway of a cluster host runs in that cluster, alone, with one claim   |
 | `tunnelOwner` without `ingress.provider: cloudflare-tunnel`                                                | There is no tunnel to share                                                 |
 | hosts of one gateway naming different `tunnelOwner`s, or a `tunnelOwner` that is not a host of the gateway | They would be separate tunnels under one name                               |
 | a host's `host up` before the tunnel's host                                                                | The tunnel does not exist yet; the message names the host to bring up first |
 | `host down` of the tunnel's host while another host has a server                                           | The other hosts would lose the tunnel                                       |
-
-#### The gateway on a cluster
-
-With `runtime: kubernetes` (the `kind` and `kubernetes` profiles) the same `gateway` block runs the gateway as a
-StatefulSet of one replica in the host's own namespace, with a claim for its data and routes on the host's
-Gateway; [Pods on a cluster](kubernetes.md#the-gateway) says what it becomes. `host down` keeps the claim. The
-objects are declared and tested against the provider's mocks only: no verb calls them yet (`host up` on a cluster
-host waits for the kubernetes converge, which is not built in this release), and sign-in and a pod's agent token
-have not run on a cluster.
 
 #### A gateway on another host
 
@@ -1728,8 +1640,6 @@ against a mock cloud.
 | `machine.provider: custom`                                                                                            | Gone: a program that hands over a machine is `exec` (`#a-machine-a-program-hands-over`) |
 | `machine.provider: aws` without an `aws` block, or `dns.provider: route53` without `route53.hostedZoneId`             | The provider has nowhere to create anything                                             |
 | `dns.provider: route53` without `ingress.provider: direct`                                                            | A wildcard address record cannot point at a tunnel                                      |
-| `ingress.provider` other than `none` with `runtime: kubernetes`                                                       | A cluster's front door is its Gateway; a tunnel or a machine's ports front nothing      |
-| `ingress.cluster` on `runtime: compose`, or `certManager` on a host with no `dns.zones`                               | It is how a cluster's front door is reached, and a certificate needs a name             |
 | `state.orchestrator.region` different from `machine.aws.region`                                                       | One run carries one region                                                              |
 | `ingress.provider: direct` or `caddy-direct` without `machine.firewall.web: true` on a host the engine creates        | Opening 80 and 443 must be a line the owner wrote                                       |
 | `dns.provider: route53` with `ingress.provider: caddy-direct`                                                         | Every name would resolve, so any name could ask for a certificate                       |

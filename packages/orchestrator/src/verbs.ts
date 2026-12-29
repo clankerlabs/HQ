@@ -432,12 +432,11 @@ const INIT = `  init [--dir <repo>] [--name <app>] [--zone <dns zone>] [--profil
                                                    standard's files, its rendered pipelines pinned to --ref (default:
                                                    the release this engine checkout runs) and a
                                                    config declaring it; refuses to overwrite and lists what exists`;
-const INIT_HOST = `  init host --profile docker|kind [--id <id>, default local] [--port <loopback port>] [--state file|ephemeral] [--gateway [--tailnet <tail1234.ts.net>] [--gateway-tag <release tag>] [--managers <login,…>]]
+const INIT_HOST = `  init host --profile docker [--id <id>, default local] [--port <loopback port>] [--state file|ephemeral] [--gateway [--tailnet <tail1234.ts.net>] [--gateway-tag <release tag>] [--managers <login,…>]]
             [--dir <HQ folder, default .hq>]
                                                    Docker on the machine hq runs on: no server, no zone, no key; names
                                                    under localhost, images built on this machine (experimental); the state is
                                                    ephemeral by default where CI is set (the machine ends with the run);
-                                                   kind: a kind cluster \`host up\` makes in that Docker;
                                                    --gateway adds the sign-in (the GitHub App), without it nobody signs in;
                                                    --tailnet serves the gateway and the app to your tailnet over HTTPS (experimental)
   init host --profile ssh|hetzner|aws --id <id> --zone <dns zone> [--dir <HQ folder, default .hq>] [--email <contact>]
@@ -451,17 +450,7 @@ const INIT_HOST = `  init host --profile docker|kind [--id <id>, default local] 
                                                    --managers names who connects the team's apps (setup host: the first of --users)
                                                    --image-namespace writes image.namespace: where your own image pipeline pushes (default: this HQ's GitHub owner, read from origin, with the signer and --private-images)
                                                    --image-signer writes image.signedBy: the repository and branch whose images.yml signs them (acme/hq@main) (required with --image-namespace)
-                                                   --private-images adds image.pull: the images are private, so the host stores a registry read token
-  init host --profile kubernetes --id <id> --context <kubeconfig context> --zone <dns zone> [--dir <HQ folder, default .hq>]
-            [--allow-exec-plugins] [--load-balancer] [--tls-secret <name>] [--cert-issuer <name>]
-            [--state file|s3|r2] [--gateway [--gateway-tag <release tag>] [--managers <login,…>]] [--image-namespace <registry/namespace>] [--private-images]
-                                                   a cluster you already have (any cloud, k3s on a server), reached with
-                                                   your kubeconfig: nothing is created outside it (needs the kubernetes
-                                                   runtime, refused until it is built); --load-balancer gives the front
-                                                   door an address by the cloud; --tls-secret makes the Gateway terminate
-                                                   TLS with that Secret; --cert-issuer lets cert-manager keep it, with an
-                                                   issuer the cluster already has; --allow-exec-plugins lets a context that
-                                                   signs in by running a program do so`;
+                                                   --private-images adds image.pull: the images are private, so the host stores a registry read token`;
 const INIT_FLEET = `  init fleet --host <id> --repo <owner/name>[@<ref>] [--repo …] (--users <login,login,…> | --org <organisation>)
              [--workspace <owner/name>[@<ref>] …] [--default <owner/name>] [--dir <HQ folder, default .hq>]
                                                    write ${FLEET_FILE}, the fleet file of a host that gives each engineer
@@ -524,7 +513,7 @@ const DOCTOR_DIR = `  doctor [--dir <repo> [--stage <stage>]] [--fleet <${FLEET_
                                                    stored, by name, when --stage is given), and across the fleet which state accounts are shared`;
 const DOCTOR = `  doctor [${FLEET_FILE}] [--host <id>] [--strict] [--json]      the SKEW report: engine sha, the caller's pins, base image, gateway tag, host, and this device's key exchange with the pod;
                                                    with --host, also the host's readiness, which probes this machine and the vendor: the checks of its
-                                                   profile (docker or kube, ssh, tailscale, the secrets it reads, one read of the vendor's API), each ok,
+                                                   profile (docker, ssh, tailscale, the secrets it reads, one read of the vendor's API), each ok,
                                                    missing, failed, warning or skip, 10 s per probe, never a billed call; exit 1 on a skew, or on a
                                                    required readiness line that is missing or failed`;
 const FOOTER = `  <id> names hosts/<id>.yml in the HQ folder (or a path to a .yml). The HQ folder is the .hq/ of the repository FACTORY_ROOT names when set, else the
@@ -538,7 +527,7 @@ const S_IMPORT_FROM_ENV = `  secrets import --host <id> --from-env [--map <secre
                                                    gateway (the broker key) that the store does not hold`;
 const VERSION = `  version                                          the engine's release`;
 const WHERE = `  where [--host <id>] [--skip-hosts] [--json]      what this place can do: the container engines (and whether a container
-                                                   starts), the cluster the kubeconfig names, the proxy and CA this
+                                                   starts), the proxy and CA this
                                                    machine runs with, which hosts of egress hosts answer, whether the
                                                    home folder survives and a browser is here; the place to use, and
                                                    the next command. Changes nothing`;

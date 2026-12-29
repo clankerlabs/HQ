@@ -121,9 +121,8 @@ const PULUMI_PLUGIN_HOST = "get.pulumi.com";
 
 /**
  * The engine's provider plugins, read from the packages it depends on; with a host, also its runtime's
- * (Docker and Command where the host's stages declare its containers, Kubernetes on a cluster), and
- * Docker and Command for a host on this machine (its images' stage; a kind cluster's binary and cluster
- * are Command resources).
+ * (Docker and Command where the host's stages declare its containers), and Docker and Command for a host
+ * on this machine (its images' stage).
  */
 export function readProviderPlugins(spec?: HostSpec): ProviderPlugin[] {
   const local = spec !== undefined && machineProvider(spec).onThisMachine;
@@ -179,7 +178,6 @@ function hostImageRefs(spec: HostSpec): { ref: string; why: string }[] {
       ref,
       why: "the ingress",
     })),
-    ...machineProvider(spec).images(spec),
     { ref: EGRESS_IMAGE, why: "a pod's egress proxy" },
     ...[REDIS_IMAGE, REDIS_REST_IMAGE, S3_IMAGE, S3_INIT_IMAGE].map((ref) => ({
       ref,
@@ -251,10 +249,6 @@ export function egressHosts(input: EgressInput): EgressHost[] {
       add(host, why);
   }
 
-  // What the machine's provider fetches on this machine (the kind binary of a kind host).
-  for (const { url, why } of machineProvider(spec).downloads(spec))
-    addUrl(url, why);
-
   // The repositories of the fleet.
   for (const url of input.repositories ?? []) {
     const id = normaliseRepoUrl(url);
@@ -311,8 +305,6 @@ export function egressHosts(input: EgressInput): EgressHost[] {
   if (machineProvider(spec).ownsMachine)
     for (const { url, why } of serverSourceUrls(sources))
       addUrl(url, `${IMAGE_SOURCES_FILE}: ${why}`);
-  for (const { url, why } of runtimeOf(spec).downloads)
-    addUrl(url, `the runtime: ${why}`);
 
   // The engine itself.
   for (const plugin of input.plugins) {

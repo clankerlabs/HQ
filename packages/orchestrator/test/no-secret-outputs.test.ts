@@ -100,13 +100,6 @@ describe("no secret outputs", () => {
         file: "runtime/compose/program.ts",
         line: "envs: secret ? pulumi.secret(envs) : envs,",
       },
-      // A pod's stage on a cluster (runtime/kubernetes/program.ts): every Secret's data is the pod's
-      // secrets (env files, references, files), so the INPUT is secret in the state. The stage
-      // exports names only.
-      {
-        file: "runtime/kubernetes/program.ts",
-        line: "const data = pulumi.secret(args.stringData as Record<string, string>);",
-      },
     ]);
   });
 

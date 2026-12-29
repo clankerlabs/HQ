@@ -61,7 +61,7 @@ export const POD_AUTH_MIDDLEWARE = "pod-auth@file";
 /** gateway's Traefik service, as a pod file references it (declared in `dynamic/gateway.yml`). */
 const GATEWAY_SERVICE_REF = "gateway-svc@file";
 /** The pod-host path prefix gateway answers unauthenticated (its sign-in callback and logout). */
-export const POD_AUTH_PATH_PREFIX = "/.cn/auth/";
+const POD_AUTH_PATH_PREFIX = "/.cn/auth/";
 /** Above every path-routed router (100), so the callback is never swallowed by a `PathRegexp`. */
 export const AUTH_ROUTER_PRIORITY = 1000;
 const AUTH_ROUTER_SUFFIX = "-cn-auth";

@@ -2,7 +2,7 @@
  * The portable pod model (`packages/orchestrator/src/pod/`) has no runtime in it.
  *
  * It is the one description of a pod every runtime renders from: Compose today
- * (`src/runtime/compose/`), Kubernetes and in-place next. The day the model
+ * (`src/runtime/compose/`), in-place next. The day the model
  * imports a runtime, or says something only one runtime understands, the next
  * runtime has to read Compose to learn what a pod is. So:
  *
@@ -14,7 +14,7 @@
  *   - nothing it reaches through value imports, however far, is a runtime
  *     (`src/runtime/`), the infrastructure driver (`src/infra/`, the only code
  *     that runs the infrastructure tool), what that tool declares
- *     (`src/providers/`) or a runtime's client (Docker, Kubernetes, any
+ *     (`src/providers/`) or a runtime's client (Docker, any
  *     `@pulumi/` provider package, a child process);
  *   - no Compose key appears in its code.
  *

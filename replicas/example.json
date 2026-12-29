@@ -56,11 +56,6 @@
       },
       {
         "rule": "hex-digest",
-        "path": "packages/orchestrator/test/runtime-kubernetes.net.test.ts",
-        "reason": "The pinned SHA-256 digests of a tool's release archives and the commit a public schema catalogue is pinned to."
-      },
-      {
-        "rule": "hex-digest",
         "path": "tests/broker-contract.test.ts",
         "reason": "SHA-256 digests of made-up secrets, the expected outputs of the broker's hashing in its contract test."
       },
@@ -430,12 +425,6 @@
         "sha256": "5e6b623545fd9b39a51e9263de35e842002380e51d292c292050a1bb95c58d48",
         "path": "packages/orchestrator/test/infra/state-transfer.test.ts",
         "reason": "A request path of the storage API built from a made-up account id, in a state-transfer test; no secret."
-      },
-      {
-        "rule": "random-literal",
-        "sha256": "44d556fa59b0d5f2b32981eb9a216a1341ec094196fbb93b0e9331ca2d75ca63",
-        "path": "packages/orchestrator/test/runtime-kubernetes.net.test.ts",
-        "reason": "A path of a public schema catalogue pinned to a commit, in a test of the cluster tools."
       },
       {
         "rule": "random-literal",

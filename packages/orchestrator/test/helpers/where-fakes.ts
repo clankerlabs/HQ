@@ -1,10 +1,5 @@
 import type { ExecResult } from "../../src/readiness.js";
-import type {
-  ApiAnswer,
-  HostAnswer,
-  Route,
-  WhereProbes,
-} from "../../src/where.js";
+import type { HostAnswer, Route, WhereProbes } from "../../src/where.js";
 
 /** A program's answer, as a test writes it: `ok("text")`, `fail(1, "stderr")`, or `GONE` (not installed). */
 export const ok = (out: string): ExecResult => ({ code: 0, out, err: "" });
@@ -59,7 +54,6 @@ export interface FakeWorld {
   files?: Record<string, string>;
   /** A host's answer; the default is `answers` directly. */
   hosts?: Record<string, HostAnswer>;
-  api?: Record<string, ApiAnswer>;
 }
 
 export interface Fake extends WhereProbes {
@@ -95,12 +89,6 @@ export function fakeProbes(w: FakeWorld = {}): Fake {
           state: "answers",
           via: route.proxy ? "proxy" : "direct",
         }
-      );
-    },
-    reachApi: async (server, route) => {
-      routes.push(route);
-      return (
-        w.api?.[server] ?? { state: "unreachable", reason: "ECONNREFUSED" }
       );
     },
   };

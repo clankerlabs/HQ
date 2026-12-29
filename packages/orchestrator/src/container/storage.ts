@@ -79,10 +79,6 @@ export async function removePodStorage(
   deps: ContainerDeps,
   o: { repository: string; confirm?: string | undefined },
 ): Promise<StorageRemoval> {
-  if (input.spec.transport.provider === "kube")
-    throw new ActionNeededError(
-      `pod storage remove: host ${input.spec.id} is a cluster, where a repository's storage is its volume claims: delete them there`,
-    );
   // Opened as a sync is: only a person the fleet still allows acts on their pod.
   const { pod, paths, target } = await openPod(input, deps, { verb: "sync" });
   const { project } = pod;

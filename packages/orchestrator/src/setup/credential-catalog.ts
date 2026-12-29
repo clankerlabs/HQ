@@ -61,7 +61,7 @@ function credentialRows(spec: HostSpec): Map<string, Credential> {
   // The root login of the host.
   const keys = [sshSettings(spec).privateKey, sshSettings(spec).publicKey];
   if (spec.transport.provider !== "ssh") {
-    // This machine (transport/local.ts) or a cluster's API (transport/kube.ts): no login, so no key pair.
+    // This machine (transport/local.ts): no login, so no key pair.
   } else if (machineProvider(spec).createsServer) {
     for (const ref of keys)
       put(ref, {

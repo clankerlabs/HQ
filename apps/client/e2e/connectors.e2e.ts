@@ -20,6 +20,8 @@ const WAIT = 30000;
 const PHONE = { width: 390, height: 844 };
 const id = (t: string) => `[data-testid="${t}"]`;
 const CON = 'con_1';
+/** SUGGESTIONS_SHOTS=<folder> keeps a picture of the suggestions. */
+const shot = async (name: string) => void (process.env.SUGGESTIONS_SHOTS && (await page.screenshot({ path: `${process.env.SUGGESTIONS_SHOTS}/${name}.png` })));
 const PATH = `/account/${NAME}/${CON}`;
 
 let h: Harness;
@@ -65,7 +67,6 @@ async function phoneAt(on: Harness, more: { userAgent?: string } = {}) {
     const does = `${route.request().method()} ${at.pathname.split(`/integrations/${NAME}`)[1]}`;
     if (does === 'GET ') return route.fulfill(now.read === 200 ? { json: now.apps } : { status: now.read, json: { error: 'x', code: 'upstream_unavailable' } });
     if (does === 'GET /catalog') return route.fulfill({ json: { entries: [{ id: 'github', name: 'GitHub', description: '', way: 'sign-in' }, { id: 'ghe', name: 'GitHub Enterprise', description: '', way: 'token' }] } });
-    if (does === 'GET /release-checks') return route.fulfill({ json: { on: false, canManage: true, projects: [] } });
     if (does.startsWith('GET /connections/')) return route.fulfill({ json: now.connection });
     now.did.push(does);
     if (does === 'POST /apps') {
@@ -341,7 +342,7 @@ test('the first time on Home: three things, GitHub connected from there, each ti
   assert.equal(await page.locator(id('first-steps')).count(), 0);
 });
 
-test('the first time on Home for a teammate: who to ask for GitHub; an example is put in the message box, and asking ticks the first', async () => {
+test('the first time on Home for a teammate: who to ask for GitHub; an example is asked with one tap, which ticks the first', async () => {
   const team = await startHarness();
   let agent: AgentHandle | undefined;
   try {
@@ -354,8 +355,6 @@ test('the first time on Home for a teammate: who to ask for GitHub; an example i
     await tap('first-step-open-ask');
     await tap('first-steps-example-0');
     await see('channel-title', 'Claude Code');
-    assert.equal(await page.locator(id('composer')).inputValue(), 'Tell me what this project does.');
-    await tap('composer-send');
     await page.locator(id('msg-body')).filter({ hasText: 'what this project does' }).waitFor();
     await page.goto(`${team.appUrl}/`);
     await page.locator(`${id('first-step-ask')}[data-done="true"]`).waitFor();
@@ -376,6 +375,41 @@ test('the first time on Home for a teammate: who to ask for GitHub; an example i
   } finally {
     await context.close();
     await agent?.stop();
+    await team.stop();
+  }
+});
+
+test('an empty conversation suggests what to ask: general lines, then GitHub’s own once it is connected; one tap asks, and they are gone', async () => {
+  const team = await startHarness();
+  try {
+    await phoneAt(team);
+    // Known, and off: what is asked waits for it, and no answer is on its way when the test ends.
+    await (await team.startAgent('ada.pod')).stop();
+    now.apps = hostedApps(['ada'], true, [connector('GitHub', null)]);
+    await page.goto(`${team.appUrl}/`);
+    await tap('first-steps-hide');
+    await see('suggestion-0', 'Tell me what this project does.');
+    await shot('home');
+    assert.deepEqual(await auditPhone(page), []);
+    await page.locator('[data-testid^="agent-"]').first().tap();
+    await see('channel-empty', /Tell me what this project does\./);
+    assert.equal(await page.locator(id('channel-empty')).getByText('waiting for my review').count(), 0);
+    await shot('empty');
+    assert.deepEqual(await auditPhone(page), []);
+    now.apps = hostedApps(['ada'], true, [connector('GitHub', '@ada')]);
+    await page.reload();
+    await see('suggestion-0', 'Show me what is waiting for my review.');
+    await shot('github');
+    assert.deepEqual(await auditPhone(page), []);
+    await tap('suggestion-0');
+    await page.locator(id('msg-body')).filter({ hasText: 'waiting for my review' }).waitFor();
+    assert.equal(await page.locator(id('suggestions')).count(), 0, 'the conversation has begun');
+    await tap('channel-back');
+    await see('suggestion-0', 'Show me what is waiting for my review.');
+    await shot('home-github');
+  } finally {
+    // The page holds a connection open, and stopping waits for it.
+    await context.close();
     await team.stop();
   }
 });

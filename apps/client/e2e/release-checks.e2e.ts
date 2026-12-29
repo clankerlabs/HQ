@@ -1,5 +1,5 @@
-// apps/client/e2e/release-checks.e2e.ts -- the release checks on a phone, against a real gateway and board: offered once
-// GitHub is connected, turned on, GitHub signed in to, and then the tasks a check makes, handed to an agent or declined.
+// apps/client/e2e/release-checks.e2e.ts -- the release checks on a phone, against a real gateway and board: added and
+// connected like any connector, turned on like any schedule, and then the tasks a check makes, handed to an agent or declined.
 // The connectors are the fake of integration.ts; the check itself is the app's own code (gateway's lib/release-check),
 // run here against a made-up GitHub and posting to the address the app was given.
 //
@@ -18,7 +18,7 @@ import { NAME, declared, startFakeIntegration, type FakeIntegration } from './in
 import { auditPhone } from './phone-audit.ts';
 
 interface Check {
-  check(options: { fetch: (url: string, init?: RequestInit) => Promise<Response>; token: string; hq: string; now: number }): Promise<{ suggested: number }>;
+  check(options: { fetch: (url: string, init?: RequestInit) => Promise<Response>; token: string; hq: string; lookAt: number; leaveOut: string[]; now: number }): Promise<{ suggested: number }>;
 }
 const { check } = (await import(path.join(GATEWAY, 'lib', 'release-check', 'check.ts'))) as Check;
 const { now, publicWorld } = (await import(path.join(GATEWAY, 'test', 'fake-releases.mjs'))) as { now: number; publicWorld: () => (url: string) => Response };
@@ -40,16 +40,17 @@ async function look(name: string) {
   if (process.env.RELEASES_SHOTS) await page.screenshot({ path: path.join(process.env.RELEASES_SHOTS, `${n}-${name}.png`) });
   assert.deepEqual(await auditPhone(page), [], name);
 }
-/** The app at the connectors looks once, as its timer or a press of Look now has it do. */
+/** The app at the connectors looks once, as its schedule or a press of Run now has it do. */
 const lookOnce = () => {
   const world = publicWorld();
   const { address, key } = app().accounts.hq!;
   const hq = `${address}/${key}`;
-  return check({ now, token: 't', hq, fetch: async (url, init) => (url === hq ? fetch(url, init) : world(url)) });
+  return check({ now, token: 't', hq, lookAt: 12, leaveOut: [], fetch: async (url, init) => (url === hq ? fetch(url, init) : world(url)) });
 };
 
 before(async () => {
   svc = await startFakeIntegration();
+  svc.state.who = 'ada';
   // The team set GitHub up when it connected it, so nothing of that is asked again.
   svc.state.clients.push({ id: 'ocl_team', clientId: 'team', clientSecret: null, issuer: 'https://prv_github.example', revision: 1 });
   const tools = declared(svc, { manage: true });
@@ -57,7 +58,7 @@ before(async () => {
   await h.startAgent('ada.pod');
   await h.board('ada')('POST', '/messages', { channel: 'general', text: 'Good morning' });
   browser = await launchBrowser(chromium);
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
+  const context = await browser.newContext({ timezoneId: 'America/Sao_Paulo', viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
   await context.addCookies([{ name: 'e2e_user', value: 'ada', url: h.appUrl }]);
   page = await context.newPage();
   page.setDefaultTimeout(WAIT);
@@ -71,37 +72,45 @@ after(async () => {
   await svc?.close();
 });
 
-test('offered beside a connected GitHub, turned on with a channel of its own, and on to GitHub in one go', async () => {
-  await see('releases-line', /release worth taking/);
-  await page.locator(id('releases-line')).scrollIntoViewIfNeeded();
-  await look('offer');
-  await tap('releases-offer');
-  await see('releases-off', /Once a day/);
-  await look('turn-on');
-  const [left] = await Promise.all([page.waitForEvent('framenavigated', (f) => f.url().includes('/finish/')), tap('releases-on')]);
-  assert.match(left.url(), /\/finish\/con_app_made_1_github$/, 'no page of ours in between');
-});
-
-test('back from GitHub the first look starts by itself, and says so', async () => {
-  await page.goto(`${h.appUrl}/account/${NAME}/con_app_made_1_github`);
-  await page.waitForURL(/\/manage\/tools\/releases$/);
-  await see('releases-said', /Looking now/);
-  assert.deepEqual([app().daily, app().ran], [true, 1]);
-  await look('looking');
-  assert.equal((await lookOnce()).suggested, 4);
-  await see('releases-said', /Last looked/);
-  await see('releases-follow', /traefik/);
-  await look('on');
-});
-
-test('what is looked at is a tap, and stays', async () => {
-  const react = page.locator(id('releases-follow-npm:react'));
-  assert.equal(await react.isChecked(), true);
-  await react.tap();
-  await page.waitForFunction((t) => !(document.querySelector(t) as HTMLInputElement).disabled, id('releases-follow-npm:react'));
+test('a connector like the others: one of GitHub’s suggestions adds it, says whose account it takes, and goes on to GitHub', async () => {
+  await tap(`connectors-all-${NAME}`);
+  await see('app-pick-release-checks', /release worth taking/);
+  await look('catalog');
+  await tap('app-pick-github');
+  await page.waitForURL(/\/account\/tools\/con_/);
+  const connection = page.url().split('/').at(-1);
+  await fetch(`${svc.url}/finish/${connection}`);
   await page.reload();
-  await see('releases-follow');
-  assert.equal(await react.isChecked(), false);
+  await page.waitForURL(/\/manage\/tools\/apps\//);
+  await see('manage-account', /Connected as/);
+  await look('github');
+  // Where most people meet it: the conversation with their agent, still empty, now has GitHub's lines.
+  // The suggestions are of the team's own connectors: the fake is said to be those.
+  await page.context().route('**/connect', async (route) => {
+    const response = await route.fetch();
+    const { servers } = (await response.json()) as { servers: object[] };
+    await route.fulfill({ response, json: { servers: servers.map((row) => ({ ...row, hosted: true })) } });
+  });
+  await page.goto(`${h.appUrl}/boards/${h.boardName}/c/agents/ada/pod`);
+  await see('suggestion-0', /waiting for my review/);
+  await look('suggested');
+  await tap('suggestion-add');
+  await see('account-whose', /by itself/);
+  await page.getByText('Connect your own GitHub account.').waitFor();
+  await look('connect');
+  const [left] = await Promise.all([page.waitForEvent('framenavigated', (f) => f.url().includes('/finish/')), tap('account-signin')]);
+  assert.match(left.url(), /\/finish\/con_app_made_1_github$/);
+});
+
+test('back from GitHub it is on and has looked once: nothing more to press', async () => {
+  await page.goto(`${h.appUrl}/account/${NAME}/con_app_made_1_github`);
+  await page.waitForURL(/\/manage\/tools\/apps\/app_made_1$/);
+  await see('manage-account', /Connected as ada/);
+  assert.equal(await page.locator('[data-testid^="account-remove-"]').count(), 1, 'the key it writes tasks with is not an account of anybody');
+  await see('schedule-makeTasksForReleases', /Make tasks for releases[\s\S]*Every day at 02:12/);
+  assert.deepEqual([app().schedule.settings?.enabled, app().ran], [true, 1]);
+  await look('on');
+  assert.equal((await lookOnce()).suggested, 4);
 });
 
 test('the suggestions are tasks: one is declined, one is handed to my agent in its own thread', async () => {
@@ -123,10 +132,15 @@ test('the suggestions are tasks: one is declined, one is handed to my agent in i
   assert.match(JSON.stringify(thread), /please look at this release/);
 });
 
-test('turned off, it is offered again', async () => {
-  await page.goto(`${h.appUrl}/manage/${NAME}/releases`);
-  await tap('releases-turn-off');
-  await tap('releases-turn-off-yes');
-  await see('releases-line', /release worth taking/);
+test('removed like the others, and the tasks stay', async () => {
+  await page.goto(`${h.appUrl}/settings`);
+  await see('connector-said-app_made_1', 'Connected as ada');
+  await tap('connector-open-app_made_1');
+  await tap('manage-remove');
+  await tap('manage-remove-yes');
+  await page.locator(id('connector-app_made_1')).waitFor({ state: 'detached' });
+  await see(`connectors-${NAME}`);
   assert.equal(svc.state.managed.made.length, 0);
+  const { tasks } = (await h.board('ada')('GET', '/tasks?channel=releases')).data as unknown as { tasks: unknown[] };
+  assert.ok(tasks.length > 0);
 });

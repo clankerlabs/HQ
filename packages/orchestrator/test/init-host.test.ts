@@ -332,7 +332,7 @@ describe("orchestrator init host", () => {
         email: "a@b.example",
         port: "8080",
       }).errors,
-    ).toContain("--port belongs to --profile docker or kind");
+    ).toContain("--port belongs to --profile docker");
   });
 
   it("docker: --id names the host instead (a second person's computer in the same HQ)", () => {
@@ -344,20 +344,6 @@ describe("orchestrator init host", () => {
     expect(initHost({ dir, profile: "docker" }).errors[0]).toContain(
       "refusing to overwrite: hosts/local.yml",
     );
-  });
-
-  it("kind and kubernetes are profiles, refused with the reason until pods on a cluster are built; nothing is written", () => {
-    for (const profile of ["kind", "kubernetes"]) {
-      const dir = tmp();
-      const r = initHost({ dir, profile, id: "c", zone: "dev.example.com" });
-      expect(r.ok).toBe(false);
-      expect(r.errors).toHaveLength(1);
-      expect(r.errors[0]).toContain(
-        `--profile ${profile}: pods on a cluster (\`runtime: kubernetes\`) are not built in this release`,
-      );
-      expect(r.errors[0]).toContain("`--profile docker`");
-      expect(fs.existsSync(path.join(dir, "hosts"))).toBe(false);
-    }
   });
 
   it("docker's state: file on a person's machine, ephemeral where CI is set, either by --state, nothing else", () => {

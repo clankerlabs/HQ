@@ -22,7 +22,7 @@ export function managedState() {
     scheduled: [],
     /** An app cannot say what it declares before its account is there. */
     undeclared: false,
-    /** Apps made from their files: {id, name, files, deployed, accounts: {requirement: fields}, daily, ran}. */
+    /** Apps made from their files: {id, name, files, deployed, accounts: {requirement: fields}, schedule, ran}. */
     made: [],
     hooks: [],
     config: {},
@@ -64,7 +64,7 @@ export const madeOf = (m) => ({
 function madeApi(m, { method, path, body, manager, base }) {
   if (method === "POST" && path === "/apps") {
     if (!manager) return refused(403, "Forbidden");
-    m.made.push({ id: `app_made_${m.made.length + 1}`, name: body.name, files: body.files, deployed: false, accounts: {}, daily: false, ran: 0 });
+    m.made.push({ id: `app_made_${m.made.length + 1}`, name: body.name, files: body.files, deployed: false, accounts: {}, schedule: { name: "makeTasksForReleases", scope: "app", timing: { kind: "cron", calendar: { expression: "12 5 * * *", timezone: "UTC" } }, settings: null }, ran: 0 });
     return [200, madeApp(m.made.at(-1))];
   }
   const c = /^\/connections\/con_(app_made_\d+)_(github|hq)(\/submit|\/oauth\/start)?$/.exec(path);
@@ -89,11 +89,13 @@ function madeApi(m, { method, path, body, manager, base }) {
   }
   const connecting = /^\/accounts\/app\/(github|hq)\/connections$/.exec(rest);
   if (connecting) return [200, connection(connecting[1])];
-  if (rest.startsWith("/schedules/daily")) {
-    // A real one refuses both until every account of the app is there.
-    if (!app.accounts.github || !app.accounts.hq) return refused(409, "AccountRequired");
-    if (method === "PATCH") app.daily = body.enabled && body.scope === "app";
-    else if (!app.daily) return refused(404, "ScheduleNotFound");
+  if (rest.startsWith("/webhook")) return [200, []];
+  if (/^\/(schedules|workflow)/.test(rest) && !(app.accounts.github && app.accounts.hq)) return refused(409, "AccountRequired");
+  if (rest === "/schedules/definitions") return [200, [app.schedule]];
+  if (rest === "/workflows") return [200, [{ name: "Release checks", description: "Looks for new releases.", inputSchema: { type: "object", properties: {} } }]];
+  if (rest.startsWith("/schedules/makeTasksForReleases")) {
+    if (method === "PATCH" && body.scope === "app") app.schedule.settings = { id: `sch_${app.id}`, enabled: body.enabled, nextAt: new Date(Date.now() + 15 * 3_600_000).toISOString() };
+    else if (!app.schedule.settings?.enabled) return refused(404, "ScheduleNotFound");
     else app.ran += 1;
     return [200, {}];
   }

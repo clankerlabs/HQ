@@ -28,7 +28,7 @@ export interface FakeIntegration {
   calls: Call[];
   exchanges: Record<string, string>[];
   runs: Map<string, { id: string; workflow: string; status: string }>;
-  state: { role: string; refuse: Record<string, { status: number; code: string }>; auth: Record<string, unknown>; clients: { id?: string; issuer?: string; revision?: number; clientId: string; clientSecret: string | null }[]; managed: { made: { id: string; daily: boolean; ran: number; accounts: { hq?: { address: string; key: string } } }[]; files: { content: string }[]; hooks: { id: string; status: string }[]; groups: { name: string; memberIds: string[] }[]; access: Map<string, { audience: { kind: string } }> } };
+  state: { who?: string; role: string; refuse: Record<string, { status: number; code: string }>; auth: Record<string, unknown>; clients: { id?: string; issuer?: string; revision?: number; clientId: string; clientSecret: string | null }[]; managed: { made: { id: string; schedule: { settings: { enabled: boolean } | null }; ran: number; accounts: { hq?: { address: string; key: string } } }[]; files: { content: string }[]; hooks: { id: string; status: string }[]; groups: { name: string; memberIds: string[] }[]; access: Map<string, { audience: { kind: string } }> } };
   entry(options: { name: string; label: string; manage?: true }): Record<string, unknown>;
   close(): Promise<void>;
 }

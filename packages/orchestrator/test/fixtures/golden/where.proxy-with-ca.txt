@@ -1,7 +1,6 @@
 this machine: linux x64 (ubuntu 24.04), images are built for amd64
   docker 29.10.0: answers, rootful, cgroup v1, compose 2.40.3; started a container (busybox:1.37)
   podman: not installed
-kubernetes: no kubeconfig: /root/.kube/config does not exist
 egress: proxy http://127.0.0.1:34127 (HTTPS_PROXY), on this machine's loopback, with a NO_PROXY; CA file /root/.ccr/ca-bundle.crt (SSL_CERT_FILE)
   hosts of `local` (the host `hq init host --profile docker` writes): 1 of 2 answer
     cdn.playwright.dev: the proxy refused it (HTTP 403)
@@ -19,5 +18,3 @@ to know:
   - no browser here, since claude-code-cloud is a sandbox with no screen of its own: the GitHub App's link opens on any other device, and its sealed code comes back here
 the other places:
   docker: fits, Docker 29.10.0 with compose 2.40.3 started a container (busybox:1.37)
-  kind: not-here, a kind node's kubelet runs only on cgroup v2, and Docker here is on cgroup v1
-  kubernetes: not-here, no kubeconfig: /root/.kube/config does not exist

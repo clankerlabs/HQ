@@ -22,10 +22,7 @@ export type Arch = "amd64" | "arm64";
 
 /**
  * One line of the doctor's readiness section:
- *   engine     the container engine on this machine (Docker or Podman) answers, with its compose (for kind: on cgroup v2)
- *   kube       the host's cluster: kind's node runs in this machine's Docker (a skip line until `host up`
- *              makes it); a cluster from your kubeconfig has its file and context (read from disk, nothing
- *              asked of the API)
+ *   engine     the container engine on this machine (Docker or Podman) answers, with its compose
  *   arch       this machine's processor is one the images are built for
  *   ssh        the ssh client is here, and a server you run answers on port 22
  *   tailscale  this machine's Tailscale client is installed and connected
@@ -34,7 +31,6 @@ export type Arch = "amd64" | "arm64";
  */
 export const READINESS_CHECKS = [
   "engine",
-  "kube",
   "arch",
   "ssh",
   "tailscale",
@@ -71,7 +67,7 @@ export interface Profile {
 /** The images are one multi-arch index per tag (`images.yml` builds each platform on a runner of its own). */
 const ALL_ARCH: readonly Arch[] = ["amd64", "arm64"];
 
-/** The six, in the order a person is offered them. */
+/** The four, in the order a person is offered them. */
 export const PROFILES = [
   {
     id: "docker",
@@ -89,21 +85,6 @@ export const PROFILES = [
     checks: ["engine", "arch", "tailscale", "secrets"],
   },
   {
-    id: "kind",
-    summary: "a kind cluster HQ makes on the machine hq runs on",
-    machine: ["kind"],
-    runtime: "kubernetes",
-    transport: "kube",
-    features: {
-      gateway: "optional",
-      tailnet: "no",
-      podRun: "no",
-      gpu: "no",
-      arch: ALL_ARCH,
-    },
-    checks: ["engine", "kube", "arch", "tailscale", "secrets"],
-  },
-  {
     id: "ssh",
     summary:
       "a server you already have, reached over ssh (or one a program of yours hands over, `machine.provider: exec`)",
@@ -118,21 +99,6 @@ export const PROFILES = [
       arch: ALL_ARCH,
     },
     checks: ["ssh", "tailscale", "secrets"],
-  },
-  {
-    id: "kubernetes",
-    summary: "a cluster from your kubeconfig",
-    machine: ["existing"],
-    runtime: "kubernetes",
-    transport: "kube",
-    features: {
-      gateway: "optional",
-      tailnet: "no",
-      podRun: "no",
-      gpu: "no",
-      arch: ALL_ARCH,
-    },
-    checks: ["kube", "tailscale", "secrets"],
   },
   {
     id: "hetzner",
@@ -184,7 +150,7 @@ type Shape = {
 
 /**
  * The profiles a host spec is: the ones whose shape it has. Empty means no profile (the schema refuses such a
- * spec). Each spec is one profile's shape: `kind` is the one whose machine is `kind`.
+ * spec). Each spec is one profile's shape.
  */
 export function profilesOf(spec: Shape): Profile[] {
   const key = shapeKey(

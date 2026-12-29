@@ -5,7 +5,7 @@
  * a vendor's name in a conditional anywhere else is a hole in that seam, and the
  * day a second cloud arrives it is the line that silently treats it as the first.
  *
- * And the RUNTIME (how pods run: compose, kubernetes, in-place): only
+ * And the RUNTIME (how pods run: compose, in-place): only
  * `src/runtime/` reads `runtime` and compares it with a value; every other file
  * asks the runtime seam.
  *

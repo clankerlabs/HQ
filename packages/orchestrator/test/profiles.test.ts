@@ -55,9 +55,6 @@ describe("the profile table", () => {
       expect(r.out).toContain(`doctor --host checks: ${p.checks.join(", ")}`);
     }
     expect(r.out).toContain(
-      "kind: a kind cluster HQ makes on the machine hq runs on (not built in this release)",
-    );
-    expect(r.out).toContain(
       "docker: Docker on the machine hq runs on\n  machine existing, runtime compose, transport local\n  gateway yes, tailnet no, pod run yes, gpu no, arch amd64, arm64",
     );
   });
@@ -97,7 +94,6 @@ describe("the profile table", () => {
     expect(of("examples/.hq/hosts/docker.yml")).toEqual(["docker"]);
     expect(of("examples/.hq/hosts/ssh.yml")).toEqual(["ssh"]);
     expect(of("examples/.hq/hosts/aws.yml")).toEqual(["aws"]);
-    expect(of("examples/.hq/hosts/kubernetes.yml")).toEqual(["kubernetes"]);
     expect(of("examples/.hq/hosts/custom.yml")).toEqual(["ssh"]);
     expect(of("examples/.hq/hosts/acme.yml")).toEqual(["hetzner"]);
     for (const f of fs.readdirSync(path.join(REPO_ROOT, "examples/.hq/hosts")))

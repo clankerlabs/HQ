@@ -25,7 +25,7 @@ import {
 
 /**
  * `where`: the facts of a place, and the recommendation they give. The four reports below are GOLDENS, one
- * place each (Docker, no runtime, a cluster only, a proxy with its CA): a change to a word of one is a
+ * place each (Docker, no runtime, a Mac with no engine, a proxy with its CA): a change to a word of one is a
  * deliberate fixture update, UPDATE_GOLDEN=1 pnpm exec jest where. The rest are one behaviour each.
  */
 
@@ -53,19 +53,6 @@ const PROXY_CANARY = "PROXY-PASSWORD-LEAK-CANARY";
 const PROXY_SECRET = "secret-pass";
 
 describe("the four places, as golden reports", () => {
-  const KUBECONFIG = [
-    "current-context: prod",
-    "contexts:",
-    "  - name: prod",
-    "    context: { cluster: prod-cluster, user: me }",
-    "clusters:",
-    "  - name: prod-cluster",
-    "    cluster: { server: 'https://203.0.113.7:6443' }",
-    "users:",
-    "  - name: me",
-    "    user: { token: KUBE-TOKEN-LEAK-CANARY }",
-  ].join("\n");
-
   const places: [string, FakeWorld, WhereInput["hosts"]][] = [
     [
       "docker",
@@ -88,15 +75,9 @@ describe("the four places, as golden reports", () => {
       withHosts,
     ],
     [
-      "kube-only",
+      "mac-no-engine",
       {
         env: { HOME: "/home/dev", DISPLAY: ":0" },
-        files: {
-          "/home/dev/.kube/config": KUBECONFIG,
-        },
-        api: {
-          "https://203.0.113.7:6443": { state: "answers", status: 401 },
-        },
         platform: "darwin",
         arch: "arm64",
       },
@@ -141,12 +122,8 @@ describe("the four places, as golden reports", () => {
       if (process.env.UPDATE_GOLDEN) fs.writeFileSync(file, body);
       expect(body).toBe(fs.readFileSync(file, "utf8"));
     }
-    // No credential of a proxy, a kubeconfig or a CA reaches a report.
-    for (const canary of [
-      PROXY_CANARY,
-      "KUBE-TOKEN-LEAK-CANARY",
-      "CA-BODY-LEAK-CANARY",
-    ]) {
+    // No credential of a proxy or a CA reaches a report.
+    for (const canary of [PROXY_CANARY, "CA-BODY-LEAK-CANARY"]) {
       expect(json).not.toContain(canary);
       expect(text).not.toContain(canary);
     }
@@ -385,33 +362,6 @@ describe("the container engines", () => {
 });
 
 describe("the places", () => {
-  it("offers kind where Docker runs on cgroup v2, and says this release does not build it", async () => {
-    const world: FakeWorld = {
-      script: {
-        ...DOCKER_RUNS,
-        "docker info --format {{json .}}": ok(dockerInfo({ cgroup: "2" })),
-      },
-    };
-    expect(await optionOf(world, "kind")).toMatchObject({
-      status: "not-built",
-      reason: expect.stringContaining("not built in this release"),
-    });
-    expect((await placeOf(world)).place).toBe("docker");
-  });
-
-  it("refuses kind on cgroup v1, with the reason", async () => {
-    const world: FakeWorld = {
-      script: {
-        ...DOCKER_RUNS,
-        "docker info --format {{json .}}": ok(dockerInfo({ cgroup: "1" })),
-      },
-    };
-    expect(await optionOf(world, "kind")).toMatchObject({
-      status: "not-here",
-      reason: expect.stringContaining("cgroup v2"),
-    });
-  });
-
   it("recommends the sandbox's setup only where apt is", async () => {
     const world: FakeWorld = { files: {} };
     expect(await optionOf(world, "in-place")).toMatchObject({
@@ -445,83 +395,6 @@ describe("the places", () => {
         ),
       ).toEqual([]);
     }
-  });
-});
-
-describe("the cluster", () => {
-  const config = (extra = "") =>
-    [
-      "current-context: a",
-      "contexts: [{ name: a, context: { cluster: c1 } }]",
-      "clusters: [{ name: c1, cluster: { server: 'https://k.example:6443/base' } }]",
-      extra,
-    ].join("\n");
-
-  it("asks the context's server anonymously, by its origin, and says what answered", async () => {
-    const probes = fakeProbes({
-      env: { HOME: "/h" },
-      files: { "/h/.kube/config": config() },
-      api: { "https://k.example:6443": { state: "answers", status: 200 } },
-    });
-    const r = await gatherWhere({ probes, hosts: { skipped: "t" } });
-    expect(r.kubernetes).toEqual({
-      status: "reachable",
-      file: "/h/.kube/config",
-      context: "a",
-      server: "https://k.example:6443",
-      answered: 200,
-    });
-  });
-
-  it("merges the files of KUBECONFIG as kubectl does", async () => {
-    const probes = fakeProbes({
-      env: { KUBECONFIG: "/a:/b" },
-      files: {
-        "/a": "clusters: [{ name: c1, cluster: { server: 'https://k.example:6443' } }]",
-        "/b": "current-context: a\ncontexts: [{ name: a, context: { cluster: c1 } }]",
-      },
-      api: { "https://k.example:6443": { state: "answers", status: 403 } },
-    });
-    expect(
-      (await gatherWhere({ probes, hosts: { skipped: "t" } })).kubernetes,
-    ).toMatchObject({ status: "reachable", file: "/a", answered: 403 });
-  });
-
-  it.each([
-    ["no file", {}, { KUBECONFIG: "/nope" }, "none"],
-    ["not YAML", { "/k": "a: [" }, { KUBECONFIG: "/k" }, "unreadable"],
-    [
-      "no current context",
-      { "/k": "contexts: []" },
-      { KUBECONFIG: "/k" },
-      "unreadable",
-    ],
-    [
-      "a context with no cluster",
-      { "/k": "current-context: a\ncontexts: [{ name: a }]" },
-      { KUBECONFIG: "/k" },
-      "unreadable",
-    ],
-    ["no answer", { "/k": config() }, { KUBECONFIG: "/k" }, "unreachable"],
-  ])("%s", async (_name, files, env, status) => {
-    const r = await gather({ files: files as Record<string, string>, env });
-    expect(r.kubernetes.status).toBe(status);
-  });
-
-  it("reaches the API by the same route the engine takes: the proxy and the CA of its environment", async () => {
-    const probes = fakeProbes({
-      env: {
-        KUBECONFIG: "/k",
-        HTTPS_PROXY: "http://p.example:3128",
-        SSL_CERT_FILE: "/ca.pem",
-      },
-      files: { "/k": config(), "/ca.pem": "x" },
-    });
-    await gatherWhere({ probes, hosts: { skipped: "t" } });
-    expect(probes.routes).toContainEqual({
-      proxy: "http://p.example:3128",
-      caFile: "/ca.pem",
-    });
   });
 });
 

@@ -4,18 +4,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { check } from "../lib/release-check/check.ts";
 import { affected, filesToRead, fixedIn, highlights, imagesOf, locked, projectOf, releasedBy, repositoryOf, usesOf, worthTaking } from "../lib/release-check/rules.ts";
-import { HOOK_BODY_MAX_BYTES } from "../src/hooks.js";
 import { FILES, RELEASES, now, publicWorld } from "./fake-releases.mjs";
 
 const HQ = "https://hq.test/hooks/ws~h1/secret";
-/** Runs a check against the made-up world; `follow` is what HQ answers. */
-async function run({ follow = (found) => found.map((f) => f.key), projects = ["acme/shop", "acme/site"], world = publicWorld() } = {}) {
+/** Runs a check against the made-up world; HQ makes a task of all it is told. */
+async function run({ lookAt = 12, leaveOut = [], projects = ["acme/shop", "acme/site"], world = publicWorld() } = {}) {
   const told = [];
   const sent = [];
   const result = await check({
     now,
     token: "stand-in",
     hq: HQ,
+    lookAt,
+    leaveOut,
     fetch: async (url, init) => {
       if (url !== HQ) {
         sent.push({ url, auth: init?.headers?.authorization });
@@ -23,29 +24,15 @@ async function run({ follow = (found) => found.map((f) => f.key), projects = ["a
       }
       const body = JSON.parse(init.body);
       told.push(body);
-      return Response.json(body.found ? { follow: follow(body.found) } : Object.keys(body).length ? {} : { projects });
+      return Response.json(Object.keys(body).length ? { task: "m1" } : { projects });
     },
   }).catch((e) => e);
-  return { result, told, sent, found: told.find((b) => b.found)?.found, suggestions: told.flatMap((b) => b.suggestion ?? []) };
+  return { result, sent, suggestions: told.flatMap((b) => b.suggestion ?? []) };
 }
 
-test("it finds what the projects run, by their lockfiles, and leaves tests and moving tags out", async () => {
-  const { found } = await run();
-  assert.deepEqual(Object.fromEntries(found.map((f) => [f.key, `${f.version} ${f.projects.join("+")}`])), {
-    "image:caddy": "2.10.2 site",
-    "image:postgres": "17.2.0 shop",
-    "image:traefik": "3.3.7 shop",
-    "npm:react": "19.0.0 shop+site",
-    "npm:@acme/kit": "2.1.0 shop",
-    "npm:parser": "1.4.0 shop",
-    "npm:react-dom": "19.0.0 shop",
-  });
-  assert.ok(found[0].key.startsWith("image:") && found[3].key === "npm:react", "images first, then what most projects need");
-});
-
 test("it suggests what adds something or is a security fix, security first, and packages of one release together", async () => {
-  const { result, suggestions, told } = await run();
-  assert.deepEqual(result, { found: 7, suggested: 4 });
+  const { result, suggestions } = await run();
+  assert.deepEqual(result, { found: 7, suggested: 4, tasks: 4, problems: [] });
   assert.deepEqual(suggestions.map((s) => [s.key, s.also, s.from, s.to, s.security.length]), [
     ["image:traefik", [], "3.3.7", "3.8.3", 1],
     ["npm:parser", [], "1.4.0", "1.4.2", 1],
@@ -55,12 +42,18 @@ test("it suggests what adds something or is a security fix, security first, and 
   assert.deepEqual(suggestions[0].adds.slice(0, 2), ["docker: Add health checks to the Docker provider", "k8s: Support Gateway API v1.7"]);
   assert.deepEqual(suggestions[2].adds, ["Activity: a new way to hide and restore the UI and internal state of its children"]);
   assert.equal(suggestions[1].url, "https://github.com/acme/parser/releases/tag/v1.4.2");
-  assert.deepEqual(told.at(-1), { done: true, problems: [] });
+  assert.deepEqual([suggestions[0].projects, suggestions[2].projects], [["shop"], ["shop", "site"]]);
 });
 
-test("what is not followed is still watched for security, and for nothing else", async () => {
-  const { suggestions } = await run({ follow: () => [] });
-  assert.deepEqual(suggestions.map((s) => [s.key, s.to, s.adds.length]), [["image:traefik", "3.6.1", 0], ["npm:parser", "1.4.2", 0]]);
+test("only so many are looked at, images first and then what most projects need; security is watched for all", async () => {
+  const keys = async (options) => (await run(options)).suggestions.map((s) => `${s.key} ${s.to} ${s.adds.length}`);
+  assert.deepEqual(await keys({ lookAt: 0 }), ["image:traefik 3.6.1 0", "npm:parser 1.4.2 0"]);
+  assert.deepEqual(await keys({ lookAt: 4 }), ["image:traefik 3.8.3 3", "npm:parser 1.4.2 0", "npm:react 19.1.0 1"]);
+});
+
+test("a name that is left out gets no features suggested, and its security fixes all the same", async () => {
+  const { suggestions } = await run({ leaveOut: ["traefik", "react", "react-dom"] });
+  assert.deepEqual(suggestions.map((s) => [s.key, s.to]), [["npm:parser", "1.4.2"], ["image:traefik", "3.6.1"], ["npm:@acme/kit", "2.2.0"]]);
 });
 
 test("the GitHub account goes to GitHub and nowhere else", async () => {
@@ -69,30 +62,15 @@ test("the GitHub account goes to GitHub and nowhere else", async () => {
 });
 
 test("a project the account cannot read is named, and the others are still looked at", async () => {
-  const { told, found } = await run({ projects: ["acme/site", "acme/gone"] });
-  assert.equal(found.length, 2);
-  assert.deepEqual(told.at(-1).problems, ["acme/gone could not be read with this GitHub account"]);
-});
-
-test("what a large team uses is told in one call that HQ takes", async () => {
-  const projects = Array.from({ length: 20 }, (_, i) => `acme/a-project-with-quite-a-long-name-number-${i}`);
-  const pkg = JSON.stringify({ dependencies: Object.fromEntries(Array.from({ length: 80 }, (_, i) => [`@a-long-scope-name/a-package-with-a-long-name-${i}`, "^1.0.0"])) });
-  const world = async (url) => {
-    const { pathname } = new URL(url);
-    if (pathname.endsWith("/git/trees/HEAD")) return Response.json({ tree: [{ path: "package.json", type: "blob", size: pkg.length }] });
-    return pathname.endsWith("/contents/package.json") ? new Response(pkg) : new Response("{}", { status: 404 });
-  };
-  const { told, found } = await run({ projects, world });
-  assert.ok(found.length > 20, `${found.length} told`);
-  for (const body of told) assert.ok(JSON.stringify(body).length <= HOOK_BODY_MAX_BYTES);
-  assert.deepEqual(told.at(-1), { done: true, problems: [] });
+  const { result } = await run({ projects: ["acme/site", "acme/gone"] });
+  assert.equal(result.found, 2);
+  assert.deepEqual(result.problems, ["acme/gone could not be read with this GitHub account"]);
 });
 
 test("a check that breaks off says why, and never that there is nothing new", async () => {
   const world = publicWorld();
-  const { result, told } = await run({ world: (url) => (url.includes("/advisories") ? new Response("{}", { status: 403 }) : world(url)) });
+  const { result } = await run({ world: (url) => (url.includes("/advisories") ? new Response("{}", { status: 403 }) : world(url)) });
   assert.match(result.message, /GitHub answered 403/);
-  assert.deepEqual(told.at(-1), { done: true, problems: ["GitHub answered 403"] });
 });
 
 test("versions installed, as four kinds of lockfile say them", () => {

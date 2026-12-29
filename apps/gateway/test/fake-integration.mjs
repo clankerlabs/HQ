@@ -60,7 +60,7 @@ export async function startFakeIntegration() {
     const account = accounts.get(`acc_${entry.id}`);
     return { ...JSON.parse(JSON.stringify(CONTRACT.connectionPending).replaceAll("github", entry.id).replaceAll("GitHub", entry.name)), ...(state.auth[entry.id] ? { provider: { id: `prv_${entry.id}`, definition: { name: entry.name, auth: state.auth[entry.id] } } } : {}), id, url: `${base}/finish/${id}`, state: account ? { status: "completed", account } : { status: "pending" } };
   };
-  const connect = (entry) => accounts.set(`acc_${entry.id}`, { ...CONTRACT.inventory.accounts[0], id: `acc_${entry.id}`, provider: `prv_${entry.id}`, label: `me at ${entry.name}` });
+  const connect = (entry) => accounts.set(`acc_${entry.id}`, { ...CONTRACT.inventory.accounts[0], id: `acc_${entry.id}`, provider: `prv_${entry.id}`, label: state.who ?? `me at ${entry.name}` });
 
   /** The API below `/organizations/<org>`: [status, body]. */
   function api(method, path, query, body) {

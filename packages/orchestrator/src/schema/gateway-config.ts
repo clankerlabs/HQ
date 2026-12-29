@@ -124,6 +124,8 @@ export const TOOLS_IMAGE =
 /** Its container's name on the shared network, and the port it answers on. */
 export const TOOLS_CONTAINER = "tools";
 export const TOOLS_PORT = 4400;
+/** All of its state (host/docker-compose.tools.yml). */
+export const TOOLS_DATA_VOLUME = "tools_data";
 /** The integration's name in the gateway, which no entry of the fleet's `integrations` may take. */
 export const TOOLS_INTEGRATION = "tools";
 

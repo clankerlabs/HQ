@@ -417,10 +417,11 @@ of the other boards: `GET /auth/config` and the route list answer a guest as the
 All of the gateway's state is under one directory, `/data` in its container, kept in the volume
 `gateway_gateway-data` of the compose project `gateway`: the database files of the workspaces, of the sign-ins
 and of the boards (one SQLite file for each workspace, one for each board with its messages, files and
-schedules, and one for the list of boards).
+schedules, and one for the list of boards). A host with a tools server (`gateway.tools`) keeps the connected
+accounts, the connectors and the automations beside it, in the volume `tools_data`.
 
-Two verbs copy it, through the same runner as every host verb, so they work on a host that is this machine and
-on a server alike:
+Two verbs copy both, in one archive, through the same runner as every host verb, so they work on a host that is
+this machine and on a server alike:
 
 ```bash
 hq gateway backup --host <id>
@@ -429,8 +430,8 @@ hq gateway restore --host <id> --file gateway-<id>-<time>.tar.gz
 
 `gateway backup` writes a new file in the current folder (`--file` names another; an existing file is never
 written over), readable by you alone, and says what it holds: how many workspaces, boards and people signed
-in. The archive holds every sign-in and the boards' contents: keep it where only you can read it, and keep a
-copy off the host.
+in, and how many connectors. The archive holds every sign-in, the boards' contents and the connected accounts with
+the key that opens them: keep it where only you can read it, and keep a copy off the host.
 
 `gateway restore` puts an archive in place of the gateway's data, on the host it came from or on another, then
 starts the gateway and waits up to 90 seconds for its health check. A gateway that already holds data (a
@@ -448,38 +449,45 @@ and the hooks are made again, with new URLs. A credential replaced or disconnect
 service, because that gateway cannot read it: revoke it at the service where it matters. Both verbs say how
 many connected services and hooks the archive holds.
 
+The tools server's data goes back only on a host whose `gateway.host` is the same name and which holds the same
+`GATEWAY_TOOLS_SECRET`: its people are named after the gateway, and it recognizes the gateway by that secret. On
+any other host, or on one without a tools server, the gateway's own data is restored, the tools server there is
+left as it was, and the verb says what was left out and why. The secret is kept in the host's store ([Which
+secrets a host needs](hosts.md#which-secrets-a-host-needs)), not on the server, so a server brought up again
+from the same host spec and store takes the whole archive. `hq host move` copies the secret to the second host
+for you.
+
 The archive crosses the runner as text beside its SHA-256 and length. `gateway backup` writes nothing when the
 archive that arrived does not match them or does not unpack, and `gateway restore` checks the same on the host
 before it stops the gateway; run it again. Both need a gateway image that has the copy commands: on a host whose
 gateway image is older than them, they stop nothing and say to run `hq host converge --host <id>` first, which
 rolls out a current gateway.
 
-Both stop the gateway while they read or write its data, because the files are live databases, and start it
-again whatever happens, and agents reconnect on their own. After a backup it is back in a few seconds; a restore
-waits for its health check, which took between 10 and 70 seconds where it ran. The copy itself is the
-gateway's own command (`gateway-server backup` and `restore`), run in the gateway's image against the volume
-with no network, so the files keep the owner the gateway runs as and the host needs nothing beyond the
-container engine. A restore refuses an archive that is not a gateway's data, or that holds a link or a path
-outside the data directory.
+Both stop the gateway, and the tools server with it, while they read or write the data, because the files are
+live databases, and start it again whatever happens, and agents reconnect on their own. After a backup it is
+back in a few seconds; a restore waits for its health check, which took between 10 and 70 seconds where it ran.
+The tools server answers a minute or two after the gateway. The copy itself is the gateway's own command
+(`gateway-server backup` and `restore`), run in the gateway's image against the volume with no network, so the
+files keep the owner the gateway runs as and the host needs nothing beyond the container engine. A restore
+refuses an archive that is not a gateway's data, or that holds a link or a path outside the data directory.
 
 What they do not do:
 
 - **More than 256 MiB.** One copy carries at most 256 MiB of data, because the archive crosses the runner in
   one piece. A larger gateway is refused before anything is copied; copy its volume on the host instead.
-- **The tools server** (`gateway.tools`): its accounts, apps and workflows are in a volume of its own, which these
-  verbs and `hq host move` leave where it is. [Copy it by hand](integrations.md#run-one-on-your-host).
 - **A gateway of several nodes** (`gateway.cluster`): its data is spread over every node, and copying one node
   is not built. A host whose gateway is another host's (`gateway.remote`) is refused too: run the verb against
   the host that runs the gateway.
 - **A copy while it runs.** There is no online copy: the gateway answers nothing for the seconds the copy takes.
 
-A backup on one gateway and a restore on a fresh one, with the same people still signed in, the same
-workspaces and the same boards and messages, is run in `apps/gateway/test/backup-restore.test.mjs`, and so is a
-restore onto a gateway with other keys, where the connected service is not handed out and the hook URL is
-refused. The verbs
-themselves have run against the gateway's own image in a container engine, with a test GitHub App: a gateway backed up,
-its container and volume removed, a new one started on an empty volume and the archive restored into it. That
-was one machine standing in for two hosts; between two servers over ssh it has not run yet.
+A backup on one gateway and a restore on a fresh one, with the same people still signed in, the same workspaces
+and the same boards and messages, is run in `apps/gateway/test/backup-restore.test.mjs`, and so is a restore
+onto a gateway with other keys, where the connected service is not handed out and the hook URL is refused. The
+same file restores a tools server's data under the same secret and name, and leaves it out under others. The
+verbs themselves have run against the gateway's own image in a container engine, with a test GitHub App: a
+gateway backed up, its container and volume removed, a new one started on an empty volume and the archive
+restored into it. That was one machine standing in for two hosts; between two servers over ssh it has not run
+yet.
 
 ## The private network's policy is yours to set
 

@@ -57,9 +57,13 @@ import {
   describeInventory,
   GatewayRestoreRefused,
   restoreGatewayData,
+  toolsNote,
   type GatewayInventory,
 } from "./gateway-data.js";
-import { GATEWAY_DATA_VOLUME } from "../schema/gateway-config.js";
+import {
+  GATEWAY_DATA_VOLUME,
+  TOOLS_CONTAINER,
+} from "../schema/gateway-config.js";
 import { hostMove, type MoveEvent, type MoveState } from "./move.machine.js";
 import { UNPACKED_MAX_BYTES, sizeOf } from "./archive-wire.js";
 
@@ -70,8 +74,8 @@ import { UNPACKED_MAX_BYTES, sizeOf } from "./archive-wire.js";
  *
  * What it copies: the stored credentials a second host needs (the gateway's broker key, connect key
  * and the GitHub App's values, so the connected services and the hook URLs keep working; each pod
- * owner's own `NAME__LOGIN` secrets; what a target already holds is left), the gateway's data
- * (`gateway backup|restore`, host/gateway-data.ts) and each pod's volumes (container/volume-copy.ts),
+ * owner's own `NAME__LOGIN` secrets; what a target already holds is left), the gateway's data with
+ * that of the tools server beside it (`gateway backup|restore`, host/gateway-data.ts) and each pod's volumes (container/volume-copy.ts),
  * every one checked against what the source read. Then it provisions the pods on the target from the
  * same fleet file, on those volumes. What it prints for a person, with the exact values: the DNS
  * records when the target's names are kept by hand, the App's callback URL and the new `--server`.
@@ -693,6 +697,8 @@ export async function moveGatewayData(
         `host ${to.id}'s gateway took data between the check and the restore, and a move replaces none: clear it or choose another target; nothing was changed`,
       ]);
     });
+  const tools = toolsNote(to, restored.tools);
+  if (tools) deps.log(`host move: ${tools}`);
   const a = backup.inventory;
   const b = restored.after;
   progress.restored({
@@ -710,6 +716,10 @@ export async function moveGatewayData(
   if (restored.health !== "healthy")
     throw new MoveRefusal("mismatch", [
       `the gateway on ${to.id} did not report healthy after the restore (${restored.health}): \`hq host diagnostics --host ${to.id}\` shows its logs`,
+    ]);
+  if (restored.toolsNotReady)
+    throw new MoveRefusal("mismatch", [
+      `the tools server on ${to.id} did not come back after the restore: \`hq host converge --host ${to.id}\` starts it again and shows what it said`,
     ]);
   progress.gateway("done", {
     workspaces: a.workspaces,
@@ -735,6 +745,12 @@ export function assertTwoMachines(from: HostSpec, to: HostSpec): void {
       `host ${from.id} and host ${to.id} are both this machine (\`transport.provider: local\`): they are one Docker daemon, with one gateway and one set of names, so there is nothing to move between them. Move to a host that is another machine (\`transport.provider: ssh\`)`,
     );
 }
+
+/** The gateway and the tools server beside it, the ones that run, in the order they start. */
+const gatewayRunning = ({ gateway }: Observed): string[] => [
+  ...(gateway?.running ? ["gateway"] : []),
+  ...(gateway?.tools ? [TOOLS_CONTAINER] : []),
+];
 
 export function realMoveSteps(o: RealMoveOptions): MoveSteps {
   const { from, to, deps } = o;
@@ -1001,6 +1017,18 @@ export function realMoveSteps(o: RealMoveOptions): MoveSteps {
           lines.push(
             `gateway: ${sizeOf(sourceGateway.bytes)} of data on ${from.id}`,
           );
+          if (sourceGateway.tools !== undefined) {
+            const stays = !to.gateway?.tools
+              ? "no-server"
+              : to.gateway.host !== from.gateway?.host
+                ? "other-name"
+                : undefined;
+            lines.push(
+              stays
+                ? `tools server: its accounts, connectors and automations stay on ${from.id}, ${stays === "no-server" ? `because ${to.id} runs none (\`gateway.tools\`)` : `because they belong to the people of ${from.gateway?.host}, and ${to.id}'s gateway is ${to.gateway?.host}`}`
+                : "tools server: its accounts, connectors and automations go with the gateway's data",
+            );
+          }
           if (sourceGateway.bytes > GATEWAY_DATA_MAX_BYTES)
             problems.push(
               `host ${from.id}'s gateway data is ${sizeOf(sourceGateway.bytes)}, more than the ${sizeOf(GATEWAY_DATA_MAX_BYTES)} one copy carries; copy the volume \`${GATEWAY_DATA_VOLUME}\` on the host instead`,
@@ -1156,9 +1184,11 @@ export function realMoveSteps(o: RealMoveOptions): MoveSteps {
         const pods = read.pods.flatMap((p) => p.containers);
         const names = pods.map((c) => c.name);
         if (read.gateway) names.push("gateway");
+        // Two tools servers on one data would each run its automations and spend its sign-ins.
+        if (read.gateway?.tools !== undefined) names.push(TOOLS_CONTAINER);
         const running = [
           ...pods.filter((c) => c.running).map((c) => c.name),
-          ...(read.gateway?.running ? ["gateway"] : []),
+          ...gatewayRunning(read),
         ];
         // Recorded before anything is stopped: a run that dies partway still knows what to start.
         intent(running);
@@ -1172,7 +1202,7 @@ export function realMoveSteps(o: RealMoveOptions): MoveSteps {
             .flatMap((p) => p.containers)
             .filter((c) => c.running)
             .map((c) => c.name),
-          ...(after.gateway?.running ? ["gateway"] : []),
+          ...gatewayRunning(after),
         ];
         if (still.length)
           throw new MoveRefusal("refused", [
@@ -1193,7 +1223,7 @@ export function realMoveSteps(o: RealMoveOptions): MoveSteps {
             .flatMap((p) => p.containers)
             .filter((c) => c.running)
             .map((c) => c.name),
-          ...(now.gateway?.running ? ["gateway"] : []),
+          ...gatewayRunning(now),
         ];
         if (running.length)
           throw new MoveRefusal("refused", [
@@ -1282,6 +1312,8 @@ export function realMoveSteps(o: RealMoveOptions): MoveSteps {
         }
         if (movesGateway && !read.gateway?.running)
           problems.push(`the gateway does not run on ${to.id}`);
+        if (movesGateway && to.gateway?.tools && !read.gateway?.tools)
+          problems.push(`the tools server does not run on ${to.id}`);
       });
       if (problems.length) throw new MoveRefusal("mismatch", problems);
     },

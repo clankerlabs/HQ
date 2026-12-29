@@ -29,9 +29,9 @@ import { shellQuote } from "./shell.js";
  * (`apps/gateway/src/tools-person.js`).
  */
 
-const DOOR_CONTAINER = `${TOOLS_CONTAINER}-door`;
+export const TOOLS_DOOR_CONTAINER = `${TOOLS_CONTAINER}-door`;
 /** What a gateway with a tools server runs: all of them, or the files are applied again. */
-export const TOOLS_CONTAINERS = [TOOLS_CONTAINER, DOOR_CONTAINER];
+export const TOOLS_CONTAINERS = [TOOLS_CONTAINER, TOOLS_DOOR_CONTAINER];
 
 export function readToolsCompose(root: string): string {
   return fs.readFileSync(
@@ -160,29 +160,34 @@ export const toolsNameGone = (spec: HostSpec): string =>
 export const goneToolsName = (output: string): string | undefined =>
   /^tools-name-gone=([a-z0-9.-]+)$/m.exec(output)?.[1];
 
-/** After the gateway is routed: the tools server has it as its sign-in and has its administrator, or the converge says why not. */
-export function renderToolsSection(spec: HostSpec): string {
-  const tools = spec.gateway?.tools;
-  if (!tools) return "";
+/** Lines that wait until the tools server has the gateway as its sign-in, and set `variable` to yes or no. */
+export function waitForToolsScript(variable: string): string {
   // Asked from the gateway's container, which is on the server's network and has Node.
   const state = `fetch('http://${TOOLS_CONTAINER}:${TOOLS_PORT}/api/auth/self-host/config',{signal:AbortSignal.timeout(20000)}).then((r)=>r.json()).then((s)=>process.exit(s.sso===true?0:1),()=>process.exit(1))`;
-  return `
-# ── tools server: ${tools.host} ───────────────────────────────────────────────
-# Its door (container ${DOOR_CONTAINER}) lets it start once the gateway's sign-in answers at its public
-# name; the first start of a version takes a minute or two.
-TOOLS_READY=no
+  return `${variable}=no
 for _ in $(seq 1 100); do
-  if docker exec gateway node -e ${shellQuote(state)} 2>/dev/null; then
-    TOOLS_READY=yes
+  if docker exec gateway node -e ${shellQuote(state)} 2>/dev/null </dev/null; then
+    ${variable}=yes
     break
   fi
   sleep 3
 done
-if [ "$TOOLS_READY" != yes ] || ! TOOLS_ADMIN=$(docker exec gateway gateway-server tools-setup); then
+`;
+}
+
+/** After the gateway is routed: the tools server has it as its sign-in and has its administrator, or the converge says why not. */
+export function renderToolsSection(spec: HostSpec): string {
+  const tools = spec.gateway?.tools;
+  if (!tools) return "";
+  return `
+# ── tools server: ${tools.host} ───────────────────────────────────────────────
+# Its door (container ${TOOLS_DOOR_CONTAINER}) lets it start once the gateway's sign-in answers at its public
+# name; the first start of a version takes a minute or two.
+${waitForToolsScript("TOOLS_READY")}if [ "$TOOLS_READY" != yes ] || ! TOOLS_ADMIN=$(docker exec gateway gateway-server tools-setup); then
   echo "::error::the tools server (${tools.host}) is not ready; the gateway is, and serves without it. What its door and the server said:" >&2
-  docker logs --tail 10 ${DOOR_CONTAINER} 2>&1 || true
+  docker logs --tail 10 ${TOOLS_DOOR_CONTAINER} 2>&1 || true
   docker logs --tail 40 ${TOOLS_CONTAINER} 2>&1 || true
-  docker exec ${DOOR_CONTAINER} ls -lan /tools-data 2>&1 | head -n 20 || true
+  docker exec ${TOOLS_DOOR_CONTAINER} ls -lan /tools-data 2>&1 | head -n 20 || true
   exit 1
 fi
 echo "tools server: ready (${tools.host}), its administrator is $TOOLS_ADMIN"

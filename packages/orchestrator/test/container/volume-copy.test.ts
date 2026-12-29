@@ -126,7 +126,7 @@ describe("the scripts", () => {
         "@@HQ-IMAGE@@ ada-pod img:1",
         "@@HQ-VOLUME@@ ada-pod ada-pod_repo-data repo-data 1024",
         "@@HQ-VOLUME@@ ada-pod ada-pod_web-redis-data web-redis-data -",
-        "@@HQ-GATEWAY@@ true gw:1 2048",
+        "@@HQ-GATEWAY@@ true gw:1 2048 false",
         "docker noise",
       ].join("\n"),
     );
@@ -142,7 +142,16 @@ describe("the scripts", () => {
       bytes: 1024,
     });
     expect(Number.isNaN(o.pods[0]!.volumes[1]!.bytes)).toBe(true);
-    expect(o.gateway).toEqual({ running: true, image: "gw:1", bytes: 2048 });
+    // `none`: the host runs no tools server.
+    expect(
+      parseObserved("@@HQ-GATEWAY@@ true gw:1 2048 none").gateway!.tools,
+    ).toBeUndefined();
+    expect(o.gateway).toEqual({
+      running: true,
+      image: "gw:1",
+      bytes: 2048,
+      tools: false,
+    });
   });
 });
 

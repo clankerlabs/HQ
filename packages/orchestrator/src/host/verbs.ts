@@ -15,6 +15,7 @@ import {
   gatewayBackup,
   gatewayRestore,
   keyBoundNote,
+  toolsNote,
 } from "./gateway-data.js";
 import { budgetVerdict, costLines } from "./cost.js";
 import { hasExpiry, parseTtl } from "./expiry.js";
@@ -197,11 +198,15 @@ export async function gatewayBackupVerb(ctx: VerbContext): Promise<number> {
     throw new UsageError(
       `gateway backup: ${file} exists; name a new file with --file`,
     );
-  const { archive, inventory } = await gatewayBackup(spec, deps);
+  const { archive, inventory, tools } = await gatewayBackup(spec, deps);
   writePrivate(file, archive);
   ctx.io.out(
     `host ${id}: the gateway's data (${describeInventory(inventory)}) is in ${file}, ${archive.length} bytes.\nIt holds every sign-in: keep it where only you can read it, and a copy off this machine.`,
   );
+  if (tools)
+    ctx.io.out(
+      "The connected accounts, connectors and automations are in it too. They open only on a gateway of the same name that holds the same GATEWAY_TOOLS_SECRET.",
+    );
   const note = keyBoundNote(inventory);
   if (note) ctx.io.out(note);
   return 0;
@@ -242,11 +247,21 @@ export async function gatewayRestoreVerb(ctx: VerbContext): Promise<number> {
   ctx.io.out(
     `host ${id}: the gateway's data is the archive's (${describeInventory(r.after)}); the gateway is ${r.health}`,
   );
+  const tools = toolsNote(spec, r.tools);
+  if (tools)
+    if (r.tools === "restored") ctx.io.out(tools);
+    else ctx.io.err(`warning: ${tools}`);
   const note = keyBoundNote(r.after);
   if (note) ctx.io.err(`warning: ${note}`);
   if (r.health !== "healthy" && r.health !== "stopped") {
     ctx.io.err(
       `error: host ${id}'s gateway did not report healthy (${r.health}): \`hq host diagnostics --host ${id}\` shows its logs`,
+    );
+    return 1;
+  }
+  if (r.toolsNotReady) {
+    ctx.io.err(
+      `error: host ${id}'s gateway is back, and its tools server is not: \`hq host converge --host ${id}\` starts it again and shows what it said`,
     );
     return 1;
   }

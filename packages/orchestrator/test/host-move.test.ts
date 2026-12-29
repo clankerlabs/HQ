@@ -444,6 +444,7 @@ describe("hq host move: the target's gateway data is never replaced unless it is
     over: Partial<GatewayInventory> = {},
   ): GatewayInventory => ({
     ...counts,
+    apps: 0,
     holdsData: true,
     bytes: 10,
     ...over,
@@ -519,6 +520,7 @@ describe("hq host move: the target's gateway data is never replaced unless it is
             before: o.target,
             after: inventory(o.after),
             health: "healthy",
+            tools: "none",
           };
         },
       },

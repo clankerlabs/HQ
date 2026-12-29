@@ -61,7 +61,7 @@ type Step = { comment: string; command: string };
 
 /**
  * Where the host runs, and the five commands for each. A server you own is the path that has run live; this
- * machine is the alternative, experimental until it has run in CI and moved to a server once. Each command of
+ * machine is the alternative. How far each has run is in docs/stability.md, not on this page. Each command of
  * this machine is the quickstart's, word for word, with a login and a repository filled in.
  */
 const HOSTS: { id: string; label: string; note: string; steps: Step[] }[] = [
@@ -80,7 +80,7 @@ const HOSTS: { id: string; label: string; note: string; steps: Step[] }[] = [
   {
     id: "docker",
     label: "This machine",
-    note: "Experimental. No server, no zone and no token. On Linux with Docker Engine, the machine builds its image itself and answers only on localhost, for you alone. What has run is one container of a public repository, with no sign-in.",
+    note: "No server, no zone and no token. On Linux with Docker Engine, the machine builds its image itself and answers only on localhost, for you alone. You get one container of a public repository, with no sign-in.",
     steps: [
       { comment: "describe the machine you are at", command: "hq init host --profile docker" },
       { comment: "build the base image here, with no registry", command: "hq host images --host local" },
@@ -184,7 +184,7 @@ function SetupTerminal() {
         <div className="hq-tabs" role="tablist" aria-label="Where the host runs" onKeyDown={onKey}>
           {HOSTS.map((h, i) => (
             <button key={h.id} id={`hq-host-${h.id}`} type="button" role="tab" aria-selected={i === host} aria-controls="hq-setup-panel" tabIndex={i === host ? 0 : -1} onClick={() => pick(i)}>
-              {h.label}{h.id === "docker" ? <em> experimental</em> : null}
+              {h.label}
             </button>
           ))}
         </div>

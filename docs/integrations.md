@@ -62,16 +62,11 @@ What it needs:
 | `runtime: compose`                 | It is one container. On a cluster, run it yourself and list it as below                                                    |
 | The gateway image v3.11.0 or newer | An older one does not know it                                                                                              |
 
-**Its data** is the volume `tools_data`, which a converge never removes. `hq gateway backup` and `hq host move` do
-not copy it. To copy it yourself, on the host:
+**Its data** is the volume `tools_data`, which a converge never removes. `hq gateway backup`, `hq gateway restore` and
+`hq host move` copy it together with the gateway's data, so one archive holds the people, the boards, the connected
+accounts, the connectors and the automations
+([Backing up and restoring the gateway](known-limits.md#backing-up-and-restoring-the-gateway)).
 
-```sh
-docker stop tools
-docker run --rm -v tools_data:/data:ro -v "$PWD":/out debian:stable-slim tar czf /out/tools-data.tar.gz -C /data .
-docker start tools
-```
-
-The accounts in it are sealed with a key made from `GATEWAY_TOOLS_SECRET`, so a copy is of no use without that secret.
 The engine moves its version with its own releases, and a new version changes the data as it starts. So the data is
 first copied as it was to the volume `tools_data-previous` (its folder `data`). The server restarts when the gateway does.
 

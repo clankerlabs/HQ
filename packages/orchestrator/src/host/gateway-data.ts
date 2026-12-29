@@ -1,6 +1,14 @@
 import type { HostSpec } from "../schema/host.js";
 import { withHostShell, type HostEngineDeps } from "./engine.js";
-import { GATEWAY_DATA_VOLUME } from "../schema/gateway-config.js";
+import {
+  GATEWAY_DATA_VOLUME,
+  GATEWAY_SECRETS_PATH,
+  TOOLS_CONTAINER,
+  TOOLS_DATA_VOLUME,
+  gatewaySecretFile,
+} from "../schema/gateway-config.js";
+import { shellQuote } from "./shell.js";
+import { TOOLS_DOOR_CONTAINER, waitForToolsScript } from "./tools.js";
 import type { SshRunner, SshTarget } from "../transport/ssh.js";
 import {
   gatewayCopy,
@@ -35,6 +43,11 @@ import {
  * format (host/archive-wire.ts: base64 between marker lines, its SHA-256 and length beside it, never
  * logged, refused when damaged); a restore checks the same on the host before it stops the gateway.
  *
+ * On a host with a tools server (`gateway.tools`) its data goes along in the same archive, stopped and
+ * started with the gateway: the accounts people connected, the connectors and the automations. It opens only
+ * on a gateway of the same name that holds the same GATEWAY_TOOLS_SECRET, so a restore anywhere else leaves
+ * it out and says so (`toolsNote`).
+ *
  * Both need a gateway image that has these commands: one older than them is refused before the
  * gateway is stopped, with the converge that rolls out a current one.
  */
@@ -52,9 +65,36 @@ export interface GatewayInventory {
    */
   connections: number;
   hooks: number;
+  /** The connectors and automations that have run in the tools server beside it. */
+  apps: number;
   holdsData: boolean;
   /** The size of the data directory, in bytes, before compression. */
   bytes: number;
+}
+
+/** What a restore did with the tools server's data (ToolsOutcome, apps/gateway/lib/backup.mjs). */
+export type ToolsOutcome =
+  | "restored"
+  | "none"
+  | "no-server"
+  | "other-key"
+  | "other-name";
+
+export interface GatewayBackup {
+  archive: Buffer;
+  inventory: GatewayInventory;
+  /** The tools server's data is in it. */
+  tools: boolean;
+}
+
+/** What a gateway holds after a restore. */
+export interface GatewayRestored {
+  before: GatewayInventory;
+  after: GatewayInventory;
+  health: string;
+  tools: ToolsOutcome;
+  /** The tools server did not come back in time; absent when it did, or when the host runs none. */
+  toolsNotReady?: boolean;
 }
 
 /** The most data one backup or restore carries (the archive format's limit). */
@@ -66,6 +106,8 @@ const MARK = {
   inventory: "@@HQ-INVENTORY@@",
   restored: "@@HQ-RESTORED@@",
   health: "@@HQ-HEALTH@@",
+  noTools: "@@HQ-NO-TOOLS-SERVER@@",
+  toolsNotReady: "@@HQ-TOOLS-NOT-READY@@",
 } as const;
 
 /** What the machine's events are called in the scripts: one place, checked against the machine. */
@@ -89,13 +131,15 @@ function endOf(op: "backup" | "restore", output: string): GatewayCopyEnd {
  * \`gateway-server\` has no \`inventory\` (one built before these commands) is reported before anything is
  * stopped.
  */
-const PRELUDE = `set -euo pipefail
+const prelude = (spec: HostSpec): string => `set -euo pipefail
 event() { echo "${MARK.event} $1"; }
 work=
 running=false
+tools=
 cleanup() {
   if [ -n "$work" ]; then rm -rf "$work"; fi
   if [ "$running" = true ] && [ "$(docker inspect -f '{{.State.Running}}' gateway)" != true ]; then docker start gateway >/dev/null; fi
+  if [ -n "$tools" ] && [ "$(docker inspect -f '{{.State.Running}}' "$tools")" != true ]; then docker start "$tools" >/dev/null; fi
   event ${EVENT.settled}
 }
 trap cleanup EXIT
@@ -105,12 +149,43 @@ running=$(docker inspect -f '{{.State.Running}}' gateway)
 # The gateway's own command, in its own image, on its volume, with no network (apps/gateway/lib/backup.mjs).
 # It reads standard input (a restore's archive): every other call gives it /dev/null, or it would read
 # the rest of this script, which bash is reading from the same input.
-gw() { mode="$1"; shift; docker run --rm -i --network none -e NODE_NO_WARNINGS=1 --entrypoint gateway-server -v "${GATEWAY_DATA_VOLUME}:/data$mode" "$image" "$@" --quiet; }
-work=$(mktemp -d)
+tools_secret=
+gw() {
+  mode="$1"; shift
+  set -- --entrypoint gateway-server -v "${GATEWAY_DATA_VOLUME}:/data$mode" "$image" "$@" --quiet
+${withTools(spec)}  docker run --rm -i --network none -e NODE_NO_WARNINGS=1 "$@"
+}
+${findTools(spec)}work=$(mktemp -d)
 usage=$(gw "" help </dev/null 2>&1 || true)
 case "$usage" in *"gateway-server inventory"*) ;; *) event ${EVENT.old_image}; exit 0 ;; esac
 event ${EVENT.image_ok}
 ${SUM256_SH}${SEND_ARCHIVE_SH}`;
+
+const TOOLS_SECRET_FILE = `${GATEWAY_SECRETS_PATH}/${gatewaySecretFile("GATEWAY_TOOLS_SECRET")}`;
+
+/** Whether the tools server is up: `tools_secret` is the file its door has, `tools` the container to start again. */
+function findTools(spec: HostSpec): string {
+  if (!spec.gateway?.tools) return "";
+  return `tools_secret=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "${TOOLS_SECRET_FILE}"}}{{.Source}}{{end}}{{end}}' ${TOOLS_DOOR_CONTAINER} 2>/dev/null || true)
+if [ -z "$tools_secret" ]; then echo "${MARK.noTools}"
+elif [ "$(docker inspect -f '{{.State.Running}}' ${TOOLS_CONTAINER} 2>/dev/null)" = true ]; then tools=${TOOLS_CONTAINER}; fi
+`;
+}
+
+/**
+ * On a host whose tools server is up, `gw` has that server's data beside the gateway's. The two belong to two
+ * users, so it runs as root with only what reads, replaces and gives back their files.
+ */
+function withTools(spec: HostSpec): string {
+  const gateway = spec.gateway;
+  if (!gateway?.tools) return "";
+  return `  if [ -n "$tools_secret" ]; then
+    set -- --user 0:0 --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add SETUID \\
+      -e TOOLS_GATEWAY=${shellQuote(gateway.host)} -e GATEWAY_TOOLS_SECRET_FILE=${TOOLS_SECRET_FILE} \\
+      -v "${TOOLS_DATA_VOLUME}:/tools-data$mode" -v "$tools_secret:${TOOLS_SECRET_FILE}:ro" "$@" --tools /tools-data
+  fi
+`;
+}
 
 /**
  * Stops the gateway and counts its data. Its data are live SQLite databases, whose newest rows sit in
@@ -118,6 +193,7 @@ ${SUM256_SH}${SEND_ARCHIVE_SH}`;
  * behind, needs its index file beside it.
  */
 const STOP_AND_COUNT = `if [ "$running" = true ]; then docker stop gateway >/dev/null; fi
+if [ -n "$tools" ]; then docker stop -t 60 "$tools" >/dev/null; fi
 inventory=$(gw "" inventory </dev/null)
 echo "${MARK.inventory} $inventory"
 event ${EVENT.counted}
@@ -129,8 +205,10 @@ if [ "\${bytes:-0}" -gt ${GATEWAY_DATA_MAX_BYTES} ]; then event ${EVENT.over_lim
  * The backup: stop, pack the volume into a file, start. Its SHA-256 and length are printed on a
  * marker line, then the archive as base64 between the two marker lines.
  */
-export const GATEWAY_BACKUP_SCRIPT = `# hq gateway backup: the gateway is stopped while its data is read, and started again
-${PRELUDE}${STOP_AND_COUNT}if ! gw :ro backup </dev/null >"$work/archive" 2>"$work/err"; then cat "$work/err" >&2; exit 1; fi
+export const gatewayBackupScript = (
+  spec: HostSpec,
+): string => `# hq gateway backup: the gateway is stopped while its data is read, and started again
+${prelude(spec)}${STOP_AND_COUNT}if ! gw :ro backup </dev/null >"$work/archive" 2>"$work/err"; then cat "$work/err" >&2; exit 1; fi
 send_archive "$work/archive"
 event ${EVENT.copy_done}
 `;
@@ -144,12 +222,13 @@ const HEALTH_WAIT_S = 90;
  * for its health check.
  */
 export function gatewayRestoreScript(
+  spec: HostSpec,
   archive: Buffer,
   opts: { replace: boolean },
 ): string {
   const b64 = base64Lines(archive);
   return `# hq gateway restore: the gateway is stopped while its data is replaced, and started again
-${PRELUDE}base64 -d > "$work/archive" <<'HQ_GATEWAY_ARCHIVE'
+${prelude(spec)}base64 -d > "$work/archive" <<'HQ_GATEWAY_ARCHIVE'
 ${b64}
 HQ_GATEWAY_ARCHIVE
 if [ "$(sum256 "$work/archive")" != "${sumLine(archive)}" ]; then event ${EVENT.bad_sum}; exit 0; fi
@@ -171,6 +250,11 @@ if [ "$running" = true ]; then
     sleep 1
   done
   echo "${MARK.health} $health"
+  if [ -n "$tools" ]; then
+    docker start "$tools" >/dev/null
+    ${waitForToolsScript("tools_ready").trim().split("\n").join("\n    ")}
+    if [ "$tools_ready" != yes ] || ! docker exec gateway gateway-server tools-setup >/dev/null </dev/null; then echo "${MARK.toolsNotReady}"; fi
+  fi
 else
   echo "${MARK.health} stopped"
 fi
@@ -253,6 +337,27 @@ export function keyBoundNote(inv: GatewayInventory): string | undefined {
   return `The data holds ${parts.join(" and ")}. They work only on a gateway that holds the same keys as the one backed up; on a host with keys of its own, people connect their services again and make their hooks again.`;
 }
 
+/** What became of the connected accounts and automations in an archive, as a sentence; undefined when it held none. */
+export function toolsNote(
+  spec: HostSpec,
+  outcome: ToolsOutcome,
+): string | undefined {
+  const left =
+    "The archive also holds connected accounts, connectors and automations, which were left out:";
+  switch (outcome) {
+    case "none":
+      return undefined;
+    case "restored":
+      return "The connected accounts, connectors and automations are the archive's too.";
+    case "no-server":
+      return `${left} host ${spec.id} runs no tools server. Give its spec \`gateway.tools\`, run \`hq host up --host ${spec.id}\`, and restore again with --replace.`;
+    case "other-key":
+      return `${left} they are sealed with another host's GATEWAY_TOOLS_SECRET, so host ${spec.id} cannot open them. Restore on a host that holds the same secret, or connect the accounts again.`;
+    case "other-name":
+      return `${left} they belong to the people of a gateway of another name than ${spec.gateway?.host}. Restore on a host whose \`gateway.host\` is the same, or connect the accounts again.`;
+  }
+}
+
 function noGateway(spec: HostSpec, verb: string): Error {
   return new Error(
     `${verb}: host ${spec.id} has no gateway container: bring the host up first (\`hq host up --host ${spec.id}\`)`,
@@ -265,16 +370,14 @@ function tooBig(spec: HostSpec, verb: string, inv: GatewayInventory): Error {
   );
 }
 
-export { isGzip };
-
 /** Reads the gateway's data off the host behind `target`. */
 export async function backupGatewayData(
   spec: HostSpec,
   deps: { ssh: SshRunner; log: (line: string) => void },
   target: SshTarget,
-): Promise<{ archive: Buffer; inventory: GatewayInventory }> {
+): Promise<GatewayBackup> {
   const verb = "gateway backup";
-  const output = await deps.ssh.run(target, GATEWAY_BACKUP_SCRIPT, {
+  const output = await deps.ssh.run(target, gatewayBackupScript(spec), {
     log: archiveQuiet(deps.log),
   });
   const out = readMarks(output);
@@ -291,7 +394,11 @@ export async function backupGatewayData(
       `${verb}: the archive from host ${spec.id} did not arrive intact (the host sent ${expected}, this end read ${arrived}); nothing was written. Run it again`,
   );
   if (!archive) throw new Error(`${verb}: host ${spec.id} sent no archive`);
-  return { archive, inventory };
+  return {
+    archive,
+    inventory,
+    tools: spec.gateway?.tools !== undefined && !out.has(MARK.noTools),
+  };
 }
 
 /** Why a restore changed nothing: the host's gateway already holds data and `--replace` was not given. */
@@ -304,11 +411,7 @@ export async function restoreGatewayData(
   target: SshTarget,
   archive: Buffer,
   opts: { replace: boolean },
-): Promise<{
-  before: GatewayInventory;
-  after: GatewayInventory;
-  health: string;
-}> {
+): Promise<GatewayRestored> {
   const verb = "gateway restore";
   if (!isGzip(archive))
     throw new Error(
@@ -324,7 +427,7 @@ export async function restoreGatewayData(
     );
   const output = await deps.ssh.run(
     target,
-    gatewayRestoreScript(archive, opts),
+    gatewayRestoreScript(spec, archive, opts),
     { log: archiveQuiet(deps.log) },
   );
   const out = readMarks(output);
@@ -343,15 +446,23 @@ export async function restoreGatewayData(
     );
   if (end !== "copied")
     throw new Error(`${verb}: host ${spec.id}'s script ended at "${end}"`);
-  const after = parseInventory(out.value(MARK.restored));
-  return { before, after, health: out.value(MARK.health) ?? "unknown" };
+  const { tools, ...after } = parseInventory(
+    out.value(MARK.restored),
+  ) as GatewayInventory & { tools: ToolsOutcome };
+  return {
+    before,
+    after,
+    health: out.value(MARK.health) ?? "unknown",
+    tools,
+    ...(out.has(MARK.toolsNotReady) ? { toolsNotReady: true } : {}),
+  };
 }
 
 /** `hq gateway backup --host <id>`: the gateway's data, read off the host. */
 export async function gatewayBackup(
   spec: HostSpec,
   deps: HostEngineDeps,
-): Promise<{ archive: Buffer; inventory: GatewayInventory }> {
+): Promise<GatewayBackup> {
   assertHostRunsGateway(spec, "gateway backup");
   return withHostShell(spec, deps, "gateway backup", (target) =>
     backupGatewayData(spec, deps, target),
@@ -372,11 +483,7 @@ export async function gatewayRestore(
     replace: boolean;
     keep?: (current: Buffer, inventory: GatewayInventory) => void;
   },
-): Promise<{
-  before: GatewayInventory;
-  after: GatewayInventory;
-  health: string;
-}> {
+): Promise<GatewayRestored> {
   assertHostRunsGateway(spec, "gateway restore");
   return withHostShell(spec, deps, "gateway restore", async (target) => {
     if (opts.replace) {

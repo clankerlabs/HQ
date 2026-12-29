@@ -1,16 +1,22 @@
 name: Deploy
 
-# THE STANDARD RELEASE (docs/release-pipeline.md). A push to `%%productionBranch%%` is a release of
+# THE STANDARD RELEASE (docs/release-pipeline.md). A run on `%%productionBranch%%` is a release of
 # the stage `%%stage%%` of orchestrator.config.ts: its infrastructure is applied (under the policy:
 # nothing deleted or replaced unless named), then the sites are built, sealed, published and
 # smoked. A dispatch on another branch is a preview: the same build and publish under the
 # branch's alias, no infrastructure. Nothing is published until ci.yml has passed for the same
 # commit. The steps are the engine's composite actions, run from a checkout of the engine at ONE
 # pinned commit (`standard.values.engineRef`, moved by `hq fleet bump`).
+%%?deployCron%%#
+%%?deployCron%%# WHEN: on the timer of `standard.values.deployCron`, not on every push, so the pushes between two runs
+%%?deployCron%%# share one release. The `due` job ends a run whose commit a timed run already took, whether it passed
+%%?deployCron%%# or failed: push a fix, or start the workflow by hand for a retry or for what cannot wait.
 
 on:
-  push:
-    branches: [%%productionBranch%%]
+%%?deployOnPush%%  push:
+%%?deployOnPush%%    branches: [%%productionBranch%%]
+%%?deployCron%%  schedule:
+%%?deployCron%%    - cron: "%%deployCron%%"
   workflow_dispatch:
     inputs:
       stage:
@@ -34,8 +40,42 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+%%?deployCron%%  due:
+%%?deployCron%%    name: Due (is there a commit to release)
+%%?deployCron%%    # One core at a third of the price: this job makes one API call.
+%%?deployCron%%    runs-on: ubuntu-slim
+%%?deployCron%%    timeout-minutes: 5
+%%?deployCron%%    permissions:
+%%?deployCron%%      # This workflow's own earlier runs.
+%%?deployCron%%      actions: read
+%%?deployCron%%    outputs:
+%%?deployCron%%      due: ${{ steps.due.outputs.due }}
+%%?deployCron%%    steps:
+%%?deployCron%%      - name: Look for an earlier timed run of this commit
+%%?deployCron%%        id: due
+%%?deployCron%%        env:
+%%?deployCron%%          GH_TOKEN: ${{ github.token }}
+%%?deployCron%%        run: |
+%%?deployCron%%          set -euo pipefail
+%%?deployCron%%          if [ "$GITHUB_EVENT_NAME" != schedule ]; then
+%%?deployCron%%            echo "due=true" >> "$GITHUB_OUTPUT"
+%%?deployCron%%            exit 0
+%%?deployCron%%          fi
+%%?deployCron%%          if [ "$GITHUB_REF" != "refs/heads/%%productionBranch%%" ]; then
+%%?deployCron%%            echo "::error::GitHub runs a timer on the default branch only, and that is $GITHUB_REF_NAME, not %%productionBranch%%: make %%productionBranch%% the default branch, or empty standard.values.deployCron"
+%%?deployCron%%            exit 1
+%%?deployCron%%          fi
+%%?deployCron%%          # A cancelled run took nothing. What cannot be read releases: a release of the same commit changes nothing.
+%%?deployCron%%          taken="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy.yml/runs?event=schedule&status=completed&head_sha=$GITHUB_SHA&per_page=100" \
+%%?deployCron%%            --jq '[.workflow_runs[] | select(.conclusion != "cancelled")] | length')" || taken=0
+%%?deployCron%%          if [ "$taken" = 0 ]; then due=true; else due=false; fi
+%%?deployCron%%          echo "due=$due" >> "$GITHUB_OUTPUT"
+%%?deployCron%%          echo "Earlier timed runs of $GITHUB_SHA: $taken. Release: $due." >> "$GITHUB_STEP_SUMMARY"
+%%?deployCron%%
   ci:
     name: CI
+%%?deployCron%%    needs: due
+%%?deployCron%%    if: needs.due.outputs.due == 'true'
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read

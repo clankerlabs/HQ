@@ -36,8 +36,8 @@ standard: {
 },
 ```
 
-A push to the production branch is a release of `stage`, once `ci.yml` has passed for the same commit. The one
-secret is `REPLICATOR_STATE_TOKEN`. The engine is read with the workflow's own token, so the repository that holds it has
+A push to the production branch (or [a timer](#release-on-a-timer)) is a release of `stage`, once `ci.yml` has passed
+for the same commit. The one secret is `REPLICATOR_STATE_TOKEN`. The engine is read with the workflow's own token, so the repository that holds it has
 to be readable by yours (or `FACTORY_GITHUB_TOKEN`, or a stored GitHub App through `hostApp`).
 
 ## Where the steps live
@@ -87,7 +87,7 @@ from pull-request text.
 
 ### Values and inputs
 
-The values of the standard that shape a release ([The pipeline](standard.md#the-pipeline)): `stage`, `stateAccount`,
+The values of the standard that shape a release ([The pipeline](standard.md#the-pipeline)): `deployCron`, `stage`, `stateAccount`,
 `buildCommand`, `workersCommand`, `runtimeCommand` and `smokeCommand`. A dispatch of `deploy.yml` takes three inputs, all
 strings:
 
@@ -105,6 +105,28 @@ checkout action; the build can fetch a git dependency of the engine with it.
 By default a release of `production` uses the static file's `production` environment, a preview
 uses `preview`, and any other stage uses the environment of its own name. The Pages branch is
 `main`, or the stage's name for a preview.
+
+## Release on a timer
+
+Every push to the production branch is a release, and each one runs the whole CI. Where agents push many small
+commits, let the pushes of two hours share one release:
+
+```ts
+// orchestrator.config.ts, in standard.values
+deployCron: "23 */2 * * *", // UTC
+```
+
+Then run `hq standard sync --write` and push the changed `deploy.yml`. From then on:
+
+- A push starts no release. The timer releases the newest commit, once its CI has passed.
+- A timed run whose commit an earlier timed run already took ends after one short job, whether that run passed
+  or failed. A failed commit is not tried again by itself: push a fix, or start the workflow by hand.
+- What cannot wait, you start by hand: `gh workflow run deploy.yml`.
+- GitHub runs a timer on the default branch only, so the production branch must be the default branch. The run
+  fails and says so when it is not.
+
+A wrong commit is found up to two hours later than with a release on every push, and one release then holds
+several commits. Leave `deployCron` empty, the default, to release on every push.
 
 ## A branch preview
 

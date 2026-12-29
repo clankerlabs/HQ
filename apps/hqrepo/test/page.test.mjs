@@ -144,14 +144,14 @@ test("the claims are the ones the docs make: agent subscriptions are the develop
   assert.match(page, /"hq setup host --host dev --approve <digest>"/);
   assert.doesNotMatch(page, /pnpm hq/, "the command is what the installer leaves: hq");
   assert.match(copy, /Five commands to your first pod/);
-  // Two hosts, five commands each: a server you own first, this machine as the experimental alternative.
+  // Two hosts, five commands each: a server you own first, this machine as the alternative.
   const hosts = [...page.matchAll(/id: "([a-z-]+)",\s*label: "([^"]+)",\s*note: "([^"]+)",\s*steps: \[([\s\S]*?)\n {4}\],/g)];
   assert.deepEqual(hosts.map(h => h[1]), ["server", "docker"], "a server you own is the first tab");
   for (const [, id, , , steps] of hosts) assert.equal([...steps.matchAll(/command: "/g)].length, 5, `${id} has five commands`);
   const [, , , machineNote, machineSteps] = hosts[1];
-  assert.match(machineNote, /^Experimental\./, "this machine is labelled experimental");
-  assert.match(page, /h\.id === "docker" \? <em> experimental<\/em>/, "and so is its tab");
-  assert.match(machineNote, /one container of a public repository, with no sign-in/, "it claims only what has run");
+  // The page presents its features without labels; docs/stability.md says how far each part has run.
+  assert.doesNotMatch(copy, /experimental|not (?:been )?tested|not run yet|has not run/i);
+  assert.match(machineNote, /one container of a public repository, with no sign-in/, "it says what a container holds");
   // Without --gateway, `host images` builds the base image alone (machineImages; the engine's host-images test
   // derives the count from the spec this tab's first command writes): the tab never says two images.
   const machineComments = [...machineSteps.matchAll(/comment: "([^"]+)"/g)].map(m => m[1]);

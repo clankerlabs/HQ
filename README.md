@@ -43,8 +43,8 @@ hq try                                            # the first run builds the ima
 <p align="center"><sub>The output of a real run on a clean Ubuntu machine, shortened: the waiting and one line are cut. The times are the run's own.</sub></p>
 
 `hq try <owner>/<name> --run "<command>" --serves <port>` starts the app of a public repository of yours, and
-`hq try down --yes` removes it all ([docs/quickstart.md](docs/quickstart.md#see-it-work-first)). It is experimental: one container for each repository, no sign-in
-([what it does not do](docs/known-limits.md#a-host-on-this-machine)).
+`hq try down --yes` removes it all ([docs/quickstart.md](docs/quickstart.md#see-it-work-first)). Each repository gets one container, with no sign-in
+([what to expect of it](docs/known-limits.md#a-host-on-this-machine)).
 
 ## Start with one repository
 
@@ -180,8 +180,7 @@ What holds for all of them:
 
 ## Everything in HQ
 
-Every feature, by what you use it for. **Experimental** means it has not run on real infrastructure the way the rest has;
-[docs/stability.md](docs/stability.md) says for each part where it has run.
+Every feature, by what you use it for.
 
 **For one repository, or several**
 
@@ -205,12 +204,11 @@ Every feature, by what you use it for. **Experimental** means it has not run on 
   ([docs/fleet.md](docs/fleet.md#pods-that-sleep)).
 - **A fleet by rule.** List repositories by a pattern instead of one by one, and say who may hold each
   ([docs/fleet.md](docs/fleet.md)).
-- **Your choice of server:** Hetzner, AWS, or one you own (experimental), with a money ceiling for the machines HQ
+- **Your choice of server:** Hetzner, AWS, or one you own, with a money ceiling for the machines HQ
   creates ([docs/hosts.md](docs/hosts.md)).
 - **Copies you can take back.** Back up and restore the gateway, save a container as a checkpoint, and move a host with
   `hq host move` ([docs/moving-hosts.md](docs/moving-hosts.md)).
-- **Several hosts in one fleet**, experimental ([docs/teams.md](docs/teams.md)). Pods on Kubernetes are not ready yet
-  ([docs/kubernetes.md](docs/kubernetes.md)).
+- **Several hosts in one fleet**, with one gateway for everyone or one per team ([docs/teams.md](docs/teams.md)).
 
 **The web app, on a phone or a computer**
 
@@ -239,7 +237,7 @@ Every feature, by what you use it for. **Experimental** means it has not run on 
 - **One layout for every repository**, checked by a command, and `hq repo new` to start one with everything in it
   ([docs/standard.md](docs/standard.md), [docs/modular-repos.md](docs/modular-repos.md)).
 - **A faster pipeline.** `hq ci audit` measures where its time goes ([docs/ci-speed.md](docs/ci-speed.md)).
-- **Replicas**, experimental: publish a checked copy of a repository with each release
+- **Replicas:** publish a checked copy of a repository with each release
   ([docs/replicas.md](docs/replicas.md)).
 
 **Security**
@@ -255,7 +253,7 @@ Every feature, by what you use it for. **Experimental** means it has not run on 
 - **GitHub Apps with only the permissions they need**, made from a link ([docs/github-apps.md](docs/github-apps.md)).
 - **State you can carry**, as one sealed file ([docs/state.md](docs/state.md)).
 
-What HQ does not do is written down too: [docs/known-limits.md](docs/known-limits.md).
+Sizes and limits are in [docs/known-limits.md](docs/known-limits.md).
 
 ## Your HQ
 
@@ -304,9 +302,9 @@ One repository, or several, need only GitHub. A server also needs:
   Actions workflows in your own repository.
 - **Accounts for what your host spec names**: a server provider, a DNS zone you own, an edge account if you use
   a tunnel, a private network. [docs/byoc.md](docs/byoc.md) lists what to own before you start.
-- **Or, on this machine** (`--profile docker`, experimental): Linux with Docker Engine, and no other
+- **Or, on this machine** (`--profile docker`): Linux with Docker Engine, and no other
   account. [`hq try`](#see-it-work-in-one-command) is this in one command. The machine is the host, builds the images itself and answers only on `localhost`; a public
-  repository needs no sign-in, and the sign-in, which has not run on such a host yet, needs only the GitHub App
+  repository needs no sign-in
   ([docs/quickstart.md](docs/quickstart.md#on-this-machine)).
 
 Then, in your HQ:

@@ -190,7 +190,6 @@ a.hq-stat:hover .hq-stat-label { color: var(--accent); }
 .hq-tabs button { padding: 2px 0; border: 0; border-bottom: 3px solid transparent; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; opacity: .6; cursor: pointer; }
 .hq-tabs button:hover { opacity: 1; }
 .hq-tabs button[aria-selected="true"] { opacity: 1; border-bottom-color: var(--accent); }
-.hq-tabs em { font-style: normal; opacity: .75; }
 .hq-terminal-note { padding: 0 22px 22px; color: var(--term-quiet); font: 12px/1.6 var(--mono); }
 .hq-terminal pre { min-height: 300px; padding: 22px; color: var(--term-text); font: 13px/1.7 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; text-shadow: 0 0 8px color-mix(in srgb, var(--term-lime) 25%, transparent); }
 .hq-terminal pre > span { opacity: .3; transition: opacity .3s ease; }

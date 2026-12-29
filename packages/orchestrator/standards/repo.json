@@ -186,10 +186,15 @@
       "default": false,
       "why": "whether this repository releases: renders deploy.yml and infra.yml"
     },
+    "deployCron": {
+      "type": "string",
+      "default": "",
+      "why": "the cron of the release (UTC): it runs on the timer instead of on every push, when the production branch has a new commit; empty: on every push"
+    },
     "stage": {
       "type": "string",
       "default": "production",
-      "why": "the stage a push to the production branch releases"
+      "why": "the stage a run on the production branch releases"
     },
     "stateAccount": {
       "type": "string",

@@ -643,7 +643,7 @@ for one stage, with your own credentials. It never touches a host, a pod or a fl
 | `remove` | Deletes [everything the stage created](#removing-a-stage). Needs `remove <stage>`. |
 | `unlock` | Clears a stage's stuck state lock. Needs `unlock <stage>`.                         |
 
-Applying a stage is the release: `deploy.yml` on a push to the production branch ([release
+Applying a stage is the release: `deploy.yml` on a push to the production branch, or on its timer ([release
 pipeline](release-pipeline.md)). The inputs `infra.yml` reads:
 
 | Input            | Meaning                                                                                                                                                                                   |

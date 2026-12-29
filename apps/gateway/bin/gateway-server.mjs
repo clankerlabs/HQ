@@ -51,6 +51,8 @@ const opts = {
   "insecure-open": false,
   // restore: put the archive in place of data that is already there
   replace: false,
+  // inventory, backup, restore: the data of the tools server beside the gateway, which goes with it
+  tools: "",
   verbose: false,
   quiet: false,
 };
@@ -103,6 +105,14 @@ const loopbackHost = (h) => h === "localhost" || h === "::1" || /^127\./.test(h)
 // The web app to serve beside the server, or null: --app-dir / GATEWAY_APP_DIR.
 function appFromOpts() {
   return appFromEnv({ GATEWAY_APP_DIR: opts["app-dir"], GATEWAY_APP_PORT: String(opts["app-port"]) });
+}
+
+/** The tools server's data to copy with the gateway's (--tools), and the gateway it belongs to; undefined without it. */
+function toolsFromOpts() {
+  if (!opts.tools) return undefined;
+  const s = settingsFromEnv(process.env, ["GATEWAY_TOOLS_SECRET", "TOOLS_GATEWAY"]);
+  for (const k of ["GATEWAY_TOOLS_SECRET", "TOOLS_GATEWAY"]) if (!s[k]) die(`--tools needs ${k}`);
+  return { dir: path.resolve(opts.tools), secret: s.GATEWAY_TOOLS_SECRET, gateway: s.TOOLS_GATEWAY };
 }
 
 function serve() {
@@ -171,17 +181,17 @@ function main() {
       return;
     }
     case "inventory":
-      return inventory(path.resolve(opts.data)).then(
+      return inventory(path.resolve(opts.data), toolsFromOpts()).then(
         (inv) => console.log(JSON.stringify(inv)),
         (e) => die(e.message, 1),
       );
     case "backup":
       if (process.stdout.isTTY) die("backup writes a gzip tar to standard output: send it to a file (> gateway-data.tar.gz)");
-      return backup(path.resolve(opts.data), process.stdout).catch((e) => die(e.message, 1));
+      return backup(path.resolve(opts.data), process.stdout, toolsFromOpts()).catch((e) => die(e.message, 1));
     case "restore": {
       if (process.stdin.isTTY) die("restore reads a gzip tar from standard input (< gateway-data.tar.gz)");
       const dir = path.resolve(opts.data);
-      return restore(dir, process.stdin, { replace: opts.replace }).then(
+      return restore(dir, process.stdin, { replace: opts.replace, tools: toolsFromOpts() }).then(
         (inv) => {
           log(`restored ${dir}: ${describe(inv)}`);
           console.log(JSON.stringify(inv));
@@ -249,6 +259,7 @@ THE DATA (the server stopped)
   gateway-server restore [--data DIR] [--replace]
                   a gzip tar from standard input in place of DIR's contents; refused
                   when DIR holds data, unless --replace (exit 3, nothing changed)
+  each with --tools DIR: the tools server's data too (TOOLS_GATEWAY, the gateway's name, and GATEWAY_TOOLS_SECRET)
 
 OTHER
   gateway-server config | version | help

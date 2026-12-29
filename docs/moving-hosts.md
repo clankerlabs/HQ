@@ -31,7 +31,7 @@ and one set of container names, so `host move` refuses that pair before it reads
    on either host; a real run also reads whether the second host's gateway holds data, which stops that gateway for
    a moment, so a dry run only says that the gateway is there.
 2. **Target up.** The stored values the second host needs are copied from the first host's store to the second's, by
-   the engine, without printing one: the gateway's broker secret, its connect key and the GitHub App's values, so the
+   the engine, without printing one: the gateway's broker secret, its connect key, its tools secret and the GitHub App's values, so the
    services people connected and the incoming hooks keep working; each person's own `NAME__LOGIN` values and the pods'
    secrets. A value the second host already holds is left as it is. The gateway's **identity key**
    (`gateway.identity`) is never copied: the second host signs with its own, and its peers pin its public key. Then
@@ -40,9 +40,11 @@ and one set of container names, so `host move` refuses that pair before it reads
    second host: pulled after the same registry login the provision uses, and checked for the tools the copy runs.
    One it cannot get (a private image without a pull token, a `localhost/` image the host does not have) refuses
    the move here, with the first host still running.
-3. **Frozen.** The first host's gateway and pod containers are stopped (they get 60 seconds to shut a database
+3. **Frozen.** The first host's gateway, its tools server and the pod containers are stopped (they get 60 seconds to shut a database
    down), and the record names exactly the ones this move stopped.
-4. **Copied.** The gateway's data goes over as `hq gateway restore` does it, into a gateway that holds nothing. A
+4. **Copied.** The gateway's data goes over as `hq gateway restore` does it, into a gateway that holds nothing. The
+   connected accounts, connectors and automations of its tools server go with it when both specs give the gateway the
+   same `gateway.host`; otherwise the plan says that they stay, and people connect their accounts again. A
    gateway on the second host that holds data this move did not put there is refused with nothing changed, and there
    is no `--replace`: clear it or choose another target. (Only data an earlier, cut-short run of this move left,
    which is the same as what it read or what it recorded right after its own restore, is replaced.) Each pod's volumes (`repo-data`,
@@ -114,7 +116,8 @@ copy them:
 - **The gateway's data**: `hq gateway backup --host <first>` and `hq gateway restore --host <second> --file <archive>`
   ([Backing up and restoring the gateway](known-limits.md#backing-up-and-restoring-the-gateway)). A second host with
   keys of its own cannot open the connected services and hooks in it: people connect their services again and the
-  hooks are made again, with new URLs. `host move` copies the keys, so they work.
+  hooks are made again, with new URLs. `host move` copies the keys, so they work. The accounts, connectors and
+  automations of a tools server come back only under the same name and the same `GATEWAY_TOOLS_SECRET`.
 - **The state and the stored secrets** stay with the first host: a host on this machine keeps them in the config
   folder of the user who ran the verbs (`backend: file`). Every credential the second host needs is stored for it
   again ([Which secrets a host needs](hosts.md#which-secrets-a-host-needs)).

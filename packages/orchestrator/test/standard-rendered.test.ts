@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -676,8 +677,110 @@ describe("the engine's pipeline templates", () => {
     ).toBe(true);
   });
 
+  describe("a release on a timer (`deployCron`)", () => {
+    interface Deploy {
+      on: { push?: unknown; schedule?: unknown; workflow_dispatch: unknown };
+      jobs: Record<
+        string,
+        { needs?: string; if?: string; steps: { id?: string; run?: string }[] }
+      >;
+    }
+    const deploy = (declared: Record<string, string | boolean>) =>
+      parseYaml(
+        fs.readFileSync(
+          path.join(
+            renderAll({ engineRef: COMMIT, deploy: true, ...declared }).dir,
+            ".github/workflows/deploy.yml",
+          ),
+          "utf8",
+        ),
+      ) as Deploy;
+
+    it("is off by default: a push releases and no job decides whether it is due", () => {
+      const doc = deploy({});
+      expect(doc.on.push).toEqual({ branches: ["main"] });
+      expect(doc.on.schedule).toBeUndefined();
+      expect(Object.keys(doc.jobs)).toEqual(["ci", "release"]);
+      expect(doc.jobs.ci!.needs).toBeUndefined();
+    });
+
+    it("replaces the push, and the CI (so the release) waits for the verdict", () => {
+      const doc = deploy({ deployCron: "23 */2 * * *" });
+      expect(doc.on.push).toBeUndefined();
+      expect(doc.on.schedule).toEqual([{ cron: "23 */2 * * *" }]);
+      expect(doc.on).toHaveProperty("workflow_dispatch");
+      expect(doc.jobs.ci).toMatchObject({
+        needs: "due",
+        if: "needs.due.outputs.due == 'true'",
+      });
+      expect(doc.jobs.release).toMatchObject({
+        needs: "ci",
+        if: "needs.ci.result == 'success'",
+      });
+    });
+
+    /** The rendered step itself, run with a `gh` that prints what the API would (or fails). */
+    function verdict(event: string, ref: string, gh: string) {
+      const script = deploy({
+        deployCron: "23 */2 * * *",
+      }).jobs.due!.steps.find((x) => x.id === "due")!.run!;
+      const dir = tmp("due-");
+      put(dir, { "bin/gh": `#!/usr/bin/env bash\n${gh}\n`, out: "" });
+      fs.chmodSync(path.join(dir, "bin/gh"), 0o755);
+      const r = spawnSync("bash", ["-c", script], {
+        encoding: "utf8",
+        env: {
+          PATH: `${path.join(dir, "bin")}:${process.env.PATH}`,
+          GITHUB_EVENT_NAME: event,
+          GITHUB_REF: ref,
+          GITHUB_REF_NAME: path.basename(ref),
+          GITHUB_REPOSITORY: "acme/app",
+          GITHUB_SHA: COMMIT,
+          GITHUB_OUTPUT: path.join(dir, "out"),
+          GITHUB_STEP_SUMMARY: path.join(dir, "summary"),
+        },
+      });
+      return {
+        status: r.status,
+        stdout: r.stdout,
+        out: fs.readFileSync(path.join(dir, "out"), "utf8").trim(),
+      };
+    }
+
+    it.each([
+      ["a new commit", "schedule", "echo 0", "due=true"],
+      ["a commit a timed run took", "schedule", "echo 1", "due=false"],
+      ["an API that does not answer", "schedule", "exit 1", "due=true"],
+      ["a dispatch, always", "workflow_dispatch", "echo 1", "due=true"],
+    ])("%s", (_, event, gh, out) => {
+      expect(verdict(event, "refs/heads/main", gh)).toMatchObject({
+        status: 0,
+        out,
+      });
+    });
+
+    it("asks for the timed runs of this very commit", () => {
+      const r = verdict(
+        "schedule",
+        "refs/heads/main",
+        `case "$2" in *event=schedule*head_sha=${COMMIT}*) echo 1 ;; *) echo 0 ;; esac`,
+      );
+      expect(r.out).toBe("due=false");
+    });
+
+    it("fails, and says why, where the default branch is not the production branch", () => {
+      const r = verdict("schedule", "refs/heads/develop", "echo 0");
+      expect(r).toMatchObject({ status: 1, out: "" });
+      expect(r.stdout).toContain("default branch");
+    });
+  });
+
   it.each([
     ["the defaults", { engineRef: COMMIT, deploy: true }],
+    [
+      "a timer",
+      { engineRef: COMMIT, deploy: true, deployCron: "23 */2 * * *" },
+    ],
     ["every optional value set", FULL],
   ])("%s: each file is YAML and passes every workflow rule", (_, declared) => {
     const { dir, paths } = renderAll(declared);

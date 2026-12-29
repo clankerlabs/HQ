@@ -8,7 +8,7 @@ import * as gatewayData from "../src/host/gateway-data.js";
 import {
   assertHostRunsGateway,
   backupGatewayData,
-  GATEWAY_BACKUP_SCRIPT,
+  gatewayBackupScript,
   GatewayRestoreRefused,
   gatewayRestoreScript,
   restoreGatewayData,
@@ -41,21 +41,29 @@ const FAKE_DOCKER = `#!/bin/bash
 S="$FAKE_DOCKER_STATE"
 case "$1" in
   inspect)
+    case "$*" in
+      *tools-door) [ -f "$S/tools-secret" ] || exit 1; echo "$S/tools-secret"; exit 0 ;;
+      *" tools") [ -f "$S/tools-running" ] || exit 1; cat "$S/tools-running"; exit 0 ;;
+    esac
     [ -f "$S/exists" ] || exit 1
     case "$*" in
       *Config.Image*) echo localhost/hq/factory-gateway:test ;;
       *State.Running*) cat "$S/running" ;;
       *State.Health*) cat "$S/health" 2>/dev/null || echo healthy ;;
     esac ;;
-  stop) echo false > "$S/running"; echo stop >> "$S/events" ;;
-  start) echo true > "$S/running"; echo start >> "$S/events" ;;
+  "exec") echo "exec $4" >> "$S/events"; [ ! -f "$S/tools-broken" ] ;;
+  stop) if [ "$4" = tools ]; then echo false > "$S/tools-running"; echo "stop tools" >> "$S/events"; exit 0; fi
+    echo false > "$S/running"; echo stop >> "$S/events" ;;
+  start) if [ "$2" = tools ]; then echo true > "$S/tools-running"; echo "start tools" >> "$S/events"; exit 0; fi
+    echo true > "$S/running"; echo start >> "$S/events" ;;
   run)
     shift; mode=rw
     while [ $# -gt 0 ]; do
       case "$1" in
         --rm|-i) shift ;;
-        --network|--entrypoint|-e) shift 2 ;;
-        -v) case "$2" in *:ro) mode=ro ;; esac; shift 2 ;;
+        -e) case "$2" in TOOLS_GATEWAY=*) export "$2"; export GATEWAY_TOOLS_SECRET_FILE="$S/tools-secret"; set -- "$@" --tools "$S/tools-volume" ;; esac; shift 2 ;;
+        --network|--entrypoint|--user|--cap-drop|--cap-add) shift 2 ;;
+        -v) case "$2" in *:/data:ro) mode=ro ;; esac; shift 2 ;;
         *) break ;;
       esac
     done
@@ -171,6 +179,30 @@ let bin: string;
 const hosts: string[] = [];
 const savedPath = process.env.PATH;
 
+/** The host gets a tools server beside its gateway: its secret, its container and its data, `apps` of which ran. */
+function withTools(
+  h: FakeHost,
+  o: { secret?: string; says: string; apps?: number },
+): void {
+  fs.writeFileSync(
+    path.join(h.state, "tools-secret"),
+    o.secret ?? "7".repeat(64),
+  );
+  fs.writeFileSync(path.join(h.state, "tools-running"), "true");
+  const ran = path.join(
+    h.state,
+    "tools-volume",
+    "workerd",
+    "executor-app-data",
+  );
+  fs.mkdirSync(ran, { recursive: true });
+  for (let i = 1; i <= (o.apps ?? 0); i++)
+    fs.writeFileSync(path.join(ran, OBJECT(i)), "ran");
+  fs.writeFileSync(path.join(h.state, "tools-volume", "says"), o.says);
+}
+const toolsSay = (h: FakeHost) =>
+  fs.readFileSync(path.join(h.state, "tools-volume", "says"), "utf8");
+
 beforeAll(() => {
   bin = fs.mkdtempSync(path.join(os.tmpdir(), "gateway-data-bin-"));
   fs.writeFileSync(path.join(bin, "docker"), FAKE_DOCKER, { mode: 0o755 });
@@ -256,6 +288,17 @@ const GATEWAY = {
 };
 
 const SPEC = spec(GATEWAY);
+/** The same host with a tools server; the spec's own rules on one are tools-server.test.ts's. */
+const withToolsSpec = (gatewayHost = GATEWAY.host): HostSpec =>
+  ({
+    ...SPEC,
+    gateway: {
+      ...SPEC.gateway!,
+      host: gatewayHost,
+      tools: { host: "tools.localhost" },
+    },
+  }) as HostSpec;
+const TOOLS_SPEC = withToolsSpec();
 
 function deps(log: string[] = []) {
   return { ssh: localRunner, log: (l: string) => log.push(l) };
@@ -573,22 +616,114 @@ describe("gateway restore", () => {
   });
 
   it("carries the archive inside the script, and every docker call but the restore reads no standard input", () => {
-    const script = gatewayRestoreScript(Buffer.from([0x1f, 0x8b, 1, 2, 3]), {
-      replace: false,
-    });
+    const script = gatewayRestoreScript(
+      SPEC,
+      Buffer.from([0x1f, 0x8b, 1, 2, 3]),
+      {
+        replace: false,
+      },
+    );
     expect(script).toContain(
       "<<'HQ_GATEWAY_ARCHIVE'\nH4sBAgM=\nHQ_GATEWAY_ARCHIVE\n",
     );
     // bash reads the script from standard input: a command that reads it too would eat the rest.
-    for (const s of [script, GATEWAY_BACKUP_SCRIPT])
+    for (const s of [script, gatewayBackupScript(SPEC)])
       for (const line of s
         .split("\n")
         .filter((l) => /\bgw (:ro|"") (?!restore)/.test(l)))
         expect(line).toContain("</dev/null");
     expect(
-      [script, GATEWAY_BACKUP_SCRIPT].join("\n").match(/\bgw (:ro|"") /g),
+      [script, gatewayBackupScript(SPEC)].join("\n").match(/\bgw (:ro|"") /g),
     ).toHaveLength(6);
     expect(script).toMatch(/gw "" restore < "\$work\/archive"/);
+  });
+});
+
+describe("the tools server beside the gateway", () => {
+  it("is stopped, copied and started again with it, and comes back on the same gateway", async () => {
+    const a = host({ workspace: 1, people: 1 });
+    withTools(a, { says: "a", apps: 2 });
+    const { archive, inventory, tools } = await backupGatewayData(
+      TOOLS_SPEC,
+      deps(),
+      target,
+    );
+    expect(tools).toBe(true);
+    expect(inventory.apps).toBe(2);
+    expect(a.events()).toEqual([
+      "help rw running=true",
+      "stop",
+      "stop tools",
+      "inventory rw running=false",
+      "backup ro running=false",
+      "start",
+      "start tools",
+    ]);
+
+    const b = host({});
+    withTools(b, { says: "b" });
+    const r = await restoreGatewayData(TOOLS_SPEC, deps(), target, archive, {
+      replace: false,
+    });
+    expect(r).toMatchObject({ tools: "restored", health: "healthy" });
+    expect(r.toolsNotReady).toBeUndefined();
+    expect(r.after).toMatchObject({ workspaces: 1, apps: 2 });
+    expect(toolsSay(b)).toBe("a");
+    // It starts after the gateway, which is its sign-in, and is asked whether it opened the data.
+    expect(b.events().slice(-4)).toEqual([
+      "start",
+      "start tools",
+      "exec -e",
+      "exec tools-setup",
+    ]);
+  });
+
+  it("keeps the host's own when the archive's cannot be opened there, and says which it is", async () => {
+    const a = host({ workspace: 1 });
+    withTools(a, { says: "a", apps: 1 });
+    const { archive } = await backupGatewayData(TOOLS_SPEC, deps(), target);
+    const elsewhere = withToolsSpec("other.localhost");
+    for (const [on, secret, outcome, says] of [
+      [TOOLS_SPEC, "8".repeat(64), "other-key", /GATEWAY_TOOLS_SECRET/],
+      [
+        elsewhere,
+        undefined,
+        "other-name",
+        /another name than other\.localhost/,
+      ],
+      [SPEC, undefined, "no-server", /runs no tools server.*`gateway\.tools`/],
+    ] as const) {
+      const b = host({});
+      withTools(b, { says: "b", ...(secret ? { secret } : {}) });
+      const r = await restoreGatewayData(on, deps(), target, archive, {
+        replace: false,
+      });
+      expect(r.tools).toBe(outcome);
+      expect(r.after.workspaces).toBe(1);
+      expect(toolsSay(b)).toBe("b");
+      expect(gatewayData.toolsNote(on, r.tools)).toMatch(says);
+    }
+  });
+
+  it("is said to be missing from the backup when the spec asks for one that is not up yet", async () => {
+    host({ workspace: 1 });
+    const { tools } = await backupGatewayData(TOOLS_SPEC, deps(), target);
+    expect(tools).toBe(false);
+  });
+
+  it("that does not open the data it was given is reported", async () => {
+    const a = host({ workspace: 1 });
+    withTools(a, { says: "a", apps: 1 });
+    const { archive } = await backupGatewayData(TOOLS_SPEC, deps(), target);
+    const b = host({});
+    withTools(b, { says: "b" });
+    fs.writeFileSync(path.join(bin, "sleep"), "#!/bin/sh\n", { mode: 0o755 });
+    fs.writeFileSync(path.join(b.state, "tools-broken"), "");
+    const r = await restoreGatewayData(TOOLS_SPEC, deps(), target, archive, {
+      replace: false,
+    });
+    fs.rmSync(path.join(bin, "sleep"));
+    expect(r.toolsNotReady).toBe(true);
   });
 });
 
@@ -620,6 +755,7 @@ describe("the verbs", () => {
     signIns: 1,
     connections: 0,
     hooks: 0,
+    apps: 0,
     holdsData: true,
     bytes: 4096,
   };
@@ -656,7 +792,7 @@ describe("the verbs", () => {
   it("gateway backup writes a new file only its owner reads, named for the host and the time", async () => {
     const backup = jest
       .spyOn(gatewayData, "gatewayBackup")
-      .mockResolvedValue({ archive: GZIP, inventory: INVENTORY });
+      .mockResolvedValue({ archive: GZIP, inventory: INVENTORY, tools: false });
     const cwd = process.cwd();
     process.chdir(root);
     try {
@@ -681,7 +817,7 @@ describe("the verbs", () => {
     const bound = { ...INVENTORY, connections: 2, hooks: 1 };
     jest
       .spyOn(gatewayData, "gatewayBackup")
-      .mockResolvedValue({ archive: GZIP, inventory: bound });
+      .mockResolvedValue({ archive: GZIP, inventory: bound, tools: true });
     const file = path.join(root, "out.tar.gz");
     expect(
       await run(["gateway", "backup", "--host", "local", "--file", file], io),
@@ -689,11 +825,15 @@ describe("the verbs", () => {
     const said =
       /The data holds 2 connected services \(sealed under GATEWAY_CONNECT_KEY\) and 1 hook URL \(signed under GATEWAY_BROKER_SECRET\)\. They work only on a gateway that holds the same keys as the one backed up; on a host with keys of its own, people connect their services again and make their hooks again\./;
     expect(out.join("\n")).toMatch(said);
+    expect(out.join("\n")).toMatch(
+      /connected accounts, connectors and automations are in it too/,
+    );
 
     jest.spyOn(gatewayData, "gatewayRestore").mockResolvedValue({
       before: { ...INVENTORY, holdsData: false },
       after: bound,
       health: "healthy",
+      tools: "none",
     });
     expect(
       await run(["gateway", "restore", "--host", "local", "--file", file], io),
@@ -735,6 +875,7 @@ describe("the verbs", () => {
         },
         after: INVENTORY,
         health: "healthy",
+        tools: "none",
       });
     expect(
       await run(["gateway", "restore", "--host", "local", "--file", file], io),
@@ -795,6 +936,7 @@ describe("the verbs", () => {
       before: INVENTORY,
       after: INVENTORY,
       health: "unhealthy",
+      tools: "none",
     });
     expect(
       await run(["gateway", "restore", "--host", "local", "--file", file], io),

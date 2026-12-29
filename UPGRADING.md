@@ -27,6 +27,14 @@ the engine, the image sources, the actions) are the ones a release changes. Keep
 `.devcontainer/`, `orchestrator.config.ts`) out of the orchestrator's directories so a merge never
 has to touch them.
 
+## 3.13.1: a backup holds the connected accounts too
+
+- **Take a new backup once your host runs this version.** On a host with `gateway.tools`, `hq gateway backup` now puts the
+  connected accounts, the connectors and the automations in the same archive as the people and the boards, and
+  `hq gateway restore` and `hq host move` bring them back. An archive made before holds the gateway's own data only.
+- **The archive opens those accounts**, so keep it where only you can read it. [What a restore needs on another
+  host](docs/known-limits.md#backing-up-and-restoring-the-gateway) is one page.
+
 ## 3.13.0: one list of connectors, and somebody who manages it
 
 - **Settings has one list, Connectors.** What was called integrations, team apps and apps is one word, each with its own

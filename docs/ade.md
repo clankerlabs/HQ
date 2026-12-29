@@ -1,5 +1,5 @@
 ---
-title: Connect from your favorite ADE
+title: Code from your favorite ADE
 description: Open your pod from any agentic development environment or editor that connects over ssh. The one config block, the generic steps, and what to check when a connection fails.
 ---
 

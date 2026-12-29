@@ -14,6 +14,7 @@ import {
 } from "../host/archive-wire.js";
 import { shellQuote } from "../host/shell.js";
 import type { SshRunner, SshTarget } from "../transport/ssh.js";
+import { TOOLS_CONTAINER } from "../schema/gateway-config.js";
 import { registryLogin, type Registry } from "./checkpoint.js";
 
 /**
@@ -119,7 +120,15 @@ export interface ObservedPod {
 export interface Observed {
   pods: ObservedPod[];
   /** The gateway container and its data volume, when the host runs one. */
-  gateway?: { running: boolean; image: string; bytes: number } | undefined;
+  gateway?:
+    | {
+        running: boolean;
+        image: string;
+        bytes: number;
+        /** Whether the tools server beside it runs; undefined when the host has none. */
+        tools?: boolean | undefined;
+      }
+    | undefined;
 }
 
 /**
@@ -171,8 +180,10 @@ done
 ${
   c.gatewayVolume
     ? `if docker inspect gateway >/dev/null 2>&1; then
+  tools=none
+  if docker inspect ${TOOLS_CONTAINER} >/dev/null 2>&1; then tools=$(docker inspect -f '{{.State.Running}}' ${TOOLS_CONTAINER}); fi
   gimage=$(docker inspect -f '{{.Config.Image}}' gateway)
-  echo "${MARK.gateway} $(docker inspect -f '{{.State.Running}}' gateway) $gimage $(size "$gimage" ${q(c.gatewayVolume)})"
+  echo "${MARK.gateway} $(docker inspect -f '{{.State.Running}}' gateway) $gimage $(size "$gimage" ${q(c.gatewayVolume)}) $tools"
 fi
 `
     : ""
@@ -205,8 +216,13 @@ export function parseObserved(output: string): Observed {
     else if (f[0] === MARK.image && f.length >= 3) pod(f[1]!).image = f[2]!;
     else if (f[0] === MARK.noTools && f.length >= 2)
       pod(f[1]!).lacksTools = true;
-    else if (f[0] === MARK.gateway && f.length >= 4)
-      gateway = { running: f[1] === "true", image: f[2]!, bytes: Number(f[3]) };
+    else if (f[0] === MARK.gateway && f.length >= 5)
+      gateway = {
+        running: f[1] === "true",
+        image: f[2]!,
+        bytes: Number(f[3]),
+        tools: f[4] === "none" ? undefined : f[4] === "true",
+      };
   }
   return { pods: [...pods.values()], gateway };
 }

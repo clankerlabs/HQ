@@ -7,7 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
-import { mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { testServer, client, fakeGithub, tmp, SERVER_CLI } from "./helpers.mjs";
@@ -18,8 +18,8 @@ const USERS = { ghp_octo: { login: "octo", id: 1001 } };
 const BROKER = "a-broker-secret-of-at-least-32-characters!";
 
 /** `gateway-server <args>` with `input` on its standard input; stdout is kept as bytes. */
-const server = (args, input) => {
-  const r = spawnSync(process.execPath, [SERVER_CLI, ...args, "--quiet"], { input, maxBuffer: 256 * 1024 * 1024 });
+const server = (args, input, env = {}) => {
+  const r = spawnSync(process.execPath, [SERVER_CLI, ...args, "--quiet"], { input, maxBuffer: 256 * 1024 * 1024, env: { ...process.env, ...env } });
   return { code: r.status, out: r.stdout, err: r.stderr.toString("utf8") };
 };
 /** What `dir` holds, with its size checked and set apart (it is not the same on two hosts). */
@@ -88,13 +88,13 @@ test("backup on one gateway and restore on another keeps the sign-ins, the works
     assert.equal((await call(second.url, "/auth/whoami", { token })).status, 401);
     await first.stop();
     const archive = backupOf(first.dataDir);
-    assert.deepEqual(inventoryOf(first.dataDir), { workspaces: 1, boards: 1, signIns: 1, connections: 0, hooks: 0, holdsData: true });
+    assert.deepEqual(inventoryOf(first.dataDir), { workspaces: 1, boards: 1, signIns: 1, connections: 0, hooks: 0, apps: 0, holdsData: true });
     await second.stop();
-    assert.deepEqual(inventoryOf(second.dataDir), { workspaces: 0, boards: 0, signIns: 0, connections: 0, hooks: 0, holdsData: false }, "a gateway that only started, and refused a token, holds nothing");
+    assert.deepEqual(inventoryOf(second.dataDir), { workspaces: 0, boards: 0, signIns: 0, connections: 0, hooks: 0, apps: 0, holdsData: false }, "a gateway that only started, and refused a token, holds nothing");
 
     const r = server(["restore", "--data", second.dataDir], archive);
     assert.equal(r.code, 0, r.err);
-    assert.deepEqual(counts(JSON.parse(r.out.toString("utf8"))), { workspaces: 1, boards: 1, signIns: 1, connections: 0, hooks: 0, holdsData: true });
+    assert.deepEqual(counts(JSON.parse(r.out.toString("utf8"))), { workspaces: 1, boards: 1, signIns: 1, connections: 0, hooks: 0, apps: 0, holdsData: true, tools: "none" });
     assert.ok(!readdirSync(second.dataDir).some((n) => n.startsWith(".restore-")), "the staging folder is gone");
 
     const again = await t.start(second.dataDir);
@@ -162,7 +162,7 @@ test("connected services and hook URLs come back only on a gateway that holds th
     db.prepare("INSERT INTO connections (login, name, github_id, kind, blob, created_at, updated_at) VALUES ('octo', 'clanker', 1001, 'key', ?, 0, 0)").run(blob);
     db.close();
     const archive = backupOf(s.dataDir);
-    assert.deepEqual(inventoryOf(s.dataDir), { workspaces: 1, boards: 1, signIns: 1, connections: 1, hooks: 1, holdsData: true });
+    assert.deepEqual(inventoryOf(s.dataDir), { workspaces: 1, boards: 1, signIns: 1, connections: 1, hooks: 1, apps: 0, holdsData: true });
 
     // The same data on two gateways: one with the keys of the first, one with keys of its own.
     const OTHER = { GATEWAY_CONNECT_KEY: randomBytes(32).toString("hex"), GATEWAY_BROKER_SECRET: "another-broker-secret-of-32-characters-or-more" };
@@ -266,5 +266,93 @@ test("an archive that is not a gateway's data is refused and changes nothing", (
   } finally {
     rmSync(target, { recursive: true, force: true });
     rmSync(src, { recursive: true, force: true });
+  }
+});
+
+/** A stopped gateway's data and, beside it, a tools server's: its files, a key only its owner reads, and `apps` that ran. */
+function pair(name, apps = 0) {
+  const root = tmp("cb-tools-");
+  const data = path.join(root, "data");
+  const tools = path.join(root, "tools-data");
+  mkdirSync(path.join(data, "objects"), { recursive: true });
+  // Named as the tools server's folder is in an archive: it stays the gateway's own.
+  writeFileSync(path.join(data, "objects", "tools"), `the gateway of ${name}`);
+  const ran = path.join(tools, "workerd", "executor-app-data");
+  mkdirSync(ran, { recursive: true });
+  for (let i = 0; i < apps; i++) writeFileSync(path.join(ran, `${String(i).repeat(64)}.sqlite`), "ran");
+  writeFileSync(path.join(tools, "auth-secret.key"), `sealed on ${name}`, { mode: 0o600 });
+  return { root, data, tools, args: ["--data", data, "--tools", tools] };
+}
+const says = (dir) => readFileSync(path.join(dir, "auth-secret.key"), "utf8");
+const SECRET = "7".repeat(64);
+const of = (gateway = "api.clanker.test", secret = SECRET) => ({ GATEWAY_TOOLS_SECRET: secret, TOOLS_GATEWAY: gateway });
+
+test("the tools server's data goes with the gateway's, and comes back on a gateway of the same name with the same secret", () => {
+  const a = pair("a", 2);
+  const b = pair("b");
+  try {
+    const packed = server(["backup", ...a.args], undefined, of());
+    assert.equal(packed.code, 0, packed.err);
+    assert.ok(!packed.out.includes(SECRET), "the archive does not name the secret");
+    const r = server(["restore", ...b.args], packed.out, of());
+    assert.equal(r.code, 0, r.err);
+    const got = JSON.parse(r.out.toString("utf8"));
+    assert.equal(got.tools, "restored");
+    assert.equal(got.apps, 2);
+    assert.equal(says(b.tools), "sealed on a");
+    assert.equal(statSync(path.join(b.tools, "auth-secret.key")).mode & 0o777, 0o600);
+    assert.deepEqual(readdirSync(b.tools).sort(), readdirSync(a.tools).sort());
+    assert.deepEqual(readdirSync(b.data), ["objects"], "nothing of the tools server is in the gateway's own data");
+    assert.equal(readFileSync(path.join(b.data, "objects", "tools"), "utf8"), "the gateway of a");
+  } finally {
+    for (const p of [a, b]) rmSync(p.root, { recursive: true, force: true });
+  }
+});
+
+test("a gateway that cannot open the tools server's data restores the rest, keeps its own and says why", () => {
+  const a = pair("a", 2);
+  try {
+    const archive = server(["backup", ...a.args], undefined, of()).out;
+    const alone = server(["backup", "--data", a.data]).out;
+    for (const [outcome, input, env, withTools] of [
+      ["other-key", archive, of(undefined, "8".repeat(64)), true],
+      ["other-name", archive, of("api.other.test"), true],
+      ["no-server", archive, {}, false],
+      ["none", alone, of(), true],
+    ]) {
+      const b = pair("b");
+      try {
+        const r = server(["restore", "--data", b.data, ...(withTools ? ["--tools", b.tools] : [])], input, env);
+        assert.equal(r.code, 0, r.err);
+        assert.equal(JSON.parse(r.out.toString("utf8")).tools, outcome);
+        assert.equal(readFileSync(path.join(b.data, "objects", "tools"), "utf8"), "the gateway of a");
+        assert.equal(says(b.tools), "sealed on b", outcome);
+        assert.deepEqual(readdirSync(b.data), ["objects"], outcome);
+        assert.deepEqual(readdirSync(b.tools).sort(), ["auth-secret.key", "workerd"], "no staging folder is left");
+      } finally {
+        rmSync(b.root, { recursive: true, force: true });
+      }
+    }
+  } finally {
+    rmSync(a.root, { recursive: true, force: true });
+  }
+});
+
+test("a tools server whose connectors ran is data: a restore needs --replace", () => {
+  const a = pair("a", 1);
+  const b = pair("b", 3);
+  try {
+    const archive = server(["backup", ...a.args], undefined, of()).out;
+    const refused = server(["restore", ...b.args], archive, of());
+    assert.equal(refused.code, 3, refused.err);
+    assert.equal(says(b.tools), "sealed on b");
+    const r = server(["restore", ...b.args, "--replace"], archive, of());
+    assert.equal(r.code, 0, r.err);
+    assert.equal(JSON.parse(r.out.toString("utf8")).apps, 1);
+    assert.equal(says(b.tools), "sealed on a");
+    // Which gateway the data belongs to has to be said.
+    assert.match(server(["backup", ...a.args]).err, /--tools needs GATEWAY_TOOLS_SECRET/);
+  } finally {
+    for (const p of [a, b]) rmSync(p.root, { recursive: true, force: true });
   }
 });

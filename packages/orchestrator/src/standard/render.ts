@@ -129,6 +129,8 @@ export function resolveValues(
   // The CI runs on a push to the production branch by itself only where nothing else calls it there: the
   // release workflow (`deploy`) calls it for the same commit, so a second trigger would run the suite twice.
   values.ciPushTrigger = values.deploy === "true" ? "" : "true";
+  // A release starts on a push or on its timer, never both.
+  values.deployOnPush = values.deployCron ? "" : "true";
   // The CI mints the engine's read token from the state token only where the CI can read that
   // token: not when it is kept in an environment, which a CI run never enters.
   values.ciHostApp = values.environment ? "" : (values.hostApp ?? "");

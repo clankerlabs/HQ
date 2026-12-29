@@ -5,6 +5,11 @@ What stays the same between releases, and how a removal is announced, is in
 [docs/stability.md](docs/stability.md). To take a release into a copy you run, see
 [UPGRADING.md](UPGRADING.md).
 
+## v3.13.1 (2026-12-29)
+
+- feat(gateway): a backup holds the connected accounts too
+- feat(orchestrator): release on a timer with deployCron
+
 ## v3.13.0 (2026-12-29)
 
 - feat(app): one Connectors list, and Home starts the work

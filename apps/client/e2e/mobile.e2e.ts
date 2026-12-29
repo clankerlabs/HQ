@@ -6,7 +6,7 @@
 //     the visible part of the screen;
 //   - a long press on a message opens its actions; the + in the composer opens
 //     what else a message can carry; a draft survives leaving the channel;
-//     the thread is its own screen with the message it hangs from pinned;
+//     the thread is its own screen, called by the message it hangs from;
 //   - every main screen passes the phone audit (e2e/phone-audit.ts), on the smallest iPhone and on a usual one;
 //   - an alert that arrives through the service worker is shown, and a tap on it opens its thread;
 //   - Safari on an iPhone, which has no alerts in a tab, says how to get them.
@@ -188,11 +188,11 @@ test('New channel is a full-screen page: the field, its hint and Create stay in 
   const { context, page } = await phone();
   await page.goto(h.appUrl);
   await page.locator(id('sidebar')).waitFor({ timeout: WAIT });
+  await page.locator(id('tab-team')).tap();
   const open = async () => {
-    await page.locator(id('sec-channels-add')).tap();
+    await page.locator(id('new-channel')).tap();
   };
   const seen = [id('new-name'), id('new-hint'), id('new-submit')];
-  await shot(page, 'home');
   for (const mode of ['resize', 'ios'] as const) await checkForm(page, mode, { name: 'new-channel', open, seen });
 
   // For real, with the keyboard up: type, see the name it will get, tap Create in the header.
@@ -213,7 +213,8 @@ test('New board is a full-screen page too, and makes the board', async () => {
   const { context, page } = await phone();
   await page.goto(h.appUrl);
   await page.locator(id('sidebar')).waitFor({ timeout: WAIT });
-  // The board's name at the top of Home is the menu where a board is made.
+  // The board's name in You is the menu where a board is made.
+  await page.locator(id('tab-you')).tap();
   const open = async () => {
     await page.locator(id('board-switcher')).tap();
     await page.locator(id('menu-new-board')).tap();
@@ -227,6 +228,8 @@ test('New board is a full-screen page too, and makes the board', async () => {
   assert.equal(await page.locator(id('new-hint')).innerText(), 'The name will be design-lab.');
   await page.locator(id('new-submit')).tap();
   await page.waitForURL((u) => u.pathname === '/boards/design-lab', { timeout: WAIT });
+  await MODES.ios.down(page);
+  await page.locator(id('tab-you')).tap();
   await page.locator(id('board-name')).filter({ hasText: /design-lab/i }).waitFor({ timeout: WAIT });
   await context.close();
 });
@@ -235,7 +238,7 @@ test('Run a workflow is a full-screen page too: its fields and Run stay in sight
   const { context, page } = await phone();
   // Connect the service once (the person's own consent), then back to the channel.
   await page.goto(`${h.appUrl}/connect/${NAME}/start`);
-  await page.waitForURL((u) => u.pathname === '/settings', { timeout: WAIT });
+  await page.waitForURL((u) => u.pathname === '/you/connectors', { timeout: WAIT });
   await page.goto(`${h.appUrl}/boards/e2e/c/runs`);
   await page.locator(id('channel-title')).filter({ hasText: '#runs' }).waitFor({ timeout: WAIT });
   const open = async () => {
@@ -259,7 +262,7 @@ test('Run a workflow is a full-screen page too: its fields and Run stay in sight
   await context.close();
 });
 
-test('on a phone: a long press opens the message actions, the + opens what a message can carry, the thread pins its first message, and a draft survives leaving the channel', async () => {
+test('on a phone: a long press opens the message actions, the + opens what a message can carry, the thread is called by its first message, and a draft survives leaving the channel', async () => {
   const board = h.board('ada');
   const root = await board.post('runs', 'a message to press');
   await board.reply(root.id, 'the one reply, under it');
@@ -317,7 +320,6 @@ test('on a phone: a long press opens the message actions, the + opens what a mes
 
   // Leave the channel and come back: it is still there; and after a reload.
   await page.locator(id('channel-back')).tap();
-  await page.locator(id('sidebar')).waitFor({ timeout: WAIT });
   await page.locator(id('channel-runs')).tap();
   await page.locator(id('channel-title')).filter({ hasText: '#runs' }).waitFor({ timeout: WAIT });
   assert.equal(await page.locator(id('composer')).inputValue(), 'half a thought, not sent');
@@ -325,17 +327,12 @@ test('on a phone: a long press opens the message actions, the + opens what a mes
   await page.locator(id('composer')).waitFor({ timeout: WAIT });
   assert.equal(await page.locator(id('composer')).inputValue(), 'half a thought, not sent');
 
-  // The thread is its own screen; the message it hangs from stays pinned at the top.
+  // The thread is its own screen, called by the message it hangs from.
   await page.locator('[data-testid^="replies-"]').first().tap();
-  const pane = page.locator(id('pane'));
-  await pane.locator(id('thread-parent')).waitFor({ timeout: WAIT });
+  const pane = page.locator(id('conversation'));
+  await pane.locator(id('conversation-title')).filter({ hasText: 'a message to press' }).waitFor({ timeout: WAIT });
   assert.equal(await page.locator(id('channel-title')).count(), 0);
   await pane.locator(id('msg-body')).filter({ hasText: 'the one reply, under it' }).waitFor({ timeout: WAIT });
-  const parent = await pane.locator(id('thread-parent')).boundingBox();
-  const header = await pane.locator('header').boundingBox();
-  assert.ok(parent && header, 'the parent and the header are on screen');
-  assert.ok(Math.abs(parent.y - (header.y + header.height)) < 2, 'the parent sits right under the header');
-  assert.match(await pane.locator(id('thread-parent')).innerText(), /a message to press/);
   await shot(page, 'thread');
   // A reply drafted there is its own draft, kept apart from the channel's.
   await page.locator(id('thread-composer')).tap();
@@ -344,7 +341,7 @@ test('on a phone: a long press opens the message actions, the + opens what a mes
   await sleep(300);
   const threadProblems: string[] = [];
   await inside(page, page.locator(id('thread-composer')), 'the thread composer', threadProblems);
-  await inside(page, pane.locator(id('thread-parent')), 'the pinned parent', threadProblems);
+  await inside(page, pane.locator(id('conversation-title')), 'what it is called', threadProblems);
   await shot(page, 'thread-typing', 'ios');
   assert.deepEqual(threadProblems, []);
   await MODES.ios.down(page);
@@ -374,10 +371,12 @@ test('every main screen fits a phone: nothing slides sideways, is too small to t
     ['/boards/e2e', 'sidebar'],
     ['/boards/e2e/c/runs', 'thread-row'],
     [`/boards/e2e/c/runs?thread=${root.id}`, 'thread-composer'],
-    ['/boards/e2e/inbox', 'inbox'],
-    ['/work', 'work'],
-    ['/agents', 'agents'],
-    ['/settings', 'settings'],
+    ['/boards/e2e/team', 'team'],
+    ['/team/ada', 'person'],
+    ['/you', 'you'],
+    ['/you/connectors', 'connectors-page'],
+    ['/you/automations', 'automations'],
+    ['/you/agent', 'my-agent'],
   ];
   for (const size of [{ width: 375, height: 667 }, PHONE]) {
     await page.setViewportSize(size);
@@ -395,8 +394,8 @@ test('an alert is shown with the app in the background, and a tap on it opens it
   const root = await h.board('ada').post('runs', 'the thread an alert is about');
   const { context, page } = await phone();
   await context.grantPermissions(['notifications'], { origin: h.appUrl });
-  await page.goto(`${h.appUrl}/settings`);
-  await page.locator(id('settings')).waitFor({ timeout: WAIT });
+  await page.goto(`${h.appUrl}/you`);
+  await page.locator(id('you')).waitFor({ timeout: WAIT });
   await page.evaluate(() => navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready));
   const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker', { timeout: WAIT }));
   const path = `/boards/e2e/c/runs?thread=${root.id}`;
@@ -432,8 +431,8 @@ test('Safari on an iPhone says how to get alerts: from the Home Screen', async (
   const context = await browser.newContext({ viewport: PHONE, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent });
   await context.addCookies([{ name: 'e2e_user', value: 'ada', url: h.appUrl }]);
   const page = await context.newPage();
-  await page.goto(`${h.appUrl}/settings`);
-  await page.locator(id('settings')).filter({ hasText: /Add to Home Screen/ }).waitFor({ timeout: WAIT });
+  await page.goto(`${h.appUrl}/you`);
+  await page.locator(id('you')).filter({ hasText: /Add to Home Screen/ }).waitFor({ timeout: WAIT });
   await shot(page, 'iphone-alerts');
   await context.close();
 });

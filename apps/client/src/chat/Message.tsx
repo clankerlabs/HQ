@@ -1,9 +1,8 @@
-// src/chat/Message.tsx -- one message, as a row of the log: the author's
-// frame and name (mono) at the head of a group, the body under it, a 2px rail
-// down the left in the author's signal colour -- the accent for mine, green for an
-// agent's. In a thread consecutive messages of one author group (the `head`
-// of chat-view.ts's rows); in a channel each row is a thread's first message,
-// with what is under it: the run answering there, and how many replies.
+// src/chat/Message.tsx -- one message. In a conversation what I wrote is a bubble on
+// the right and an answer is plain text across the column; who wrote is said only
+// where it could be somebody else (`plain` off, or a third person). In a channel each
+// row is a thread's first message with its author, and what is under it: how the
+// answer there stands, and how many replies.
 //
 // Acting on a message: on a pointer, a toolbar on hover (react, reply, copy,
 // edit, edit and resend, delete); on a touch screen, a long press opens the
@@ -186,10 +185,12 @@ interface Props {
   me: string | null;
   onThread?: () => void;
   inThread?: boolean;
+  /** My own conversation with my agent: nobody has to be told who is speaking. */
+  plain?: boolean;
   thread?: ThreadSummary | null;
 }
 
-export function Message({ m, head, me, onThread, inThread, thread = null }: Props) {
+export function Message({ m, head, me, onThread, inThread, plain: ours = false, thread = null }: Props) {
   const { actions, state, setCompose } = useChat();
   // The hover toolbar is for a pointer that can hover; a finger long-presses.
   const canHover = useMedia('(hover: hover)');
@@ -267,44 +268,47 @@ export function Message({ m, head, me, onThread, inThread, thread = null }: Prop
   ) : null;
 
   const acts = { m, mine: own && plain, inThread, onThread, onEdit: startEdit, onResend: resend, onDelete: del.ask };
+  const bubble = !!inThread && own && plain;
+  // Who speaks: not me in a bubble, and not my agent in my own conversation with it.
+  const named = !bubble && !(ours && agent && store.ownerOf(who).toLowerCase() === String(me || '').toLowerCase());
   return (
     <div
       {...pointer}
       data-testid="message"
       data-id={m.id}
+      title={named ? undefined : when(m.createdAt, Date.now())}
       className={cn(
-        'group relative flex gap-3 border-l-2 pr-3 pl-[10px] sm:pr-4',
+        'group relative flex gap-3 px-4',
         head ? 'mt-2 pt-2' : 'pt-0.5',
         'pb-0.5',
-        own ? 'border-l-primary/70' : agent ? 'border-l-success/50' : 'border-l-transparent',
-        hover && 'bg-accent/40',
+        bubble && 'justify-end',
+        hover && !bubble && 'bg-accent/40',
         // A press selects nothing and shows no callout: the actions are the long press's answer.
         'pointer-coarse:[-webkit-touch-callout:none] pointer-coarse:select-none',
       )}
     >
-      <div className="w-9 shrink-0">{head ? <Who id={who} status={stateOf(state, who)} /> : null}</div>
-      <div className={cn('flex min-w-0 flex-1 flex-col gap-1', run && 'max-w-[min(100%,48rem)]')}>
-        {head ? (
+      {named ? <div className="w-9 shrink-0">{head ? <Who id={who} status={stateOf(state, who)} /> : null}</div> : null}
+      <div className={cn('flex min-w-0 flex-col gap-1', bubble ? cn('max-w-[85%] items-end', editing && 'w-full') : 'flex-1')}>
+        {head && named ? (
           <div className="flex items-baseline gap-2 text-xs">
-            {own ? <span className="font-semibold text-primary">{CHAT.you}</span> : <NameOf id={who} me={me} className="text-[13px]" />}
+            {own ? <span className="text-[13px] font-semibold">{CHAT.you}</span> : <NameOf id={who} me={me} className="text-[13px]" />}
             <time className="meta text-muted-foreground" dateTime={m.createdAt}>{thread ? when(m.createdAt, Date.now()) : clock(m.createdAt)}</time>
           </div>
         ) : null}
         {body ? (
-          <div className={cn('max-w-full', run && !m.deleted && 'rounded-(--radius-panel) border border-border bg-card p-3', editing && 'w-full')}>
+          <div className={cn('max-w-full', bubble && !editing && 'rounded-(--radius-panel) bg-secondary px-3 py-2', editing && 'w-full')}>
             {body}
             {m.editedAt && !m.deleted && !editing && plain ? <span className="mt-0.5 block text-xs text-muted-foreground" data-testid="msg-edited">{CHAT.edited}</span> : null}
           </div>
         ) : null}
         {!m.deleted && plain ? <Files files={m.attachments} /> : null}
         {!m.deleted ? <Reactions m={m} actor={state.me && state.me.actor} onReact={(name) => opened(actions).react(m, name).catch(() => {})} /> : null}
-        {thread && thread.run ? <ThreadRun run={thread.run} me={me} onThread={onThread} /> : null}
+        {thread && thread.run ? <ThreadRun run={thread.run} onThread={onThread} /> : null}
         {thread && thread.replies ? (
-          <button type="button" onClick={onThread} data-testid={`replies-${m.id}`} className="link-action flex max-w-full items-center gap-1.5 self-start pointer-coarse:min-h-11">
-            <MessageSquareReply className="size-3.5 shrink-0" />
+          <button type="button" onClick={onThread} data-testid={`replies-${m.id}`} className="tap-row flex max-w-full items-center self-start text-[13px] font-medium text-muted-foreground hover:text-foreground">
             <span className="truncate">
               {plural(thread.replies, 'reply', 'replies')}
-              {thread.last && !thread.last.deleted ? ` · ${store.nameOf(state, store.authorOf(thread.last))}${thread.last.text && !store.isRun(thread.last) ? `: ${firstLine(thread.last.text).slice(0, 80)}` : ''}` : ''}
+              {thread.last && !thread.last.deleted && !store.isRun(thread.last) ? ` · ${store.nameOf(state, store.authorOf(thread.last))}${thread.last.text ? `: ${firstLine(thread.last.text).slice(0, 80)}` : ''}` : ''}
             </span>
           </button>
         ) : null}
@@ -320,19 +324,16 @@ export function Message({ m, head, me, onThread, inThread, thread = null }: Prop
  * A post of mine on its way, one of three states (src/outbox.machine.ts): going (a spinner), without
  * an answer yet (it may have landed: the board's own copy replaces this row when it shows up), or
  * refused. The last two offer Retry, which sends the same post again under the same key, and Discard.
+ * `onLanded` hears of the message a Retry sent.
  */
-export function Pending({ p }: { p: PendingPost }) {
+export function Pending({ p, onLanded }: { p: PendingPost; onLanded?: (sent: Promise<BoardMessage | null>) => void }) {
   const { actions, state } = useChat();
   const handle = state.me && state.me.handle;
   return (
-    <div data-testid="msg-pending" data-state={p.state} className="mt-2 flex gap-3 border-l-2 border-l-primary/70 pt-2 pr-3 pb-0.5 pl-[10px] sm:pr-4">
-      <div className="w-9 shrink-0"><Who id={handle || 'me'} /></div>
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <div className="flex items-baseline gap-2 text-xs">
-          <span className="font-semibold text-primary">{CHAT.you}</span>
-          {p.state === 'sending' ? <LoaderCircle className="size-3 animate-spin text-muted-foreground" /> : null}
-        </div>
-        {p.text ? <Markdown text={p.text} me={handle} muted /> : null}
+    <div data-testid="msg-pending" data-state={p.state} className="mt-2 flex justify-end px-4 pt-2 pb-0.5">
+      <div className="flex max-w-[85%] min-w-0 flex-col items-end gap-1">
+        {p.state === 'sending' ? <LoaderCircle className="size-3 animate-spin text-muted-foreground" aria-hidden /> : null}
+        {p.text ? <div className="max-w-full rounded-(--radius-panel) bg-secondary px-3 py-2"><Markdown text={p.text} me={handle} muted /></div> : null}
         {(p.attachments || []).map((f) => (
           <span key={f.id} className="flex max-w-sm items-center gap-2 rounded-(--radius-control) border border-border px-2 py-1.5 font-mono text-xs opacity-60">
             <FileText className="size-4 shrink-0 text-muted-foreground" />
@@ -342,7 +343,10 @@ export function Pending({ p }: { p: PendingPost }) {
         {p.state === 'unknown' || p.state === 'failed' ? (
           <div className={cn('flex flex-wrap items-center gap-2 text-xs', p.state === 'failed' ? 'text-destructive' : 'text-warning')} data-testid={p.state === 'failed' ? 'send-failed' : 'send-unknown'}>
             <span>{p.state === 'failed' ? `${CHAT.notSent} ${p.failed}` : CHAT.sendUnknown}</span>
-            <Button size="sm" variant="outline" data-testid="send-retry" onClick={() => opened(actions).retry(p)} className="pointer-coarse:h-11">{CHAT.retry}</Button>
+            <Button size="sm" variant="outline" data-testid="send-retry" onClick={() => {
+              const sent = opened(actions).retry(p);
+              onLanded?.(sent);
+            }} className="pointer-coarse:h-11">{CHAT.retry}</Button>
             <Button size="sm" variant="ghost" onClick={() => opened(actions).discard(p)} className="pointer-coarse:h-11">{CHAT.discard}</Button>
           </div>
         ) : null}

@@ -627,7 +627,7 @@ export async function startRun(env, request, { name, principal, board, appOrigin
     // The run is already started: a failure to post is reported beside it, never instead of it.
     const where = isHosted(env, conn.server.url) ? "" : ` on ${messageName(conn.server.label, name)}`;
     const what = `Started ${messageName(b.workflow, "an automation")}${where}`;
-    const text = appOrigin ? `${what}: [see its progress](${appOrigin}/work?tab=workflows)` : what;
+    const text = appOrigin ? `${what}: [see its progress](${appOrigin}/you/automations)` : what;
     const id = `run-${run.id}`.slice(0, 128);
     const sent = await announceRun(board, b.threadId ? { re: b.threadId, text, id } : { channel: b.channel, text, id });
     if (!sent.posted) audit(name, login, "announce_failed", { status: sent.status });

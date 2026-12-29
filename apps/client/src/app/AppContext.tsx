@@ -225,7 +225,7 @@ export function AppProvider({ children, paused = false, gateway = '' }: Provider
     const r = await sc.signOut();
     if (r === 'signed_out') {
       // Signing out of another gateway leaves the others as they are: back to Settings, where it is listed.
-      globalThis.location.replace(gateway ? '/settings' : LOGIN_PATH);
+      globalThis.location.replace(gateway ? '/you' : LOGIN_PATH);
       return;
     }
     // The cookie could not be cleared: say so, and stay -- nobody is signed out by a swallowed error.

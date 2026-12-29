@@ -8,6 +8,7 @@ import { Badge, Button, StatePanel } from '@clankerlabs/common/ui';
 import type { RunStatus, WorkflowRun } from '@/api.ts';
 import { rowsOf, type Row } from '@/connect.ts';
 import { RUNS } from '@/copy.ts';
+import { youPath } from '@/places.ts';
 import { integrationsOf } from '@/run-workflow.ts';
 import { ago } from '@/view.ts';
 import { useApp } from './AppContext.tsx';
@@ -111,7 +112,7 @@ export function WorkflowRuns() {
         row.connected ? (
           <Runs key={row.name} row={row} titled={rows.length > 1} />
         ) : (
-          <StatePanel key={row.name} title={RUNS.notConnected(row.hosted ? null : row.label)} testID={`runs-connect-${row.name}`} actions={[{ label: RUNS.connect, onPress: () => navigate('/settings') }]} />
+          <StatePanel key={row.name} title={RUNS.notConnected(row.hosted ? null : row.label)} testID={`runs-connect-${row.name}`} actions={[{ label: RUNS.connect, onPress: () => navigate(youPath('connectors')) }]} />
         ),
       )}
     </div>

@@ -448,13 +448,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     };
   }, [api, login, board, known, outbox]);
 
-  // The board last open is where `/` goes next time. (A channel remembers the
-  // board together with itself, src/chat/Channel.tsx: two writes at once would
-  // each start from the settings as they were, and one would undo the other.)
-  const onChannel = !!(route && route.channel);
+  // The board last open is where `/` goes next time.
   useEffect(() => {
-    if (known && board && settings && route && !onChannel && settings.board !== board) remember({ board }).catch(() => {});
-  }, [known, board, !!route, onChannel, settings && settings.board]);
+    if (known && board && settings && route && settings.board !== board) remember({ board }).catch(() => {});
+  }, [known, board, !!route, settings && settings.board]);
 
   // A thread an event named that this browser has not got: its summary is read, a few at a time.
   const staleIds = Object.keys(state.stale).slice(0, 10).join(' ');

@@ -45,7 +45,7 @@ interface FileView {
 const LINE_TONE: Record<PatchLineKind, string> = {
   add: 'bg-success/10 text-success',
   del: 'bg-destructive/10 text-destructive',
-  hunk: 'text-primary/80',
+  hunk: 'text-dim',
   ctx: 'text-body',
   note: 'text-dim italic',
 };

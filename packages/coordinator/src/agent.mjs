@@ -564,9 +564,10 @@ const STEP_STATUS = { pending: "running", in_progress: "running", completed: "do
  * which finds a saved login, and that is a person's: the entry says `GATEWAY_ROLE=agent`, so the
  * server acts under an agent's identity or not at all and never lends the owner's own to the coding
  * agent. The agent's label goes in the entry's environment, so the server speaks as THIS agent
- * whichever agent of the pod starts it. No token is in the entry.
+ * whichever agent of the pod starts it. `thread` is the conversation the session is, when it is one in the
+ * agent's own channel: a review the agent opens from it says so. No token is in the entry.
  */
-export function gatewayServer({ label, workspace, server = "", env = process.env }) {
+export function gatewayServer({ label, workspace, server = "", thread = "", env = process.env }) {
   const onPath = (name) => {
     for (const dir of String(env.PATH ?? "").split(path.delimiter)) {
       if (!dir) continue;
@@ -581,13 +582,14 @@ export function gatewayServer({ label, workspace, server = "", env = process.env
     return null;
   };
   const pod = onPath("factory-gateway");
+  const from = thread ? [{ name: "GATEWAY_THREAD", value: thread }] : [];
   // The pod's wrapper sets the role itself, after it has the agent's token from the broker.
   const entry = pod
-    ? { command: pod, args: ["mcp", "--workspace", workspace], env: [{ name: "FACTORY_GATEWAY_LABEL", value: label }] }
+    ? { command: pod, args: ["mcp", "--workspace", workspace], env: [{ name: "FACTORY_GATEWAY_LABEL", value: label }, ...from] }
     : {
         command: process.execPath,
         args: [COORDINATOR_BIN, "mcp", ...(server ? ["--server", server] : []), "--workspace", workspace],
-        env: [{ name: "FACTORY_GATEWAY_LABEL", value: label }, { name: "GATEWAY_ROLE", value: "agent" }],
+        env: [{ name: "FACTORY_GATEWAY_LABEL", value: label }, { name: "GATEWAY_ROLE", value: "agent" }, ...from],
       };
   return { name: "gateway", ...entry };
 }
@@ -2103,9 +2105,10 @@ export class AgentRunner {
     this.status?.resend();
   }
 
-  /** The servers every session is handed (ACP `mcpServers`): the board's own, as this agent. */
-  mcpServers() {
-    return [gatewayServer({ label: this.label, workspace: this.client.options.workspace || "default", server: this.client.options.server })];
+  /** The servers a thread's session is handed (ACP `mcpServers`): the board's own, as this agent. */
+  mcpServers(key) {
+    const thread = key.startsWith(`${this.home}:`) ? key.slice(this.home.length + 1) : "";
+    return [gatewayServer({ label: this.label, workspace: this.client.options.workspace || "default", server: this.client.options.server, thread })];
   }
 
   /**
@@ -2211,7 +2214,7 @@ export class AgentRunner {
       const caps = init?.agentCapabilities ?? {};
       // What a prompt may carry besides text (ACP promptCapabilities): images.
       t.caps = caps.promptCapabilities ?? {};
-      const where = { cwd: this.workDir, mcpServers: this.mcpServers() };
+      const where = { cwd: this.workDir, mcpServers: this.mcpServers(key) };
       let opened;
       t.created = false;
       if (t.sessionId && caps.loadSession) {

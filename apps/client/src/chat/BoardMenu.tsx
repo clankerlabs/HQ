@@ -1,4 +1,4 @@
-// src/chat/BoardMenu.tsx -- the board's name at the top of Home, which always
+// src/chat/BoardMenu.tsx -- the board's name, a line of You, which always
 // opens a menu: the boards (a tick on the one you are in), New board, and one
 // line that says what a board is. With one board it still opens, so a person who
 // wonders what a board is, or wants another, finds it where Slack has it.
@@ -32,7 +32,7 @@ function Team({ label }: { label: string | null | undefined }) {
 function Name({ board }: { board: string | null }) {
   return (
     <>
-      <span className="label marked truncate text-dim" data-testid="board-name">{board || ''}</span>
+      <span className="truncate text-sm" data-testid="board-name">{board || ''}</span>
       <ChevronDown className="size-3.5 shrink-0 text-dim" />
     </>
   );

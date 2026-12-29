@@ -12,7 +12,7 @@
 //
 // It reads again on review news (the provider's `reviewTick`), so a teammate's comment shows up here.
 
-import { useCallback, useEffect, useMemo, useState, type SetStateAction } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ComponentProps, type SetStateAction } from 'react';
 import { useParams } from 'wouter';
 import { useHistoryState } from 'wouter/use-browser-location';
 import { ChevronDown, ChevronRight, CircleCheck, ExternalLink, FileCode, Folder, GitPullRequest, Lock, MessageSquare, PanelLeft, Search, X } from 'lucide-react';
@@ -50,14 +50,24 @@ import { boardAt, useNarrow, useNow } from '@/app/hooks.ts';
 import { Screen, Stale, Unread } from '@/app/Screen.tsx';
 import { useRead } from '@/app/useRead.ts';
 import { useSubmit } from '@/app/useSubmit.ts';
-import { workPath } from '@/places.ts';
 import type { FinishCalls } from '@/review-finish.machine.ts';
 import { useChat } from '@/chat/ChatProvider.tsx';
 import { Who } from '@/chat/Identity.tsx';
 import { FinishReview } from './FinishReview.tsx';
 import { ReviewDiff, type DiffContext } from './ReviewDiff.tsx';
-import { StateBadge } from './Reviews.tsx';
-import { failureOf, type Anchor, type ReviewComment, type ReviewDraft, type ReviewFile } from './shared.ts';
+import { failureOf, type Anchor, type ReviewComment, type ReviewDraft, type ReviewFile, type ReviewState } from './shared.ts';
+
+type BadgeVariant = NonNullable<ComponentProps<typeof Badge>['variant']>;
+
+const STATE_TONE: Record<ReviewState, BadgeVariant> = { open: 'outline', changes_requested: 'warning', approved: 'success', closed: 'secondary' };
+
+function StateBadge({ state, testID }: { state: ReviewState; testID?: string }) {
+  return (
+    <Badge variant={STATE_TONE[state] || 'secondary'} data-testid={testID} data-state={state}>
+      {REVIEWS.state[state] || state}
+    </Badge>
+  );
+}
 
 const STATUS_TONE: Record<string, string> = { A: 'text-success', D: 'text-destructive' };
 const shortRef = (ref: string | null | undefined): string => {
@@ -220,10 +230,10 @@ export function ReviewPage() {
     if (el) el.scrollIntoView({ block: 'center' });
   }, [hit]);
 
-  // Back to where it was opened from: the Inbox, or the list of reviews.
-  const back = from && typeof from === 'object' && 'from' in from && from.from === 'inbox' ? boardAt(board, { page: 'inbox' }) : workPath('reviews');
-  if (read.state === 'missing') return <Screen title={REVIEWS.title} back={back} testID="review"><StatePanel testID="review-missing" tone="warning" title={REVIEWS.missing} body={REVIEWS.missingBody} /></Screen>;
-  if (!review) return <Screen title={REVIEWS.title} back={back} testID="review"><Unread read={read} /></Screen>;
+  // Back to the conversation it was opened from, or Home.
+  const back = from && typeof from === 'object' && 'from' in from && typeof from.from === 'string' ? from.from : boardAt(board);
+  if (read.state === 'missing') return <Screen deep title={REVIEWS.title} back={back} testID="review"><StatePanel testID="review-missing" tone="warning" title={REVIEWS.missing} body={REVIEWS.missingBody} /></Screen>;
+  if (!review) return <Screen deep title={REVIEWS.title} back={back} testID="review"><Unread read={read} /></Screen>;
 
   // One call about the review as it stands (resolve a comment, close it): refused in words, read again after.
   const act = (call: () => Promise<unknown>, said?: string) =>
@@ -278,7 +288,7 @@ export function ReviewPage() {
   };
 
   return (
-    <Screen title={review.title} back={back} testID="review">
+    <Screen deep title={review.title} back={back} testID="review">
       <div className="flex min-h-0 flex-1 flex-col" data-testid={`review-${review.id}`}>
         <div className="flex shrink-0 flex-col gap-2 border-b border-border px-4 py-3">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">

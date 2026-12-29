@@ -475,7 +475,7 @@ test("callback: a state this server did not mint, one for another service, or no
   const before = issuer.exchanges.length;
   let r = await callbackOf("clanker", { code: "code-x", state: "nope" });
   assert.equal(r.status, 302);
-  assert.equal(new URL(r.location).origin + new URL(r.location).pathname, `${APP_ORIGIN}/settings`);
+  assert.equal(new URL(r.location).origin + new URL(r.location).pathname, `${APP_ORIGIN}/you/connectors`);
   assert.equal(errorOf(r), "state");
   r = await callbackOf("clanker", { code: "code-x" });
   assert.equal(errorOf(r), "state");
@@ -492,7 +492,7 @@ test("callback: the code is exchanged with the verifier, the mint endpoint is ca
   const code = issuer.issueCode("clanker", challenge1);
   const r = await callbackOf("clanker", { code, state: state1 });
   assert.equal(r.status, 302, JSON.stringify(r.data));
-  assert.equal(r.location, `${APP_ORIGIN}/settings?connected=clanker`);
+  assert.equal(r.location, `${APP_ORIGIN}/you/connectors?connected=clanker`);
   const x = issuer.exchanges.at(-1);
   assert.equal(x.at, `${issuer.asUrl}/auth/oauth2/token`, "the discovered token endpoint, on the issuer's host");
   assert.equal(x.contentType, "application/x-www-form-urlencoded");
@@ -587,7 +587,7 @@ test("a server without a mint endpoint stores the OAuth tokens, and the broker r
   ]);
   const code = issuer.issueCode("plain", u.searchParams.get("code_challenge"));
   const r = await callbackOf("plain", { code, state: u.searchParams.get("state") });
-  assert.equal(r.location, `${APP_ORIGIN}/settings?connected=plain`);
+  assert.equal(r.location, `${APP_ORIGIN}/you/connectors?connected=plain`);
   const issued = issuer.exchanges.at(-1);
   assert.equal(issuer.mints.length, 1, "no mint endpoint, no mint (the one mint is clanker's)");
   const before = issuer.exchanges.length;
@@ -661,7 +661,7 @@ test("DELETE: a minted key revokes itself at revokeUrl (DELETE, the key as the b
   // No revocation endpoint discovered, no revokeUrl: the row goes, nothing is posted.
   const u2 = new URL((await api("POST", "/connect/quiet/start", { token: octo, body: {} })).data.url);
   assert.equal(u2.searchParams.get("scope"), null, "no scopes, no scope parameter");
-  assert.equal((await callbackOf("quiet", { code: issuer.issueCode("quiet", u2.searchParams.get("code_challenge")), state: u2.searchParams.get("state") })).location, `${APP_ORIGIN}/settings?connected=quiet`);
+  assert.equal((await callbackOf("quiet", { code: issuer.issueCode("quiet", u2.searchParams.get("code_challenge")), state: u2.searchParams.get("state") })).location, `${APP_ORIGIN}/you/connectors?connected=quiet`);
   r = await api("DELETE", "/connect/quiet", { token: octo });
   assert.equal(r.status, 204);
   assert.equal(issuer.revocations.length, 2);
@@ -675,7 +675,7 @@ test("DELETE: a minted key revokes itself at revokeUrl (DELETE, the key as the b
 async function connectOnce(name) {
   const u = new URL((await api("POST", `/connect/${name}/start`, { token: octo, body: {} })).data.url);
   const r = await callbackOf(name, { code: issuer.issueCode(name, u.searchParams.get("code_challenge")), state: u.searchParams.get("state") });
-  assert.equal(r.location, `${APP_ORIGIN}/settings?connected=${name}`);
+  assert.equal(r.location, `${APP_ORIGIN}/you/connectors?connected=${name}`);
 }
 
 test("the broker long-poll: `since` equal to the version holds the read until a connect or a disconnect moves it, or `wait` runs out; any other `since` answers at once; one connection per server", async () => {
@@ -1179,7 +1179,7 @@ test("1.5 an access refusal clears the connection it saw, never a newer one", as
   await sleep(300);
   // B finishes meanwhile: a fresh connection, newer than anything A saw.
   const fast = await callbackOf("clanker", { code: issuer.issueCode("clanker", b.get("code_challenge")), state: b.get("state") });
-  assert.equal(fast.location, `${APP_ORIGIN}/settings?connected=clanker`);
+  assert.equal(fast.location, `${APP_ORIGIN}/you/connectors?connected=clanker`);
   const fresh = await keyOf();
   issuer.state.mintRefusal = { status: 403, code: "ACCESS_REQUIRED" }; // A's mint comes after this
   assert.equal(errorOf(await slow), "access");
@@ -1283,7 +1283,7 @@ test("the service's redirect to this origin completes nothing: it hands the brow
   assert.equal(issuer.exchanges.length, before, "the hop exchanged nothing");
   assert.equal(((await api("GET", "/connect", { token: octo })).data.servers.find((x) => x.name === "plain")).connected, false, "and stored nothing");
   // The state was not spent by the hop: the person's own call finishes it.
-  assert.equal((await callbackOf("plain", { code, state })).location, `${APP_ORIGIN}/settings?connected=plain`);
+  assert.equal((await callbackOf("plain", { code, state })).location, `${APP_ORIGIN}/you/connectors?connected=plain`);
   await api("DELETE", "/connect/plain", { token: octo });
 });
 
@@ -1363,7 +1363,7 @@ test("the authorization response's `iss`: a wrong one is refused before the code
   assert.ok(auditLines().filter((l) => l.connect === "isspar" && l.outcome === "refused:issuer").length >= 5, "each is audited as an issuer refusal");
   // the right one is used
   const ok = await finish("isspar", { iss: ISS });
-  assert.equal(ok.location, `${APP_ORIGIN}/settings?connected=isspar`);
+  assert.equal(ok.location, `${APP_ORIGIN}/you/connectors?connected=isspar`);
   assert.equal(issuer.exchanges.length, before + 1);
   assert.equal(issuer.exchanges.at(-1).resource, `${issuer.url}/isspar`);
   await api("DELETE", "/connect/isspar", { token: octo });
@@ -1371,7 +1371,7 @@ test("the authorization response's `iss`: a wrong one is refused before the code
   const exchanges = issuer.exchanges.length;
   assert.equal(errorOf(await finish("quiet", { iss: "https://evil.example/as" })), "state");
   assert.equal(issuer.exchanges.length, exchanges);
-  assert.equal((await finish("quiet", {})).location, `${APP_ORIGIN}/settings?connected=quiet`);
+  assert.equal((await finish("quiet", {})).location, `${APP_ORIGIN}/you/connectors?connected=quiet`);
   assert.equal((await finish("quiet", {})).location !== undefined, true);
   await api("DELETE", "/connect/quiet", { token: octo });
 });
@@ -1452,7 +1452,7 @@ test("an issuer that takes registrations instead of client documents: every star
   assert.notEqual(q.get("client_id"), sent.given, "one client per connection");
   issuer.state.expiresIn = 120;
   const code = issuer.issueCode("registers", q.get("code_challenge"), q.get("client_id"));
-  assert.equal((await callbackOf("registers", { code, state: q.get("state") })).location, `${APP_ORIGIN}/settings?connected=registers`);
+  assert.equal((await callbackOf("registers", { code, state: q.get("state") })).location, `${APP_ORIGIN}/you/connectors?connected=registers`);
   assert.equal(issuer.exchanges.at(-1).client_id, q.get("client_id"));
   await brokerRead("github:1001");
   const refresh = issuer.exchanges.findLast((x) => x.grant_type === "refresh_token" && x.resource === `${issuer.url}/registers`);

@@ -149,25 +149,22 @@ test('a dead agent: the run the board still calls working is "not responding", w
   // The page's clock is ours to move: two minutes pass in a moment.
   await ada.page.clock.install({ time: Date.now() });
   await ada.page.goto(at(HOME));
-  await ada.page.locator(id('channel-title')).filter({ hasText: 'Claude Code' }).waitFor({ timeout: 15000 });
+  await ada.page.locator(id('new-conversation')).waitFor({ timeout: 15000 });
   await send(ada.page, 'please run the tests');
   const ask = ada.page.locator('[data-testid^="ask-"][data-state="pending"]');
   await ask.waitFor({ timeout: 15000 });
   assert.equal(await ada.page.locator(id('run-stop')).count(), 1, 'alive: Stop is offered');
   // The agent dies without a word: the run keeps its label, the question keeps its buttons on the board.
   agent.crash();
-  await ada.page.locator(`${id('run-state')}`).first().waitFor();
   await sleep(6000); // the gateway notices: no heartbeat for 4 s
   await ada.page.clock.fastForward('02:30');
-  // In the channel it is one line, and it no longer says working.
-  const line = ada.page.locator('[data-testid^="thread-run-"][data-state="stale"]');
+  // On Home it is one line, and it no longer says working.
+  const line = ada.page.locator('[data-testid^="recent-"][data-testid]').and(ada.page.locator('li[data-standing="stale"] button'));
   await line.waitFor({ timeout: 20000 });
   assert.match(await line.innerText(), /not responding/i);
-  // In its thread the card says so, with no Stop, and the question has no buttons.
-  await line.click();
-  const pane = ada.page.locator(id('pane'));
+  // The conversation says so, with no Stop, and the question has no buttons.
+  const pane = ada.page.locator(id('conversation'));
   await pane.locator('[data-testid^="run-"][data-state="stale"]').waitFor();
-  assert.match(await pane.locator(id('run-state')).innerText(), /not responding/i);
   assert.match(await pane.locator(id('run-stale')).innerText(), /no longer responding/);
   assert.equal(await pane.locator(id('run-stop')).count(), 0, 'no Stop for an agent that is gone');
   assert.equal(await pane.locator(id('ask-allow')).count(), 0, 'no live buttons either');
@@ -180,7 +177,7 @@ test('a question forged by a board frontend under my own name is an ordinary mes
   try {
     const ada = await signIn('ada');
     await ada.page.goto(at(HOME));
-    await ada.page.locator(id('channel-title')).filter({ hasText: 'Claude Code' }).waitFor({ timeout: 15000 });
+    await ada.page.locator(id('new-conversation')).waitFor({ timeout: 15000 });
     await send(ada.page, 'a long job to forge under');
     const run = ada.page.locator(id('run-body')).filter({ hasText: 'working' });
     await run.first().waitFor({ timeout: 15000 });
@@ -209,14 +206,13 @@ test('Stop: the run my agent is on ends as stopped, on its own thread', async ()
   try {
     const ada = await signIn('ada');
     await ada.page.goto(at(HOME));
-    await ada.page.locator(id('channel-title')).filter({ hasText: 'Claude Code' }).waitFor({ timeout: 15000 });
+    await ada.page.locator(id('new-conversation')).waitFor({ timeout: 15000 });
     await send(ada.page, 'stop me please');
-    // This thread's own run (an earlier test may have left a dead one in the channel).
-    const mine = ada.page.locator(id('thread-row')).filter({ hasText: 'stop me please' });
+    const mine = ada.page.locator(id('conversation')).filter({ hasText: 'stop me please' });
     const stop = mine.locator(id('run-stop'));
     await stop.waitFor({ timeout: 15000 });
     await stop.click();
-    await mine.locator('[data-testid^="thread-run-"][data-state="canceled"]').waitFor({ timeout: 15000 });
+    await mine.locator(`${id('run-state')}[data-state="canceled"]`).waitFor({ timeout: 15000 });
     await ada.context.close();
   } finally {
     await agent.stop();
@@ -302,6 +298,7 @@ test('moving to another channel opens it at its newest, even when the last one w
   // Both channels have been opened before (so moving between them keeps the list on screen).
   await ada.page.goto(at('long-b'));
   await message(ada.page, 'b message number 40').first().waitFor({ timeout: 15000 });
+  await ada.page.locator(id('tab-team')).click();
   await ada.page.locator(id('channel-long-a')).click();
   const scroller = ada.page.locator(id('threads'));
   await scroller.waitFor({ timeout: 15000 });
@@ -311,7 +308,8 @@ test('moving to another channel opens it at its newest, even when the last one w
     el.scrollTop = 0;
   });
   await sleep(300);
-  // To another channel by the sidebar (the page stays; only the channel changes).
+  // To another channel by Team (the page stays).
+  await ada.page.locator(id('tab-team')).click();
   await ada.page.locator(id('channel-long-b')).click();
   await ada.page.locator(id('channel-title')).filter({ hasText: '#long-b' }).waitFor({ timeout: 15000 });
   await message(ada.page, 'b message number 40').first().waitFor({ timeout: 15000 });
@@ -325,8 +323,7 @@ test('a dev URL switch nobody answers says "no change yet" after 90 seconds, and
   const agent = await h.startAgent('ada.pod', { pod: true });
   const ada = await signIn('ada');
   await ada.page.clock.install({ time: Date.now() });
-  await ada.page.goto(`${h.appUrl}/agents`);
-  await ada.page.locator(`${id('agent-details-ada.pod')} > summary`).click();
+  await ada.page.goto(`${h.appUrl}/you/agent`);
   await ada.page.locator(id('pod-devurl-ada.pod')).waitFor({ timeout: 15000 });
   await ada.page.locator(id('pod-select-web')).waitFor();
   // The agent dies, but the gateway has not noticed yet: the switch can still be asked for, and nobody does it.

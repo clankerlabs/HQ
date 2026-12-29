@@ -5,8 +5,6 @@
 :root {
   --label-size: 11px;
   --eyebrow-mark: "// ";
-  --count-open: "[ ";
-  --count-close: " ]";
   --radius-inline: 0px;
   --radius-control: 0px;
   --radius-panel: 0px;

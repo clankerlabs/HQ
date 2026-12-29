@@ -145,7 +145,7 @@ test('readGateway names its state and never throws for a gateway that refuses', 
 });
 
 test('a review that needs me in another team is one row of that team, not one for its thread too', async () => {
-  const rv: ReviewSummary = { id: 'rv_1', repo: 'web', title: 'Add a button', author: 'bob', author_agent: 'bob/pod', pr_url: null, state: 'open', revision: 1, base: null, head: null, unresolved: 0, created_at: 1, updated_at: NOW - 1000, needs_me: true };
+  const rv: ReviewSummary = { id: 'rv_1', repo: 'web', title: 'Add a button', author: 'bob', author_agent: 'bob/pod', pr_url: null, state: 'open', revision: 1, base: null, head: null, files: 1, added: 2, removed: 0, asked_in: null, unresolved: 0, created_at: 1, updated_at: NOW - 1000, needs_me: true };
   const thread = mention(7);
   const about: BoardThread = { ...thread, message: { ...thread.message, labels: { review: 'rv_1' } } };
   const apis = { '': fakeApi({ workspace: 'acme', boards: { acme: {} }, reviews: [rv] }), beta: fakeApi({ workspace: 'beta', boards: { beta: { mentions: [about, mention(8)] } }, reviews: [rv, { ...rv, id: 'rv_2', state: 'closed' }] }) };

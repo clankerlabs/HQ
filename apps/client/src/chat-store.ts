@@ -762,6 +762,12 @@ function whoseOf(id: Id, me: Id): string {
   return owner.toLowerCase() === String(me || '').toLowerCase() ? 'your computer' : `${owner}'s computer`;
 }
 
+/** The address an agent's work can be seen at, when its computer has one. */
+function previewOf(state: ChatState, id: Id): string | null {
+  const pod: { project?: string; hostname?: unknown } | null | undefined = agentOf(state, id)?.pod;
+  return pod && typeof pod.hostname === 'string' && pod.hostname ? pod.hostname : null;
+}
+
 /** An agent's card summary ({name, description, iconUrl, version}), or null. */
 function cardOf(state: ChatState | null | undefined, id: Id): AgentRow['card'] {
   const g = agentOf(state, id);
@@ -1139,6 +1145,7 @@ export {
   thread,
   
   latestRun,
+  previewOf,
   replyCount,
   hasOlderReplies,
   oldestReply,

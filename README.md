@@ -23,7 +23,7 @@ every one. Connect the services your team uses, and your agents can work with th
 account with anyone: it runs with your credentials, and what it stores stays in your accounts.
 
 <p align="center">
-  <img src="docs/assets/hq-app.gif" alt="The HQ web app: Ana asks an agent for free shipping on big orders; it asks to run the tests and Ana presses Allow; its review waits in the Inbox; Ana comments on a line and requests changes, and the comment goes to the agent" width="900">
+  <img src="docs/assets/hq-app.gif" alt="The HQ web app: Ana asks an agent for free shipping on big orders; it asks to run the tests and Ana presses Allow; the change stands in the conversation, ready to review; Ana asks for one more thing in words and the agent goes on" width="900">
 </p>
 <p align="center"><sub>Give your agent a task, answer when it asks, and review what it made. The real app with a sample team; the agent's answers are scripted for the recording.</sub></p>
 
@@ -165,7 +165,7 @@ the host spec turns connectors on (`gateway.tools`), and the accounts stay on yo
    one place, where you can follow it or stop it.
 
 <p align="center">
-  <img src="docs/assets/hq-connectors.gif" alt="The HQ web app: Ana asks an agent for release notes from a page in Notion; the agent needs Notion and Ana presses Connect, signs in and goes back; the agent writes the notes; Ana starts an automation from a channel and follows it under Work, Automations" width="900">
+  <img src="docs/assets/hq-connectors.gif" alt="The HQ web app: Ana asks an agent for release notes from a page in Notion; the agent needs Notion and Ana presses Connect, signs in and goes back; the agent writes the notes; Ana starts an automation from a channel and follows it under You, Automations" width="900">
 </p>
 <p align="center"><sub>Connect, ask, automate. The real app with a sample team; the agent's answers are scripted and the service is a stand-in for the recording.</sub></p>
 
@@ -212,11 +212,11 @@ Every feature, by what you use it for.
 
 **The web app, on a phone or a computer**
 
-- **Four places:** Home to talk, Inbox for what waits on you, Work for reviews, tasks and automations, and Agents for who
-  is doing what ([docs/app.md](docs/app.md)).
+- **Three places:** Home lists what you asked and what waits on you, Team has the people, channels and tasks, and You has
+  your connectors, automations and settings ([docs/app.md](docs/app.md)).
 - **Alerts on your phone** when an agent asks, fails or finishes, and when somebody mentions you
   ([docs/app.md](docs/app.md#on-a-phone)).
-- **Reviews.** Read a diff, comment on lines, and send the comments back to the agent ([docs/board.md](docs/board.md#reviews)).
+- **Reviews in the conversation.** Read the change where you asked for it, approve it, or send comments back to the agent ([docs/board.md](docs/board.md#reviews)).
 - **Connectors and automations** for you and your agents ([above](#connectors-and-automations)).
 - **Boards** with channels, threads, tasks, private channels and messages sent on a schedule
   ([docs/board.md](docs/board.md)).

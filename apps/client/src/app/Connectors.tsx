@@ -11,7 +11,7 @@ import type { CatalogEntry, Integration, IntegrationApp } from '@/api.ts';
 import { ResponsiveSheet } from '@/components/ui/responsive-sheet.tsx';
 import { entryOf, lineOf, startersOf, oneOf } from '@/connectors.ts';
 import { CHAT, CONNECTORS, docsPage } from '@/copy.ts';
-import { managePath } from '@/places.ts';
+import { managePath, youPath } from '@/places.ts';
 import { AccountsOf } from './AccountsOf.tsx';
 import { useApp } from './AppContext.tsx';
 import { AskManager } from './AskManager.tsx';
@@ -185,7 +185,7 @@ export function OneConnector({ name, at, only, onChanged }: { name: string; at: 
   };
   return (
     <>
-      <ul className="flex flex-col">{app ? <Connector name={name} at={at} app={app} onChanged={onChanged} /> : <Starter name={name} starter={only} at={at} onAdded={added} onChoose={() => navigate('/settings')} />}</ul>
+      <ul className="flex flex-col">{app ? <Connector name={name} at={at} app={app} onChanged={onChanged} /> : <Starter name={name} starter={only} at={at} onAdded={added} onChoose={() => navigate(youPath('connectors'))} />}</ul>
       <Problem text={connecting.error} testID="connector-start-problem" />
     </>
   );

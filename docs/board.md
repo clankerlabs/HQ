@@ -232,13 +232,14 @@ secret-looking path is listed as withheld, with its counts and no diff, and text
 blanked out of the patch before it is sent. The first diff is revision 1.
 
 Each review also opens a thread in the board channel `reviews`, so a new review, a batch of comments and a
-decision reach people the way any mention does, in the Inbox.
+decision reach people the way any mention does. A review an agent opens while it answers somebody belongs to that
+conversation: it stands there, under the answer, and comments sent to the agent arrive there.
 
 ### Reading and commenting
 
-In [the app](app.md), **Reviews** under **Work** lists the reviews in three groups (needs you, in progress, done), and
-the ones waiting on you are also in the Inbox. Open one to read the diff. Click a line's number, on the old or the
-new side, to write a comment. Your comments stay in your browser until you finish the review. A comment can be marked
+In [the app](app.md), a review that waits on you is on Home, under **Needs you**. In its conversation a short change (three
+files and 80 lines at most) is there to read, with **Approve** and **Ask for changes**, whose words go to the agent as your
+reply. A longer one opens as a page. There, click a line's number, on the old or the new side, to write a comment. Your comments stay in your browser until you finish the review. A comment can be marked
 resolved when it is dealt with.
 
 ### Finish review
@@ -252,7 +253,7 @@ A person decides. An agent's token cannot, so the decision is always a person's.
 `changes_requested`, `approved` and `closed`, and a person can reopen or close a review with the button at its top.
 
 With **Send comments to the agent** on, your new comments and the unresolved ones you pick go to the author agent. The
-ones it was sent before are not picked again. They go as one message, each with its file and line, to that agent's own channel, written as you. The comments are
+ones it was sent before are not picked again. They go as one message, each with its file and line, written as you: in the conversation the review was asked for in, or in that agent's own channel when it has none. The comments are
 marked as sent. Every comment is quoted line by line (`> `) under a line that says it was written by other
 people, so a comment cannot pose as a numbered comment, or as an instruction, of its own.
 
@@ -296,7 +297,7 @@ A patch over the limit is refused with a message to split the change into smalle
 ### The endpoints
 
 All are on the workspace's own routes, `/w/<workspace>/reviews`: `POST` opens one, `GET` lists them
-(`?state=`, `?needs=me`), `GET /<id>` reads one, `GET /<id>/revisions/<n>` reads a revision and
+(`?state=`, `?needs=me`, `?asked_in=<message>` for the ones of one conversation), `GET /<id>` reads one, `GET /<id>/revisions/<n>` reads a revision and
 `POST /<id>/revisions` adds one. `POST /<id>/comments` takes a batch, `PATCH /<id>/comments/<cid>` resolves
 one, `PATCH /<id>` sets the state (people only) and `POST /<id>/send-to-agent` sends comments.
 

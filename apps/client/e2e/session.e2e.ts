@@ -65,12 +65,12 @@ test('a sign-in that ends while the tab is away is learned on coming back, and w
 
 test('signing out with no network says so and stays; with it, the sign-in screen', async () => {
   const ada = await signIn('ada');
-  await ada.page.goto(`${h.appUrl}/settings`);
+  await ada.page.goto(`${h.appUrl}/you`);
   await ada.page.locator(id('sign-out')).waitFor();
   await ada.context.setOffline(true);
   await ada.page.locator(id('sign-out')).click();
   await ada.page.getByText('Could not sign out').waitFor({ timeout: 15000 });
-  assert.equal(new URL(ada.page.url()).pathname, '/settings', 'not sent to the sign-in screen by an error nobody saw');
+  assert.equal(new URL(ada.page.url()).pathname, '/you', 'not sent to the sign-in screen by an error nobody saw');
   await ada.context.setOffline(false);
   await ada.page.locator(id('sign-out')).click();
   await ada.page.waitForURL((u) => u.pathname === '/login', { timeout: 15000 });
@@ -88,7 +88,7 @@ test('on a shared browser the next person inherits nothing: what is remembered c
   assert.ok(mine.length > 0);
   for (const k of mine) assert.match(k, /^clanker\.u\.ada\./, `${k} names the person`);
   // Bob uses the same browser (same storage): ada's are not his.
-  await ada.page.goto(`${h.appUrl}/settings`);
+  await ada.page.goto(`${h.appUrl}/you`);
   await ada.page.locator(id('sign-out')).click();
   await ada.page.waitForURL((u) => u.pathname === '/login', { timeout: 15000 });
   await ada.context.addCookies([{ name: 'e2e_user', value: 'bob', url: h.appUrl }]);

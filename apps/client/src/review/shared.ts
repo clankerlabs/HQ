@@ -55,7 +55,12 @@ export interface ReviewSummary {
   revision: number;
   base: string | null;
   head: string | null;
+  files: number;
+  added: number;
+  removed: number;
   unresolved: number;
+  /** The conversation it was asked for in, when an agent opened it from one. */
+  asked_in: string | null;
   created_at: number;
   updated_at: number;
   needs_me?: boolean;

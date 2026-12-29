@@ -120,15 +120,15 @@
 //      bearer and an empty body (what a connection covers is chosen at the
 //      service, never here) and 302s the browser to the consent URL gateway
 //      returned; a refusal is a 302 to
-//      `/settings?connect_error=<code>`. The CALLBACK: the service sends the
+//      `/you/connectors?connect_error=<code>`. The CALLBACK: the service sends the
 //      browser back to GATEWAY'S origin
 //      (`https://api.<zone>/connect/<name>/callback`, the one redirect URI
 //      of gateway's client document), which takes nothing and 302s to this
 //      app's `GET /connect/<name>/callback?code&state`. THIS route is gated
 //      like a page, calls gateway's `POST /connect/<name>/callback` with the
 //      session's bearer (gateway completes the connection only for the person
-//      who started it) and 302s to `/settings?connected=<name>` or
-//      `?connect_error=<code>`: only the path `/settings` of gateway's answer
+//      who started it) and 302s to `/you/connectors?connected=<name>` or
+//      `?connect_error=<code>`: only the path `/you/connectors` of gateway's answer
 //      is followed. The client document (`/connect/<name>/client.json`, whose
 //      URL is the client id the service fetches) is gateway's origin and a
 //      404 here.
@@ -235,7 +235,7 @@ const TICKET_SHAPE = /^cpt_[A-Za-z0-9_-]{16,128}$/;
 const FRONTEND_SESSIONS_PATH = "/x/frontend-sessions";
 const CONNECT_PREFIX = "/connect";
 const CONNECT_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
-const SETTINGS_PATH = "/settings";
+const CONNECTORS_PATH = "/you/connectors";
 
 // The `/auth/*` paths this origin forwards, and whether each carries the token. `bearer: "optional"` sends
 // the session's token when there is one, and a refusal of it does not end the session: the sign-in page asks
@@ -842,7 +842,7 @@ function baSetCookies(upstream) {
 /** 302 back to the login screen with a short reason code the screen words (never GitHub's or Better Auth's message verbatim). */
 function loginFailure(reason, request, extraHeaders, gw) {
   // A failure to add another gateway is told where the person already is (they have a session): Settings.
-  const where = gw && gw.id ? SETTINGS_PATH + "?gateway_error=" + encodeURIComponent(reason) + "&gateway=" + encodeURIComponent(gw.id) : LOGIN_PATH + "?error=" + encodeURIComponent(reason);
+  const where = gw && gw.id ? CONNECTORS_PATH + "?gateway_error=" + encodeURIComponent(reason) + "&gateway=" + encodeURIComponent(gw.id) : LOGIN_PATH + "?error=" + encodeURIComponent(reason);
   const headers = new Headers({ location: where, "cache-control": "no-store" });
   for (const c of request ? clearBaCookies(request) : []) headers.append("set-cookie", c);
   for (const [k, v] of Object.entries(extraHeaders || {})) headers.set(k, v);
@@ -1212,7 +1212,7 @@ async function connectRoute(request, url, origin) {
 
 /** 302 to the Settings screen with a short reason code it words (never gateway's or the service's text). */
 function connectFailure(reason, extraHeaders) {
-  const headers = new Headers({ location: SETTINGS_PATH + "?connect_error=" + encodeURIComponent(reason), "cache-control": "no-store" });
+  const headers = new Headers({ location: CONNECTORS_PATH + "?connect_error=" + encodeURIComponent(reason), "cache-control": "no-store" });
   for (const [k, v] of Object.entries(extraHeaders || {})) headers.set(k, v);
   return new Response(null, { status: 302, headers });
 }
@@ -1223,7 +1223,7 @@ function connectFailure(reason, extraHeaders) {
 // browser has the person's session: gated like a page, then gateway's POST
 // with the bearer finishes the connection only for the person who started
 // it, and the browser goes to the Settings screen it names. Only the path
-// /settings of the answer is followed, with its query, on THIS origin.
+// /you/connectors of the answer is followed, with its query, on THIS origin.
 async function connectCallback(request, url, origin, name) {
   const token = sessionToken(request);
   let ok;
@@ -1263,8 +1263,8 @@ async function connectCallback(request, url, origin, name) {
   } catch {
     return connectFailure("failed");
   }
-  if (to.pathname !== SETTINGS_PATH) return connectFailure("failed");
-  return new Response(null, { status: 302, headers: { location: SETTINGS_PATH + to.search, "cache-control": "no-store" } });
+  if (to.pathname !== CONNECTORS_PATH) return connectFailure("failed");
+  return new Response(null, { status: 302, headers: { location: CONNECTORS_PATH + to.search, "cache-control": "no-store" } });
 }
 
 // A plain link in the app: gated like a page, then gateway's POST with the

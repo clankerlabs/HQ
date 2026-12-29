@@ -301,7 +301,7 @@ const TOOLS = [
       ["repo"],
     ),
     outputSchema: REVIEWED,
-    run: (c, a) => openReview({ client: c, dir: repoDir(c.options.root, a.repo), repo: a.repo, base: a.base, title: a.title, pr: a.pr_url, reviewers: a.reviewers ?? [] }),
+    run: (c, a) => openReview({ client: c, dir: repoDir(c.options.root, a.repo), repo: a.repo, base: a.base, title: a.title, pr: a.pr_url, reviewers: a.reviewers ?? [], askedIn: process.env.GATEWAY_THREAD }),
   },
   {
     name: "review_revise",

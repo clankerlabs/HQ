@@ -7,6 +7,7 @@ import type { ReactNode } from 'react';
 import { useApp } from './AppContext.tsx';
 import { useChat } from '@/chat/ChatProvider.tsx';
 import { StatePanel } from '@clankerlabs/common/ui';
+import { YOU } from '@/places.ts';
 import { SERVER } from '@/copy.ts';
 
 function Loading({ title = SERVER.loading }: { title?: string }) {
@@ -29,7 +30,7 @@ function Fatal({ error, denied }: FatalProps) {
       body={denied ? null : SERVER.fatalBody}
       actions={[
         { label: SERVER.retry, onPress: retry, variant: 'default', testID: 'retry' },
-        { label: SERVER.openSettings, onPress: () => navigate('/settings') },
+        { label: SERVER.openSettings, onPress: () => navigate(YOU) },
       ]}
     />
   );

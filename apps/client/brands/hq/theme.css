@@ -64,15 +64,12 @@
   --sidebar: #141414;
 }
 
-/* The shape: labels as they are written, round corners, no marks around a name or a count. */
+/* The shape: labels as they are written, round corners, no mark before a name. */
 :root {
   --label-case: none;
   --label-tracking: 0em;
   --label-size: 13px;
-  --title-size: 1rem;
   --eyebrow-mark: "";
-  --count-open: "";
-  --count-close: "";
   --radius-inline: 4px;
   --radius-control: 8px;
   --radius-panel: 12px;

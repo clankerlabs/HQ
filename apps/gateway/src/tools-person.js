@@ -137,7 +137,7 @@ export async function toolsPersonRoutes(env, request, url) {
     const approve = /^\/open\/mcp\/approve\/([^/]+)$/.exec(path);
     if (approve && ID_RE.test(approve[1])) return onward(`/approve/${approve[1]}${url.search}`);
     const connection = /^\/open\/org\/[^/]+\/connections\/([^/]+)$/.exec(path);
-    if (connection && ID_RE.test(connection[1])) return onward(integration ? `/account/${integration}/${connection[1]}` : "/settings");
+    if (connection && ID_RE.test(connection[1])) return onward(integration ? `/account/${integration}/${connection[1]}` : "/you/connectors");
   }
   const route = routeOf(request.method, path);
   if (!route) return fail(404, "not_found", "not found");

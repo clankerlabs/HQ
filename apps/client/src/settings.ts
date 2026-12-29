@@ -1,5 +1,5 @@
 // src/settings.ts -- what the app remembers: whether notifications are on,
-// the board last open and the channel last open on it.  The workspace is not a
+// the board last open and the agent last written to.  The workspace is not a
 // setting: the
 // server names the one its fleet coordinates in (`/auth/config`), and an
 // override typed in once kept pointing the app at an empty workspace, so a
@@ -18,7 +18,7 @@
 // a script can read ever carries it.
 
 /** A remembered setting by name. */
-type SettingName = 'notifications' | 'board' | 'last' | 'notifyAsked' | 'firstSteps';
+type SettingName = 'notifications' | 'board' | 'agent' | 'firstSteps';
 
 /** What the app remembers: every setting is a string (empty when nothing is kept). */
 type Settings = Record<SettingName, string>;
@@ -45,19 +45,18 @@ export interface Marks {
   threads: Counts;
 }
 
-const SETTING_NAMES: readonly SettingName[] = ['notifications', 'board', 'last', 'notifyAsked', 'firstSteps'];
+const SETTING_NAMES: readonly SettingName[] = ['notifications', 'board', 'agent', 'firstSteps'];
 
 const KEYS: Readonly<Record<SettingName, string>> = {
   notifications: 'clanker.notifications',
   board: 'clanker.board',
-  last: 'clanker.lastChannel',
-  notifyAsked: 'clanker.notifyAsked',
+  agent: 'clanker.agent',
   firstSteps: 'clanker.firstSteps',
 };
 
 // What earlier versions stored and this one forgets (the conversation ids of the
 // chat the boards replaced name nothing any more).
-const RETIRED_KEYS = ['clanker.workspace', 'clanker.lastConversation'];
+const RETIRED_KEYS = ['clanker.workspace', 'clanker.lastConversation', 'clanker.lastChannel', 'clanker.notifyAsked'];
 
 /** Where a board's own marks are kept (what was seen, per channel): one key per board. */
 const seenKey = (board: string): string => `clanker.seen.${board}`;
@@ -68,10 +67,8 @@ const DEFAULTS: Readonly<Settings> = {
   notifications: 'on',
   // The board `/` opens, when it is not the workspace's own.
   board: '',
-  // The channel a board opens on a wide screen, as the app's own address of it.
-  last: '',
-  // 'yes' once the Inbox has offered to turn notifications on: it offers it once.
-  notifyAsked: '',
+  // Which of my agents the message box on Home writes to, when I have several.
+  agent: '',
   // 'done' once the first steps on Home were taken, or put away.
   firstSteps: '',
 };
@@ -103,7 +100,7 @@ function scoped(storage: KeyValueStorage, login: unknown, gateway: string = ''):
 async function load(storage: ScopedStorage): Promise<Settings> {
   for (const key of RETIRED_KEYS) await storage.remove(key);
   // What an earlier version kept for "whoever uses this browser" is nobody's now.
-  if (storage.legacy) for (const key of Object.values(KEYS)) await storage.legacy.remove(key);
+  if (storage.legacy) for (const key of [...Object.values(KEYS), ...RETIRED_KEYS]) await storage.legacy.remove(key);
   const out: Settings = { ...DEFAULTS };
   for (const k of SETTING_NAMES) {
     const key = KEYS[k];

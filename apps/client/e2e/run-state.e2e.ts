@@ -69,7 +69,7 @@ async function form(page: Page) {
 }
 // The dialog is gone for good (its exit animation done), as it is for a person who looks before tapping again.
 const gone = (page: Page) => page.locator('[role="dialog"]').waitFor({ state: 'detached', timeout: WAIT });
-const agents = (page: Page) => page.goto(`${h.appUrl}/settings`).then(() => page.locator(id('integrations')).waitFor({ timeout: WAIT }));
+const agents = (page: Page) => page.goto(`${h.appUrl}/you/connectors`).then(() => page.locator(id('integrations')).waitFor({ timeout: WAIT }));
 const channel = async (page: Page, viewport?: { width: number; height: number }) => {
   await page.goto(`${h.appUrl}/boards/e2e/c/runs`);
   await page.locator(id('channel-title')).filter({ hasText: '#runs' }).waitFor({ timeout: WAIT });
@@ -102,15 +102,15 @@ test('a Connect link pressed is spent: one flow, not two, until the page is show
 test('the return from the consent page says "connected" only when the connections then read agree', async () => {
   const { context, page } = await open();
   // Not connected, and a URL that claims it (a stale link): no success is said, and the card says it is not.
-  await page.goto(`${h.appUrl}/settings?connected=${NAME}`);
-  await page.waitForURL((u) => u.pathname === '/settings' && u.search === '', { timeout: WAIT });
+  await page.goto(`${h.appUrl}/you/connectors?connected=${NAME}`);
+  await page.waitForURL((u) => u.pathname === '/you/connectors' && u.search === '', { timeout: WAIT });
   await page.locator(id('connect-error')).waitFor({ timeout: WAIT });
   assert.match(await page.locator(id('connect-error')).innerText(), /did not complete/i);
   assert.equal(await page.locator(id('connect-hint')).count(), 0);
   assert.match(await page.locator(id(`connect-status-${NAME}`)).innerText(), /Not connected/i);
   // Really connecting: the same URL, and now it is true.
   await page.goto(`${h.appUrl}/connect/${NAME}/start`);
-  await page.waitForURL((u) => u.pathname === '/settings' && u.search === '', { timeout: WAIT });
+  await page.waitForURL((u) => u.pathname === '/you/connectors' && u.search === '', { timeout: WAIT });
   await page.locator(id('connect-hint')).waitFor({ timeout: WAIT });
   assert.equal(await page.locator(id('connect-error')).count(), 0);
   assert.match(await page.locator(id(`connect-status-${NAME}`)).innerText(), /Connected/i);
@@ -141,7 +141,7 @@ test('a disconnect is busy until a read confirms it, and is said then', async ()
   assert.equal(deletes.length, 1, 'one request');
   // Connected again for the runs below.
   await page.goto(`${h.appUrl}/connect/${NAME}/start`);
-  await page.waitForURL((u) => u.pathname === '/settings' && u.search === '', { timeout: WAIT });
+  await page.waitForURL((u) => u.pathname === '/you/connectors' && u.search === '', { timeout: WAIT });
   await page.locator(id('connect-hint')).waitFor({ timeout: WAIT });
   await context.close();
 });

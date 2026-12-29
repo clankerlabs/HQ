@@ -1,72 +1,80 @@
-// src/chat/Channel.tsx -- one channel of a board: its header, its threads
-// (the one written in last at the bottom, each with the run answering there
-// and its reply count), the composer that starts a thread, and (beside it on
-// a wide screen, instead of it on a phone) one thread with its replies and
-// the composer that replies.
+// src/chat/Channel.tsx -- what is open, in ONE column:
 //
-// An agent's own channel (`agents/<owner>/<agent>`) is a channel like any
-// other; whatever is written there is addressed to that agent.
+//   NewConversation  my agent's own channel with nothing chosen: what to ask, and the message box
+//   Conversation     one thread: its messages, the answer as it is written, the review it led to, the message box. Its
+//                    one-line header names it and holds Stop
+//   Channel          a channel of the team's (or a teammate's agent's): its threads, the one written in last at the
+//                    bottom, each with how the answer there stands and its reply count
+//
+// The list (Home.tsx) stands beside it on a wide screen; on a phone each takes the whole screen.
 
-import { useEffect, type ReactNode } from 'react';
-import { ArrowLeft, Hash, MessageSquareReply, Settings, WifiOff, X } from 'lucide-react';
+import { useEffect } from 'react';
+import { ArrowLeft, ExternalLink, Hash, Settings, WifiOff } from 'lucide-react';
 
 import { Button } from '@clankerlabs/common/ui';
 import { cn } from '@clankerlabs/common/ui';
 import * as store from '@/chat-store.ts';
 import { rows } from '@/chat-view.ts';
-import { CHAT, SHARING } from '@/copy.ts';
-import { boardPath, plural, type BoardPathOptions } from '@/view.ts';
+import { CHAT, HOME, SHARING } from '@/copy.ts';
+import { boardPath, type BoardPathOptions } from '@/view.ts';
+import { titleOfThread } from '@/recent.ts';
+import { reviewPath } from '@/review.ts';
+import { ReviewCards, useReviewsHere } from '@/review/ReviewCard.tsx';
 import { useApp } from '@/app/AppContext.tsx';
 import { useNarrow } from '@/app/hooks.ts';
+import { useFollow } from '@/app/useAsk.ts';
 import { useRead } from '@/app/useRead.ts';
+import { useSubmit } from '@/app/useSubmit.ts';
 import { StatePanel } from '@clankerlabs/common/ui';
 import { opened, useChat } from './ChatProvider.tsx';
 import { Composer } from './Composer.tsx';
 import { Suggestions } from './Suggestions.tsx';
 import { messageOf } from './failure.ts';
+import { AgentPick } from './Home.tsx';
 import { Message, Pending } from './Message.tsx';
 import { DayDivider, Timeline } from './Timeline.tsx';
 import { Who } from './Identity.tsx';
-import type { ThreadRow } from '@/chat-store.ts';
 
 const AGENT_STATUS: Readonly<Record<string, string>> = CHAT.agentStatus;
 
 // Where a board's page is: a screen of a board always has one open; home is where a missing one would go.
 const boardTo = (board: string | null, opts?: BoardPathOptions): string => (board ? boardPath(board, opts) : '/');
 
+const HEADER = 'flex min-h-14 shrink-0 items-center gap-2 border-b border-border bg-background px-2 pt-[env(safe-area-inset-top)] sm:px-4';
+
+function Back({ onBack, testID }: { onBack: () => void; testID: string }) {
+  return (
+    <Button variant="ghost" size="icon" onClick={onBack} data-testid={testID} aria-label={CHAT.back}>
+      <ArrowLeft className="size-5" />
+    </Button>
+  );
+}
+
+/** Said over what is open while nothing new can arrive. */
+function Offline() {
+  const { live, side } = useChat();
+  const text = side && side.fatal ? CHAT.sideLost : !live.live && live.error ? CHAT.offline : null;
+  if (!text) return null;
+  return (
+    <p className="flex items-center gap-2 border-b border-border bg-card px-4 py-2 text-xs text-warning" role="status" data-testid={side && side.fatal ? 'side-fatal' : 'offline'}>
+      <WifiOff className="size-3.5 shrink-0" />
+      {text}
+    </p>
+  );
+}
+
 function Header({ channel, onBack }: { channel: string; onBack: (() => void) | null }) {
-  const { me, state, board } = useChat();
+  const { state, board } = useChat();
   const { navigate } = useApp();
   const agent = store.channelAgent(channel);
   const status = agent ? store.agentState(state, agent) : null;
-  const c = state.channels[channel];
-  const line = agent
-    ? `${(status && AGENT_STATUS[status]) || status} · @${agent}`
-    : c && typeof c.threads === 'number'
-      ? plural(c.threads, 'thread')
-      : '';
-  const mine = agent && store.ownerOf(agent).toLowerCase() === String(me || '').toLowerCase();
   return (
-    <header className="flex min-h-14 shrink-0 items-center gap-2 border-b border-border bg-background px-2 pt-[env(safe-area-inset-top)] sm:px-3" data-testid="channel-header">
-      {onBack ? (
-        <Button variant="ghost" size="icon" onClick={onBack} data-testid="channel-back" aria-label={CHAT.back}>
-          <ArrowLeft className="size-5" />
-        </Button>
-      ) : null}
-      <div className="flex min-w-0 flex-1 items-center gap-3 py-1.5 pl-1">
-        {agent ? (
-          <Who id={agent} size="size-9" status={status} />
-        ) : (
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-(--radius-control) border border-border bg-secondary text-subtle-foreground"><Hash className="size-4" /></span>
-        )}
-        <span className="flex min-w-0 flex-col">
-          <span className="truncate text-[15px] font-semibold" data-testid="channel-title">{store.titleOf(state, channel)}</span>
-          {line ? <span className="truncate text-xs text-muted-foreground" data-testid={agent ? 'channel-status' : undefined}>{line}</span> : null}
-          {mine && store.agentAuth(state, agent) === 'needed' ? (
-            <span className="text-xs text-warning" data-testid="channel-signin">{CHAT.signInHint}</span>
-          ) : null}
-        </span>
-      </div>
+    <header className={HEADER} data-testid="channel-header">
+      {onBack ? <Back onBack={onBack} testID="channel-back" /> : null}
+      <h1 className="flex min-w-0 flex-1 items-baseline gap-2 pl-2 text-base font-semibold sm:pl-0">
+        <span className="truncate" data-testid="channel-title">{store.titleOf(state, channel)}</span>
+        {agent && status ? <span className="shrink-0 text-xs font-normal text-muted-foreground" data-testid="channel-status">{AGENT_STATUS[status] || status}</span> : null}
+      </h1>
       {/* Who can read a channel, and the apps that post in it: an agent's own channel has neither. */}
       {!agent ? (
         <Button variant="ghost" size="icon" onClick={() => navigate(boardTo(board, { page: 'access', of: channel }))} data-testid="channel-settings" aria-label={SHARING.button} title={SHARING.button}>
@@ -77,78 +85,113 @@ function Header({ channel, onBack }: { channel: string; onBack: (() => void) | n
   );
 }
 
-function PaneHeader({ title, icon, onClose, narrow }: { title: string; icon: ReactNode; onClose: () => void; narrow: boolean }) {
+/** Where a conversation with my agent begins. What is sent opens as the conversation it is. */
+function NewConversation({ channel, agent, onBack }: { channel: string; agent: string; onBack: (() => void) | null }) {
+  const { state, me } = useChat();
+  const follow = useFollow();
+  const pending = store.pendingIn(state, channel, null);
+  const name = store.nameOf(state, agent);
+  const auth = store.agentAuth(state, agent);
+  const status = store.agentState(state, agent);
   return (
-    <header className="flex min-h-14 shrink-0 items-center gap-2 border-b border-border px-2 pt-[env(safe-area-inset-top)] sm:px-3">
-      {narrow ? (
-        <Button variant="ghost" size="icon" onClick={onClose} data-testid="pane-back" aria-label={CHAT.back}>
-          <ArrowLeft className="size-5" />
-        </Button>
-      ) : (
-        <span className="pl-2 text-muted-foreground">{icon}</span>
-      )}
-      <span className="label flex-1 truncate text-[length:var(--title-size,0.875rem)]">{title}</span>
-      {!narrow ? (
-        <Button variant="ghost" size="icon" onClick={onClose} data-testid="pane-close" aria-label={CHAT.close}>
-          <X className="size-5" />
-        </Button>
+    <div className="flex min-h-0 flex-1 flex-col" data-testid="new-conversation">
+      {onBack ? (
+        <header className={HEADER}>
+          <Back onBack={onBack} testID="channel-back" />
+        </header>
       ) : null}
-    </header>
+      <Offline />
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto" data-testid="threads">
+        {pending.length ? (
+          <div className="mx-auto mt-auto w-full max-w-3xl pb-3">{pending.map((p) => <Pending key={p.key} p={p} onLanded={(sent) => follow(channel, sent)} />)}</div>
+        ) : (
+          <div className="m-auto flex w-full flex-col items-center gap-3 px-6 py-8 text-center" data-testid="channel-empty">
+            <h1 className="text-xl font-semibold" data-testid="channel-title">{HOME.start}</h1>
+            <AgentPick />
+            {/* Only what keeps it from answering is said of it. */}
+            {auth === 'needed' ? <p className="text-sm text-warning" data-testid="channel-signin">{CHAT.signInHint}</p> : status === 'offline' ? <p className="text-sm text-muted-foreground" data-testid="channel-status">{CHAT.agentOffline(name)}</p> : null}
+            {me ? <Suggestions agent={agent} /> : null}
+          </div>
+        )}
+      </div>
+      <Composer channel={channel} placeholder={HOME.ask(name)} autoFocus={!onBack} onSent={(sent) => follow(channel, sent)} />
+    </div>
   );
 }
 
-// One thread: its first message, every reply a person reads, and the composer.
-// `id` may be any message of the thread (a link from the inbox names the
-// question, not the root): the thread around it is read, and its root shown.
-function ThreadPane({ channel, id }: { channel: string; id: string }) {
+// One thread. `id` may be any message of it (a link from an alert names the question, not the root): the thread around
+// it is read, and its root is what the conversation is called by.
+function Conversation({ channel, id }: { channel: string; id: string }) {
   const narrow = useNarrow();
   const { state, me, actions, board } = useChat();
   const { navigate } = useApp();
   const read = useRead(actions ? () => actions.openThread(id) : null, [id, actions]);
+  const stopping = useSubmit(); // a refusal is said by the provider
   const known = state.messages[id];
   const root = known && known.re ? known.re : id;
   const list = store.thread(state, root);
   const newest = list.at(-1)?.id ?? null;
-  // Read up to its newest message, while I am looking (the inbox's read position).
+  // Read up to its newest message, while I am looking (what Home counts as seen).
   useEffect(() => {
     if (newest && actions) actions.threadSeen(root);
   }, [root, newest, actions]);
   const agent = store.channelAgent(channel);
-  // On a phone the thread is its own screen and the message it hangs from stays
-  // pinned at the top (as in Slack) while the replies scroll under it. It is
-  // capped, and scrolls inside itself, so a long one never leaves the replies
-  // and the composer without room when the keyboard is up.
-  const first = list[0];
-  const pinned = narrow && first && first.id === root ? first : null;
-  const shown = pinned ? list.slice(1) : list;
+  const mine = !!agent && store.ownerOf(agent).toLowerCase() === String(me || '').toLowerCase();
+  const reviews = useReviewsHere(agent, root);
+  const first = state.messages[root];
+  const latest = store.latestRun(state, root);
+  const run = latest ? store.runOf(state, latest) : null;
+  const going = !!run && run.mine && (run.running || run.stopping);
+  // Back: to Home from a conversation of mine, which the wide list shows anyway; else to the channel it is in.
+  const back = mine ? (narrow ? () => navigate(boardTo(board)) : null) : () => navigate(boardTo(board, { channel }), { replace: true });
   if (!list.length) {
-    const back = { label: CHAT.back, onPress: () => navigate(boardTo(board, { channel }), { replace: true }) };
+    const out = { label: CHAT.back, onPress: () => navigate(boardTo(board, { channel }), { replace: true }) };
     // Not there is final; a failed read has a way to try again.
-    if (read.state === 'failed') return <StatePanel tone="warning" title={CHAT.couldNotLoad} detail={messageOf(read.error)} testID="thread-retry" actions={[{ label: CHAT.tryAgain, onPress: read.again }, back]} />;
-    if (read.state === 'missing') return <StatePanel tone="warning" title={CHAT.notHere} detail={messageOf(read.error)} testID="thread-missing" actions={[back]} />;
+    if (read.state === 'failed') return <StatePanel tone="warning" title={CHAT.couldNotLoad} detail={messageOf(read.error)} testID="thread-retry" actions={[{ label: CHAT.tryAgain, onPress: read.again }, out]} />;
+    if (read.state === 'missing') return <StatePanel tone="warning" title={CHAT.notHere} detail={messageOf(read.error)} testID="thread-missing" actions={[out]} />;
   }
+  const host = mine ? store.previewOf(state, agent) : null;
+  const shown = rows(list, { now: Date.now() });
+  const days = shown.filter((r) => r.type === 'day').length > 1;
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      {pinned ? (
-        <div className="max-h-[30%] shrink-0 overflow-y-auto overscroll-contain border-b border-border bg-card/40 pb-1" data-testid="thread-parent">
-          <Message m={pinned} head me={me} inThread />
-        </div>
-      ) : null}
+    <div className="flex min-h-0 flex-1 flex-col" data-testid="conversation">
+      <header className={HEADER}>
+        {back ? <Back onBack={back} testID="pane-back" /> : null}
+        <h1 className={cn('min-w-0 flex-1 truncate text-base font-semibold', back && 'pl-1')} data-testid="conversation-title">{(first && titleOfThread(first)) || store.titleOf(state, channel)}</h1>
+        {reviews[0] && !narrow ? <Button variant="ghost" size="sm" onClick={() => reviews[0] && navigate(reviewPath(reviews[0].id), { state: { from: boardTo(board, { channel, thread: root }) } })} data-testid="conversation-changes">{HOME.changes}</Button> : null}
+        {host && !narrow ? (
+          <Button asChild variant="ghost" size="sm">
+            <a href={`https://${host}`} target="_blank" rel="noopener noreferrer" data-testid="conversation-preview">
+              {HOME.preview}
+              <ExternalLink />
+            </a>
+          </Button>
+        ) : null}
+        {going && run ? (
+          <Button variant="outline" size="sm" disabled={run.stopping || stopping.busy || stopping.state === 'done'} onClick={() => stopping.run(() => opened(actions).stop(run.id))} data-testid="run-stop">
+            {run.stopping || stopping.busy || stopping.state === 'done' ? CHAT.stopping : CHAT.stop}
+          </Button>
+        ) : null}
+      </header>
+      <Offline />
       <Timeline testID={`thread-${root}`} more={store.hasOlderReplies(state, root)} onOlder={() => opened(actions).olderReplies(root)} moreLabel={CHAT.loadEarlierReplies}>
-        {rows(shown, { now: Date.now() }).map((r) =>
-          r.type === 'day' ? <DayDivider key={r.key} label={r.label} /> : <Message key={r.key} m={r.message} head={r.head} me={me} inThread />,
-        )}
-        {store.pendingIn(state, channel, root).map((p) => <Pending key={p.key} p={p} />)}
+        <div className="mx-auto flex w-full max-w-3xl flex-col">
+          {shown.map((r) =>
+            r.type === 'day' ? days ? <DayDivider key={r.key} label={r.label} /> : null : <Message key={r.key} m={r.message} head={r.head} me={me} inThread plain={mine} />,
+          )}
+          {store.pendingIn(state, channel, root).map((p) => <Pending key={p.key} p={p} />)}
+          <ReviewCards reviews={reviews} channel={channel} root={root} />
+        </div>
       </Timeline>
-      <Composer channel={channel} re={root} placeholder={agent ? CHAT.replyAgentPlaceholder : CHAT.replyPlaceholder} testID="thread-composer" />
+      <Composer channel={channel} re={root} placeholder={CHAT.replyPlaceholder} testID="thread-composer" autoFocus={!narrow} />
     </div>
   );
 }
 
 export function Channel({ channel, thread }: { channel: string; thread?: string | null }) {
   const narrow = useNarrow();
-  const { remember, navigate } = useApp();
-  const { state, me, board, actions, live, feed, side, agentsHere } = useChat();
+  const { navigate } = useApp();
+  const { state, me, board, actions, feed, agentsHere } = useChat();
   const list = state.lists[channel];
   const read = useRead(actions && board ? () => actions.openChannel(channel) : null, [channel, board, actions]);
 
@@ -158,12 +201,8 @@ export function Channel({ channel, thread }: { channel: string; thread?: string 
     return () => actions.setActive(null);
   }, [channel, thread, actions]);
 
-  useEffect(() => {
-    if (actions && board) remember({ board, last: boardPath(board, { channel }) }).catch(() => {});
-  }, [channel, board, actions]);
-
-  // On a phone a thread covers the channel; it is not being read then.
-  const covered = narrow && !!thread;
+  // A thread covers the channel: the rest of it is not being read then.
+  const covered = !!thread;
   useEffect(() => {
     if (!actions) return undefined;
     actions.setCovered(covered);
@@ -190,7 +229,6 @@ export function Channel({ channel, thread }: { channel: string; thread?: string 
   }, [channel, count, loaded, current, actions, covered]);
 
   const openThread = (id: string) => navigate(boardTo(board, { channel, thread: id }));
-  const close = () => navigate(boardTo(board, { channel }), { replace: true });
 
   // Refused for good (no access to this board): said once, as a panel with a way out, not a banner that
   // reads "reconnecting" for ever.
@@ -206,27 +244,19 @@ export function Channel({ channel, thread }: { channel: string; thread?: string 
     return <StatePanel busy title={CHAT.opening} testID="channel-loading" />;
   }
 
+  if (thread) return <Conversation key={thread} channel={channel} id={thread} />;
+
   const title = store.titleOf(state, channel);
   const agent = store.channelAgent(channel);
   const mineAgent = agent && store.ownerOf(agent).toLowerCase() === String(me || '').toLowerCase();
+  if (agent && mineAgent && agentsHere) return <NewConversation channel={channel} agent={agent} onBack={narrow ? () => navigate(boardTo(board)) : null} />;
   const threads = store.threadsOf(state, channel);
   const pending = store.pendingIn(state, channel, null);
   const empty = !threads.length && !pending.length;
-  const main = (
+  return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <Header channel={channel} onBack={narrow ? () => navigate(boardTo(board)) : null} />
-      {side && side.fatal ? (
-        <div className="flex items-center gap-2 border-b border-border border-l-[3px] border-l-warning bg-card px-4 py-2 label text-warning" data-testid="side-fatal">
-          <WifiOff className="size-3.5" />
-          {CHAT.sideLost}
-        </div>
-      ) : null}
-      {!live.live && live.error ? (
-        <div className="flex items-center gap-2 border-b border-border border-l-[3px] border-l-warning bg-card px-4 py-2 label text-warning" data-testid="offline">
-          <WifiOff className="size-3.5" />
-          {CHAT.offline}
-        </div>
-      ) : null}
+      <Header channel={channel} onBack={() => navigate(boardTo(board, { page: 'team' }))} />
+      <Offline />
       <Timeline
         resetKey={channel}
         more={!!list.older}
@@ -234,39 +264,21 @@ export function Channel({ channel, thread }: { channel: string; thread?: string 
         testID="threads"
         header={
           <div className="flex flex-col items-center gap-2 px-6 py-8 text-center" data-testid={empty ? 'channel-empty' : 'channel-start'}>
-            {agent ? <Who id={agent} size="size-16" /> : (
-              <span className="flex size-16 items-center justify-center rounded-(--radius-control) border border-border bg-secondary text-subtle-foreground"><Hash className="size-7" /></span>
-            )}
-            <span className="label text-sm">{title}</span>
             <p className="max-w-sm text-sm text-muted-foreground">{agent ? CHAT.agentChannelStart(store.nameOf(state, agent)) : CHAT.emptyChannel(title)}</p>
-            {empty && mineAgent && agentsHere ? <Suggestions agent={agent} /> : empty ? <p className="max-w-sm text-xs text-muted-foreground">{agent ? CHAT.agentChannelHint : CHAT.emptyHint}</p> : null}
+            {empty ? <p className="max-w-sm text-xs text-muted-foreground">{agent ? CHAT.agentChannelHint : CHAT.emptyHint}</p> : null}
           </div>
         }
       >
-        {threads.map((t) => (
-          <div key={t.root.id} data-testid="thread-row" data-id={t.root.id} className={cn(thread === t.root.id && 'bg-primary/5')}>
-            {/* The thread open beside the list shows its run there: not twice. */}
-            <Message m={t.root} head me={me} thread={thread === t.root.id ? { ...t, run: null } : t} onThread={() => openThread(t.root.id)} />
-          </div>
-        ))}
-        {pending.map((p) => <Pending key={p.key} p={p} />)}
+        <div className="mx-auto flex w-full max-w-3xl flex-col">
+          {threads.map((t) => (
+            <div key={t.root.id} data-testid="thread-row" data-id={t.root.id}>
+              <Message m={t.root} head me={me} thread={t} onThread={() => openThread(t.root.id)} />
+            </div>
+          ))}
+          {pending.map((p) => <Pending key={p.key} p={p} />)}
+        </div>
       </Timeline>
-      <Composer channel={channel} placeholder={agent ? CHAT.composerAgent(store.nameOf(state, agent)) : CHAT.composer(title)} autoFocus={!narrow && !thread} />
-    </div>
-  );
-
-  const pane = thread ? (
-    <>
-      <PaneHeader title={store.titleOf(state, channel)} icon={<MessageSquareReply className="size-4" />} onClose={close} narrow={narrow} />
-      <ThreadPane channel={channel} id={thread} />
-    </>
-  ) : null;
-
-  if (narrow) return pane ? <div className="flex min-h-0 flex-1 flex-col" data-testid="pane">{pane}</div> : main;
-  return (
-    <div className="flex min-h-0 min-w-0 flex-1">
-      {main}
-      {pane ? <aside className="flex min-h-0 w-[420px] shrink-0 flex-col border-l border-border bg-background" data-testid="pane">{pane}</aside> : null}
+      <Composer channel={channel} placeholder={agent ? CHAT.composerAgent(store.nameOf(state, agent)) : CHAT.composer(title)} autoFocus={!narrow} />
     </div>
   );
 }

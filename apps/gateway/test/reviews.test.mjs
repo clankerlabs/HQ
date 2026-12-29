@@ -320,6 +320,30 @@ test("send to agent: the selected unresolved comments go to the author agent as 
   assert.equal((await messagesIn(channel)).length, before_ + 1, "none of the refusals posted");
 });
 
+test("a review opened in a conversation says so, is listed by it, and what is sent to the agent is a reply in it", async () => {
+  const say = async (who, body) => {
+    const r = await fetch(`${srv.url}/b/${WS}/messages`, { method: "POST", headers: { authorization: `Bearer ${who}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+    return (await r.json()).message;
+  };
+  const asked = await say("alice", { channel: "agents/alice/pod", text: "make the board faster" });
+  const rv = await open(pod, { asked_in: asked.id });
+  assert.equal(rv.asked_in, asked.id);
+  await open();
+  assert.deepEqual((await alice.get(`/reviews?asked_in=${asked.id}`)).data.reviews.map((r) => r.id), [rv.id]);
+  const c = (await alice.post(`/reviews/${rv.id}/comments`, { comments: [{ path: "src/a.js", line: 3, body: "rename three" }] })).data.comments[0];
+  const sent = await alice.post(`/reviews/${rv.id}/send-to-agent`, { comments: [c.id] });
+  assert.equal(sent.status, 201, JSON.stringify(sent.data));
+  assert.equal((await messagesIn("agents/alice/pod")).find((m) => m.id === sent.data.message).re, asked.id);
+
+  // Only a conversation of the agent's own: another agent's, a channel's thread or a made-up id is none. A reply names its thread.
+  const elsewhere = await say("alice", { channel: "team", text: "hello" });
+  const reply = await say("alice", { re: asked.id, text: "and the inbox" });
+  const theirs = await say("bob", { channel: "agents/bob/x", text: "a question for mine" });
+  assert.equal((await open(pod, { asked_in: reply.id })).asked_in, asked.id);
+  for (const id of [elsewhere.id, theirs.id, "msg_nope"]) assert.equal((await open(pod, { asked_in: id })).asked_in, null, String(id));
+  assert.equal((await pod.post("/reviews", range(1, { asked_in: "a b" }))).data.error.code, "bad_asked_in");
+});
+
 test("another workspace's review is not there", async () => {
   const rv = await open();
   const other = as("alice", client(srv.url, "elsewhere"));

@@ -5,6 +5,7 @@ import { useSearch } from 'wouter';
 
 import { StatePanel } from '@clankerlabs/common/ui';
 import { CONNECTORS } from '@/copy.ts';
+import { youPath } from '@/places.ts';
 import { useApp } from './AppContext.tsx';
 import { accountPath, remember } from './connecting-store.ts';
 import { messageOf } from './hooks.ts';
@@ -23,7 +24,7 @@ export function AppInstalled() {
   useEffect(() => {
     if (taken.current) return;
     taken.current = true;
-    if (!connection) return navigate('/settings', { replace: true });
+    if (!connection) return navigate(youPath('connectors'), { replace: true });
     const on = () => navigate(accountPath(integration, connection), { replace: true });
     if (requested) {
       remember(connection, { requested: true });

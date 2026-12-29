@@ -1,37 +1,34 @@
-// src/app/Tasks.tsx -- Work's Tasks view, a board's tasks: a thread with a state, taken for a while by
-// one person or agent and finished or given back. Three lists (Open, Mine, Done);
-// a row says where the task is and what its person may do with it; a tap on the
-// words opens the thread. The rules of who may do what, and the claims this tab
-// holds, are src/tasks.ts; the board's own protocol decides everything else (a
-// task taken by someone else is simply not offered).
+// src/app/Tasks.tsx -- Team's tasks: each a thread with a state, handed to my agent, taken for a while by one person or
+// agent, and finished or given back. What is open is listed, mine first; what is done only when asked for. A row says
+// where the task is and what its person may do with it; a tap on the words opens the thread. The rules of who may do
+// what, and the claims this tab holds, are src/tasks.ts; the board's own protocol decides everything else (a task taken
+// by someone else is simply not offered).
 //
 // Finishing and adding take text, so they are a full-screen page on a phone and
 // a dialog on a wide screen (components/ui/responsive-sheet.tsx).
 
 import { useState, type FormEvent } from 'react';
-import { Plus } from 'lucide-react';
 
 import { Button } from '@clankerlabs/common/ui';
 import { Label } from '@clankerlabs/common/ui';
 import { Segmented } from '@clankerlabs/common/ui';
-import { StatePanel } from '@clankerlabs/common/ui';
 import { Textarea } from '@clankerlabs/common/ui';
 import { cn } from '@clankerlabs/common/ui';
 import { ResponsiveSheet, SheetSubmit } from '@/components/ui/responsive-sheet.tsx';
 import * as store from '@/chat-store.ts';
-import { TASKS } from '@/copy.ts';
-import { listFor, rowOf, type TaskRow, type TaskView } from '@/tasks.ts';
+import { CHAT, TASKS } from '@/copy.ts';
+import { listFor, rowOf, type TaskRow } from '@/tasks.ts';
 import { duration } from '@/view.ts';
 import { opened, useChat, type ChatActions } from '@/chat/ChatProvider.tsx';
 import { useApp } from './AppContext.tsx';
 import { boardAt, useNow } from './hooks.ts';
-import { Stale, Unread } from './Screen.tsx';
+import { Group, Stale, Unread } from './Screen.tsx';
+import { useMyAgent } from './useAsk.ts';
 import { useRead } from './useRead.ts';
 import { useSubmit } from './useSubmit.ts';
 
-const VIEWS: readonly TaskView[] = ['open', 'mine', 'done'];
 const STATE_WORDS: Readonly<Record<string, string | undefined>> = TASKS.state;
-const TONE: Record<string, string> = { ready: 'text-primary', claimed: 'text-foreground', failed: 'text-destructive', blocked: 'text-warning', waiting: 'text-muted-foreground' };
+const TONE: Record<string, string | undefined> = { failed: 'text-destructive', blocked: 'text-warning' };
 
 function FinishForm({ row, onDone }: { row: TaskRow; onDone: () => void }) {
   const { actions } = useChat();
@@ -126,8 +123,8 @@ interface RowProps {
 }
 
 function Row({ row, now, onOpen, onFinish, onRefused }: RowProps) {
-  const { state, actions, sidebar } = useChat();
-  const agent = sidebar.myAgents[0]?.id;
+  const { state, actions } = useChat();
+  const agent = useMyAgent().agent?.id;
   const { busy, error: problem, run } = useSubmit();
   const call = async (what: (a: ChatActions) => Promise<unknown>) => {
     if (!(await run(() => what(opened(actions))))) onRefused();
@@ -136,15 +133,14 @@ function Row({ row, now, onOpen, onFinish, onRefused }: RowProps) {
   const left = row.until ? duration(Math.max(0, Date.parse(row.until) - now)) : '';
   const detail = row.state === 'claimed' ? (row.mine ? TASKS.yoursFor(left) : TASKS.takenBy(holder)) : row.needs && row.state === 'waiting' ? TASKS.waitsFor(row.needs) : null;
   return (
-    <li className="flex flex-col gap-2 border-b border-border px-4 py-3" data-testid={`task-${row.id}`}>
-      <button type="button" onClick={onOpen} data-testid={`task-open-${row.id}`} aria-label={TASKS.openThread} className="flex min-w-0 flex-col gap-1 text-left">
-        <span className="meta truncate text-muted-foreground">{`#${row.channel}`}</span>
-        <span className="line-clamp-2 text-[15px] text-foreground">{row.title}</span>
+    <li className="flex flex-col gap-2 px-4 py-2" data-testid={`task-${row.id}`}>
+      <button type="button" onClick={onOpen} data-testid={`task-open-${row.id}`} className="tap-row flex min-w-0 flex-col text-left">
+        <span className="line-clamp-2 text-sm text-foreground">{row.title}</span>
+        <span className="text-xs text-muted-foreground" data-testid={`task-detail-${row.id}`}>
+          <span className={TONE[row.state]} data-testid={`task-state-${row.id}`}>{detail ?? STATE_WORDS[row.state] ?? row.state}</span>
+          {` · #${row.channel}`}
+        </span>
       </button>
-      <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-        <span className={cn('label', TONE[row.state] || 'text-muted-foreground')} data-testid={`task-state-${row.id}`}>{STATE_WORDS[row.state] || row.state}</span>
-        {detail ? <span className="text-muted-foreground" data-testid={`task-detail-${row.id}`}>{detail}</span> : null}
-      </span>
       {row.result ? <p className="line-clamp-3 text-sm whitespace-pre-wrap text-body">{TASKS.result(row.result)}</p> : null}
       {row.reason ? <p className="line-clamp-3 text-sm whitespace-pre-wrap text-body">{TASKS.reason(row.reason)}</p> : null}
       {row.actions.includes('lost') ? <p className="text-xs text-muted-foreground" data-testid={`task-lost-${row.id}`}>{TASKS.lost}</p> : null}
@@ -156,7 +152,7 @@ function Row({ row, now, onOpen, onFinish, onRefused }: RowProps) {
               disabled={busy}
               onClick={() => {
                 // Asked in the task's own thread, where the agent then answers.
-                opened(actions).send({ channel: row.channel, re: row.id, text: TASKS.askMessage(store.handleOf(agent)) });
+                opened(actions).send({ channel: row.channel, re: row.id, text: (row.suggested ? TASKS.askRelease : TASKS.askMessage)(store.handleOf(agent)) });
                 onOpen();
               }}
               data-testid={`task-ask-${row.id}`}
@@ -166,7 +162,7 @@ function Row({ row, now, onOpen, onFinish, onRefused }: RowProps) {
             </Button>
           ) : null}
           {row.actions.includes('take') ? (
-            <Button size="sm" disabled={busy} onClick={() => call((a) => a.takeTask(row.id))} data-testid={`task-take-${row.id}`} className="pointer-coarse:h-11">{TASKS.take}</Button>
+            <Button size="sm" variant={row.actions.includes('ask') ? 'ghost' : 'default'} disabled={busy} onClick={() => call((a) => a.takeTask(row.id))} data-testid={`task-take-${row.id}`} className="pointer-coarse:h-11">{TASKS.take}</Button>
           ) : null}
           {row.actions.includes('finish') ? (
             <Button size="sm" disabled={busy} onClick={onFinish} data-testid={`task-finish-${row.id}`} className="pointer-coarse:h-11">{TASKS.finish}</Button>
@@ -187,29 +183,22 @@ function Row({ row, now, onOpen, onFinish, onRefused }: RowProps) {
 export function Tasks() {
   const { navigate } = useApp();
   const { state, board, actions, sidebar } = useChat();
-  const [view, setView] = useState<TaskView>('open');
+  const [everything, setEverything] = useState(false); // what is done too
   const now = useNow(15000); // a lease runs out while the page is open: the row says so without a reload
   const [finishing, setFinishing] = useState<TaskRow | null>(null);
   const [adding, setAdding] = useState(false);
-  const everything = view === 'done';
   const actor = state.me ? state.me.actor : null;
 
   // The tasks land in the store; what is read here is only how the reading went.
   const read = useRead(actions ? () => actions.loadTasks(everything) : null, [actions, everything]);
-  const rows = listFor(state.messages, view, { me: actor, now }).map((m) => rowOf(m, { me: actor, claims: actions ? actions.taskClaims : null, now, agent: sidebar.myAgents.length > 0 }));
+  const rowsIn = (view: 'open' | 'done') => listFor(state.messages, view, { me: actor, now }).map((m) => rowOf(m, { me: actor, claims: actions ? actions.taskClaims : null, now, agent: sidebar.myAgents.length > 0 }));
+  const rows = [...rowsIn('open'), ...(everything ? rowsIn('done') : [])];
 
   return (
     <>
-      <div className="flex shrink-0 items-center justify-between gap-3 px-4 pb-3">
-        <Segmented label={TASKS.title} testID="tasks-tabs" value={view} onChange={setView} options={VIEWS.map((v) => ({ value: v, label: TASKS.tabs[v] }))} />
-        <Button variant="outline" size="sm" onClick={() => setAdding(true)} data-testid="task-new" className="pointer-coarse:h-11">
-          <Plus />
-          {TASKS.newTask}
-        </Button>
-      </div>
-      {read.state === 'failed' && rows.length ? <Stale again={read.again} /> : null}
-      {rows.length ? (
-        <ul className="flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]" data-testid="task-list">
+      <Group title={TASKS.title} testID="tasks" action={sidebar.channels.length ? { label: CHAT.addShort, onPress: () => setAdding(true), testID: 'task-new' } : null}>
+        {read.state === 'failed' ? (rows.length ? <Stale again={read.again} /> : <Unread read={read} />) : null}
+        <ul className="flex flex-col" data-testid="task-list">
           {rows.map((row) => (
             <Row
               key={row.id}
@@ -221,11 +210,8 @@ export function Tasks() {
             />
           ))}
         </ul>
-      ) : read.state !== 'ready' ? (
-        <Unread read={read} />
-      ) : (
-        <StatePanel testID="tasks-empty" title={TASKS.empty[view]} />
-      )}
+        {everything ? null : <button type="button" className="tap-row self-start px-4 text-sm text-muted-foreground hover:text-foreground" onClick={() => setEverything(true)} data-testid="tasks-done">{TASKS.showDone}</button>}
+      </Group>
       <ResponsiveSheet form open={!!finishing} onOpenChange={(v) => !v && setFinishing(null)} title={TASKS.finishTitle} description={TASKS.finishBody}>
         {finishing ? <FinishForm row={finishing} onDone={() => setFinishing(null)} /> : null}
       </ResponsiveSheet>
@@ -239,7 +225,6 @@ export function Tasks() {
         <NewTaskForm
           onDone={() => {
             setAdding(false);
-            setView('open');
           }}
         />
       </ResponsiveSheet>

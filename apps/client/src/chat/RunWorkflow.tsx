@@ -24,6 +24,7 @@ import { Textarea } from '@clankerlabs/common/ui';
 import type { Api } from '@/api.ts';
 import { rowsOf, type Row } from '@/connect.ts';
 import { RUN, RUNS } from '@/copy.ts';
+import { youPath } from '@/places.ts';
 import { createOfferCache, type OfferResult } from '@/offer-cache.ts';
 import { createRunFlows, type RunFlow, type RunFlowSnapshot } from '@/run-flow.ts';
 import { fieldsOf, integrationsOf, kindOf, workflowKey, type ConnectNeed, type WorkflowField } from '@/run-workflow.ts';
@@ -96,14 +97,14 @@ function ConnectPrompt({ need, service, onClose }: { need: ConnectNeed; service:
       <p className="text-sm text-subtle-foreground">{reconnect ? RUN.reconnectBody : RUN.connectBody}</p>
       <Button asChild className="self-start">
         <a
-          href="/settings"
+          href={youPath('connectors')}
           data-testid="run-connect-link"
           onClick={(e) => {
             // In the app: the sheet closes and Settings opens (a modified click keeps its own way).
             if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
             e.preventDefault();
             onClose();
-            navigate('/settings');
+            navigate(youPath('connectors'));
           }}
         >
           {RUN.connect}

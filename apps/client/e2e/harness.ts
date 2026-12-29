@@ -16,7 +16,7 @@
 //             `GET /connect/<name>/start` navigation turned into gateway's POST
 //             and a 302 to the consent page it names; the return to
 //             `/connect/<name>/callback` finished with gateway's signed-in POST
-//             and a 302 to /settings); the `/w/:ws/ws` socket
+//             and a 302 to /you/connectors); the `/w/:ws/ws` socket
 //             piped through. A board's answers are relayed as they arrive (its
 //             event feed is a stream), an upload's raw bytes are piped, and --
 //             the worker's own rule -- an upload must carry this app's Origin.
@@ -415,7 +415,7 @@ export async function startHarness({ workspace = 'e2e', gateway = {}, owner = 'r
     // The return from the consent page, as the Pages worker does it: gateway sends
     // the browser here with `code` and `state`; the signed-in call that finishes the
     // connection is this server's (`POST …/callback` as the person), and the browser
-    // goes on to /settings with the answer's query.
+    // goes on to /you/connectors with the answer's query.
     if (req.method === 'GET' && /^\/connect\/[^/]+\/callback$/.test(url.pathname)) {
       if (!user) {
         res.writeHead(302, { location: '/login', 'cache-control': 'no-store' });
@@ -430,7 +430,7 @@ export async function startHarness({ workspace = 'e2e', gateway = {}, owner = 'r
       const headers: Record<string, string> = { 'content-type': 'application/json', accept: 'application/json' };
       forwardAs(to, headers, user);
       const failed = () => {
-        res.writeHead(302, { location: '/settings?connect_error=failed', 'cache-control': 'no-store' });
+        res.writeHead(302, { location: '/you/connectors?connect_error=failed', 'cache-control': 'no-store' });
         res.end();
       };
       const up = http.request(to, { method: 'POST', headers }, (r) => {
@@ -443,8 +443,8 @@ export async function startHarness({ workspace = 'e2e', gateway = {}, owner = 'r
           } catch {
             back = null;
           }
-          if (r.statusCode !== 200 || !back || back.pathname !== '/settings') return failed();
-          res.writeHead(302, { location: `/settings${back.search}`, 'cache-control': 'no-store' });
+          if (r.statusCode !== 200 || !back || back.pathname !== '/you/connectors') return failed();
+          res.writeHead(302, { location: `/you/connectors${back.search}`, 'cache-control': 'no-store' });
           return res.end();
         });
       });

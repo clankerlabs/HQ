@@ -108,7 +108,7 @@
 //                          issuer's;
 //          - without: {access_token, refresh_token?, expires_at?} is stored,
 //            and the broker refreshes it when it is about to expire.
-//        `location` is `<app origin>/settings?connected=<name>`, or on any
+//        `location` is `<app origin>/you/connectors?connected=<name>`, or on any
 //        failure `?connect_error=<short code>` -- never the server's own text.
 //        A service that answers 403 with the error envelope code
 //        ACCESS_REQUIRED or ORG_MEMBERSHIP_REQUIRED (at the token endpoint or
@@ -1082,7 +1082,7 @@ async function generationOf(env, login, name) {
 // shape of one) goes on to the app's own callback route, which has the person's session. Nothing is
 // read from the store and no state row is taken here.
 function callbackRelay(s, server, name, url) {
-  if (!server) return plain(302, "back to the app", { location: `${s.appOrigin}/settings?connect_error=unknown_server` });
+  if (!server) return plain(302, "back to the app", { location: `${s.appOrigin}/you/connectors?connect_error=unknown_server` });
   const q = new URLSearchParams();
   const state = url.searchParams.get("state") ?? "";
   if (/^[A-Za-z0-9_-]{43}$/.test(state)) q.set("state", state);
@@ -1097,7 +1097,7 @@ function callbackRelay(s, server, name, url) {
 }
 
 async function callback(env, s, server, name, q, person) {
-  const back = (q) => plain(302, `back to the app`, { location: `${s.appOrigin}/settings?${q}` });
+  const back = (q) => plain(302, `back to the app`, { location: `${s.appOrigin}/you/connectors?${q}` });
   const refused = (code, login) => {
     audit(name, login ?? null, `refused:${code}`);
     // An access refusal names the service (its display name, from our own declaration): the app words it.

@@ -13,6 +13,7 @@ import { Button } from '@clankerlabs/common/ui';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@clankerlabs/common/ui';
 import { cn } from '@clankerlabs/common/ui';
 import { CHAT, CONNECT } from '@/copy.ts';
+import { youPath } from '@/places.ts';
 import { ApiError } from '@/api.ts';
 import { type AgentsNeed, type Card, type Notice as Returned, type Row, agentsNeedOf, cardStatus, cardsOf, chainClear, chainNext, chainStart, coversOf, failureOf, noticeAgreed, noticeOf, refusalOf, rowsOf, startPath } from '@/connect.ts';
 import { connectionCard, readEvent } from '@/connection-card.machine.ts';
@@ -339,7 +340,7 @@ export function ConnectionsNotice() {
       {need.map((n) => (
         <div key={n.key} className="flex flex-col gap-3 rounded-(--radius-control) border border-border p-3 sm:flex-row sm:items-center" data-testid="connections-need">
           <span className="min-w-0 flex-1 text-sm break-words">{CONNECT.agentsNeed(n.named ? n.title : null)}</span>
-          <Button variant="outline" size="sm" className="self-start" onClick={() => navigate('/settings')} data-testid="connections-open">
+          <Button variant="outline" size="sm" className="self-start" onClick={() => navigate(youPath('connectors'))} data-testid="connections-open">
             {CONNECT.openSettings}
           </Button>
         </div>

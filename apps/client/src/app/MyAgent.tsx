@@ -1,39 +1,31 @@
-// src/app/Agents.tsx -- who works here: one card per agent (whose it is, what it is doing) and nothing that
-// is somewhere else. A question an agent asks is answered in the Inbox: the card says one is waiting and goes
-// there. What it made is in Work.
-//
-// Your own agent's card also opens a chat with it, and holds what only a developer needs, closed: its dev URL
-// and its log. A project that is out of step stands on the card of the agent that has it, with "Ask about
-// this". Under the cards: one line where your agents cannot use a service yet (src/app/Connections.tsx), and,
-// closed, every repository.
+// src/app/MyAgent.tsx -- your agent, behind its line in You: the preview address of its computer and what that shows, a
+// project that is out of step ("Ask about this"), one line where it cannot use a service yet (Connections.tsx), and,
+// closed, its log and every project. What it is doing is on Home.
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Bot, ChevronRight, ExternalLink, Loader, TriangleExclamationPoint } from 'lucide-react';
+import { ChevronRight, ExternalLink, TriangleExclamationPoint } from 'lucide-react';
 import { toast } from 'sonner';
 
-import { Badge, Button, Segmented, StatePanel } from '@clankerlabs/common/ui';
+import { Button, Segmented } from '@clankerlabs/common/ui';
 import * as store from '@/chat-store.ts';
 import type { AgentRow } from '@/chat-store.ts';
 import type { AgentLogLine, Message } from '@/api.ts';
 import { attentionDraft } from '@/ask.ts';
-import type { AskItem } from '@/inbox.ts';
 import { attentionLine, tzOffset, type AttentionLine, type Overview } from '@/overview.ts';
 import { nextRead, unread, type ReadSnapshot } from '@/read.machine.ts';
-import { ago, boardPath, reposOf } from '@/view.ts';
+import { reposOf } from '@/view.ts';
 import { idleSwitch, nextSwitch } from '@/dev-switch.machine.ts';
 import { singleFlight } from '@/single-flight.ts';
-import { AGENTS, CHAT, DETAILS } from '@/copy.ts';
-import { setupUrl } from '@/chat/FirstRun.tsx';
+import { CHAT, DETAILS, YOURS } from '@/copy.ts';
+import { YOU } from '@/places.ts';
 import { useChat } from '@/chat/ChatProvider.tsx';
-import { Who } from '@/chat/Identity.tsx';
 import { RepoStatus } from '@/chat/Repos.tsx';
 import { useApp } from './AppContext.tsx';
 import { ConnectionsNotice } from './Connections.tsx';
-import { boardAt, messageOf, useNow } from './hooks.ts';
+import { messageOf, useNow } from './hooks.ts';
 import { Page, Screen } from './Screen.tsx';
 import { useAsk } from './useAsk.ts';
 import { useRead } from './useRead.ts';
-import { useWaiting } from './useWaiting.ts';
 
 const LOG_POLL_MS = 4000;
 
@@ -188,14 +180,13 @@ function DevUrl({ agent }: { agent: MineAgent }) {
 }
 
 /** A closed panel. Its body is mounted only while open: the log polls, and nobody reads a closed one. */
-function Folded({ title, count, testID, children }: { title: string; count?: number; testID: string; children: ReactNode }) {
+function Folded({ title, testID, children }: { title: string; testID: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
     <details className="group overflow-clip rounded-(--radius-control) border border-border" data-testid={testID} onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary className="label flex min-h-11 cursor-pointer items-center gap-2 px-3 text-muted-foreground select-none hover:bg-accent">
+      <summary className="flex min-h-11 cursor-pointer items-center gap-2 px-3 text-sm text-body select-none hover:bg-accent">
         <ChevronRight className="size-4 shrink-0 transition-transform group-open:rotate-90" />
         {title}
-        {count ? <span className="count">{count}</span> : null}
       </summary>
       {open ? <div className="flex flex-col gap-6 border-t border-border p-3">{children}</div> : null}
     </details>
@@ -230,109 +221,41 @@ function Look({ a }: { a: AttentionLine }) {
   );
 }
 
-interface AgentCardProps {
-  g: AgentRow;
-  mine: boolean;
-  now: number;
-  /** How many of its questions wait for me. */
-  waiting: number;
-  looks: AttentionLine[];
-}
-
-function AgentCard({ g, mine, now, waiting, looks }: AgentCardProps) {
-  const { state, me, board, defaultBoard } = useChat();
-  const { navigate } = useApp();
+function Agent({ g, looks, named }: { g: AgentRow; looks: AttentionLine[]; named: boolean }) {
+  const { state } = useChat();
   return (
-    <div className="flex flex-col gap-3 rounded-(--radius-panel) border border-border bg-card p-4" data-testid={`pod-agent-${g.member}`}>
-      <div className="flex items-start gap-3">
-        <Who id={g.member} size="size-10" status={g.state} />
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-semibold">{store.nameOf(state, g.member)}</span>
-            {/* One word for how it is: one that has to be signed in answers nobody, whatever its computer says. */}
-            {mine && g.auth === 'needed' ? (
-              <Badge variant="warning">{CHAT.signInNeeded}</Badge>
-            ) : (
-              <Badge variant={g.state === 'active' ? 'success' : g.state === 'working' ? 'warning' : 'secondary'}>{CHAT.agentStatus[g.state] || g.state}</Badge>
-            )}
-          </div>
-          <span className="meta text-muted-foreground">
-            {[store.whoseOf(g.member, me), store.harnessName(g.harness) !== store.nameOf(state, g.member) ? store.harnessName(g.harness) : null, g.state === 'offline' && g.last_seen ? ago(now, g.last_seen) : null].filter(Boolean).join(' · ')}
-          </span>
-        </div>
-        {mine && defaultBoard ? (
-          <Button size="sm" variant="outline" onClick={() => navigate(boardPath(defaultBoard, { channel: store.agentChannel(g.member) }))} data-testid={`agent-message-${g.member}`}>{AGENTS.message}</Button>
-        ) : null}
-      </div>
-      {g.state === 'working' && g.task ? (
-        <div className="flex items-center gap-1.5 font-mono text-xs text-warning" data-testid={`pod-agent-${g.member}-task`}>
-          <Loader className="size-3.5 shrink-0 animate-spin" />
-          <span className="truncate">{g.task}</span>
-        </div>
-      ) : null}
-      {waiting ? (
-        <div className="flex items-center gap-3 border-l-2 border-l-primary bg-primary/5 p-3" data-testid={`agent-waiting-${g.member}`}>
-          <span className="min-w-0 flex-1 text-sm font-medium">{AGENTS.waiting(waiting)}</span>
-          <Button size="sm" onClick={() => navigate(boardAt(board, { page: 'inbox' }))} data-testid={`agent-inbox-${g.member}`}>{AGENTS.toInbox}</Button>
-        </div>
-      ) : null}
+    <section className="flex flex-col gap-4" data-testid={`my-agent-${g.id}`}>
+      {named ? <h2 className="text-sm font-semibold">{store.nameOf(state, g.id)}</h2> : null}
+      {g.auth === 'needed' ? <p className="text-sm text-warning">{`${CHAT.signInNeeded}. ${CHAT.signInHint}`}</p> : g.state === 'offline' ? <p className="text-sm text-muted-foreground">{CHAT.noAgents}</p> : null}
       {looks.map((a) => <Look key={a.key} a={a} />)}
-      {mine ? (
-        <Folded title={DETAILS.title} testID={`agent-details-${g.member}`}>
-          {hasMembers(g) ? (
-            <Part title={DETAILS.devUrl} testID="pod-devurl">
-              <DevUrl agent={g} />
-            </Part>
-          ) : null}
-          <Part title={DETAILS.log} testID="pod-log">
-            <AgentLog id={g.member} />
-          </Part>
-        </Folded>
+      {hasMembers(g) ? (
+        <Part title={DETAILS.devUrl} testID="pod-devurl">
+          <DevUrl agent={g} />
+        </Part>
       ) : null}
-    </div>
+      <Folded title={DETAILS.log} testID={`agent-details-${g.id}`}>
+        <AgentLog id={g.id} />
+      </Folded>
+    </section>
   );
 }
 
-const isAsk = (i: { kind: string }): i is AskItem => i.kind === 'ask' || i.kind === 'login';
-
-export function Agents() {
+export function MyAgent() {
   const { api, workspace } = useApp();
-  const { state, me, snapshot, workTick } = useChat();
-  const { mine } = useAsk();
-  const now = useNow(15000);
-  const asks = useWaiting().here.filter(isAsk);
+  const { state, me, snapshot, workTick, sidebar } = useChat();
   // The gateway's numbers, read field by field by src/overview.ts: the answer is that module's `Overview`.
   const overview = useRead(async () => (await api.overview(workspace, { days: 7, tz: tzOffset() })) as Overview, [api, workspace], [workTick]).data;
-  // Mine first, then whoever is working, then online, then the rest.
-  const rank = (g: AgentRow) => (mine(g.member) ? 0 : g.state === 'working' ? 1 : g.state === 'offline' ? 3 : 2);
-  const team = Object.values(state.agents).filter((g) => store.isAgent(g.member)).sort((a, b) => rank(a) - rank(b) || a.member.localeCompare(b.member));
+  const mine = sidebar.myAgents;
   const repos = reposOf(snapshot);
-  // A run that failed is in the Inbox and in History: here only what is about an agent's projects.
+  // An answer that failed is on Home: here only what is about an agent's projects.
   const looks = ((overview && overview.attention) || []).filter((a) => a.kind !== 'failed').map((a) => attentionLine(a, { name: (id) => store.nameOf(state, id), me })).filter((a): a is AttentionLine => a !== null);
-  const of = (agent: string, member: string) => store.handleOf(agent) === store.handleOf(member);
-  const elsewhere = looks.filter((a) => !team.some((g) => of(a.agent, g.member)));
-
   return (
-    <Screen title={AGENTS.title} back={null} testID="agents">
-      <Page>
-        <div className="flex flex-col gap-3" data-testid="pod-agents">
-          {team.length ? (
-            team.map((g) => <AgentCard key={g.member} g={g} mine={mine(g.member)} now={now} waiting={asks.filter((i) => of(i.agent, g.member)).length} looks={looks.filter((a) => of(a.agent, g.member))} />)
-          ) : (
-            <StatePanel
-              testID="agents-empty"
-              className="h-auto flex-none py-8"
-              icon={<Bot className="size-8 text-muted-foreground" />}
-              title={AGENTS.empty}
-              body={AGENTS.emptyBody}
-              actions={setupUrl() ? [{ label: CHAT.startPod, variant: 'default', testID: 'agents-setup', onPress: () => globalThis.open(setupUrl(), '_blank', 'noopener') }] : []}
-            />
-          )}
-        </div>
-        {me ? <ConnectionsNotice /> : null}
-        {elsewhere.map((a) => <Look key={a.key} a={a} />)}
+    <Screen deep title={mine.length > 1 ? YOURS.agents : YOURS.agent} back={YOU} testID="my-agent">
+      <Page narrow>
+        {mine.map((g) => <Agent key={g.id} g={g} named={mine.length > 1} looks={looks.filter((a) => store.handleOf(a.agent) === store.handleOf(g.id))} />)}
+        <ConnectionsNotice />
         {repos.length ? (
-          <Folded title={DETAILS.repos} count={repos.length} testID="repos-details">
+          <Folded title={DETAILS.repos} testID="repos-details">
             <div className="flex flex-col gap-4" data-testid="pod-repos">
               {repos.map((r) => <RepoStatus key={r.name} r={r} testID={`pod-repo-${r.name}`} onRemove={(name) => api.repoRemove(workspace, name)} />)}
             </div>

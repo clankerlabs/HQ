@@ -5,6 +5,11 @@ What stays the same between releases, and how a removal is announced, is in
 [docs/stability.md](docs/stability.md). To take a release into a copy you run, see
 [UPGRADING.md](UPGRADING.md).
 
+## v3.16.0 (2026-12-29)
+
+- fix(client): a phone's Home suggests, connectors or not
+- feat(client): three places, and one list of what you asked
+
 ## v3.15.0 (2026-12-29)
 
 - feat(gateway): suggest what to ask in an empty conversation

@@ -152,9 +152,10 @@ async function headSubject(dir) {
 
 /**
  * Opens a review of `<base>...HEAD` of the checkout at `dir` (repository `repo` of the workspace): revision 1.
+ * `askedIn` is the conversation it was asked for in: the root message of a thread in the agent's own channel.
  * Resolves to the gateway's summary of it with `path` (its address) and `withheld`.
  */
-export async function openReview({ client, dir, repo, base, title, pr, reviewers = [] }) {
+export async function openReview({ client, dir, repo, base, title, pr, reviewers = [], askedIn }) {
   if (!repo) throw new ReviewRefused("no_repo", "name the repository: --repo <name>");
   const range = await readRange(dir, { base });
   const body = {
@@ -166,6 +167,7 @@ export async function openReview({ client, dir, repo, base, title, pr, reviewers
     files: range.files,
     ...(pr ? { pr_url: pr } : {}),
     ...(reviewers.length ? { reviewers } : {}),
+    ...(askedIn ? { asked_in: askedIn } : {}),
   };
   return answer(client, await client.call("POST", `/reviews${await as(client)}`, body), range);
 }

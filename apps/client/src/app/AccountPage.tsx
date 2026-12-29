@@ -11,7 +11,7 @@ import { Button, Segmented } from '@clankerlabs/common/ui';
 import type { AccountConnection, AccountMethod } from '@/api.ts';
 import { goesOn, keptOf, stepOf, stopOf, type Kept, type Step, type Stop } from '@/connecting.ts';
 import { CONNECTORS } from '@/copy.ts';
-import { managePath } from '@/places.ts';
+import { managePath, youPath } from '@/places.ts';
 import { AskManager } from './AskManager.tsx';
 import { KeyForm, SignIn } from './AccountForm.tsx';
 import { useApp } from './AppContext.tsx';
@@ -221,7 +221,7 @@ export function AccountPage({ integration, connection }: { integration: string; 
   const at = read.data;
   const kept = keptOf(tabStorage(), connection);
   const { back } = kept;
-  const leave = useCallback(() => navigate(back ?? '/settings'), [back, navigate]);
+  const leave = useCallback(() => navigate(back ?? youPath('connectors')), [back, navigate]);
   // An account of the team's is there for what the app does by itself, which its page shows and turns on.
   const on = at?.shared && !back && at.connection.status === 'completed' ? at.page : null;
   const app = at?.connection.target?.app;
@@ -241,7 +241,7 @@ export function AccountPage({ integration, connection }: { integration: string; 
     void go();
   }, [api, app, connection, integration, navigate, on, start]);
   return (
-    <Screen title={at ? CONNECTORS.connectApp(at.connection.app) : CONNECTORS.accountTitle} back={back ?? '/settings'} deep testID="account-screen">
+    <Screen title={at ? CONNECTORS.connectApp(at.connection.app) : CONNECTORS.accountTitle} back={back ?? youPath('connectors')} deep testID="account-screen">
       <Page narrow>
         {on ? null : at ? (
           <Steps key={`${shown}/${at.connection.status}`} integration={integration} at={at} kept={kept} ended={ended} back={back} onLeave={leave} onChanged={read.again} />

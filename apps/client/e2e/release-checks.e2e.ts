@@ -62,7 +62,7 @@ before(async () => {
   await context.addCookies([{ name: 'e2e_user', value: 'ada', url: h.appUrl }]);
   page = await context.newPage();
   page.setDefaultTimeout(WAIT);
-  await page.goto(`${h.appUrl}/settings`);
+  await page.goto(`${h.appUrl}/you/connectors`);
   await tap(`connect-${NAME}`);
   await page.locator(id(`connectors-${NAME}`)).waitFor();
 });
@@ -114,9 +114,9 @@ test('back from GitHub it is on and has looked once: nothing more to press', asy
 });
 
 test('the suggestions are tasks: one is declined, one is handed to my agent in its own thread', async () => {
-  await page.goto(`${h.appUrl}/boards/${h.boardName}/tasks`);
+  await page.goto(`${h.appUrl}/boards/${h.boardName}/team`);
   await see('task-list', /Security: upgrade traefik from 3\.3\.7 to 3\.8\.3/);
-  await page.getByText('Ask my agent').first().waitFor();
+  await page.getByText('Give to my agent').first().waitFor();
   await look('tasks');
   const { tasks } = (await h.board('ada')('GET', '/tasks?channel=releases')).data as unknown as { tasks: { message: { id: string; labels: Record<string, string> } }[] };
   const of = (key: string) => tasks.find((t) => t.message.labels.release === key)!.message.id;
@@ -133,7 +133,7 @@ test('the suggestions are tasks: one is declined, one is handed to my agent in i
 });
 
 test('removed like the others, and the tasks stay', async () => {
-  await page.goto(`${h.appUrl}/settings`);
+  await page.goto(`${h.appUrl}/you/connectors`);
   await see('connector-said-app_made_1', 'Connected as ada');
   await tap('connector-open-app_made_1');
   await tap('manage-remove');

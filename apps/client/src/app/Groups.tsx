@@ -6,6 +6,7 @@ import { Plus } from 'lucide-react';
 import { Button, Input, Label } from '@clankerlabs/common/ui';
 import type { Group, Groups as All } from '@/api.ts';
 import { CHAT, MANAGE } from '@/copy.ts';
+import { youPath } from '@/places.ts';
 import { toggled } from '@/form-fields.ts';
 import { useApp } from './AppContext.tsx';
 import { Confirmed, Problem } from './Confirmed.tsx';
@@ -63,7 +64,7 @@ export function Groups({ integration }: { integration: string }) {
   };
   const common = { integration, people: all?.people ?? [], onDone: done };
   return (
-    <Screen title={MANAGE.groups} back="/settings" deep testID="groups">
+    <Screen title={MANAGE.groups} back={youPath('connectors')} deep testID="groups">
       {all === null ? (
         <Unread read={read} />
       ) : (

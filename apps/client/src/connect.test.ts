@@ -161,8 +161,8 @@ test('the Agents screen\'s line: one per service whose agents\' approval is not 
   assert.deepEqual(agentsNeedOf(rows).map((n) => [n.title, n.named]), [['Workspace', true]]);
   assert.deepEqual(agentsNeedOf(rowsOf({ servers: [{ name: 'a', label: 'a', service: 'a', purpose: 'agents', connected: false }] })).map((n) => [n.title, n.named]), [[CONNECT.unnamed, false]]);
   assert.deepEqual(agentsNeedOf([]), []);
-  assert.equal(CONNECT.agentsNeed('Workspace'), 'Your agents cannot use Workspace yet. Allow it in Settings, under Connectors.');
-  assert.equal(CONNECT.agentsNeed(null), 'Your agents cannot use it yet. Allow it in Settings, under Connectors.');
+  assert.equal(CONNECT.agentsNeed('Workspace'), 'Your agents cannot use Workspace yet. Allow it in You, under Connectors.');
+  assert.equal(CONNECT.agentsNeed(null), 'Your agents cannot use it yet. Allow it in You, under Connectors.');
 });
 
 // ---- the chain: one Connect, every approval ----------------------------------------

@@ -291,6 +291,13 @@ test("overview: a run's cost and changes become the workspace's numbers", async 
   assert.ok(o.attention.some((a) => a.kind === "behind" && a.repo === "api" && a.behind === 4));
   assert.equal(o.recent[0].run, "run-2");
 
+  // The feed of one person is what they and their agents did; of one run, that run's own.
+  const runsOf = async (query) => (await api("GET", `/activity?as=bob&types=agent.activity&${query}`)).data.events.map((e) => e.data.run);
+  assert.deepEqual([...new Set(await runsOf("by=Carol"))], ["run-2", "run-1"]);
+  assert.deepEqual(await runsOf("by=car"), []);
+  assert.deepEqual([...new Set(await runsOf("run=run-1"))], ["run-1"]);
+  assert.equal((await api("GET", "/activity?as=bob&by=a%25")).status, 400);
+
   assert.equal((await api("POST", "/agents/carol.pod/activity?as=bob", ok)).status, 403); // only the agent or its owner reports
   assert.equal((await api("GET", "/overview?as=bob&days=999")).data.days, 7);
 });

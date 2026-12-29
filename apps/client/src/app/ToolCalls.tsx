@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { Button, Segmented, StatePanel } from '@clankerlabs/common/ui';
 import type { ToolCall } from '@/api.ts';
 import { MANAGE } from '@/copy.ts';
+import { youPath } from '@/places.ts';
 import { ago } from '@/view.ts';
 import { useApp } from './AppContext.tsx';
 import { Problem } from './Confirmed.tsx';
@@ -56,7 +57,7 @@ export function ToolCalls({ integration }: { integration: string }) {
       setOlder({ status, calls: [...(more?.calls ?? []), ...page.calls], next: page.next });
     });
   return (
-    <Screen title={MANAGE.activity} back="/settings" deep testID="tool-calls">
+    <Screen title={MANAGE.activity} back={youPath('connectors')} deep testID="tool-calls">
       <div className="flex shrink-0 px-4 py-3">
         <Segmented label={MANAGE.activity} testID="tool-calls-of" value={status} onChange={setStatus} options={FILTERS} />
       </div>

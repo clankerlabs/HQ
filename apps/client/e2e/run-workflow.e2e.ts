@@ -74,13 +74,14 @@ test('Run on the service: Connect first, then the list, the input, the run, and 
   page.on('websocket', (ws) => ws.on('framereceived', (f) => bodies.push(String(f.payload))));
 
   await page.goto(h.appUrl);
-  await page.locator(id('sec-channels-add')).click();
+  await page.locator(id('tab-team')).click();
+  await page.locator(id('new-channel')).click();
   await page.locator(id('new-name')).fill('runs');
   await page.locator(id('new-submit')).click();
   await page.locator(id('channel-title')).filter({ hasText: '#runs' }).waitFor({ timeout: WAIT });
 
   // The action is there (the server offers the integration); not connected,
-  // the sheet sends the person to Settings, under Apps, where the one card
+  // the sheet sends the person to You, under Connectors, where the one card
   // is, and nothing has been asked of the service's API.
   const action = page.locator(id('composer-run-workflow'));
   await action.waitFor({ timeout: WAIT });
@@ -88,14 +89,14 @@ test('Run on the service: Connect first, then the list, the input, the run, and 
   await action.click();
   await page.locator(id('run-connect')).waitFor({ timeout: WAIT });
   const link = page.locator(id('run-connect-link'));
-  assert.equal(await link.getAttribute('href'), '/settings');
-  assert.match(await page.locator(id('run-connect')).innerText(), /Connect one in Settings/);
+  assert.equal(await link.getAttribute('href'), '/you/connectors');
+  assert.match(await page.locator(id('run-connect')).innerText(), /Connect one in You/);
   assert.equal(svc.calls.length, 0);
 
-  // The link opens Settings and its Apps section; Connect there goes out to the
-  // consent page, back to gateway's callback, back to Settings.
+  // The link opens Connectors; Connect there goes out to the
+  // consent page, back to gateway's callback, back to them.
   await link.click();
-  await page.waitForURL((u) => u.pathname === '/settings', { timeout: WAIT });
+  await page.waitForURL((u) => u.pathname === '/you/connectors', { timeout: WAIT });
   await page.locator(id('integrations')).waitFor({ timeout: WAIT });
   await page.locator(id(`connect-${NAME}`)).click();
   await page.locator(id('connect-hint')).waitFor({ timeout: WAIT });
@@ -130,10 +131,10 @@ test('Run on the service: Connect first, then the list, the input, the run, and 
   assert.match(key, /^[0-9a-f]{64}$/);
   assert.match(launch.bearer, /^itok-/);
 
-  // "Started …" as a new thread of the channel, from the board's feed, with a link to Work.
+  // "Started …" as a new thread of the channel, from the board's feed, with a link to Automations.
   const said = page.locator(id('msg-body')).filter({ hasText: 'Started pr-review on Tools' });
   await said.waitFor({ timeout: WAIT });
-  assert.equal(await said.locator('a').getAttribute('href'), `${h.appUrl}/work?tab=workflows`);
+  assert.equal(await said.locator('a').getAttribute('href'), `${h.appUrl}/you/automations`);
   // It is ada's own post on the board, in that channel.
   const announced = (await h.board('ada')('GET', '/threads?channel=runs')).data.threads.map((t) => t.message);
   assert.deepEqual(announced.map((m) => [m.by.actor, m.channel, m.re]), [['gateway:user:ada', 'runs', null]]);
@@ -144,7 +145,7 @@ test('Run on the service: Connect first, then the list, the input, the run, and 
   await root.waitFor({ timeout: WAIT });
   await root.hover();
   await root.locator(id('act-thread')).click();
-  const pane = page.locator(id('pane'));
+  const pane = page.locator(id('conversation'));
   await pane.waitFor();
   await pane.locator(id('thread-composer-run-workflow')).click();
   await page.locator(id('run-form')).waitFor({ timeout: WAIT });
@@ -154,10 +155,8 @@ test('Run on the service: Connect first, then the list, the input, the run, and 
   await pane.locator(id('msg-body')).filter({ hasText: 'Started nightly on Tools' }).waitFor({ timeout: WAIT });
   const nightly = started(svc)[1]?.body as { workflow: string; input: unknown };
   assert.deepEqual([nightly.workflow, nightly.input], ['nightly', {}], 'a workflow that takes no input is sent none');
-  await page.locator('[data-testid^="replies-"]').filter({ hasText: '1 reply' }).waitFor({ timeout: WAIT });
-  // Two runs announced: one as a thread of the channel, the other only as a reply in its thread.
-  assert.equal(await page.locator(id('msg-body')).filter({ hasText: 'Started nightly' }).count(), 1, 'the thread run is in the pane alone');
-  const nightlyRoot = await root.first().getAttribute('data-id');
+  assert.equal(await page.locator(id('msg-body')).filter({ hasText: 'Started nightly' }).count(), 1, 'said once');
+  const nightlyRoot = await pane.locator(id('message')).filter({ hasText: 'nightly please' }).first().getAttribute('data-id');
   assert.ok(nightlyRoot, 'the message names its id');
   const inThread = await h.board('ada').thread(nightlyRoot);
   assert.deepEqual(inThread.map((m) => [m.re, /^Started nightly on Tools/.test(m.text)]), [[null, false], [nightlyRoot, true]]);
@@ -173,11 +172,11 @@ test('Run on the service: Connect first, then the list, the input, the run, and 
   await context.close();
 });
 
-test('Work, Workflows: the runs, newest first; one that goes is stopped from there', async () => {
+test('Automations: the runs, newest first; one that goes is stopped from there', async () => {
   const context = await browser.newContext({ viewport: WIDE });
   await context.addCookies([{ name: 'e2e_user', value: 'ada', url: h.appUrl }]);
   const page = await context.newPage();
-  await page.goto(`${h.appUrl}/work?tab=workflows`);
+  await page.goto(`${h.appUrl}/you/automations`);
   await page.locator(id(`runs-${NAME}`)).waitFor({ timeout: WAIT });
   const [first, second] = [...svc.runs.values()];
   assert.ok(first && second, 'the two runs of the test above');
@@ -198,7 +197,7 @@ test('an account is connected in the app itself when the integration says how: a
   const context = await browser.newContext({ viewport: WIDE });
   await context.addCookies([{ name: 'e2e_user', value: 'ada', url: h.appUrl }]);
   const page = await context.newPage();
-  await page.goto(`${h.appUrl}/settings`);
+  await page.goto(`${h.appUrl}/you/connectors`);
   const begin = async () => {
     await page.locator(id(`connectors-all-${NAME}`)).click();
     await page.locator(id('app-pick-notion_db')).click();
@@ -212,7 +211,7 @@ test('an account is connected in the app itself when the integration says how: a
   await page.locator(id('account-signin')).click();
   await page.waitForURL((u) => u.origin === svc.url, { timeout: WAIT });
   assert.deepEqual(svc.state.clients.map((c) => [c.clientId, c.clientSecret]), [['cid-1', 'typed']]);
-  await page.goto(`${h.appUrl}/settings`);
+  await page.goto(`${h.appUrl}/you/connectors`);
   await page.locator(id('account-remove-acc_notion_db')).click();
   await page.locator(id('account-remove-acc_notion_db-yes')).click();
   await page.locator(id('account-acc_notion_db')).waitFor({ state: 'detached', timeout: WAIT });
@@ -243,7 +242,7 @@ test('the team\'s app at a service is made with nothing typed in: GitHub makes i
   const page = await context.newPage();
   const begin = async (auth: unknown) => {
     svc.state.auth = { notion_db: auth };
-    await page.goto(`${h.appUrl}/settings`);
+    await page.goto(`${h.appUrl}/you/connectors`);
     await page.locator(id(`connectors-all-${NAME}`)).click();
     await page.locator(id('app-pick-notion_db')).click();
     await page.locator(id('account-step')).waitFor({ timeout: WAIT });
@@ -317,7 +316,7 @@ test('Settings, the apps: one is found and connected at its own page, then disco
   const context = await browser.newContext({ viewport: WIDE });
   await context.addCookies([{ name: 'e2e_user', value: 'ada', url: h.appUrl }]);
   const page = await context.newPage();
-  await page.goto(`${h.appUrl}/settings`);
+  await page.goto(`${h.appUrl}/you/connectors`);
   await page.locator(id('account-acc_github')).waitFor({ timeout: WAIT });
   await page.locator(id(`connectors-all-${NAME}`)).click();
   await page.locator(id('app-search')).fill('noti');

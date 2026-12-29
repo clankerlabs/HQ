@@ -25,6 +25,7 @@ import { composeExpiresIn, composeFor } from '@/compose.ts';
 import { CHAT } from '@/copy.ts';
 import { friendly } from '@/errors.ts';
 import { clearDraft, getDraft, setDraft } from '@/drafts.ts';
+import { youPath } from '@/places.ts';
 import { createDictation, createRecorder, type DictationControl, type RecorderControl } from '@/voice-control.ts';
 import { useApp } from '@/app/AppContext.tsx';
 import { useBottomSheet, useMedia, useNarrow } from '@/app/hooks.ts';
@@ -75,8 +76,8 @@ interface Props {
   placeholder: string;
   autoFocus?: boolean;
   testID?: string;
-  /** After a message was sent from here: where it is shown is somewhere else. */
-  onSent?: () => void;
+  /** After a message was sent from here, with the board's copy of it once it is there: where it is shown is somewhere else. */
+  onSent?: (sent: Promise<Message | null>) => void;
 }
 
 /** A file to upload for the chip of `key`. */
@@ -313,7 +314,7 @@ export function Composer({ channel, re = null, placeholder, autoFocus, testID = 
       if (running) opened(actions).stop(running.id).catch(() => {});
       else toast(CHAT.notWorking(store.nameOf(state, myAgent ?? '')));
     } else if (c === 'status') {
-      navigate('/agents');
+      navigate(youPath('agent'));
     } else if (c === 'select') {
       // The runner answers it: what the dev URL shows and what it can show.
       opened(actions).send({ channel, re, text: '/select' });
@@ -351,8 +352,8 @@ export function Composer({ channel, re = null, placeholder, autoFocus, testID = 
     const files = readyAttachments(key);
     clear();
     clearChips(key);
-    opened(actions).send({ channel, re, text: body, files });
-    onSent?.();
+    const sent = opened(actions).send({ channel, re, text: body, files });
+    onSent?.(sent);
     return undefined;
   };
 
@@ -386,7 +387,7 @@ export function Composer({ channel, re = null, placeholder, autoFocus, testID = 
 
   return (
     <div
-      className="relative border-t border-border bg-background px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4"
+      className="relative mx-auto w-full max-w-3xl bg-background px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4 sm:pb-4"
       onDragOver={(e: DragEvent<HTMLDivElement>) => {
         if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) e.preventDefault();
       }}
@@ -598,11 +599,6 @@ export function Composer({ channel, re = null, placeholder, autoFocus, testID = 
           />
           {offered ? <RunSheet open={runOpen} onOpenChange={setRunOpen} channel={channel} threadRoot={re} offered={offered} /> : null}
         </>
-      ) : null}
-      {!coarse ? (
-        <p className="mt-1 hidden px-1 text-xs text-muted-foreground sm:block">
-          {myAgent ? `${CHAT.composerHint} · ${CHAT.slashHint}` : CHAT.composerHint}
-        </p>
       ) : null}
     </div>
   );

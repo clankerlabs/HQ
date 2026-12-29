@@ -53,6 +53,8 @@ const at = (board: string, channel: string, thread?: string) => `${h.appUrl}/boa
 // A thread's row in a channel, by what its first message says.
 const row = (page: Page, text: string) => page.locator(id('thread-row')).filter({ hasText: text });
 // A message (in a channel or in the thread pane), by what it says.
+// My conversation with my agent, open in the wide part, by something it says.
+const talk = (page: Page, text: string) => page.locator(id('conversation')).filter({ hasText: text });
 const message = (scope: Page | Locator, text: string | RegExp) => scope.locator(id('message')).filter({ hasText: text });
 
 async function send(page: Page, text: string, composer = 'composer') {
@@ -75,9 +77,10 @@ async function until<T>(fn: () => Promise<T>, what: string, ms = 15000): Promise
 test('two people in a channel: make it, post, see it live, react, edit, reply in a thread, delete; what arrives elsewhere is marked until read', async () => {
   const ada = await signIn('ada');
   await ada.page.goto(h.appUrl);
-  // `/` is the team's own board; the name at the top is always a menu, even with one board.
+  // `/` is the team's own board; its name in You is always a menu, even with one board.
   await ada.page.locator(id('board-empty')).waitFor();
   assert.equal(new URL(ada.page.url()).pathname, '/boards/e2e');
+  await ada.page.locator(id('tab-you')).click();
   assert.match(await ada.page.locator(id('board-name')).innerText(), /^e2e$/i);
   await ada.page.locator(id('board-switcher')).click();
   await ada.page.locator(id('board-e2e')).waitFor();
@@ -85,14 +88,16 @@ test('two people in a channel: make it, post, see it live, react, edit, reply in
   assert.equal(await ada.page.locator(id('board-note')).innerText(), 'A space is a separate set of channels.');
   await ada.page.keyboard.press('Escape');
   await ada.page.locator(id('board-e2e')).waitFor({ state: 'detached' });
+  await ada.page.locator(id('tab-home')).click();
   // The empty board says what to do: create a channel (no agent online: one sentence, and where to learn how).
   assert.equal((await ada.page.locator(id('empty-new-channel')).textContent())?.trim(), 'Create a channel');
   assert.equal(await ada.page.locator(id('empty-message-agent')).count(), 0);
   assert.match(await ada.page.locator(id('empty-no-agent')).innerText(), /^Your agent is offline\. It answers when its computer is back on\.\s+How to set up your cloud computer$/);
   await shot(ada.page, '01-empty');
 
-  // A new channel from the sidebar; a message there starts a thread.
-  await ada.page.locator(id('sec-channels-add')).click();
+  // A new channel from Team; a message there starts a thread.
+  await ada.page.locator(id('tab-team')).click();
+  await ada.page.locator(id('new-channel')).click();
   await ada.page.locator(id('new-name')).fill('Team');
   assert.equal(await ada.page.locator(id('new-hint')).innerText(), 'The name will be #team.');
   await ada.page.locator(id('new-submit')).click();
@@ -106,6 +111,7 @@ test('two people in a channel: make it, post, see it live, react, edit, reply in
   // bob opens the board: the channel is there, and what he posts ada sees live.
   const bob = await signIn('bob');
   await bob.page.goto(h.appUrl);
+  await bob.page.locator(id('channel-team')).click();
   await bob.page.locator(id('channel-title')).filter({ hasText: '#team' }).waitFor();
   await bob.page.locator(id('msg-body')).filter({ hasText: 'hello team' }).waitFor();
   await send(bob.page, 'hi ada');
@@ -133,7 +139,7 @@ test('two people in a channel: make it, post, see it live, react, edit, reply in
   const root = message(ada.page, 'hello team');
   await root.hover();
   await root.locator(id('act-thread')).click();
-  const pane = ada.page.locator(id('pane'));
+  const pane = ada.page.locator(id('conversation'));
   await pane.waitFor();
   assert.match(ada.page.url(), /\/boards\/e2e\/c\/team\?thread=\d+$/);
   await send(ada.page, 'a reply in the thread', 'thread-composer');
@@ -150,51 +156,48 @@ test('two people in a channel: make it, post, see it live, react, edit, reply in
   await row(ada.page, 'hi ada, edited').waitFor({ state: 'detached', timeout: 10000 });
   await row(bob.page, 'hi ada, edited').waitFor({ state: 'detached', timeout: 10000 });
 
-  // Something arrives in a channel bob is not looking at: marked in his list, until he looks.
+  // Something arrives in a channel bob is not looking at: marked on Team, until he looks.
   await h.board('cy').post('ops', 'the deploy is out');
   await h.board('cy').post('ops', 'and verified');
+  await bob.page.locator(id('tab-team')).click();
   const unread = bob.page.locator(id('channel-ops-unread'));
   await unread.filter({ hasText: /^2$/ }).waitFor({ timeout: 10000 });
   await bob.page.locator(id('channel-ops')).click();
   await bob.page.locator(id('msg-body')).filter({ hasText: 'the deploy is out' }).waitFor();
+  await bob.page.locator(id('channel-back')).click();
   await unread.waitFor({ state: 'detached', timeout: 10000 });
   // What he has seen is this browser's: a reload does not bring the marker back.
   await bob.page.reload();
   await bob.page.locator(id('channel-ops')).waitFor();
-  await bob.page.locator(id('msg-body')).filter({ hasText: 'and verified' }).waitFor();
   assert.equal(await bob.page.locator(id('channel-ops-unread')).count(), 0);
   assert.equal(await bob.page.locator(id('channel-team-unread')).count(), 0);
   await ada.context.close();
   await bob.context.close();
 });
 
-test('my agent, from My pod: its own channel, the answer grows, it asks me, I allow, it finishes; a reply in the thread keeps the session, and a deny is a deny', async () => {
+test('my agent, from Home: the answer grows, it asks me, I allow, it finishes; a reply in the thread keeps the session, and a deny is a deny', async () => {
   const agent = await h.startAgent('ada.pod');
   try {
     const ada = await signIn('ada');
     await ada.page.goto(h.appUrl);
-    await ada.page.locator(id('agent-ada.pod')).waitFor({ timeout: 15000 });
-    await ada.page.locator(id('agent-ada.pod')).click();
-    // the agent reads by its card's name (apps/gateway/src/card.js), not its id
-    await ada.page.locator(id('channel-title')).filter({ hasText: 'Claude Code · your computer' }).waitFor();
+    await ada.page.locator(id('ask-new')).click({ timeout: 15000 });
+    await ada.page.locator(id('new-conversation')).waitFor();
     assert.equal(new URL(ada.page.url()).pathname, `/boards/e2e/c/${HOME}`);
-    assert.match(await ada.page.locator(id('agent-ada.pod')).innerText(), /Claude Code/);
     await send(ada.page, 'please run the tests');
-    // The run answers in the message's thread and shows under it: what it says so far, and its question.
+    // What is sent opens as its conversation, with what the run says so far, and its question.
     const ask = ada.page.locator('[data-testid^="ask-"][data-state="pending"]');
     await ask.waitFor({ timeout: 15000 });
     await ada.page.locator(id('run-body')).filter({ hasText: 'I read: please run the tests.' }).waitFor();
     assert.match(await ask.innerText(), /Wants to run a command:[\s\S]*npm test/);
     assert.doesNotMatch(await ask.innerText(), /Reply to this message/, 'the buttons are the way to answer here');
-    assert.match(await ada.page.locator(id('run-state')).innerText(), /working/i);
+    await ada.page.locator(id('home-needs')).locator('li').filter({ hasText: 'please run the tests' }).waitFor({ timeout: 10000 });
+    assert.equal(await ada.page.locator(id('run-state')).count(), 0, 'its state is said once it is over');
     await shot(ada.page, '03-ask');
     await ada.page.locator(id('ask-allow')).click();
-    // Finished: one line under the message; the whole answer is in the thread.
-    const line = ada.page.locator('[data-testid^="thread-run-"][data-state="done"]');
-    await line.filter({ hasText: 'Ran it.' }).waitFor({ timeout: 15000 });
-    await line.click();
-    const pane = ada.page.locator(id('pane'));
-    await pane.locator(id('run-state')).filter({ hasText: /done/i }).waitFor();
+    // Finished: said under the answer, and on Home it is Done.
+    const pane = ada.page.locator(id('conversation'));
+    await pane.locator(`${id('run-state')}[data-state="done"]`).waitFor({ timeout: 15000 });
+    await ada.page.locator(id('home-done')).locator('li').filter({ hasText: 'please run the tests' }).waitFor({ timeout: 10000 });
     await pane.locator(id('run-body')).filter({ hasText: 'I read: please run the tests. Ran it.' }).waitFor();
     // The question stays in the run's card, answered; the reply that answered it is not a row of its own.
     await pane.locator('[data-testid^="ask-"][data-state="allow"]').waitFor();
@@ -230,12 +233,15 @@ test("someone else's agent: bob's mention reaches it only when it listens to eve
     await row(ada.page, 'do it for me').waitFor({ timeout: 10000 });
     // ada's own mention does: the run shows under her message, for both.
     await send(ada.page, '@ada/pod deploy it');
-    await ada.page.locator(id('ask-allow')).waitFor({ timeout: 15000 });
+    // In the channel it is one line; its thread has the question.
+    await row(ada.page, 'deploy it').locator('[data-testid^="thread-run-"]').click({ timeout: 15000 });
+    await ada.page.locator(id('conversation')).locator(id('ask-allow')).waitFor({ timeout: 15000 });
     assert.equal(agent.prompts().length, 1, 'nothing ran for bob');
-    assert.equal(await row(ada.page, 'do it for me').locator('[data-testid^="thread-run-"]').count(), 0);
     // The mention reads as a mention, whether the board rewrote it or not.
     assert.equal(await row(bob.page, 'deploy it').locator(id('mention')).innerText(), '@ada/pod');
-    // bob is told who decides: no buttons, no Stop.
+    // Nothing hangs under his own; under hers he is told who decides: no buttons, no Stop.
+    assert.equal(await row(bob.page, 'do it for me').locator('[data-testid^="thread-run-"]').count(), 0);
+    await row(bob.page, 'deploy it').locator('[data-testid^="thread-run-"]').click();
     await bob.page.locator(id('ask-waiting')).filter({ hasText: 'Waiting for ada to answer.' }).waitFor({ timeout: 10000 });
     assert.equal(await bob.page.locator(id('ask-allow')).count(), 0);
     assert.equal(await bob.page.locator(id('ask-deny')).count(), 0);
@@ -253,10 +259,7 @@ test("someone else's agent: bob's mention reaches it only when it listens to eve
     await bob.page.locator(id('ask-waiting')).waitFor();
     await shot(bob.page, '05-not-mine');
     await ada.page.locator(id('ask-deny')).click();
-    // The answer lives in the thread; the channel keeps one line of it.
-    await row(bob.page, 'deploy it').locator('[data-testid^="thread-run-"]').filter({ hasText: 'Not allowed.' }).waitFor({ timeout: 15000 });
-    await row(bob.page, 'deploy it').locator('[data-testid^="replies-"]').click();
-    await bob.page.locator(id('pane')).locator(id('run-state')).filter({ hasText: /done/i }).waitFor();
+    await bob.page.locator(id('conversation')).locator(`${id('run-state')}[data-state="done"]`).waitFor();
 
     // A runner that listens to the whole board answers bob too -- and still asks ada.
     await agent.stop();
@@ -271,10 +274,13 @@ test("someone else's agent: bob's mention reaches it only when it listens to eve
     await box.pressSequentially('ship it');
     assert.equal(await box.inputValue(), '@ada/pod ship it');
     await box.press('Enter');
-    await row(bob.page, 'ship it').locator(id('ask-waiting')).waitFor({ timeout: 15000 });
+    await row(bob.page, 'ship it').locator('[data-testid^="thread-run-"]').click({ timeout: 15000 });
+    await bob.page.locator(id('ask-waiting')).waitFor({ timeout: 15000 });
     assert.equal(await bob.page.locator(id('ask-allow')).count(), 0);
     assert.match(agent.prompts().at(-1)?.text ?? '', /bob wrote to you in #ops on the board/);
-    await row(ada.page, 'ship it').locator(id('ask-allow')).click({ timeout: 15000 });
+    // ada answers it on Home, without going there.
+    await ada.page.locator(id('home-needs')).locator('li').filter({ hasText: 'ship it' }).locator('[data-testid$="-allow"]').click({ timeout: 15000 });
+    await bob.page.locator(id('pane-back')).click();
     await row(bob.page, 'ship it').locator('[data-testid^="thread-run-"]').filter({ hasText: 'Ran it.' }).waitFor({ timeout: 15000 });
     await ada.context.close();
     await bob.context.close();
@@ -290,29 +296,27 @@ test('stop: my agent\'s run is mine to stop, by its button or /stop; nobody else
     const bob = await signIn('bob');
     await ada.page.goto(at('e2e', HOME));
     await bob.page.goto(at('e2e', HOME));
-    await ada.page.locator(id('channel-title')).filter({ hasText: 'Claude Code · your computer' }).waitFor({ timeout: 15000 });
+    await ada.page.locator(id('new-conversation')).waitFor({ timeout: 15000 });
     await bob.page.locator(id('channel-title')).filter({ hasText: "Claude Code · ada's computer" }).waitFor({ timeout: 15000 });
     await send(ada.page, 'a long job');
-    const mine = row(ada.page, 'a long job');
+    const mine = talk(ada.page, 'a long job');
     await mine.locator(id('run-body')).filter({ hasText: 'working' }).waitFor({ timeout: 15000 });
-    // bob reads the run and has no Stop; his word past the app stops nothing.
-    await row(bob.page, 'a long job').locator(id('run-state')).filter({ hasText: /working/i }).waitFor({ timeout: 10000 });
+    // bob reads that it runs and has no Stop; his word past the app stops nothing.
+    await row(bob.page, 'a long job').locator('[data-testid^="thread-run-"][data-state="running"]').waitFor({ timeout: 10000 });
     assert.equal(await bob.page.locator(id('run-stop')).count(), 0);
     await mine.locator(id('run-stop')).click();
-    await mine.locator('[data-testid^="thread-run-"][data-state="canceled"]').waitFor({ timeout: 15000 });
+    await mine.locator(`${id('run-state')}[data-state="canceled"]`).waitFor({ timeout: 15000 });
     await row(bob.page, 'a long job').locator('[data-testid^="thread-run-"][data-state="canceled"]').waitFor({ timeout: 10000 });
     // /stop does the same from the composer.
+    await ada.page.goto(at('e2e', HOME));
     await send(ada.page, 'another long job');
-    const second = row(ada.page, 'another long job');
+    const second = talk(ada.page, 'another long job');
     await second.locator(id('run-body')).filter({ hasText: 'working' }).waitFor({ timeout: 15000 });
-    const box = ada.page.locator(id('composer'));
+    const box = ada.page.locator(id('thread-composer'));
     await box.click();
     await box.pressSequentially('/st');
     await ada.page.locator(id('slash-stop')).click();
-    await second.locator('[data-testid^="thread-run-"][data-state="canceled"]').waitFor({ timeout: 15000 });
-    // Stopped is read from the thread, as "stopped".
-    await second.locator('[data-testid^="thread-run-"]').click();
-    await ada.page.locator(id('pane')).locator(id('run-state')).filter({ hasText: /stopped/i }).waitFor();
+    await second.locator(id('run-state')).filter({ hasText: /stopped/i }).waitFor({ timeout: 15000 });
     await ada.context.close();
     await bob.context.close();
   } finally {
@@ -329,18 +333,18 @@ test('a key in what my agent says reads as redacted, in place, for everyone; wha
     const bob = await signIn('bob');
     await ada.page.goto(at('e2e', HOME));
     await bob.page.goto(at('e2e', HOME));
-    await ada.page.locator(id('channel-title')).filter({ hasText: 'Claude Code · your computer' }).waitFor({ timeout: 15000 });
+    await ada.page.locator(id('new-conversation')).waitFor({ timeout: 15000 });
     await send(ada.page, `push with ${key} please`);
     // The agent repeats what it read (test/fixtures/fake-acp.mjs).
-    for (const { page } of [ada, bob]) {
-      const body = row(page, 'push with').locator(id('run-body'));
+    await row(bob.page, 'push with').locator('[data-testid^="thread-run-"]').click({ timeout: 15000 });
+    for (const body of [ada, bob].map(({ page }) => talk(page, 'push with').locator(id('run-body')))) {
       await body.filter({ hasText: 'I read: push with ghp_[redacted] please.' }).waitFor({ timeout: 15000 });
       assert.ok(!(await body.innerText()).includes(key));
     }
     await message(ada.page, `push with ${key} please`).first().waitFor();
     await shot(ada.page, '06-redacted');
     await ada.page.locator(id('ask-deny')).click();
-    await row(ada.page, 'push with').locator('[data-testid^="thread-run-"][data-state="done"]').waitFor({ timeout: 15000 });
+    await talk(ada.page, 'push with').locator(`${id('run-state')}[data-state="done"]`).waitFor({ timeout: 15000 });
     await ada.context.close();
     await bob.context.close();
   } finally {
@@ -365,16 +369,18 @@ test('agents that kept each other going: my agent asks me whether to go on, with
       ['and this too', 'ask-allow', 'running', /I read: and this too/],
     ] as const) {
       await other('POST', '/messages', { channel: 'relay', text: `@ada/pod ${text}` });
-      const mine = row(ada.page, text);
+      for (const { page } of [ada, bob]) await row(page, text).locator('[data-testid^="thread-run-"]').click({ timeout: 15000 });
+      const mine = talk(ada.page, text);
       await mine.locator(id(button)).waitFor({ timeout: 15000 });
       assert.match(await mine.locator('[data-testid^="ask-"][data-state="pending"]').innerText(), /Keep going\?/);
-      await row(bob.page, text).locator(id('ask-waiting')).filter({ hasText: 'Waiting for ada to answer.' }).waitFor({ timeout: 10000 });
+      await talk(bob.page, text).locator(id('ask-waiting')).filter({ hasText: 'Waiting for ada to answer.' }).waitFor({ timeout: 10000 });
       assert.equal(await bob.page.locator(id('ask-allow')).count(), 0);
       const before = agent.prompts().length;
       await shot(ada.page, `07-keep-going-${state}`);
       await mine.locator(id(button)).click();
       if (state === 'canceled') {
-        await mine.locator('[data-testid^="thread-run-"][data-state="canceled"]').filter({ hasText: says }).waitFor({ timeout: 15000 });
+        await mine.locator(`${id('run-state')}[data-state="canceled"]`).waitFor({ timeout: 15000 });
+        await mine.locator(id('run-body')).filter({ hasText: says }).waitFor();
         assert.equal(agent.prompts().length, before, 'the agent was not asked');
       } else {
         await mine.locator(id('run-body')).filter({ hasText: says }).waitFor({ timeout: 15000 });
@@ -382,8 +388,9 @@ test('agents that kept each other going: my agent asks me whether to go on, with
         // It works as ever from here: its next question is about the tool.
         await mine.locator('[data-testid^="ask-"][data-state="pending"]').filter({ hasText: /Wants to run a command:[\s\S]*npm test/ }).waitFor({ timeout: 15000 });
         await mine.locator(id('ask-allow')).last().click();
-        await mine.locator('[data-testid^="thread-run-"][data-state="done"]').waitFor({ timeout: 15000 });
+        await mine.locator(`${id('run-state')}[data-state="done"]`).waitFor({ timeout: 15000 });
       }
+      for (const { page } of [ada, bob]) await page.locator(id('pane-back')).click();
     }
     await ada.context.close();
     await bob.context.close();
@@ -426,71 +433,59 @@ test('a channel\'s threads page in as you go back', async () => {
   await ada.context.close();
 });
 
-test('on a phone: the list is home, a channel is full screen with a way back, and so is a thread; the bar of four places is for their fronts only; your name opens Settings', async () => {
+test('on a phone: the list is home, a channel is full screen with a way back, and so is a thread; the bar of three places is for their fronts only; every earlier address lands', async () => {
   const ada = await signIn('ada', { width: 390, height: 800 });
   await ada.page.goto(h.appUrl);
   await ada.page.locator(id('sidebar')).waitFor();
-  // Home: the bar with Home, Inbox, Work, Agents (Home lit), and none of the old rows or the gear.
+  // Home: the bar with Home, Team, You (Home lit).
   const bar = ada.page.locator(id('tabbar'));
   await bar.waitFor();
-  assert.deepEqual((await bar.locator('button').allTextContents()).map((t) => t.trim()), ['Home', 'Inbox', 'Work', 'Agents']);
+  assert.deepEqual((await bar.locator('button').allTextContents()).map((t) => t.trim()), ['Home', 'Team', 'You']);
   assert.equal(await ada.page.locator(id('tab-home')).getAttribute('aria-current'), 'page');
-  for (const gone of ['nav-inbox', 'nav-pod', 'nav-settings', 'tasks-link', 'notify-enable']) assert.equal(await ada.page.locator(id(gone)).count(), 0, gone);
   const box = await bar.boundingBox();
   assert.ok(box, 'the bar is on screen');
   assert.ok(box.height >= 56 && box.y + box.height <= 800 + 0.5, 'a bar at the foot of the screen, 56 px or more');
   // Each tab is one tap from any tab, and the bar stays.
-  for (const [tab, path] of [['inbox', '/boards/e2e/inbox'], ['work', '/work'], ['agents', '/agents'], ['work', '/work'], ['inbox', '/boards/e2e/inbox'], ['home', '/boards/e2e']] as const) {
+  for (const [tab, path] of [['team', '/boards/e2e/team'], ['you', '/you'], ['team', '/boards/e2e/team'], ['home', '/boards/e2e']] as const) {
     await ada.page.locator(id(`tab-${tab}`)).click();
     await ada.page.waitForFunction((p) => location.pathname === p, path, { timeout: 10000 });
     await bar.waitFor();
     assert.equal(await ada.page.locator(id(`tab-${tab}`)).getAttribute('aria-current'), 'page', tab);
   }
-  // The front of a place has nothing behind it: no back arrow on Inbox, Work or Agents.
-  for (const tab of ['inbox', 'work', 'agents']) {
+  // The front of a place has nothing behind it: no back arrow; what is behind a line of You has one, and no bar.
+  for (const tab of ['team', 'you']) {
     await ada.page.locator(id(`tab-${tab}`)).click();
     await ada.page.locator(id('screen-back')).waitFor({ state: 'detached' });
   }
-  await ada.page.locator(id('tab-home')).click();
-  await ada.page.locator(id('sidebar')).waitFor();
-  // Settings is behind my name, full screen, with the way back.
-  await ada.page.locator(id('open-settings')).click();
-  await ada.page.locator(id('settings')).waitFor();
-  assert.equal(await bar.count(), 0, 'no bar in Settings');
+  await ada.page.goto(`${h.appUrl}/you/automations`);
+  await ada.page.locator(id('screen-back')).waitFor();
+  assert.equal(await bar.count(), 0, 'no bar behind the front of You');
   await ada.page.locator(id('screen-back')).click();
-  await ada.page.locator(id('sidebar')).waitFor();
-  // Work's three views each have an address; the tasks are the board's.
-  await ada.page.locator(id('tab-work')).click();
-  for (const [view, address] of [['tasks', '/boards/e2e/tasks'], ['history', '/work?tab=history'], ['reviews', '/work?tab=reviews']]) {
-    await ada.page.locator(id(`work-tabs-${view}`)).click();
-    await ada.page.locator(id(`work-${view}`)).waitFor({ timeout: 10000 });
-    assert.equal(new URL(ada.page.url()).pathname + new URL(ada.page.url()).search, address);
-    assert.equal(await ada.page.locator(id('tab-work')).getAttribute('aria-current'), 'page');
-  }
-  await ada.page.locator(id('tab-home')).click();
-  await ada.page.locator(id('sidebar')).waitFor();
+  await ada.page.locator(id('you')).waitFor();
+  await ada.page.locator(id('tab-team')).click();
   // A channel is full screen and the bar is gone; so is a thread.
   await ada.page.locator(id('channel-team')).click();
   await ada.page.locator(id('channel-title')).filter({ hasText: '#team' }).waitFor();
   assert.equal(await ada.page.locator(id('sidebar')).count(), 0);
   assert.equal(await bar.count(), 0, 'no bar in a channel');
   await shot(ada.page, '06-phone');
-  // a thread takes the whole screen; back is the channel, back again the list
+  // a thread takes the whole screen; back is the channel, back again Team
   await ada.page.locator('[data-testid^="replies-"]').first().click();
-  await ada.page.locator(id('pane')).locator(id('msg-body')).filter({ hasText: 'a reply in the thread' }).waitFor();
+  await ada.page.locator(id('conversation')).locator(id('msg-body')).filter({ hasText: 'a reply in the thread' }).waitFor();
   assert.equal(await ada.page.locator(id('channel-title')).count(), 0);
   assert.equal(await bar.count(), 0, 'no bar in a thread');
   await ada.page.locator(id('thread-composer')).waitFor();
   await ada.page.locator(id('pane-back')).click();
   await ada.page.locator(id('channel-title')).filter({ hasText: '#team' }).waitFor();
   await ada.page.locator(id('channel-back')).click();
-  await ada.page.locator(id('sidebar')).waitFor();
-  assert.equal(new URL(ada.page.url()).pathname, '/boards/e2e');
+  await ada.page.locator(id('team')).waitFor();
+  assert.equal(new URL(ada.page.url()).pathname, '/boards/e2e/team');
   await bar.waitFor();
   // Every earlier address lands where the thing is now (src/places.ts).
-  for (const [from, to, shows] of [['/pod', '/agents', 'agents'], ['/overview', '/agents', 'agents'], ['/agents?tab=now', '/agents', 'agents'], ['/review', '/work?tab=reviews', 'work-reviews'], ['/agents?tab=changes', '/work?tab=reviews', 'work-reviews'], ['/agents?tab=reviews', '/work?tab=reviews', 'work-reviews'], ['/activity', '/work?tab=history', 'work-history'], ['/work?tab=tasks', '/boards/e2e/tasks', 'work-tasks']] as const) {
+  for (const [from, to, shows] of [['/settings', '/you', 'you'], ['/settings?connect_error=denied', '/you/connectors', 'connectors-page'], ['/inbox', '/boards/e2e', 'sidebar'], ['/boards/e2e/inbox', '/boards/e2e', 'sidebar'], ['/work?tab=reviews', '/boards/e2e', 'sidebar'], ['/work?tab=workflows', '/you/automations', 'automations'], ['/work?tab=history', '/boards/e2e/team', 'team'], ['/boards/e2e/tasks', '/boards/e2e/team', 'team'], ['/agents', '/boards/e2e/team', 'team'], ['/pod', '/boards/e2e/team', 'team']] as const) {
     await ada.page.goto(`${h.appUrl}${from}`);
     await ada.page.locator(id(shows)).waitFor({ timeout: 15000 });
+    await ada.page.waitForFunction((p) => location.pathname + location.search === p, to, { timeout: 5000 }).catch(() => {});
     assert.equal(new URL(ada.page.url()).pathname + new URL(ada.page.url()).search, to, from);
   }
   await ada.context.close();
@@ -498,7 +493,7 @@ test('on a phone: the list is home, a channel is full screen with a way back, an
 
 test('on a phone the bar steps aside for the keyboard: it is gone while the visible height is short, and back with it', async () => {
   const ada = await signIn('ada', { width: 390, height: 800 });
-  await ada.page.goto(`${h.appUrl}/agents`);
+  await ada.page.goto(`${h.appUrl}/you`);
   await ada.page.locator(id('tabbar')).waitFor();
   await ada.page.setViewportSize({ width: 390, height: 420 }); // what the keys leave
   await ada.page.locator(id('tabbar')).waitFor({ state: 'detached', timeout: 5000 });
@@ -507,9 +502,9 @@ test('on a phone the bar steps aside for the keyboard: it is gone while the visi
   await ada.context.close();
 });
 
-test('the name at the top of Home is a menu even with one board: on a phone a sheet that says what a board is, lists it and offers a new one; Settings has no board wording', async () => {
+test('the space in You is a menu even with one board: on a phone a sheet that says what a board is, lists it and offers a new one; You has no board wording', async () => {
   const ada = await signIn('ada', { width: 390, height: 800 });
-  await ada.page.goto(h.appUrl);
+  await ada.page.goto(`${h.appUrl}/you`);
   await ada.page.locator(id('board-switcher')).click();
   const sheet = ada.page.locator(id('board-sheet'));
   await sheet.waitFor();
@@ -521,19 +516,16 @@ test('the name at the top of Home is a menu even with one board: on a phone a sh
   await ada.page.locator(id('new-name')).waitFor({ timeout: 5000 });
   await ada.page.keyboard.press('Escape');
   await ada.page.locator(id('new-name')).waitFor({ state: 'detached' });
-  // Settings: the account, notifications, appearance; no board, no server words.
-  await ada.page.locator(id('open-settings')).click();
-  await ada.page.locator(id('settings')).waitFor();
-  const text = await ada.page.locator(id('settings')).innerText();
+  // The account, notifications, appearance; no server words.
+  const text = await ada.page.locator(id('you')).innerText();
   assert.doesNotMatch(text, /\bboards?\b|\bserver\b|\bworkspace\b|coordination/i);
-  assert.equal(await ada.page.locator(id('settings-new-board')).count(), 0);
   assert.doesNotMatch(text, /\bonline\b/i, 'nothing is said about a connection that works');
   await ada.context.close();
 });
 
 test('no header title is cut off at 390 px on any screen', async () => {
   const ada = await signIn('ada', { width: 390, height: 800 });
-  const screens: [string, string][] = [['/boards/e2e/inbox', 'inbox'], ['/agents', 'agents'], ['/work?tab=reviews', 'work'], ['/boards/e2e/tasks', 'work'], ['/work?tab=history', 'work'], ['/settings', 'settings'], [`/boards/e2e/search?q=x`, 'search']];
+  const screens: [string, string][] = [['/boards/e2e/team', 'team'], ['/team/ada', 'person'], ['/you', 'you'], ['/you/agent', 'my-agent'], ['/you/connectors', 'connectors-page'], ['/you/automations', 'automations'], [`/boards/e2e/search?q=x`, 'search']];
   for (const [path, ready] of screens) {
     await ada.page.goto(`${h.appUrl}${path}`);
     const title = ada.page.locator(`${id(ready)} h1`).first();
@@ -556,9 +548,12 @@ test('sign the agent in from the board: the owner pastes the code, the agent ans
     ada.page.on('request', (r) => sent.push({ url: new URL(r.url()).pathname, body: r.postData() || '' }));
     await ada.page.goto(at('e2e', 'signin'));
     await bob.page.goto(at('e2e', 'signin'));
-    // My pod says so before anyone writes
-    await ada.page.locator(id('agent-ada.pod')).filter({ hasText: 'not signed in' }).waitFor({ timeout: 15000 });
+    // The place a conversation starts says so before anyone writes
+    await ada.page.goto(at('e2e', HOME));
+    await ada.page.locator(id('channel-signin')).waitFor({ timeout: 15000 });
+    await ada.page.goto(at('e2e', 'signin'));
     await send(ada.page, '@ada/pod please run the tests');
+    for (const { page } of [ada, bob]) await row(page, 'run the tests').locator('[data-testid^="thread-run-"]').click({ timeout: 15000 });
     // the card: ada gets the page and the field, bob is told who signs in
     await ada.page.locator(id('login-open')).waitFor({ timeout: 15000 });
     assert.match((await ada.page.locator(id('login-open')).getAttribute('href')) ?? '', /^https:\/\/claude\.com\/cai\/oauth\/authorize/);
@@ -570,12 +565,9 @@ test('sign the agent in from the board: the owner pastes the code, the agent ans
     await ada.page.locator(id('login-submit')).click();
     // signed in, the same message runs: it asks to run the tests, ada allows, done
     await ada.page.locator(id('ask-allow')).click({ timeout: 20000 });
-    await ada.page.locator('[data-testid^="thread-run-"]').filter({ hasText: 'Ran it.' }).waitFor({ timeout: 20000 });
-    await bob.page.locator('[data-testid^="thread-run-"]').filter({ hasText: 'Ran it.' }).waitFor({ timeout: 10000 });
-    await ada.page.locator(id('agent-ada.pod')).filter({ hasText: 'not signed in' }).waitFor({ state: 'detached', timeout: 90000 });
+    for (const { page } of [ada, bob]) await page.locator(id('run-body')).filter({ hasText: 'Ran it.' }).waitFor({ timeout: 20000 });
     // The card stays in the thread, as what happened.
-    await ada.page.locator('[data-testid^="thread-run-"]').click();
-    await ada.page.locator(id('pane')).locator('[data-testid^="login-"][data-state="done"]').filter({ hasText: 'Signed in' }).waitFor();
+    await ada.page.locator(id('conversation')).locator('[data-testid^="login-"][data-state="done"]').filter({ hasText: 'Signed in' }).waitFor();
 
     // The code went in ONE request, to the gateway's own route for it -- never to the board.
     const carried = sent.filter((r) => r.body.includes(CODE));
@@ -604,12 +596,12 @@ test('sign the agent in from the board: the owner pastes the code, the agent ans
   }
 });
 
-test('my pod and my inbox: the agent by its card, its repository, its log (mine alone); a question answered from the inbox; /new; edit and resend; search; a mention, read once', async () => {
+test('my agent and Home: its repository, its log (mine alone); a question answered from Home; /new; edit and resend; search; a mention, read once', async () => {
   const agent = await h.startAgent('ada.pod', { repo: 'app' });
   try {
     const ada = await signIn('ada');
-    await ada.page.goto(`${h.appUrl}/pod`);
-    await ada.page.locator(id('pod-agent-ada.pod')).filter({ hasText: 'Claude Code' }).waitFor({ timeout: 15000 });
+    await ada.page.goto(`${h.appUrl}/you/agent`);
+    await ada.page.locator(id('my-agent-ada.pod')).waitFor({ timeout: 15000 });
     // The repositories and the log are technical detail: closed until asked for.
     assert.equal(await ada.page.locator(id('pod-repo-app')).count(), 0);
     assert.equal(await ada.page.locator(id('pod-log-ada.pod')).isVisible(), false);
@@ -621,7 +613,7 @@ test('my pod and my inbox: the agent by its card, its repository, its log (mine 
     await shot(ada.page, '08-pod');
     // bob sees the repository, never ada's agent's log
     const bob = await signIn('bob');
-    await bob.page.goto(`${h.appUrl}/agents`);
+    await bob.page.goto(`${h.appUrl}/you/agent`);
     await bob.page.locator(`${id('repos-details')} > summary`).click();
     assert.equal(await bob.page.locator('[data-testid^="agent-details-"]').count(), 0, 'nor her dev URL');
     await bob.page.locator(id('pod-repo-app')).waitFor({ timeout: 15000 });
@@ -635,40 +627,30 @@ test('my pod and my inbox: the agent by its card, its repository, its log (mine 
     await bob.page.locator(id('pod-repo-app')).waitFor();
     await bob.context.close();
 
-    // the agent asks; the question is in my inbox, counted, and answered right there
+    // the agent asks; the question is on Home, counted, and answered right there
     await ada.page.goto(at('e2e', HOME));
     await send(ada.page, 'please run the tests again');
-    await row(ada.page, 'please run the tests again').locator(id('ask-allow')).waitFor({ timeout: 15000 });
-    await ada.page.locator(id('tab-inbox-badge')).filter({ hasText: /^1$/ }).waitFor({ timeout: 10000 });
+    await talk(ada.page, 'please run the tests again').locator(id('ask-allow')).waitFor({ timeout: 15000 });
+    await ada.page.locator(id('tab-home-count')).filter({ hasText: /^1$/ }).waitFor({ timeout: 10000 });
     await ada.page.waitForFunction(() => /^\(1\) /.test(document.title), null, { timeout: 10000 });
-    await ada.page.locator(id('tab-inbox')).click();
-    assert.equal(new URL(ada.page.url()).pathname, '/boards/e2e/inbox');
-    const item = ada.page.locator('[data-testid^="inbox-ask:"]').first();
+    const item = ada.page.locator(id('home-needs')).locator('li[data-kind="ask"]');
     await item.waitFor({ timeout: 10000 });
-    assert.match(await item.innerText(), /Claude Code/);
-    assert.match(await item.innerText(), /wants your OK/);
-    assert.equal(await item.locator(id('inbox-wants')).innerText(), 'npm test', 'what is allowed is read before Allow is tapped');
-    await shot(ada.page, '09-inbox');
-    // the row opens the thread where the question is...
-    await item.click();
-    await ada.page.locator(id('pane')).locator(id('ask-allow')).waitFor({ timeout: 10000 });
-    await ada.page.goBack();
-    // ...and one tap in the row answers it
-    await ada.page.locator('[data-testid^="inbox-ask:"][data-testid$="-allow"]').click();
-    await ada.page.locator(id('inbox-empty')).waitFor({ timeout: 15000 });
-    await ada.page.locator(id('tab-inbox-badge')).waitFor({ state: 'detached', timeout: 10000 });
+    assert.match(await item.innerText(), /please run the tests again/);
+    assert.match(await item.innerText(), /wants your OK/i);
+    assert.equal(await item.locator(id('need-wants')).innerText(), 'npm test', 'what is allowed is read before Allow is tapped');
+    assert.equal(await ada.page.locator(id('home')).locator('li').filter({ hasText: 'please run the tests again' }).count(), 1, 'listed once');
+    await shot(ada.page, '09-home');
+    await item.locator('[data-testid$="-allow"]').click();
+    await ada.page.locator(id('home-needs')).waitFor({ state: 'detached', timeout: 15000 });
+    await ada.page.locator(id('tab-home-count')).waitFor({ state: 'detached', timeout: 10000 });
     await ada.page.waitForFunction(() => !/^\(\d+\) /.test(document.title), null, { timeout: 10000 });
-    await ada.page.goto(at('e2e', HOME));
-    const done = row(ada.page, 'please run the tests again');
-    await done.locator('[data-testid^="thread-run-"]').filter({ hasText: 'Ran it.' }).waitFor({ timeout: 15000 });
+    const pane = ada.page.locator(id('conversation'));
+    await pane.locator(id('run-body')).filter({ hasText: 'Ran it.' }).waitFor({ timeout: 15000 });
 
-    // /new in the thread: a fresh session, answered by the runner
-    await done.locator('[data-testid^="thread-run-"]').click();
-    const pane = ada.page.locator(id('pane'));
+    // /new in the conversation: a fresh session, answered by the runner
     await send(ada.page, '/new', 'thread-composer');
     await pane.locator(id('run-body')).filter({ hasText: 'Started a fresh session' }).waitFor({ timeout: 15000 });
     assert.equal(agent.prompts().length, 1, 'the model was not asked');
-    await ada.page.locator(id('pane-close')).click();
 
     // edit and resend (in a channel no agent answers in): my message back in the
     // composer it came from, the message gone
@@ -689,51 +671,43 @@ test('my pod and my inbox: the agent by its card, its repository, its log (mine 
     assert.equal(await result.locator('mark').first().innerText(), 'run the tests again');
     await shot(ada.page, '10-search');
     await result.click();
-    await ada.page.locator(id('pane')).locator(id('msg-body')).filter({ hasText: 'please run the tests again' }).waitFor();
-    // from the sidebar's own search box too; the old address still lands on the board's
-    await ada.page.locator(id('sidebar-search')).fill('Started a fresh');
-    await ada.page.locator(id('sidebar-search')).press('Enter');
-    await ada.page.locator('[data-testid^="result-"]').first().waitFor({ timeout: 10000 });
-    assert.match(ada.page.url(), /\/boards\/e2e\/search\?q=Started%20a%20fresh$/);
+    await ada.page.locator(id('conversation')).locator(id('msg-body')).filter({ hasText: 'please run the tests again' }).waitFor();
+    // Home's button opens it; the address without a board lands on the board's
+    await ada.page.locator(id('open-search')).click();
+    await ada.page.waitForURL((u) => u.pathname === '/boards/e2e/search');
     await ada.page.goto(`${h.appUrl}/search?q=nothing-like-this`);
     await ada.page.locator(id('search-none')).waitFor({ timeout: 10000 });
     assert.equal(new URL(ada.page.url()).pathname, '/boards/e2e/search');
 
-    // a mention: in the inbox and the tab's title until its thread is read -- and read stays read
+    // a mention: on Home and in the tab's title until its thread is read -- and read stays read
     const called = await h.board('bob').post('reviews', 'hey @ada can you look at this?');
-    await ada.page.locator(id('tab-inbox-badge')).filter({ hasText: /^1$/ }).waitFor({ timeout: 10000 });
+    await ada.page.locator(id('tab-home-count')).filter({ hasText: /^1$/ }).waitFor({ timeout: 10000 });
     await ada.page.waitForFunction(() => /^\(1\) /.test(document.title), null, { timeout: 10000 });
-    await ada.page.locator(id('tab-inbox')).click();
-    const mention = ada.page.locator(id(`inbox-mention:${called.id}`));
+    await ada.page.locator(id('tab-home')).click();
+    const mention = ada.page.locator(id(`need-mention:${called.id}`));
     await mention.waitFor({ timeout: 10000 });
-    assert.match(await mention.innerText(), /bob/);
-    assert.match(await mention.innerText(), /mentioned you/);
-    assert.match(await mention.innerText(), /hey @ada can you look at this\? · #reviews/);
-    assert.equal(await mention.locator('xpath=..').getAttribute('data-hot'), 'yes');
+    assert.match(await mention.innerText(), /hey @ada can you look at this\?\s+bob mentioned you · #reviews/i);
     await mention.click();
-    await ada.page.locator(id('pane')).locator(id('mention')).filter({ hasText: '@ada' }).waitFor();
-    await ada.page.locator(id('tab-inbox-badge')).waitFor({ state: 'detached', timeout: 10000 });
-    await ada.page.goto(`${h.appUrl}/boards/e2e/inbox`);
-    await ada.page.locator(id(`inbox-mention:${called.id}`)).waitFor({ timeout: 10000 });
-    assert.equal(await ada.page.locator(id(`inbox-mention:${called.id}`)).locator('xpath=..').getAttribute('data-hot'), 'no', 'the read position is kept in this browser');
-    assert.equal(await ada.page.locator(id('tab-inbox-badge')).count(), 0);
+    await ada.page.locator(id('conversation')).locator(id('mention')).filter({ hasText: '@ada' }).waitFor();
+    await mention.waitFor({ state: 'detached', timeout: 10000 });
+    await ada.page.goto(h.appUrl);
+    await ada.page.locator(id('home-done')).waitFor({ timeout: 10000 });
+    assert.equal(await mention.count(), 0, 'the read position is kept in this browser');
+    assert.equal(await ada.page.locator(id('tab-home-count')).count(), 0);
     // a reply there is news again, for that thread
     await h.board('bob').reply(called.id, 'still waiting');
-    await ada.page.locator(`li[data-hot="yes"] ${id(`inbox-mention:${called.id}`)}`).waitFor({ timeout: 10000 });
+    await mention.waitFor({ timeout: 10000 });
     await ada.context.close();
   } finally {
     await agent.stop();
   }
 });
 
-test('the dev URL: my pod shows which dev container it serves, one tap switches it, and /select in my agent\'s channel says the same', async () => {
+test('the dev URL: my agent’s page shows which dev container it serves, one tap switches it, and /select in my agent\'s channel says the same', async () => {
   const agent = await h.startAgent('ada.pod', { pod: true });
   try {
     const ada = await signIn('ada');
-    // Agents: the dev URL is on my agent's own card, one tap away, no deeper.
-    await ada.page.goto(`${h.appUrl}/agents`);
-    assert.equal(await ada.page.locator(id('pod-devurl-ada.pod')).count(), 0, 'closed until asked for');
-    await ada.page.locator(`${id('agent-details-ada.pod')} > summary`).click();
+    await ada.page.goto(`${h.appUrl}/you/agent`);
     const section = ada.page.locator(id('pod-devurl-ada.pod'));
     await section.waitFor({ timeout: 15000 });
     assert.equal(await ada.page.locator(id('pod-devurl-link')).getAttribute('href'), 'https://dev-ada.example.test');
@@ -747,7 +721,7 @@ test('the dev URL: my pod shows which dev container it serves, one tap switches 
     await shot(ada.page, '11-devurl');
     // the switch went through my agent's own channel, which answered it
     await ada.page.goto(at('e2e', HOME));
-    await row(ada.page, '/select api').locator('[data-testid^="thread-run-"]').filter({ hasText: 'now shows' }).waitFor({ timeout: 15000 });
+    await until(async () => /now shows/.test(JSON.stringify((await h.board('ada')('GET', `/messages?channel=${HOME}&limit=50`)).data.messages)), 'the agent to say so');
     // /select from the menu starts the line; a name switches back
     const box = ada.page.locator(id('composer'));
     await box.click();
@@ -756,13 +730,10 @@ test('the dev URL: my pod shows which dev container it serves, one tap switches 
     assert.equal(await box.inputValue(), '/select ');
     await box.pressSequentially('web');
     await box.press('Enter');
-    const back = row(ada.page, '/select web');
-    await back.locator('[data-testid^="thread-run-"][data-state="done"]').click({ timeout: 15000 });
-    await ada.page.locator(id('pane')).locator(id('run-body')).filter({ hasText: 'now shows web' }).waitFor({ timeout: 15000 });
+    await ada.page.locator(id('conversation')).locator(id('run-body')).filter({ hasText: 'now shows web' }).waitFor({ timeout: 15000 });
     // bob sees nothing of ada's pod switch
     const bob = await signIn('bob');
-    await bob.page.goto(`${h.appUrl}/pod`);
-    await bob.page.locator(id('pod-agents')).waitFor({ timeout: 15000 });
+    await bob.page.goto(`${h.appUrl}/you/agent`);
     await bob.page.locator(`${id('repos-details')} > summary`).click();
     await bob.page.locator(id('pod-repos')).waitFor({ timeout: 15000 });
     assert.equal(await bob.page.locator('[data-testid^="pod-devurl-"]').count(), 0);
@@ -778,57 +749,39 @@ test('what my agent is doing is the team\'s: bob sees its live step and the feed
   try {
     const ada = await signIn('ada');
     const bob = await signIn('bob');
-    // bob opens the agents: ada's agent is there.
-    await bob.page.goto(`${h.appUrl}/pod`);
-    await bob.page.waitForURL((u) => u.pathname === '/agents', { timeout: 10000 });
-    assert.equal(new URL(bob.page.url()).pathname + new URL(bob.page.url()).search, '/agents');
-    await bob.page.locator(id('pod-agent-ada.pod')).waitFor({ timeout: 15000 });
+    // bob opens the team: ada is there.
+    await bob.page.goto(`${h.appUrl}/boards/e2e/team`);
+    const she = bob.page.locator(id('person-ada'));
+    await she.waitFor({ timeout: 15000 });
     // ada asks her agent in its own channel; it stops on its step for her approval.
     await ada.page.goto(at('e2e', HOME));
     await send(ada.page, 'a private plan for the readme');
-    const mine = row(ada.page, 'a private plan for the readme');
+    const mine = talk(ada.page, 'a private plan for the readme');
     await mine.locator(id('ask-allow')).waitFor({ timeout: 15000 });
-    // bob sees what it is doing right now, on its card -- and no buttons for her question.
-    await bob.page.locator(id('pod-agent-ada.pod-task')).filter({ hasText: 'npm test' }).waitFor({ timeout: 15000 });
-    assert.equal(await bob.page.locator('[data-testid^="agent-waiting-"]').count(), 0, 'the question is its owner\'s to answer');
+    // bob sees what it is doing right now, on her line -- never what she wrote.
+    await she.filter({ hasText: 'npm test' }).waitFor({ timeout: 15000 });
+    assert.doesNotMatch(await bob.page.locator(id('team')).innerText(), /private plan/);
     await shot(bob.page, '12-team');
-    // The card shows no working-tree diff: an edit mid-way is not something to review.
-    assert.equal(await bob.page.locator(id('pod-agent-ada.pod')).locator('[data-testid^="pod-agent-ada.pod-repo-"]').count(), 0);
-    // ada's card says a question waits and goes to the one place it is answered: the Inbox.
-    await ada.page.goto(`${h.appUrl}/agents`);
-    const waits = ada.page.locator(id('pod-agent-ada.pod')).locator(id('agent-waiting-ada.pod'));
-    await waits.waitFor({ timeout: 15000 });
-    assert.match(await waits.innerText(), /Waits for your answer/);
-    await ada.page.locator(id('agent-inbox-ada.pod')).click();
-    await ada.page.locator('[data-testid^="inbox-ask:"][data-testid$="-allow"]').click({ timeout: 15000 });
-    await ada.page.goto(`${h.appUrl}/agents`);
-    await ada.page.locator(id('agent-message-ada.pod')).waitFor({ timeout: 15000 });
-    await waits.waitFor({ state: 'detached', timeout: 15000 });
-    // Message, on my own agent's card, opens its channel.
-    await ada.page.locator(id('agent-message-ada.pod')).click();
-    await ada.page.waitForURL((u) => u.pathname.startsWith('/boards/e2e/c/agents/'), { timeout: 10000 });
-    await ada.page.goto(at('e2e', HOME));
-    await mine.locator('[data-testid^="thread-run-"][data-state="done"]').waitFor({ timeout: 15000 });
-    // Work's History says what happened, in words, never ada's own.
-    await shot(bob.page, '13-overview');
-    await bob.page.locator(id('tab-work')).click();
-    await bob.page.locator(id('work-tabs-history')).click();
+    await mine.locator(id('ask-allow')).click();
+    await mine.locator(`${id('run-state')}[data-state="done"]`).waitFor({ timeout: 15000 });
+    // Her page says what happened, in words, never ada's own.
+    await she.click();
+    await bob.page.waitForURL((u) => u.pathname === '/team/ada');
+    await bob.page.locator(id('person-agents')).locator(id('agent-ada.pod')).waitFor();
     const done = bob.page.locator(id('activity-done')).filter({ hasText: 'finished in a direct message' }).first();
     await done.waitFor({ timeout: 15000 });
     assert.match(await done.innerText(), /npm test/);
     // The agent rewrote README.md and did not commit it: the feed lists no file for the run.
     assert.equal(await done.locator(id('activity-file')).count(), 0);
-    assert.doesNotMatch(await bob.page.locator(id('work')).innerText(), /README\.md/);
-    // The system events (joins, status) are not in the way until asked for: a small switch at the top of the list.
+    assert.doesNotMatch(await bob.page.locator(id('person')).innerText(), /README\.md|private plan/);
+    // The system events (joins, status) are not in the way.
     assert.equal(await bob.page.locator(id('activity-agent')).count(), 0);
-    assert.equal(await bob.page.locator(id('work')).locator(`header ${id('activity-plumbing')}`).count(), 0, 'never in the header');
-    assert.equal(await bob.page.locator(id('activity-plumbing')).getAttribute('aria-checked'), 'false');
     await shot(bob.page, '15-activity');
-    assert.doesNotMatch(await bob.page.locator(id('work')).innerText(), /private plan/);
-    // The view is in the address: a reload stays on History.
-    assert.equal(new URL(bob.page.url()).search, '?tab=history');
-    await bob.page.reload();
-    await bob.page.locator(id('work-history')).waitFor({ timeout: 15000 });
+    // Nothing is left of ada's first steps, on a server with no connectors: a phone's Home suggests what to ask.
+    await ada.page.setViewportSize({ width: 390, height: 844 });
+    await ada.page.goto(h.appUrl);
+    await ada.page.locator(id('suggestion-0')).waitFor({ timeout: 15000 });
+    assert.equal(await ada.page.locator(id('first-steps')).count(), 0);
     await ada.context.close();
     await bob.context.close();
   } finally {
@@ -850,7 +803,7 @@ test('files: attach an image and a log, send them to my agent; it gets the image
   try {
     const ada = await signIn('ada');
     await ada.page.goto(at('e2e', HOME));
-    await ada.page.locator(id('channel-title')).filter({ hasText: 'Claude Code · your computer' }).waitFor({ timeout: 15000 });
+    await ada.page.locator(id('new-conversation')).waitFor({ timeout: 15000 });
     await ada.page.locator(id('composer-picker')).setInputFiles([
       { name: 'shot.png', mimeType: 'image/png', buffer: PNG },
       { name: 'server.log', mimeType: 'text/plain', buffer: Buffer.from('boom at line 3\n') },
@@ -858,7 +811,7 @@ test('files: attach an image and a log, send them to my agent; it gets the image
     await ada.page.locator(`${id('pending-shot.png')}[data-status="ready"]`).waitFor({ timeout: 15000 });
     await ada.page.locator(`${id('pending-server.log')}[data-status="ready"]`).waitFor({ timeout: 15000 });
     await send(ada.page, 'what broke here?');
-    const mine = row(ada.page, 'what broke here?');
+    const mine = talk(ada.page, 'what broke here?');
     // In the thread's first message: the image in place (it loads), the log as a download.
     await mine.locator(`${id('file-shot.png')} img`).waitFor({ timeout: 15000 });
     await ada.page.waitForFunction((sel) => (document.querySelector(sel) as HTMLImageElement | null)?.naturalWidth === 2, `[data-testid="file-shot.png"] img`, { timeout: 10000 });
@@ -875,11 +828,11 @@ test('files: attach an image and a log, send them to my agent; it gets the image
     assert.match(p.text, /server\.log \(text\/plain, 1 KB\) saved at /);
     assert.deepEqual(p.images, [{ mimeType: 'image/png', bytes: PNG.length }]);
     // A message can be its file alone; a file over what the board takes is refused before it is sent.
-    await ada.page.locator(id('composer-picker')).setInputFiles([{ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('x') }]);
+    await ada.page.locator(id('thread-composer-picker')).setInputFiles([{ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('x') }]);
     await ada.page.locator(`${id('pending-notes.txt')}[data-status="ready"]`).waitFor({ timeout: 15000 });
-    await ada.page.locator(id('composer-send')).click();
+    await ada.page.locator(id('thread-composer-send')).click();
     await ada.page.locator(id('file-notes.txt')).waitFor({ timeout: 15000 });
-    await ada.page.locator(id('composer-picker')).setInputFiles([{ name: 'huge.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(4 * 1024 * 1024 + 1) }]);
+    await ada.page.locator(id('thread-composer-picker')).setInputFiles([{ name: 'huge.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(4 * 1024 * 1024 + 1) }]);
     const refused = ada.page.locator(`${id('pending-huge.bin')}[data-status="failed"]`);
     await refused.waitFor({ timeout: 15000 });
     assert.match(await refused.innerText(), /at most 4\.0 MB/);
@@ -912,7 +865,7 @@ test('voice: record a voice note, what was said goes in the message, my agent re
       Object.assign(window, { SpeechRecognition: FakeRecognition });
     });
     await ada.page.goto(at('e2e', HOME));
-    await ada.page.locator(id('channel-title')).filter({ hasText: 'Claude Code · your computer' }).waitFor({ timeout: 15000 });
+    await ada.page.locator(id('new-conversation')).waitFor({ timeout: 15000 });
     await ada.page.locator(id('composer-voice')).click();
     await ada.page.locator(id('composer-recording')).waitFor({ timeout: 10000 });
     await ada.page.locator(id('composer-voice-words')).filter({ hasText: 'please check the build' }).waitFor({ timeout: 10000 });
@@ -926,7 +879,7 @@ test('voice: record a voice note, what was said goes in the message, my agent re
     assert.equal(await ada.page.locator(id('composer')).inputValue(), 'please check the build');
     await ada.page.locator(id('composer-send')).click();
     // In the thread's first message: a player, and the words.
-    const mine = row(ada.page, 'please check the build');
+    const mine = talk(ada.page, 'please check the build');
     const note = mine.locator('[data-testid^="file-voice-note-"]');
     await note.waitFor({ timeout: 15000 });
     assert.equal(await note.locator('audio').count(), 1);
@@ -936,17 +889,17 @@ test('voice: record a voice note, what was said goes in the message, my agent re
     assert.match(p.text, /\nplease check the build\n/);
     assert.match(p.text, /ada attached 1 file:\n- voice-note-\d+\.\w+ \(audio\//);
     // Dictation: what I say becomes the message's text.
-    await ada.page.locator(id('composer-dictate')).click();
-    await ada.page.waitForFunction((sel) => (document.querySelector(sel) as HTMLTextAreaElement | HTMLInputElement | null)?.value === 'please check the build', id('composer'), { timeout: 10000 });
-    await ada.page.locator(id('composer-dictate')).click();
-    assert.equal(await ada.page.locator(id('composer-dictate')).getAttribute('aria-pressed'), 'false');
+    await ada.page.locator(id('thread-composer-dictate')).click();
+    await ada.page.waitForFunction((sel) => (document.querySelector(sel) as HTMLTextAreaElement | HTMLInputElement | null)?.value === 'please check the build', id('thread-composer'), { timeout: 10000 });
+    await ada.page.locator(id('thread-composer-dictate')).click();
+    assert.equal(await ada.page.locator(id('thread-composer-dictate')).getAttribute('aria-pressed'), 'false');
     await ada.context.close();
   } finally {
     await agent.stop();
   }
 });
 
-test('sign in and out: with no session the app lands on the sign-in screen (a sentence and the button); signing out in Settings comes back to it', async () => {
+test('sign in and out: with no session the app lands on the sign-in screen (a sentence and the button); signing out in You comes back to it', async () => {
   const context = await browser.newContext({ viewport: { width: 390, height: 800 } });
   const page = await context.newPage();
   await page.goto(`${h.appUrl}/boards/e2e/c/team`);
@@ -957,7 +910,7 @@ test('sign in and out: with no session the app lands on the sign-in screen (a se
   assert.equal(await page.locator(id('login')).locator('h2').count(), 0, 'one sentence and the button, no second heading');
   await context.close();
   const ada = await signIn('ada', { width: 390, height: 800 });
-  await ada.page.goto(`${h.appUrl}/settings`);
+  await ada.page.goto(`${h.appUrl}/you`);
   await ada.page.locator(id('sign-out')).click();
   await ada.page.waitForURL((u) => u.pathname === '/login', { timeout: 15000 });
   await ada.page.locator(id('login-github')).waitFor();
@@ -1007,43 +960,21 @@ test('a channel or a thread that is not there says so in words, with a way out; 
   await ada.context.close();
 });
 
-test('notifications are offered once, in the Inbox: turned on, the offer is gone for good; a person who left it is not asked again', async () => {
+test('notifications: You says what is true, and turns them on; for a person who never answered it says not on', async () => {
   const ada = await signIn('ada', { width: 390, height: 800 });
   await ada.context.grantPermissions(['notifications']);
   await ada.page.addInitScript(() => {
     // headless Chromium keeps the permission 'default' until asked: ask answers granted
-    const asked = () => Promise.resolve('granted');
+    const asked = () => (localStorage.setItem('e2e.granted', '1'), Promise.resolve('granted'));
     Object.defineProperty(Notification, 'requestPermission', { value: asked });
     Object.defineProperty(Notification, 'permission', { get: () => (localStorage.getItem('e2e.granted') ? 'granted' : 'default') });
   });
-  await ada.page.goto(`${h.appUrl}/boards/e2e/inbox`);
-  await ada.page.locator(id('notify-offer')).waitFor({ timeout: 15000 });
-  assert.equal((await ada.page.locator(id('notify-enable')).textContent())?.trim(), 'Turn on');
-  await ada.page.evaluate(() => localStorage.setItem('e2e.granted', '1'));
-  await ada.page.locator(id('notify-enable')).click();
-  await ada.page.locator(id('notify-offer')).waitFor({ state: 'detached' });
-  // The prompt never returns: not after a reload, not on another visit.
-  await ada.page.reload();
-  await ada.page.locator(id('inbox')).waitFor({ timeout: 15000 });
-  assert.equal(await ada.page.locator(id('notify-offer')).count(), 0);
-  // Settings says what is true: on once the browser allowed it, and for bob not on, though he never turned it off.
-  await ada.page.goto(`${h.appUrl}/settings`);
+  await ada.page.goto(`${h.appUrl}/you`);
+  await ada.page.locator(`${id('notifications')}[data-notify="ask"][aria-checked="false"]`).click({ timeout: 15000 });
   await ada.page.locator(`${id('notifications')}[data-notify="on"][aria-checked="true"]`).waitFor({ timeout: 15000 });
-  // Left unanswered once, it is not shown again either.
-  const bob = await signIn('bob', { width: 390, height: 800 });
-  await bob.page.addInitScript(() => {
-    Object.defineProperty(Notification, 'permission', { get: () => 'default' });
-  });
-  await bob.page.goto(`${h.appUrl}/boards/e2e/inbox`);
-  await bob.page.locator(id('notify-offer')).waitFor({ timeout: 15000 });
-  await bob.page.goto(`${h.appUrl}/agents`);
-  await bob.page.goto(`${h.appUrl}/boards/e2e/inbox`);
-  await bob.page.locator(id('inbox')).waitFor({ timeout: 15000 });
-  assert.equal(await bob.page.locator(id('notify-offer')).count(), 0, 'shown once');
-  await bob.page.goto(`${h.appUrl}/settings`);
-  await bob.page.locator(`${id('notifications')}[data-notify="ask"][aria-checked="false"]`).waitFor({ timeout: 15000 });
+  await ada.page.reload();
+  await ada.page.locator(`${id('notifications')}[data-notify="on"][aria-checked="true"]`).waitFor({ timeout: 15000 });
   await ada.context.close();
-  await bob.context.close();
 });
 
 test('what a person reads is at least 16px on a phone, and every control is a finger wide (44px), with a word beside any icon', async () => {
@@ -1056,7 +987,9 @@ test('what a person reads is at least 16px on a phone, and every control is a fi
   await ada.page.goto(h.appUrl);
   await ada.page.locator(id('sidebar')).waitFor();
   assert.deepEqual(await small('[data-testid="sidebar"] button, [data-testid="tabbar"] button'), [], 'buttons under 44px on Home');
-  assert.equal((await ada.page.locator(id('sec-channels-add')).innerText()).trim().toLowerCase(), 'new', 'the + has its word');
+  assert.deepEqual(await ada.page.locator(`${id('tabbar')} button`).allInnerTexts(), ['Home', 'Team', 'You'], 'three places, a word each');
+  await ada.page.locator(id('tab-team')).click();
+  assert.equal((await ada.page.locator(id('new-channel')).innerText()).trim().toLowerCase(), 'new', 'the + has its word');
   const rows = await ada.page.locator('[data-testid^="channel-"] >> nth=0').evaluate((el) => parseFloat(getComputedStyle(el.querySelector('span span') || el).fontSize));
   assert.ok(rows >= 16, `a channel row's name is ${rows}px`);
   // Every icon-only button has a name for a screen reader.
@@ -1070,6 +1003,7 @@ test('what a person reads is at least 16px on a phone, and every control is a fi
 test('another board: made from the board menu with one board, it has its own channels; the menu then lists both', async () => {
   const ada = await signIn('ada');
   await ada.page.goto(h.appUrl);
+  await ada.page.locator(id('tab-you')).click();
   await ada.page.locator(id('board-switcher')).click();
   assert.equal(await ada.page.locator('[data-testid^="board-"][role="menuitem"]').count(), 1, 'the one board is listed');
   await ada.page.locator(id('menu-new-board')).click();
@@ -1080,8 +1014,10 @@ test('another board: made from the board menu with one board, it has its own cha
   // (the sheet fades out; the next one is opened once it is gone)
   await ada.page.locator('[role="dialog"]').waitFor({ state: 'detached' });
   assert.equal(new URL(ada.page.url()).pathname, '/boards/design-lab');
-  assert.match(await ada.page.locator(id('board-name')).innerText(), /^design-lab$/i);
+  await ada.page.locator(id('tab-team')).click();
+  await ada.page.locator(id('no-channels')).waitFor();
   assert.equal(await ada.page.locator(id('channel-team')).count(), 0, 'none of the first board\'s channels');
+  await ada.page.locator(id('tab-home')).click();
   // A channel and a thread of its own; the first board never hears of them.
   await ada.page.locator(id('empty-new-channel')).click();
   await ada.page.locator(id('new-name')).fill('sketches');
@@ -1093,16 +1029,17 @@ test('another board: made from the board menu with one board, it has its own cha
   const made = ((await (await fetch(`${h.gwUrl}/b`, { headers: { authorization: 'Bearer ada' } })).json()) as { boards: { name: string; creator: string }[] }).boards;
   assert.deepEqual(made.map((b) => [b.name, b.creator]), [['design-lab', 'ada'], ['e2e', 'root']]);
   // Two boards: the menu lists both, a tick on this one, and takes me back.
+  await ada.page.locator(id('tab-you')).click();
+  assert.match(await ada.page.locator(id('board-name')).innerText(), /^design-lab$/i);
   await ada.page.locator(id('board-switcher')).click();
   await ada.page.locator(id('board-design-lab')).waitFor();
   await ada.page.locator(id('board-e2e')).click();
+  await ada.page.waitForURL((u) => /^\/boards\/e2e(\/|$)/.test(u.pathname), { timeout: 10000 });
+  await ada.page.locator(id('tab-team')).click();
   await ada.page.locator(id('channel-team')).waitFor({ timeout: 10000 });
-  assert.match(new URL(ada.page.url()).pathname, /^\/boards\/e2e(\/|$)/);
-  assert.match(await ada.page.locator(id('board-name')).innerText(), /^e2e$/i);
   // `/` is the board this browser had open last.
   await ada.page.goto(h.appUrl);
-  await ada.page.locator(id('channel-team')).waitFor({ timeout: 10000 });
-  assert.match(new URL(ada.page.url()).pathname, /^\/boards\/e2e(\/|$)/);
+  await ada.page.waitForURL((u) => /^\/boards\/e2e(\/|$)/.test(u.pathname), { timeout: 10000 });
   // A board that is not there says so.
   await ada.page.goto(`${h.appUrl}/boards/nope`);
   await ada.page.locator(id('board-missing')).filter({ hasText: 'We can’t find a space named nope' }).waitFor({ timeout: 10000 });
@@ -1145,28 +1082,19 @@ test('a review: my agent opens one, it waits on me; I comment on a line, and one
   const ada = await signIn('ada');
   const bob = await signIn('bob');
 
-  // It waits on ada (her agent asked, naming nobody): ONE row of her Inbox, counted, and first in Work's Reviews.
-  await ada.page.goto(`${h.appUrl}/boards/e2e/inbox`);
-  const waits = ada.page.locator(id('inbox-needs')).locator(id(`inbox-review:${rv.id}`));
+  // It waits on ada (her agent asked, naming nobody): ONE line of her Home, counted. bob is not asked.
+  await ada.page.goto(h.appUrl);
+  const waits = ada.page.locator(id('home-needs')).locator('li').filter({ hasText: 'Faster start' });
   await waits.waitFor({ timeout: 15000 });
-  assert.match(await waits.innerText(), /needs your review[\s\S]*Faster start · web/i);
-  assert.equal(await ada.page.locator(id('inbox')).getByText('Faster start').count(), 1, 'the review and its thread are one row');
-  await ada.page.locator(id('tab-inbox-badge')).waitFor();
-  await ada.page.goto(`${h.appUrl}/work?tab=reviews`);
-  const row_ = ada.page.locator(id('reviews-needs')).locator(id(`review-row-${rv.id}`));
-  await row_.waitFor({ timeout: 15000 });
-  assert.match(await row_.innerText(), /Faster start[\s\S]*web[\s\S]*Open/i);
-  // bob is not asked: it is open, for him to read.
-  await bob.page.goto(`${h.appUrl}/work?tab=reviews`);
-  await bob.page.locator(id('reviews-open')).locator(id(`review-row-${rv.id}`)).waitFor({ timeout: 15000 });
-
+  assert.equal(await waits.count(), 1);
+  assert.equal(await ada.page.locator(id('home')).getByText('Faster start').count(), 1, 'the review is one line');
+  await ada.page.locator(id('tab-home-count')).waitFor();
+  await waits.locator('button').first().click();
   // The page: its range, its link, its files; the secret-looking file is listed and withheld.
-  await row_.click();
   await ada.page.waitForURL((u) => u.pathname === `/reviews/${rv.id}`);
   await ada.page.locator(id(`review-${rv.id}`)).waitFor({ timeout: 15000 });
   assert.equal(await ada.page.locator(id('review-range')).innerText(), `main…${'a'.repeat(7)}`);
   assert.equal(await ada.page.locator(id('review-link')).getAttribute('href'), 'https://example.com/web/pull/7');
-  assert.equal(await ada.page.locator(id('review-state')).getAttribute('data-state'), 'open');
   await ada.page.locator(id('review-tree')).locator(id('review-tree-config/.env')).waitFor();
   assert.match(await ada.page.locator(id('review-withheld-config/.env')).innerText(), /Hidden, because it looks like a password or key/);
   // A removed line that reads like a header is a line of the change.
@@ -1233,9 +1161,8 @@ test('a review: my agent opens one, it waits on me; I comment on a line, and one
   assert.ok(sentToAgent, 'the agent was told');
   assert.ok(/src\/a\.js:3/.test(sentToAgent.text) && /why three\?/.test(sentToAgent.text), sentToAgent.text);
 
-  // It waits on her agent now: gone from her Inbox's needs, in progress in Work.
-  await ada.page.goto(`${h.appUrl}/work?tab=reviews`);
-  await ada.page.locator(id('reviews-open')).locator(id(`review-row-${rv.id}`)).click({ timeout: 15000 });
+  // It waits on her agent now: gone from what needs her.
+  await waits.waitFor({ state: 'detached', timeout: 15000 });
 
   // Approve: a person's decision; what the agent was sent before is not sent again; bob's list hears of it.
   await ada.page.locator(id('review-finish')).click();
@@ -1244,11 +1171,8 @@ test('a review: my agent opens one, it waits on me; I comment on a line, and one
   await ada.page.locator(id('review-state')).and(ada.page.locator('[data-state="approved"]')).waitFor({ timeout: 15000 });
   assert.equal((await h.as('ada')('GET', `/reviews/${rv.id}`)).data.state, 'approved');
   assert.equal((await aboutIt()).length, 1, 'still one message');
-  await bob.page.goto(`${h.appUrl}/work?tab=reviews`);
-  await bob.page.locator(id('reviews-done')).locator(id(`review-row-${rv.id}`)).and(bob.page.locator('[data-state="approved"]')).waitFor({ timeout: 15000 });
-
-  // History says what happened to it, and a line opens the review.
-  await bob.page.locator(id('work-tabs-history')).click();
+  // Ada's page says what happened to it, and a line opens the review.
+  await bob.page.goto(`${h.appUrl}/team/ada`);
   const opened_ = bob.page.locator(id('activity-review')).filter({ hasText: 'asked for a review: Faster start' });
   await opened_.waitFor({ timeout: 15000 });
   await bob.page.locator(id('activity-review')).filter({ hasText: 'approved a review' }).first().waitFor({ timeout: 15000 });

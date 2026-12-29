@@ -1,21 +1,14 @@
-// src/places.ts -- where everything is: the four places of the app, and the ONE table of its addresses.
+// src/places.ts -- where everything is: the three places of the app, and the ONE table of its addresses.
 // The bar, the title, the back arrow and the old addresses all read it, so a screen cannot be in two
 // places or in none. Plain TypeScript (places.test.ts); docs/app.md is the same map for people.
 //
-//   home    talk: your agents and the channels of the open board
-//   inbox   what waits on you, whoever asked and wherever it is, and nothing else
-//   work    what is being made: Reviews, Tasks, Workflows, History
-//   agents  who works here, what each is doing, and the computer it runs on
-//
-// Settings is not a place: it is yours, behind your name at the top of Home.
+//   home  what you asked for and what waits on you, as one list, and each conversation with its review
+//   team  the people and what their agents do, the channels, the tasks
+//   you   your connectors, automations, agent, notifications, appearance and spaces
 
 import { parseBoardPath } from './view.ts';
 
-export type Place = 'home' | 'inbox' | 'work' | 'agents';
-
-/** The views of Work, in order. Tasks are a board's, so their address is the board's (`/boards/<board>/tasks`). */
-export const WORK_VIEWS = ['reviews', 'tasks', 'workflows', 'history'] as const;
-export type WorkView = (typeof WORK_VIEWS)[number];
+export type Place = 'home' | 'team' | 'you';
 
 export interface Where {
   /** The place that is lit. Null for the sign-in page and an address that is not one. */
@@ -26,48 +19,45 @@ export interface Where {
 
 const at = (place: Place | null, root = false): Where => ({ place, root });
 
+export const YOU = '/you';
+/** The pages behind a line of You. */
+export const youPath = (page: 'connectors' | 'automations' | 'agent'): string => `${YOU}/${page}`;
+/** One person of the team, and what their agents did. */
+export const personPath = (login: string): string => `/team/${encodeURIComponent(login)}`;
+
 export function whereIs(path: string): Where {
   if (path === '/') return at('home', true);
-  if (path === '/inbox') return at('inbox', true);
-  if (path === '/work') return at('work', true);
-  if (path === '/agents') return at('agents', true);
-  if (path === '/settings' || path === '/search') return at('home');
-  if (path.startsWith('/reviews/')) return at('work');
-  // Where a link from outside lands: an account being connected, and what an agent asks.
-  if (path.startsWith('/account/') || path.startsWith('/approve/')) return at('home');
-  // Managing an integration's apps: behind Settings, for whoever goes there.
-  if (path.startsWith('/manage/')) return at('home');
+  if (path === '/team') return at('team', true);
+  if (path === YOU) return at('you', true);
+  if (path.startsWith('/team/')) return at('team');
+  if (path.startsWith(`${YOU}/`)) return at('you');
+  if (path === '/search' || path.startsWith('/reviews/')) return at('home');
+  // Where a link from outside lands: what an agent asks, and an account being connected.
+  if (path.startsWith('/approve/')) return at('home');
+  if (path.startsWith('/account/') || path.startsWith('/manage/')) return at('you');
   const b = parseBoardPath(path);
   if (!b) return at(null);
-  if (b.channel) return at('home');
+  // An agent's own channel is its conversations; every other channel is the team's.
+  if (b.channel) return at(b.channel.startsWith('agents/') ? 'home' : 'team');
   if (b.page === null) return at('home', true);
-  if (b.page === 'inbox') return at('inbox', true);
-  if (b.page === 'tasks') return at('work', true);
-  return at('home');
+  if (b.page === 'team') return at('team', true);
+  if (b.page === 'access') return at('team');
+  return b.page === 'search' ? at('home') : at(null);
 }
 
-/** The pages that manage an integration's apps, all behind its card in Settings. */
+/** The pages that manage an integration's apps, all behind its line in Connectors. */
 export const managePath = (integration: string, rest: string): string => `/manage/${encodeURIComponent(integration)}/${rest}`;
 
-export const workPath = (view: Exclude<WorkView, 'tasks'>): string => `/work?tab=${view}`;
-
-const isView = (v: string | null): v is WorkView => WORK_VIEWS.some((x) => x === v);
-/** The view an address of Work names; Reviews when it names none. */
-export const workView = (search: string): WorkView => {
-  const tab = new URLSearchParams(search).get('tab');
-  return isView(tab) ? tab : 'reviews';
-};
-
-/** Where an address of an earlier version went to, or null when it is a current one. */
+/** Where an address of an earlier version went to, or null when it is a current one. Alerts and links of before still land. */
 export function movedTo(path: string, search = ''): string | null {
   const p = new URLSearchParams(search);
-  if (path === '/pod' || path === '/overview') return '/agents';
-  if (path === '/review') return workPath('reviews');
-  if (path === '/activity') return workPath('history');
-  if (path !== '/agents') return null;
-  // The consent page of a service used to come back to Agents; what it says is in Settings.
-  if (p.has('connected') || p.has('connect_error')) return `/settings?${p}`;
-  const tab = p.get('tab');
-  if (tab === null) return null;
-  return tab === 'reviews' || tab === 'changes' ? workPath('reviews') : tab === 'history' ? workPath('history') : '/agents';
+  // The consent page of a service comes back to /settings; what it says is with the connectors.
+  if (path === '/settings') return p.has('connected') || p.has('connect_error') ? `${youPath('connectors')}?${p}` : YOU;
+  if (path === '/inbox' || path === '/review') return '/';
+  if (path === '/work') return p.get('tab') === 'workflows' ? youPath('automations') : p.get('tab') === 'reviews' || !p.has('tab') ? '/' : '/team';
+  if (path === '/agents' || path === '/pod' || path === '/overview' || path === '/activity') return '/team';
+  const b = parseBoardPath(path);
+  if (b?.page === 'inbox') return `/boards/${encodeURIComponent(b.board)}`;
+  if (b?.page === 'tasks') return `/boards/${encodeURIComponent(b.board)}/team`;
+  return null;
 }

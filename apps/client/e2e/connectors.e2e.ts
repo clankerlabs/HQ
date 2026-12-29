@@ -114,7 +114,7 @@ async function wayOn(step: AccountConnection['status'] | string, stop?: string) 
 }
 
 test('a manager goes from the list to a connected GitHub with one page of ours before it, and every way back from GitHub says where they are', async () => {
-  await open('/settings');
+  await open('/you/connectors');
   await see('starter-github');
   for (const s of ['starter-google', 'starter-slack']) await see(s);
   now.connection = signingIn({});
@@ -170,7 +170,7 @@ test('a manager goes from the list to a connected GitHub with one page of ours b
 test('Connect is one press for somebody who only signs in; an account for everyone says so first; what is not set up is asked for', async () => {
   now.connection = signingIn(null, true);
   now.apps = hostedApps(['bob'], false, [connector('GitHub', null)]);
-  await open('/settings');
+  await open('/you/connectors');
   await tap('connector-connect-app_github');
   await atGitHub();
   await page.goBack();
@@ -178,7 +178,7 @@ test('Connect is one press for somebody who only signs in; an account for everyo
   await page.reload();
   await wayOn('sign-in', 'unfinished'); // it went by itself once, for that press
   now.apps = hostedApps(['ada'], true, [connector('GitHub', null, true)]);
-  await open('/settings');
+  await open('/you/connectors');
   await tap('connector-connect-app_github');
   await see('account-whose', /Everyone here/);
   now.connection = signingIn(null, false);
@@ -207,7 +207,7 @@ test('one that took too long starts again; one that cannot be read is tried agai
 
 test('the list: every line has one thing to do; when it cannot be shown it says so and is tried again; without a manager it says what is missing', async () => {
   now.apps = hostedApps(['bob', 'cat'], false, [connector('GitHub', null), connector('Slack', null, true), connector('Google', 'ada@acme.example')]);
-  await open('/settings');
+  await open('/you/connectors');
   await see('connector-connect-app_github', 'Connect');
   await see('connector-app_slack', /Not set up for your team yet[\s\S]*Ask @bob/);
   await see('connector-app_google', 'Connected as ada@acme.example');
@@ -232,7 +232,7 @@ test('the list: every line has one thing to do; when it cannot be shown it says 
 test('what agents may use: all, some or none; the link ends before the choice is saved, and none is a choice like another', async () => {
   now.apps = hostedApps(['ada'], true, [connector('GitHub', '@ada')]);
   now.held = { limited: false, apps: [{ id: 'a', name: 'GitHub', on: true, ready: true }, { id: 'b', name: 'Slack', on: true, ready: false }], others: [] };
-  await open('/settings');
+  await open('/you/connectors');
   await see('agents-may-now', 'All connectors');
   await tap('agents-may-change');
   await tap('agents-some');
@@ -271,16 +271,16 @@ test('an agent that needs an account shows it in the conversation; once connecte
     now.connection = signingIn(null, true);
     now.apps = hostedApps(['ada'], true, [connector('GitHub', null)]);
     // The agent repeats what it read, so its answer has the address the connectors give an agent.
-    const ask = async (nth: number) => {
+    const ask = async () => {
       await open('/boards/e2e/c/agents/ada/pod');
-      await see('channel-title', 'Claude Code');
+      await see('new-conversation');
       await page.locator(id('composer')).fill(`open https://tools.example/org/acme/connections/${CON} please`);
       await tap('composer-send');
       await tap('ask-deny');
-      await page.locator('[data-testid^="thread-run-"][data-state="done"]').nth(nth).tap();
+      await page.locator(`${id('run-state')}[data-state="done"]`).waitFor();
       await see('connect-ask', 'Claude Code needs GitHub.');
     };
-    await ask(0);
+    await ask();
     const thread = new URL(page.url());
     assert.deepEqual(await auditPhone(page), []);
     await tap('connect-ask-connect');
@@ -302,7 +302,7 @@ test('an agent that needs an account shows it in the conversation; once connecte
     await tap('ask-deny');
     await page.locator(id('ask-deny')).waitFor({ state: 'detached' });
     now.connection = signingIn(null, true);
-    await ask(1);
+    await ask();
     await tap('connect-ask-not-now');
     await page.locator(id('msg-body')).filter({ hasText: 'Please go on without it.' }).waitFor();
     await page.locator(id('connect-ask-not-now')).waitFor({ state: 'detached' });
@@ -354,24 +354,23 @@ test('the first time on Home for a teammate: who to ask for GitHub; an example i
     await see('first-step-connect', /Ask @bob/);
     await tap('first-step-open-ask');
     await tap('first-steps-example-0');
-    await see('channel-title', 'Claude Code');
+    await see('conversation-title', 'Tell me what this project does.');
     await page.locator(id('msg-body')).filter({ hasText: 'what this project does' }).waitFor();
     await page.goto(`${team.appUrl}/`);
     await page.locator(`${id('first-step-ask')}[data-done="true"]`).waitFor();
     // Home itself takes the next one, and says where each stands.
-    const recent = (title: string, standing: string) => page.locator(`[data-testid^="recent-"][data-standing="${standing}"]`).filter({ hasText: title }).waitFor();
-    await recent('Tell me what this project does.', 'needs');
+    const line = (group: string, title: string) => page.locator(`${id(`home-${group}`)} li`).filter({ hasText: title });
+    await line('needs', 'Tell me what this project does.').waitFor();
     await page.locator(id('home-composer')).fill('Fix the login page');
     assert.deepEqual(await auditPhone(page), []);
     await tap('home-composer-send');
-    await see('channel-title', 'Claude Code');
+    await see('conversation-title', 'Fix the login page');
     await page.locator(id('msg-body')).filter({ hasText: 'Fix the login page' }).waitFor();
-    await tap('channel-back');
-    await page.locator('[data-testid^="recent-"]').filter({ hasText: 'Tell me what this project does.' }).last().tap();
+    await tap('pane-back');
+    await line('needs', 'Tell me what this project does.').locator('button').first().tap();
     await tap('ask-deny');
     await tap('pane-back');
-    await tap('channel-back');
-    await recent('Tell me what this project does.', 'done');
+    await line('done', 'Tell me what this project does.').waitFor();
   } finally {
     await context.close();
     await agent?.stop();
@@ -391,7 +390,7 @@ test('an empty conversation suggests what to ask: general lines, then GitHub’s
     await see('suggestion-0', 'Tell me what this project does.');
     await shot('home');
     assert.deepEqual(await auditPhone(page), []);
-    await page.locator('[data-testid^="agent-"]').first().tap();
+    await page.goto(`${team.appUrl}/boards/e2e/c/agents/ada/pod`);
     await see('channel-empty', /Tell me what this project does\./);
     assert.equal(await page.locator(id('channel-empty')).getByText('waiting for my review').count(), 0);
     await shot('empty');
@@ -404,7 +403,7 @@ test('an empty conversation suggests what to ask: general lines, then GitHub’s
     await tap('suggestion-0');
     await page.locator(id('msg-body')).filter({ hasText: 'waiting for my review' }).waitFor();
     assert.equal(await page.locator(id('suggestions')).count(), 0, 'the conversation has begun');
-    await tap('channel-back');
+    await tap('pane-back');
     await see('suggestion-0', 'Show me what is waiting for my review.');
     await shot('home-github');
   } finally {

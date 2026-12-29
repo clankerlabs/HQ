@@ -64,7 +64,7 @@ async function connect(who, name = "tools") {
   }
   const q = { code: fake.issueCode(u.searchParams.get("code_challenge")), state: u.searchParams.get("state") };
   const back = await api("POST", `/connect/${name}/callback`, { token: token[who], body: q });
-  assert.equal(back.data.location, `${APP_ORIGIN}/settings?connected=${name}`);
+  assert.equal(back.data.location, `${APP_ORIGIN}/you/connectors?connected=${name}`);
 }
 
 function capability(subject, repos) {
@@ -372,7 +372,7 @@ test("a run: started with the person's connection, announced in the channel as t
   assert.match(sent.body.key, /^[0-9a-f]{64}$/);
   const msg = (await api("GET", `/b/${WS}/messages?channel=dev`, { token: token.octocat })).data.messages.find((m) => m.text.startsWith("Started"));
   assert.equal(msg.by.actor, "gateway:user:octocat", "posted as the person, in person");
-  assert.equal(msg.text, `Started pr-review on Tools: [see its progress](${APP_ORIGIN}/work?tab=workflows)`);
+  assert.equal(msg.text, `Started pr-review on Tools: [see its progress](${APP_ORIGIN}/you/automations)`);
   assert.equal(r.data.message.id, msg.id);
   const t = await start("octocat", { threadId: msg.id });
   assert.equal(t.status, 201, JSON.stringify(t.data));

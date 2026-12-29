@@ -50,8 +50,9 @@ async function open(page: Page, channel: string) {
   await page.locator(id('channel-title')).filter({ hasText: `#${channel}` }).waitFor({ timeout: 15000 });
   await page.locator(id('composer')).waitFor();
 }
-// Another channel from the list, without leaving the page.
+// Another channel, by Team, without leaving the page.
 async function goTo(page: Page, channel: string) {
+  await page.locator(id('tab-team')).click();
   await page.locator(id(`channel-${channel}`)).click();
   await page.locator(id('channel-title')).filter({ hasText: `#${channel}` }).waitFor({ timeout: 15000 });
 }

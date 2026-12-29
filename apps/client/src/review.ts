@@ -10,14 +10,6 @@ import { isAgent } from './chat-store.ts';
 import { parsePatch, type PatchFile, type PatchLine } from './diff.ts';
 import type { Anchor, FindHit, LineAnchor, ReviewDraft, ReviewFile, ReviewState, RevisionFile } from './review/shared.ts';
 
-/** What the list's sections read of a review summary. */
-export interface Sectionable {
-  id: string;
-  state?: string;
-  needs_me?: boolean;
-  updated_at?: number;
-}
-
 /** A row of a file tree: a folder (its whole path, once) or a file under it. */
 export type TreeRow<F extends { path: string }> = { kind: 'dir'; path: string } | { kind: 'file'; file: F; name: string; depth: number };
 
@@ -43,27 +35,6 @@ export interface DraftComment extends Anchor {
 
 /** The app's own address of one review. */
 export const reviewPath = (id?: unknown): string => `/reviews/${encodeURIComponent(String(id || ''))}`;
-
-const newestFirst = (a: Sectionable, b: Sectionable): number => (Number(b.updated_at) || 0) - (Number(a.updated_at) || 0) || String(a.id).localeCompare(String(b.id));
-
-/**
- * The list in its sections: what waits on me (`needs_me`, the gateway's own rule), the ones still in
- * progress (open, or changes were asked for), and the done ones (approved, closed). Newest change first in each.
- */
-export function groupReviews<R extends Sectionable>(list?: readonly (R | null | undefined)[] | null): { needs: R[]; open: R[]; done: R[] } {
-  const out: { needs: R[]; open: R[]; done: R[] } = { needs: [], open: [], done: [] };
-  for (const r of Array.isArray(list) ? list : []) {
-    if (!r || !r.id) continue;
-    if (r.state === 'closed') out.done.push(r);
-    else if (r.needs_me) out.needs.push(r);
-    else if (r.state === 'approved') out.done.push(r);
-    else out.open.push(r);
-  }
-  out.needs.sort(newestFirst);
-  out.open.sort(newestFirst);
-  out.done.sort(newestFirst);
-  return out;
-}
 
 /** Who may decide on a review and write on it: a person, never an agent signed in as one. */
 export const canDecide = (me?: string | null): boolean => !!me && !isAgent(me);
@@ -113,6 +84,10 @@ export function reviewFiles(files?: readonly (RevisionFile | null | undefined)[]
   }
   return out;
 }
+
+const SHORT = { files: 3, lines: 80 };
+/** Is a change short enough to be read whole in the conversation it was asked for in? */
+export const isShort = (files: readonly ReviewFile[]): boolean => files.length <= SHORT.files && files.reduce((n, f) => n + (f.diff?.lines.length ?? 0), 0) <= SHORT.lines;
 
 /**
  * The files as a tree a phone can read: a row per folder (its whole path, once) and its files under it,

@@ -27,6 +27,16 @@ the engine, the image sources, the actions) are the ones a release changes. Keep
 `.devcontainer/`, `orchestrator.config.ts`) out of the orchestrator's directories so a merge never
 has to touch them.
 
+## 3.16.0: a simpler web app
+
+Nothing in your files has to change. The new app and the gateway belong together, so move both to this release.
+
+- **Three places.** Home is one list of what you asked and what waits on you. Team has the people, the channels and the tasks.
+  You has the connectors, the automations, your agent and the settings. Addresses you saved still open the right page.
+- **A review stands in the conversation it was asked for in**, and what you send back to the agent arrives there. For a
+  review opened before this release it arrives in the agent's own channel, as it did.
+- **The return address of a connector's sign-in is `/you/connectors`**, and the app takes care of it. You change nothing at the services.
+
 ## 3.15.0: suggestions in an empty conversation
 
 - **Release checks are an automation like any other.** Their own page in Settings is gone. A manager adds them from the

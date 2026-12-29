@@ -61,17 +61,17 @@ test('tasks: ada adds one, bob sees it at once and takes it, ada sees who has it
   await ada().post('work', 'a channel for the work');
   const a = await signIn('ada');
   const b = await signIn('bob');
-  await a.page.goto(`${h.appUrl}/boards/e2e/tasks`);
-  await b.page.goto(`${h.appUrl}/boards/e2e/tasks`);
-  await a.page.locator(id('tasks-empty')).waitFor();
-  await b.page.locator(id('tasks-empty')).waitFor();
+  await a.page.goto(`${h.appUrl}/boards/e2e/team`);
+  await b.page.goto(`${h.appUrl}/boards/e2e/team`);
+  await a.page.locator(id('task-new')).waitFor();
+  await b.page.locator(id('task-new')).waitFor();
 
   // ada adds a task in #work.
   await a.page.locator(id('task-new')).click();
   await a.page.locator(id('new-task-text')).fill('Write the release notes');
   await a.page.locator(id('new-task-submit')).click();
   await taskRow(a.page, 'Write the release notes').waitFor();
-  assert.equal(await taskRow(a.page, 'Write the release notes').locator('[data-testid^="task-state-"]').innerText(), 'NOT STARTED');
+  assert.equal(await taskRow(a.page, 'Write the release notes').locator('[data-testid^="task-state-"]').innerText(), 'Not started');
 
   // bob did nothing and has it: the board's feed brought it.
   const brow = taskRow(b.page, 'Write the release notes');
@@ -84,23 +84,17 @@ test('tasks: ada adds one, bob sees it at once and takes it, ada sees who has it
   assert.equal(await taskRow(a.page, 'Write the release notes').locator('[data-testid^="task-take-"]').count(), 0);
   assert.match(await brow.innerText(), /Yours for/);
 
-  // It is in bob's Mine and not in ada's.
-  await b.page.locator(id('tasks-tabs')).getByText('Mine').click();
-  await taskRow(b.page, 'Write the release notes').waitFor();
-  await a.page.locator(id('tasks-tabs')).getByText('Mine').click();
-  await a.page.locator(id('tasks-empty')).waitFor();
-
-  // bob finishes it with a note: it leaves Open and is Done, for both, with the note.
-  await b.page.locator(id('tasks-tabs')).getByText('Open').click();
+  // bob finishes it with a note: it leaves the list, and is there with the note once what is done is asked for.
   await taskRow(b.page, 'Write the release notes').locator('[data-testid^="task-finish-"]').click();
   await b.page.locator(id('finish-text')).fill('Sent to the channel');
   await b.page.locator(id('finish-submit')).click();
-  await b.page.locator(id('tasks-empty')).waitFor();
-  await a.page.locator(id('tasks-tabs')).getByText('Done').click();
+  await taskRow(b.page, 'Write the release notes').waitFor({ state: 'detached' });
+  await taskRow(a.page, 'Write the release notes').waitFor({ state: 'detached' });
+  await a.page.locator(id('tasks-done')).click();
   const done = taskRow(a.page, 'Write the release notes');
   await done.waitFor();
   await until(async () => /Result: Sent to the channel/.test(await done.innerText()), 'the note to arrive');
-  assert.equal(await done.locator('[data-testid^="task-state-"]').innerText(), 'DONE');
+  assert.equal(await done.locator('[data-testid^="task-state-"]').innerText(), 'Done');
 
   // A tap on the words opens the thread in its channel.
   await done.locator('[data-testid^="task-open-"]').click();
@@ -113,7 +107,7 @@ test('tasks: one that someone else took first says so, and offers nothing', asyn
   const made = await ada()('POST', '/tasks', { channel: 'work', text: 'Fix the flaky test' });
   assert.equal(made.status, 201);
   const b = await signIn('bob');
-  await b.page.goto(`${h.appUrl}/boards/e2e/tasks`);
+  await b.page.goto(`${h.appUrl}/boards/e2e/team`);
   const row = taskRow(b.page, 'Fix the flaky test');
   await row.waitFor();
   // ada takes it from the API while bob's page still offers Take.

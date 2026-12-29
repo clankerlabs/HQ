@@ -41,7 +41,7 @@ test('the title is the first line that says something', () => {
   assert.equal(titleOf({ text: 'x'.repeat(300) }).length, 140);
 });
 
-test('the lists: open oldest first, mine, and done newest first', () => {
+test('the lists: open, mine first and then oldest first; done newest first', () => {
   const messages = {
     a: task('2', {}, 'a'),
     b: task('1', { state: 'claimed', claim: { actor: ME, until: later } }, 'b'),
@@ -54,11 +54,9 @@ test('the lists: open oldest first, mine, and done newest first', () => {
   const ctx = { me: ME, now: NOW };
   const open = listFor(messages, 'open', ctx).map((m) => m.text);
   assert.deepEqual(open.sort(), ['a', 'b', 'd', 'g']);
-  // a lapsed claim of mine is no longer mine: it is up for anyone
-  assert.deepEqual(listFor(messages, 'mine', ctx).map((m) => m.text), ['b']);
+  // Mine is first; a lapsed claim of mine is no longer mine: it is up for anyone.
+  assert.deepEqual(listFor(messages, 'open', ctx).map((m) => m.text), ['b', 'a', 'd', 'g']);
   assert.deepEqual(listFor(messages, 'done', ctx).map((m) => m.text).sort(), ['c', 'e']);
-  const ages = listFor(messages, 'open', ctx).map((m) => Date.parse(m.createdAt));
-  assert.deepEqual(ages, [...ages].sort((x, y) => x - y));
   const doneAges = listFor(messages, 'done', ctx).map((m) => Date.parse(m.createdAt));
   assert.deepEqual(doneAges, [...doneAges].sort((x, y) => y - x));
 });
@@ -70,8 +68,7 @@ test('a task I hold or one handed to me is mine; one I only made is not', () => 
     c: task('3', { owner: 'gateway:user:bob', state: 'claimed', claim: { actor: ME, until: later } }),
     d: task('4', { owner: ME, state: 'claimed', claim: { actor: 'gateway:user:bob', until: later } }),
   };
-  const mine = listFor(messages, 'mine', { me: ME, now: NOW }).map((m) => m.id).sort();
-  assert.deepEqual(mine, ['2', '3']);
+  assert.deepEqual(listFor(messages, 'open', { me: ME, now: NOW }).map((m) => m.id), ['2', '3', '4', '1']);
 });
 
 test('the claims are kept per board and task, in the tab only, and an old epoch or a lapsed lease is nothing', () => {
@@ -131,7 +128,7 @@ test('a release HQ suggests is answered: handed to my agent where I have one, ta
   assert.deepEqual(rowOf(suggested, { me: ME, now: NOW, agent: true }).actions, ['ask', 'skip']);
   assert.deepEqual(rowOf(suggested, { me: ME, now: NOW }).actions, ['take', 'skip']);
   assert.deepEqual(rowOf({ ...suggested, task: { state: 'claimed', claim: { actor: 'gateway:user:bob', until: later } } }, { me: ME, now: NOW, agent: true }).actions, [], 'somebody is on it');
-  assert.deepEqual(rowOf(task('8'), { me: ME, now: NOW, agent: true }).actions, ['take'], 'any other task is as it was');
+  assert.deepEqual(rowOf(task('8'), { me: ME, now: NOW, agent: true }).actions, ['ask', 'take'], 'any other task can be given to my agent too');
 });
 
 const now = () => NOW;

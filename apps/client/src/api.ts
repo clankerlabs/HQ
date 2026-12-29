@@ -761,13 +761,13 @@ function createApi({ fetch: f }: { fetch?: FetchLike } = {}) {
     overview: (ws: string, { days = 7, tz = 0 }: { days?: number; tz?: number } = {}) => get<Passthrough>(w(ws, `/overview?days=${Number(days) || 7}&tz=${Number(tz) || 0}`)),
     // The workspace's feed, newest first; `before` pages back.
     // `types` (comma-separated) narrows it to those event types; none means everything.
-    activity: (ws: string, before = 0, limit = 50, types = '') => get<{ events?: ActivityEvent[]; more?: boolean }>(w(ws, `/activity?limit=${Number(limit) || 50}${before ? `&before=${Number(before)}` : ''}${types ? `&types=${encodeURIComponent(types)}` : ''}`)),
+    activity: (ws: string, before = 0, limit = 50, types = '', { run, by }: { run?: string; by?: string } = {}) => get<{ events?: ActivityEvent[]; more?: boolean }>(w(ws, `/activity?limit=${Number(limit) || 50}${before ? `&before=${Number(before)}` : ''}${types ? `&types=${encodeURIComponent(types)}` : ''}${run ? `&run=${encodeURIComponent(run)}` : ''}${by ? `&by=${encodeURIComponent(by)}` : ''}`)),
 
     // Reviews (gateway's src/reviews.js): a pushed range of a repository the workspace reads, comments on
     // and decides on. The list is {reviews: [summary], more}; each summary carries `needs_me`, and
     // `needs: 'me'` keeps the ones waiting on me. One review is its summary with `revisions`, the latest
     // `patch` and every comment; a revision is {n, base, head, files, patch}.
-    reviews: (ws: string, { state, needs, limit }: { state?: string; needs?: string; limit?: number } = {}) => get<{ reviews?: ReviewSummary[]; more?: boolean }>(w(ws, `/reviews${qs({ state, needs, limit })}`)),
+    reviews: (ws: string, { state, needs, asked_in, limit }: { state?: string; needs?: string; asked_in?: string; limit?: number } = {}) => get<{ reviews?: ReviewSummary[]; more?: boolean }>(w(ws, `/reviews${qs({ state, needs, asked_in, limit })}`)),
     review: (ws: string, id: string) => get<ReviewDetail>(w(ws, `/reviews/${enc(id)}`)),
     reviewRevision: (ws: string, id: string, n: number) => get<ReviewRevision>(w(ws, `/reviews/${enc(id)}/revisions/${Number(n) || 0}`)),
     openReview: (ws: string, { repo, title, base, head, patch: diff, files, pr_url, reviewers }: OpenReview) =>
@@ -785,7 +785,7 @@ function createApi({ fetch: f }: { fetch?: FetchLike } = {}) {
     // session): the rows, and ending one.  Starting one is a NAVIGATION to
     // `/connect/<name>/start` (src/connect.ts `startPath`), never a call from
     // here: the worker sends the browser to the service's consent page and it
-    // comes back to `/settings?connected=<name>` or `?connect_error=<code>`.
+    // comes back to `/you/connectors?connected=<name>` or `?connect_error=<code>`.
     // The rows are read by src/connect.ts `rowsOf`, which keeps what it knows and drops the rest.
     connections: () => get<unknown>('/connect'),
     // The same rows, once the person and their agents are linked to the team's connectors (the tools server this

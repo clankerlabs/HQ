@@ -844,11 +844,21 @@ export class Workspace {
     const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit")) || 50));
     const types = ACTIVITY_TYPES.filter((t) => !url.searchParams.get("types") || url.searchParams.get("types").split(",").includes(t));
     if (!types.length) return json({ events: [], more: false });
+    // One run's own events: the steps a conversation folds under its answer.
+    const run = url.searchParams.get("run");
+    // What one person and their agents did.
+    const by = (url.searchParams.get("by") || "").toLowerCase();
+    if (by && !/^[a-z0-9-]{1,39}$/.test(by)) return error(400, "bad_by", "by is a person's login");
+    const doer = "lower(coalesce(json_extract(data, '$.agent'), json_extract(data, '$.author_agent'), json_extract(data, '$.by'), json_extract(data, '$.author'), ''))";
     const rows = this.q(
       `SELECT * FROM events WHERE seq < ? AND audience IS NULL AND type IN (${types.map(() => "?").join(",")})
+       ${run ? "AND json_extract(data, '$.run') = ?" : ""}
+       ${by ? `AND (${doer} = ? OR ${doer} LIKE ?)` : ""}
        ORDER BY seq DESC LIMIT ?`,
       before,
       ...types,
+      ...(run ? [run] : []),
+      ...(by ? [by, `${by}.%`] : []),
       limit + 1,
     );
     const more = rows.length > limit;
@@ -1156,7 +1166,7 @@ const ROUTES = [
   "POST   /tools/callback              {query}: the end of a sign-in to an app's own service, {ended: connected | cancelled | failed, integration, connection} (the browser arrives at GET /tools/callback and goes on to the app)",
   "GET    /connect/:name/client.json    public: the OAuth client metadata document whose URL is this server's client id at the service",
   "GET    /connect/:name/callback?code=&state=&iss=   the service sends the browser back here; 302 on to the app's own /connect/:name/callback, which has the person's session (this hop reads and takes nothing)",
-  "POST   /connect/:name/callback       {code, state, error?, iss?}  the app finishing a connection as the signed-in person: {location} = the app's /settings?connected= or ?connect_error=; a state some other person started is spent and refused (connect_error=state)",
+  "POST   /connect/:name/callback       {code, state, error?, iss?}  the app finishing a connection as the signed-in person: {location} = the app's /you/connectors?connected= or ?connect_error=; a state some other person started is spent and refused (connect_error=state)",
   "DELETE /connect/:name                revoke it at the service (a minted key: DELETE revokeUrl as the bearer; an OAuth token: the discovered RFC 7009 endpoint), then forget it: 204",
   "GET    /integrations/:name           an outside system of the fleet file (`integrations[]`), with my own connection to it: {organization, canManage, manages, apps: [{id, name, accounts, needs}]}; 409 not_connected (with a connect hint), 403 access_required",
   "GET    /integrations/:name/catalog[?search=]   what can be added there: {entries: [{id, name, description, way?, url?}]};  POST /integrations/:name/apps {entry, name, workspace?} adds one",
@@ -1211,18 +1221,18 @@ const ROUTES = [
   "POST   /w/:ws/agents/:id/activity   {kind: run.started|run.finished, where, steps, files, state, duration_ms} (the agent or its owner)",
   "POST   /w/:ws/agents/:id/login      {ask, secret, agent?}  the owner hands their agent the code its sign-in asked for on the board (kept in memory for that agent, 10 min);  GET /w/:ws/agents/:id/login/:ask  the agent reads it (again within 30 s);  DELETE the same path: the agent is done with it",
   "GET    /w/:ws/overview?days=7&tz=  the numbers: runs, errors, lines, commits, tokens per day; what needs attention; recent work",
-  "GET    /w/:ws/activity?before=&limit=  the workspace's feed, newest first: agents' work, pushes and repositories",
+  "GET    /w/:ws/activity?before=&limit=&types=&run=&by=  the workspace's feed, newest first: agents' work, pushes and repositories",
   "GET    /w/:ws/agents/:id/card       its description (claims no interface or capability);  PUT writes your own",
   "GET    /w/:ws/peers?agent=me        online agents other than me",
   "POST   /w/:ws/reviews               {repo, title, base, head, patch, files: [{path, status, added, removed}], pr_url?, reviewers?}  open a review of a pushed range (an agent's token or a person): 201, revision 1; patch <= 512 KB, files <= 2000",
-  "GET    /w/:ws/reviews?state=&needs=me  the reviews, newest change first; needs=me keeps the ones waiting on the caller",
+  "GET    /w/:ws/reviews?state=&needs=me&asked_in=  the reviews, newest change first; needs=me keeps the ones waiting on the caller, asked_in the ones of one conversation",
   "GET    /w/:ws/reviews/:id           one review: its revisions, the latest patch and every comment",
   "GET    /w/:ws/reviews/:id/revisions/:n   one revision with its patch",
   "POST   /w/:ws/reviews/:id/revisions {head, patch, files, base?}  the next revision (its author agent, or a person); the review is open again",
   "POST   /w/:ws/reviews/:id/comments  {comments: [{revision?, path, side: old|new, line, body}]}  a person's drafts in one batch, each anchored in a hunk of that revision",
   "PATCH  /w/:ws/reviews/:id/comments/:cid   {resolved}  a person resolves a comment or opens it again",
   "PATCH  /w/:ws/reviews/:id           {state: open|changes_requested|approved|closed}  a person (an agent's token: 403 person_only)",
-  "POST   /w/:ws/reviews/:id/send-to-agent   {comments: [cid...]}  the selected unresolved comments as ONE message in the author agent's channel, as the person",
+  "POST   /w/:ws/reviews/:id/send-to-agent   {comments: [cid...]}  the selected unresolved comments as ONE message to the author agent, in the conversation the review was asked for in, as the person",
   "GET    /w/:ws/push                  {key}: the public key a person's browser subscribes to alerts with;  POST {subscription, app} adds this device, DELETE {endpoint} takes it away",
   "POST   /w/:ws/hooks                 {channel, name}  a channel's owner makes an incoming hook: 201 {id, name, channel, url}; the URL (its secret) is shown once",
   "GET    /w/:ws/hooks                 the hooks of the channels you own: {hooks: [{id, name, channel, createdAt, lastUsedAt}]}, never a secret;  DELETE /w/:ws/hooks/:id revokes",

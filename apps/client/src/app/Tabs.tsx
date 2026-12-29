@@ -1,30 +1,23 @@
-// src/app/Tabs.tsx -- the four places of the app: Home, Inbox, Work, Agents (src/places.ts says what each
-// holds and which one an address belongs to).
+// src/app/Tabs.tsx -- the three places of the app: Home, Team, You (src/places.ts says what each holds and which one an
+// address belongs to).
 //
-// On a phone it is a bar along the bottom (56 px and the safe area, an icon and
-// a word each, a count on Inbox for what waits on you). On a wide screen the same
-// four entries close the channel list. The bar is for the front of a place only: it
-// is gone while a channel, a thread, a review or a search is open (they have their own
-// way back) and while the keyboard is up (it would sit on top of the keys).
+// On a phone it is a bar along the bottom (a word each, 56 px and the safe area), with the count of what waits on you on
+// Home. On a wide screen the same three close the list. The bar is for the front of a place only: it is gone while a
+// conversation, a channel, a review or a search is open (they have their own way back) and while the keyboard is up (it
+// would sit on top of the keys).
 
 import { useEffect, useState } from 'react';
 import { useLocation } from 'wouter';
-import { Bot, GitPullRequest, House, Inbox, type LucideIcon } from 'lucide-react';
 
 import { cn } from '@clankerlabs/common/ui';
-import { whereIs, workPath, type Place } from '@/places.ts';
+import { YOU, whereIs, type Place } from '@/places.ts';
 import { boardPath } from '@/view.ts';
 import { TABS } from '@/copy.ts';
 import { useChat } from '@/chat/ChatProvider.tsx';
 import { useApp } from './AppContext.tsx';
 import { useWaiting } from './useWaiting.ts';
 
-const LIST: { key: Place; Icon: LucideIcon; label: string }[] = [
-  { key: 'home', Icon: House, label: TABS.home },
-  { key: 'inbox', Icon: Inbox, label: TABS.inbox },
-  { key: 'work', Icon: GitPullRequest, label: TABS.work },
-  { key: 'agents', Icon: Bot, label: TABS.agents },
-];
+const LIST: readonly Place[] = ['home', 'team', 'you'];
 
 /**
  * Is the on-screen keyboard up? The visible height fell well below the tallest
@@ -54,7 +47,7 @@ function useKeyboardUp(): boolean {
   return up;
 }
 
-/** The four entries. `bar` is the phone's: a row along the bottom. */
+/** The three entries. `bar` is the phone's: a row along the bottom. */
 export function TabBar({ bar = false }: { bar?: boolean }) {
   const { navigate } = useApp();
   const { board } = useChat();
@@ -63,33 +56,24 @@ export function TabBar({ bar = false }: { bar?: boolean }) {
   const { count: waiting } = useWaiting();
   const to: Record<Place, string> = {
     home: board ? boardPath(board) : '/',
-    inbox: board ? boardPath(board, { page: 'inbox' }) : '/inbox',
-    work: workPath('reviews'),
-    agents: '/agents',
+    team: board ? boardPath(board, { page: 'team' }) : '/team',
+    you: YOU,
   };
   return (
-    <nav aria-label={TABS.label} data-testid="tabbar" className={cn('flex shrink-0 border-t border-border bg-sidebar', bar && 'pb-[env(safe-area-inset-bottom)]')}>
-      {LIST.map(({ key, Icon, label }) => (
+    <nav aria-label={TABS.label} data-testid="tabbar" className={cn('flex shrink-0 border-t border-border', bar && 'bg-sidebar pb-[env(safe-area-inset-bottom)]')}>
+      {LIST.map((key) => (
         <button
           key={key}
           type="button"
           data-testid={`tab-${key}`}
           aria-current={on === key ? 'page' : undefined}
           onClick={() => navigate(to[key])}
-          className={cn(
-            'relative flex h-14 min-w-0 flex-1 flex-col items-center justify-center gap-1 transition-colors active:bg-accent',
-            on === key ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
-          )}
+          className={cn('flex h-14 min-w-0 flex-1 items-center justify-center gap-1.5 text-sm font-medium transition-colors active:bg-accent', on === key ? 'text-foreground' : 'text-muted-foreground hover:text-foreground')}
         >
-          <span className="relative">
-            <Icon className="size-5" />
-            {key === 'inbox' && waiting > 0 ? (
-              <span data-testid="tab-inbox-badge" className="absolute -top-1.5 -right-2.5 flex h-4 min-w-4 items-center justify-center rounded-(--radius-pill) bg-primary px-1 font-meta text-[11px] leading-none font-semibold text-primary-foreground tabular-nums">
-                {waiting > 9 ? '9+' : waiting}
-              </span>
-            ) : null}
-          </span>
-          <span className="label truncate text-[11px]">{label}</span>
+          {TABS[key]}
+          {key === 'home' && waiting > 0 ? (
+            <span data-testid="tab-home-count" className="flex h-5 min-w-5 items-center justify-center rounded-(--radius-pill) bg-primary px-1 font-meta text-xs leading-none font-semibold text-primary-foreground tabular-nums">{waiting > 9 ? '9+' : waiting}</span>
+          ) : null}
         </button>
       ))}
     </nav>

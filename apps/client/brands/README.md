@@ -47,9 +47,8 @@ section's name):
 | `--radius-pill`                          | a status dot, a switch, the count on a tab                                 |
 | `--radius-inline`                        | code and a name inside a sentence                                          |
 | `--panel-edge`, `--panel-edge-color`     | the line on top of a dialog, a menu and the sign-in card: width and colour |
-| `--label-size`, `--title-size`           | the size of a label and of a page's title                                  |
+| `--label-size`                           | the size of a label                                                        |
 | `--eyebrow-mark`                         | what stands before a section's name                                        |
-| `--count-open`, `--count-close`          | what stands around a count                                                 |
 | `--font-meta` (in `@theme inline`)       | the font of a time, a count and other data beside the words                |
 
 A pack whose palette misses the 4.5:1 floor lists exactly what it misses in `contrast-exceptions.json`

@@ -107,18 +107,18 @@ Every connector is used the same way: **Connect**, sign in at the service, and y
 
 | You want to                        | Go                                                                                            |
 | ---------------------------------- | --------------------------------------------------------------------------------------------- |
-| Connect a tool or service          | Settings, **Connectors**, **Connect** beside it                                               |
+| Connect a tool or service          | You, **Connectors**, **Connect** beside it                                                    |
 | Find one that is not in the list   | **See all connectors**, choose it, then sign in                                               |
-| Use one that is not set up yet     | **Ask** beside it: a manager gets your message in their Inbox                                 |
+| Use one that is not set up yet     | **Ask** beside it: a manager gets your message on their Home                                  |
 | Give an agent the account it needs | **Connect** under its answer in the conversation. When you are back, the agent goes on        |
 | Disconnect an account              | Open the connector, **Disconnect** beside the account                                         |
 | Remove a connector                 | Open it, **Remove**, with the accounts only it used                                           |
 | Answer an agent                    | Open the link the agent gives: it shows what the agent wants to do, and you allow it or not   |
 | Start an automation                | A channel or a thread: **+** beside the message box on a phone, the play button on a computer |
-| See the runs, or stop one          | Work, **Automations**                                                                         |
+| See the runs, or stop one          | You, **Automations**                                                                          |
 
 A started automation is announced in the channel or thread it was started from, as a message of yours with a link to
-Work. A person can start ten runs in ten minutes. Only a person starts one: an agent cannot.
+it. A person can start ten runs in ten minutes. Only a person starts one: an agent cannot.
 
 A shared account is used by everyone in the organization there, so only a manager (an owner or admin there) can add or
 remove a connector, or connect and disconnect a shared account. Everyone else sees what is connected.
@@ -151,7 +151,7 @@ instead** when it takes one too. The list of all connectors says of each which i
 
 ### Manage the connectors
 
-For the tools server of your host, and for an integration with `manage: true`. It is behind each connector's name in Settings, so that whoever only
+For the tools server of your host, and for an integration with `manage: true`. It is behind each connector's name in You, **Connectors**, so that whoever only
 uses them never meets it.
 
 | You want to                              | Go                                                                                                   |
@@ -174,10 +174,10 @@ Schedules and webhooks show only when the connector has some. A change to what y
 ### Get a task for a release worth taking
 
 **Release checks** is an automation like any other, ready to be added. Once GitHub is connected, a manager's
-empty conversation offers **Make a task when a release is worth taking**. It is also in Settings, **Connectors**, **See all connectors**,
+empty conversation offers **Make a task when a release is worth taking**. It is also in You, **Connectors**, **See all connectors**,
 as **Release checks**. They sign in to GitHub for the
 account that looks while nobody is there, and that is all: it looks at once, and then every day. Its page has the schedule, to
-turn off or run again, and Work, **Automations** says how each look went.
+turn off or run again, and You, **Automations** says how each look went.
 
 - **What it reads:** the lock files (pnpm, npm, Yarn, Bun) and the container images in the Dockerfiles and Compose
   files of the repositories your server knows. Then it reads the releases and security advisories on GitHub.

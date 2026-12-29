@@ -96,21 +96,9 @@
   .link-action {
     @apply text-[13px] font-medium text-primary hover:underline;
   }
-  .eyebrow::before,
-  .marked::before {
+  .eyebrow::before {
     content: var(--eyebrow-mark);
     @apply text-dim;
-  }
-  /* A count beside a name, between the pack's marks: `[ 3 ]`. */
-  .count::before {
-    content: var(--count-open);
-  }
-  .count::after {
-    content: var(--count-close);
-  }
-  /* The accent rule under a header (the old SectionHeader's line). */
-  .rule {
-    @apply h-px bg-rule/70;
   }
 }
 

@@ -1,7 +1,7 @@
 // src/app/push.ts -- alerts on this device with the app closed: the browser's subscription, kept in step
 // with the person's choice and the permission. The gateway sends them (apps/gateway/src/push.js), src/sw.js
 // shows them. A browser that has none keeps the notifications the open page shows by itself.
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect } from 'react';
 
 import type { Api } from '@/api.ts';
 import { useApp } from './AppContext.tsx';
@@ -9,19 +9,9 @@ import { notificationsAllowed } from './hooks.ts';
 
 let on = false;
 let synced = '';
-const listeners = new Set<() => void>();
-const set = (next: boolean) => {
-  on = next;
-  for (const l of listeners) l();
-};
 
 /** Does this device hear from the gateway with the app closed? */
 export const pushOn = (): boolean => on;
-export const usePushOn = (): boolean =>
-  useSyncExternalStore((l) => {
-    listeners.add(l);
-    return () => listeners.delete(l);
-  }, pushOn);
 
 const supported = () => 'serviceWorker' in navigator && 'PushManager' in globalThis;
 const keyOf = (s: PushSubscription): string => {
@@ -44,7 +34,7 @@ async function subscribe(api: Api, workspace: string): Promise<void> {
 /** This device stops hearing: the choice was turned off, or the person signs out. Never throws. */
 export async function dropPush(api: Api, workspace: string): Promise<void> {
   synced = '';
-  set(false);
+  on = false;
   if (!supported()) return;
   try {
     const reg = await navigator.serviceWorker.getRegistration('/');
@@ -72,9 +62,9 @@ export function usePush(): void {
       return;
     }
     subscribe(api, workspace).then(
-      () => set(true),
+      () => on = true,
       // Tried again at the next start of the app; until then the open page shows its own.
-      () => set(false),
+      () => on = false,
     );
   }, [api, settings, workspace, login, gateway]);
 

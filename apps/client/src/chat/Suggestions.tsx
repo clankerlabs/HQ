@@ -41,7 +41,7 @@ export function Suggestions({ agent, row = false }: { agent: string; row?: boole
     });
   const press = (s: Suggestion) => (s.add ? void add(s.add) : tell(s.says, agent));
   return (
-    <div className={cn(row ? 'border-t border-border py-2' : 'w-full max-w-sm pt-2')} data-testid="suggestions">
+    <div className={cn(row ? 'pt-2' : 'w-full max-w-sm pt-2')} data-testid="suggestions">
       <ul aria-label={CHAT.suggestions} className={cn('flex gap-2', row ? 'overflow-x-auto px-3 [scrollbar-width:none]' : 'flex-col')}>
         {lines.map((s, i) => (
           <li key={s.says} className={cn(row && 'shrink-0')}>

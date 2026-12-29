@@ -44,26 +44,25 @@ mkdirSync(OUT, { recursive: true });
 
 // The order of the set, whichever harness takes a shot first. Flow numbers are
 // the owner's list: 1 sign in and the first channel, 2 an agent that asks (thread,
-// inbox and its badge), 3 signing an agent in, 4 (retired: the working-tree changes),
-// 5 a thread, 6 the + sheet, 7 run a workflow, 8 the board menu, 9 integrations (the card in Settings, the line on Agents),
-// 10 reconnecting / not there / signed out, 11 the computer, 12 search, 13 notifications.
+// Home and its count), 3 signing an agent in, 4 (retired: the working-tree changes),
+// 5 a thread, 6 the + sheet, 7 run a workflow, 8 the board menu, 9 integrations (the card in Connectors, the line on your agent's page),
+// 10 reconnecting / not there / signed out, 11 the computer, 12 search.
 const ORDER = [
   'f01-sign-in', 'f01-home-empty', 'f01-new-channel-keyboard', 'f01-first-post',
-  'home-channels-agent', 'channel',
-  'f02-agent-asking-thread', 'f02-home-badge', 'f02-inbox-waiting', 'f02-answered-done',
+  'home', 'team', 'channel',
+  'new-conversation', 'f02-agent-asking', 'f02-home-waiting', 'f02-answered-done',
   'f03-agent-signin',
   'f05-thread', 'f05-message-actions',
   'f06-plus-sheet',
   'f07-run-not-connected', 'f07-run-permissions', 'f07-run-form', 'f07-runs',
   'f07-apps', 'f07-app-search', 'f07-app-connect', 'f07-app-sign-in', 'f07-app-button', 'f07-app-file', 'f07-agent-asks', 'f07-app-manage', 'f07-app-code',
   'f08-board-menu', 'f08-second-board',
-  'f09-permissions-card', 'f09-permissions-half', 'f09-permissions-manage', 'f09-permissions-refused', 'f09-agents-line',
+  'f09-permissions-card', 'f09-permissions-half', 'f09-permissions-manage', 'f09-permissions-refused', 'f09-agent-line',
   'f10-reconnecting', 'f10-not-here', 'f10-signed-out',
-  'f11-agents', 'f11-computer-details',
-  'work-reviews', 'review-page', 'review-finish', 'work-tasks', 'work-history', 'inbox-review',
+  'f11-agent',
+  'home-review', 'conversation-review', 'review-page', 'review-finish', 'team-tasks', 'person',
   'f12-search-results',
-  'f13-notify-offer',
-  'settings',
+  'you',
   'connectors-first', 'connectors-find', 'connect-1-set-up', 'connect-2-projects', 'connect-2-requested', 'connect-3-sign-in', 'connect-cancelled', 'connect-failed', 'connect-expired', 'connect-done', 'connect-ask-manager',
   'connectors-managed', 'connectors-agents', 'connectors-teammate', 'connectors-no-manager', 'connectors-unavailable',
 ];
@@ -133,7 +132,7 @@ async function connected(browser: Browser) {
   try {
     const { context, page } = await phone(browser, h, 'ada');
     await shot(page, 'f09-permissions-card', async () => {
-      await page.goto(`${h.appUrl}/settings`);
+      await page.goto(`${h.appUrl}/you/connectors`);
       await page.locator(id('integrations')).waitFor({ timeout: 30000 });
       await page.locator(id('integrations')).evaluate((el) => el.scrollIntoView({ block: 'start' }));
     });
@@ -156,26 +155,22 @@ async function connected(browser: Browser) {
       refuse.code = 'ACCESS_REQUIRED';
       await page.locator(id('connect-service')).tap();
       await page.locator(id('connect-error')).waitFor({ timeout: 30000 });
-      await page.goto(`${h.appUrl}/settings`);
+      await page.goto(`${h.appUrl}/you/connectors`);
       await page.locator(id('connect-refused-service')).waitFor({ timeout: 30000 });
       await page.locator(id('integrations')).evaluate((el) => el.scrollIntoView({ block: 'start' }));
     });
-    // Agents holds only a line: the agents cannot use the service yet, and where to allow it.
-    await shot(page, 'f09-agents-line', async () => {
-      await page.goto(`${h.appUrl}/agents`);
+    // The agent's page holds only a line: the agents cannot use the service yet, and where to allow it.
+    await shot(page, 'f09-agent-line', async () => {
+      await page.goto(`${h.appUrl}/you/agent`);
       await page.locator(id('connections-need')).waitFor({ timeout: 30000 });
     });
     refuse.code = null;
-    await shot(page, 'f13-notify-offer', async () => {
-      await page.goto(`${h.appUrl}/boards/e2e/inbox`);
-      await page.locator(id('notify-offer')).waitFor({ timeout: 15000 });
-    });
-    await shot(page, 'settings', async () => {
-      await page.goto(`${h.appUrl}/settings`);
-      await page.locator(id('settings')).waitFor({ timeout: 10000 });
+    await shot(page, 'you', async () => {
+      await page.goto(`${h.appUrl}/you`);
+      await page.locator(id('you-connectors')).waitFor({ timeout: 10000 });
     });
     await shot(page, 'f10-signed-out', async () => {
-      await page.goto(`${h.appUrl}/settings`);
+      await page.goto(`${h.appUrl}/you`);
       await page.locator(id('sign-out')).tap();
       await page.waitForURL((u) => u.pathname === '/login', { timeout: 15000 });
       await page.locator(id('login-github')).waitFor();
@@ -217,7 +212,7 @@ async function connectors(browser: Browser) {
     await context.route('**/tools/agents', (route) => route.fulfill({ json: held }));
     await context.route('**/tools/callback', (route) => route.fulfill({ json: { ended, integration: NAME, connection: 'con_1' } }));
     const settings = async (t: string) => {
-      await page.goto(`${h.appUrl}/settings`);
+      await page.goto(`${h.appUrl}/you/connectors`);
       await page.locator(id(t)).first().waitFor({ timeout: 30000 });
       await page.locator(id('integrations')).evaluate((el) => el.scrollIntoView({ block: 'start' }));
     };
@@ -285,7 +280,7 @@ async function runWorkflow(browser: Browser) {
     });
     await shot(page, 'f07-run-permissions', async () => {
       await page.locator(id('run-connect-link')).tap();
-      await page.waitForURL((u) => u.pathname === '/settings', { timeout: 30000 });
+      await page.waitForURL((u) => u.pathname === '/you/connectors', { timeout: 30000 });
       await page.locator(id('integrations')).waitFor({ timeout: 30000 });
       await page.locator(id('integrations')).evaluate((el) => el.scrollIntoView({ block: 'start' }));
     });
@@ -303,11 +298,11 @@ async function runWorkflow(browser: Browser) {
       await page.locator(id('run-field-url')).fill('https://github.com/o/r/pull/7');
       await page.locator(id('run-submit')).tap();
       await page.locator(id('run-form')).waitFor({ state: 'detached', timeout: 30000 });
-      await page.goto(`${h.appUrl}/work?tab=workflows`);
+      await page.goto(`${h.appUrl}/you/automations`);
       await page.locator('[data-testid^="run-stop-"]').first().waitFor({ timeout: 30000 });
     });
     await shot(page, 'f07-apps', async () => {
-      await page.goto(`${h.appUrl}/settings`);
+      await page.goto(`${h.appUrl}/you/connectors`);
       await page.locator(id(`connectors-all-${NAME}`)).waitFor({ timeout: 30000 });
       await page.locator(id('integrations')).evaluate((el) => el.scrollIntoView({ block: 'start' }));
     });
@@ -327,7 +322,7 @@ async function runWorkflow(browser: Browser) {
     for (const [name, auth, shows] of [['f07-app-button', MADE.button(h.githubUrl), 'app-make'], ['f07-app-file', MADE.file, 'app-file']] as const) {
       await shot(page, name, async () => {
         svc.state.auth = { notion_db: auth };
-        await page.goto(`${h.appUrl}/settings`);
+        await page.goto(`${h.appUrl}/you/connectors`);
         await page.locator(id(`connectors-all-${NAME}`)).tap();
         await page.locator(id('app-pick-notion_db')).tap();
         await page.locator(id(shows)).waitFor({ timeout: 30000 });
@@ -361,8 +356,8 @@ async function agentSignIn(browser: Browser) {
     await h.startAgent('ada.pod', { signedOut: true, code: 'good#code' });
     const { context, page } = await phone(browser, h, 'ada');
     await shot(page, 'f03-agent-signin', async () => {
-      await h.board('ada').post(HOME, 'please run the tests');
-      await page.goto(`${h.appUrl}/boards/e2e/c/${HOME}`);
+      const asked = await h.board('ada').post(HOME, 'please run the tests');
+      await page.goto(`${h.appUrl}/boards/e2e/c/${HOME}?thread=${asked.id}`);
       await page.locator(id('login-open')).waitFor({ timeout: 30000 });
     });
     await context.close();
@@ -411,9 +406,12 @@ async function board(browser: Browser) {
     await cy.post('ops', 'The deploy is out. Verified on staging.');
     await h.startAgent('ada.pod', { repo: 'web', pod: true, write: { file: 'README.md', text: 'hello, rewritten by the agent\n' } });
 
-    await shot(page, 'home-channels-agent', async () => {
+    await shot(page, 'home', async () => {
       await home(page, h);
-      await page.locator(id('agent-ada.pod')).waitFor({ timeout: 20000 });
+      await page.locator(id('home-composer')).waitFor({ timeout: 20000 });
+    });
+    await shot(page, 'team', async () => {
+      await page.locator(id('tab-team')).tap();
       await page.locator(id('channel-team')).waitFor({ timeout: 10000 });
     });
     await shot(page, 'channel', async () => {
@@ -423,7 +421,7 @@ async function board(browser: Browser) {
     });
     await shot(page, 'f05-thread', async () => {
       await page.goto(`${h.appUrl}/boards/e2e/c/team?thread=${standup.id}`);
-      await page.locator(id('pane')).locator(id('msg-body')).first().waitFor({ timeout: 10000 });
+      await page.locator(id('conversation')).locator(id('msg-body')).first().waitFor({ timeout: 10000 });
     });
     await shot(page, 'f05-message-actions', async () => {
       await page.goto(`${h.appUrl}/boards/e2e/c/team`);
@@ -441,19 +439,22 @@ async function board(browser: Browser) {
     await page.keyboard.press('Escape');
 
     // ada asks her agent; it stops on a question.
+    await shot(page, 'new-conversation', async () => {
+      await page.goto(`${h.appUrl}/boards/e2e/c/${HOME}`);
+      await page.locator(id('new-conversation')).waitFor({ timeout: 15000 });
+    });
     const mine = await h.board('ada').post(HOME, 'please update the readme');
     await until(async () => (await h.board('ada').thread(mine.id)).find((m) => m.labels && m.labels.ask === 'permission' && !m.labels.answer), "the agent's question");
-    await shot(page, 'f02-agent-asking-thread', async () => {
+    await shot(page, 'f02-agent-asking', async () => {
       await page.goto(`${h.appUrl}/boards/e2e/c/${HOME}?thread=${mine.id}`);
       await page.locator(id('ask-allow')).waitFor({ timeout: 15000 });
     });
-    await shot(page, 'f02-home-badge', () => home(page, h));
-    await shot(page, 'f02-inbox-waiting', async () => {
-      await page.locator(id('tab-inbox')).tap();
-      await page.locator('[data-testid^="inbox-ask:"]').first().waitFor({ timeout: 15000 });
+    await shot(page, 'f02-home-waiting', async () => {
+      await home(page, h);
+      await page.locator('[data-testid^="need-ask:"][data-testid$="-allow"]').waitFor({ timeout: 15000 });
     });
-    // Answered from the Inbox, as a person does; then the run finishes and leaves work behind.
-    await page.locator('[data-testid^="inbox-ask:"][data-testid$="-allow"]').tap();
+    // Answered from Home, as a person does; then the run finishes and leaves work behind.
+    await page.locator('[data-testid^="need-ask:"][data-testid$="-allow"]').tap();
     await until(async () => (await h.board('ada').thread(mine.id)).some((m) => m.labels && (m.labels.run === 'done' || m.labels.run === 'failed')), 'the run to finish').catch((e: unknown) => skipped.push(messageOf(e)));
     await sleep(1500); // the agent reports what it changed
     await shot(page, 'f02-answered-done', async () => {
@@ -461,28 +462,24 @@ async function board(browser: Browser) {
       await page.locator('[data-testid^="run-"]').first().waitFor({ timeout: 15000 });
     });
 
-    await shot(page, 'f11-agents', async () => {
-      await page.goto(`${h.appUrl}/agents`);
-      await page.locator(id('pod-agent-ada.pod')).waitFor({ timeout: 20000 });
-    });
-    await shot(page, 'f11-computer-details', async () => {
-      await page.locator(`${id('agent-details-ada.pod')} > summary`).tap();
+    await shot(page, 'f11-agent', async () => {
+      await page.goto(`${h.appUrl}/you/agent`);
       await page.locator(id('pod-devurl-ada.pod')).waitFor({ timeout: 15000 });
-      await page.locator(id('agent-details-ada.pod')).evaluate((el) => el.scrollIntoView({ block: 'start' }));
     });
-    // A review ada's agent asks for: in the Inbox, in Work, read and finished.
+    // A review ada's agent asks for: on Home, in its conversation, read and finished.
     const patch = ['diff --git a/src/start.js b/src/start.js', '--- a/src/start.js', '+++ b/src/start.js', '@@ -1,4 +1,5 @@', ' export function start() {', '-  loadEverything();', "+  loadFirst('board');", "+  later(() => load('rest'));", '   return ready();', ' }', ''].join('\n');
-    const made = await h.as('ada.pod')('POST', '/reviews', { repo: 'web', title: 'Open the board faster', base: 'main', head: 'a'.repeat(40), patch, files: [{ path: 'src/start.js', status: 'M', added: 2, removed: 1 }] });
-    await shot(page, 'inbox-review', async () => {
-      await page.goto(`${h.appUrl}/boards/e2e/inbox`);
-      await page.locator(id(`inbox-review:${made.data.id}`)).waitFor({ timeout: 15000 });
+    const made = await h.as('ada.pod')('POST', '/reviews', { repo: 'web', title: 'Open the board faster', base: 'main', head: 'a'.repeat(40), patch, files: [{ path: 'src/start.js', status: 'M', added: 2, removed: 1 }], asked_in: mine.id });
+    await shot(page, 'home-review', async () => {
+      await home(page, h);
+      await page.locator(id(`need-review:${made.data.id}`)).waitFor({ timeout: 15000 });
     });
-    await shot(page, 'work-reviews', async () => {
-      await page.goto(`${h.appUrl}/work`);
-      await page.locator(id(`review-row-${made.data.id}`)).waitFor({ timeout: 15000 });
+    await shot(page, 'conversation-review', async () => {
+      await page.locator(id(`need-review:${made.data.id}`)).tap();
+      await page.locator(id(`review-card-${made.data.id}`)).waitFor({ timeout: 15000 });
+      await page.locator(id(`review-card-${made.data.id}`)).scrollIntoViewIfNeeded();
     });
     await shot(page, 'review-page', async () => {
-      await page.locator(id(`review-row-${made.data.id}`)).tap();
+      await page.goto(`${h.appUrl}/reviews/${made.data.id}`);
       await page.locator(id('line-src/start.js-new-3')).tap();
       await page.locator(id('review-draft-input')).fill('What loads the rest when this fails?');
       await page.locator(id('review-draft-save')).tap();
@@ -494,22 +491,23 @@ async function board(browser: Browser) {
     });
     await page.keyboard.press('Escape');
     await h.board('ada')('POST', '/tasks', { channel: 'team', text: 'Write the release notes' });
-    await shot(page, 'work-tasks', async () => {
-      await page.goto(`${h.appUrl}/boards/e2e/tasks`);
+    await shot(page, 'team-tasks', async () => {
+      await page.goto(`${h.appUrl}/boards/e2e/team`);
       await page.locator(id('task-list')).waitFor({ timeout: 15000 });
     });
-    await shot(page, 'work-history', async () => {
-      await page.goto(`${h.appUrl}/work?tab=history`);
+    await shot(page, 'person', async () => {
+      await page.goto(`${h.appUrl}/team/ada`);
       await page.locator('[data-testid^="activity-"]').first().waitFor({ timeout: 20000 });
     });
     await shot(page, 'f12-search-results', async () => {
       await home(page, h);
-      await page.locator(id('sidebar-search')).fill('standup');
-      await page.locator(id('sidebar-search')).press('Enter');
+      await page.locator(id('open-search')).tap();
+      await page.locator(`${id('search')} input`).fill('standup');
+      await page.locator(`${id('search')} input`).press('Enter');
       await page.locator('[data-testid^="result-"]').first().waitFor({ timeout: 15000 });
     });
     await shot(page, 'f08-board-menu', async () => {
-      await home(page, h);
+      await page.goto(`${h.appUrl}/you`);
       await page.locator(id('board-switcher')).tap();
       await page.locator(id('board-sheet')).waitFor({ timeout: 5000 });
     });

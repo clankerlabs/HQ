@@ -213,7 +213,7 @@ after(async () => {
 test("connecting is one tap: the consent is the person's own, and what their agents get asks them each time in a browser", async () => {
   for (const name of ["tools", "team-tools"]) {
     const r = await api("POST", `/connect/${name}/start`, "octo");
-    assert.deepEqual([r.status, r.data], [200, { url: `${APP}/settings?connected=${name}` }]);
+    assert.deepEqual([r.status, r.data], [200, { url: `${APP}/you/connectors?connected=${name}` }]);
   }
   assert.deepEqual(await connections("octo"), { tools: true, "team-tools": true });
   assert.deepEqual(await connections("hubot"), { tools: false, "team-tools": false });
@@ -224,7 +224,7 @@ test("connecting is one tap: the consent is the person's own, and what their age
   assert.equal(double.state.ended, 0);
   // Allowed before: the server asks nothing, and it is connected again.
   const given = double.state.consents.length;
-  assert.equal((await api("POST", "/connect/tools/start", "octo")).data.url, `${APP}/settings?connected=tools`);
+  assert.equal((await api("POST", "/connect/tools/start", "octo")).data.url, `${APP}/you/connectors?connected=tools`);
   assert.equal(double.state.consents.length, given);
 });
 

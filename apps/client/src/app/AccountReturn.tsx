@@ -5,6 +5,7 @@ import { useSearch } from 'wouter';
 
 import { StatePanel } from '@clankerlabs/common/ui';
 import { CONNECTORS } from '@/copy.ts';
+import { youPath } from '@/places.ts';
 import { useApp } from './AppContext.tsx';
 import { accountPath } from './connecting-store.ts';
 import { messageOf } from './hooks.ts';
@@ -19,10 +20,10 @@ export function AccountReturn() {
     if (taken.current) return;
     taken.current = true; // the answer is good once
     api.signInReturned(query).then(
-      ({ ended, integration, connection }) => navigate(integration ? `${accountPath(integration, connection)}${ended === 'connected' ? '' : `?ended=${ended}`}` : '/settings', { replace: true }),
+      ({ ended, integration, connection }) => navigate(integration ? `${accountPath(integration, connection)}${ended === 'connected' ? '' : `?ended=${ended}`}` : youPath('connectors'), { replace: true }),
       (e: unknown) => setError(messageOf(e)),
     );
   }, [api, navigate, query]);
   if (error === null) return <StatePanel busy title={CONNECTORS.returning} testID="account-returning" />;
-  return <StatePanel tone="error" title={error} testID="account-return-failed" actions={[{ label: CONNECTORS.toList, onPress: () => navigate('/settings', { replace: true }) }]} />;
+  return <StatePanel tone="error" title={error} testID="account-return-failed" actions={[{ label: CONNECTORS.toList, onPress: () => navigate(youPath('connectors'), { replace: true }) }]} />;
 }

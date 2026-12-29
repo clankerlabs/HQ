@@ -152,7 +152,7 @@ async function readGateway({ gateway, api, seenFor = async () => null, now = Dat
       if (waiting.status === 'fulfilled') reviews = ((waiting.value && waiting.value.reviews) || []).filter((r) => r.state !== 'closed');
     }
     const peeked = await inBatches(boards, async (b) => peekBoard({ gateway, api, board: b.name, login, agents, reviews, marks: await seenFor(gateway, b.name, login), now }));
-    const asked = reviewItems(reviews).map((i): RosterItem => ({ ...i, id: `${gateway.id}~${i.id}`, gateway: gateway.id, gatewayLabel: gateway.label, board: null, path: itemPath(null, i), detail: i.repo }));
+    const asked = reviewItems(reviews, login).map((i): RosterItem => ({ ...i, id: `${gateway.id}~${i.id}`, gateway: gateway.id, gatewayLabel: gateway.label, board: null, path: itemPath(null, i), detail: i.repo }));
     const items = [...asked, ...peeked.flatMap((r) => (r.status === 'fulfilled' ? r.value : []))];
     return { ...base, state: 'signed_in', login, boards, items };
   } catch (e) {

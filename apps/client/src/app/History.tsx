@@ -1,24 +1,23 @@
-// src/app/History.tsx -- Work's History view: what happened (runs, changes shared, reviews), newest first and
-// live (gateway GET /activity); the system events only when asked for. A review's line opens the review.
+// src/app/History.tsx -- what one person did, themselves and through their agents (answers, changes shared, reviews),
+// newest first and live (gateway GET /activity, `by`). A review's line opens the review.
 //
 // The newest page is read again on news and merged over what is shown; older pages are added on request.
 
 import { useMemo, useRef, useState } from 'react';
 import { Bot, CircleCheck, ChevronDown, ChevronRight, GitBranch, GitPullRequest, Play, TriangleExclamationPoint, Upload, type LucideIcon } from 'lucide-react';
 
-import { Button, Label, StatePanel, Switch, cn } from '@clankerlabs/common/ui';
+import { Button, cn } from '@clankerlabs/common/ui';
 import * as store from '@/chat-store.ts';
 import { HEADLINE_TYPES, feed, foldFiles, type FeedLine } from '@/activity.ts';
 import type { ActivityEvent } from '@/api.ts';
 import { ago } from '@/view.ts';
-import { CHAT, WORK } from '@/copy.ts';
-import { useStartAction } from '@/chat/FirstRun.tsx';
+import { CHAT, TEAM } from '@/copy.ts';
 import { useChat } from '@/chat/ChatProvider.tsx';
 import { Who } from '@/chat/Identity.tsx';
 import { useApp } from './AppContext.tsx';
 import { Problem } from './Confirmed.tsx';
 import { useNow } from './hooks.ts';
-import { List, Stale, Unread } from './Screen.tsx';
+import { Stale, Unread } from './Screen.tsx';
 import { useRead } from './useRead.ts';
 import { useSubmit } from './useSubmit.ts';
 
@@ -46,7 +45,7 @@ function FileChips({ line }: { line: FeedLine }) {
               className={cn(chip, 'flex items-center gap-1 hover:bg-accent')}
             >
               {openFolders.has(r.folder) ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
-              {WORK.folderOpen(`${r.folder}/`, r.items.length)}
+              {TEAM.folderOpen(`${r.folder}/`, r.items.length)}
             </button>
             {openFolders.has(r.folder)
               ? r.items.slice(0, 200).map((f) => (
@@ -78,25 +77,22 @@ const NONE: Pages = { events: [], more: null };
 /** Each event once, newest first. */
 const merged = (a: readonly ActivityEvent[], b: readonly ActivityEvent[]) => [...new Map([...a, ...b].map((e) => [e.seq, e])).values()].sort((x, y) => y.seq - x.seq);
 
-export function History() {
+export function History({ by }: { by: string }) {
   const { api, workspace, navigate } = useApp();
   const { state, me, workTick, reviewTick } = useChat();
   const now = useNow(30000);
-  const start = useStartAction();
-  const [system, setSystem] = useState(false);
   const [older, setOlder] = useState<Pages>(NONE);
   const page = useSubmit();
-  const types = system ? '' : HEADLINE_TYPES;
-  // What earlier reads of these types brought: a burst longer than a page leaves no gap behind it.
-  const kept = useRef<Pages & { types: string }>({ ...NONE, types });
+  // What earlier reads brought: a burst longer than a page leaves no gap behind it.
+  const kept = useRef<Pages>(NONE);
   const newest = useRead(
     async () => {
-      const r = await api.activity(workspace, 0, PAGE, types);
-      const had = kept.current.types === types ? kept.current : NONE;
-      kept.current = { types, events: merged(had.events, r.events || []), more: had.more ?? !!r.more };
+      const r = await api.activity(workspace, 0, PAGE, HEADLINE_TYPES, { by });
+      const had = kept.current;
+      kept.current = { events: merged(had.events, r.events || []), more: had.more ?? !!r.more };
       return kept.current;
     },
-    [api, workspace, types],
+    [api, workspace, by],
     [workTick, reviewTick],
   );
   const events = useMemo(() => merged(newest.data ? newest.data.events : [], older.events), [newest.data, older.events]);
@@ -105,24 +101,20 @@ export function History() {
     page.run(async () => {
       const last = events.at(-1);
       if (!last) return;
-      const r = await api.activity(workspace, last.seq, PAGE, types);
+      const r = await api.activity(workspace, last.seq, PAGE, HEADLINE_TYPES, { by });
       setOlder((o) => ({ events: [...o.events, ...(r.events || [])], more: !!r.more }));
     });
 
   const lines = feed(events, { name: (id) => store.nameOf(state, id), me });
   return (
     <>
-      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-2.5">
-        <Label htmlFor="activity-system" className="font-normal">{CHAT.activityPlumbing}</Label>
-        <Switch id="activity-system" data-testid="activity-plumbing" checked={system} onCheckedChange={(on) => (setOlder(NONE), setSystem(on))} />
-      </div>
       {newest.state === 'stale' ? <Stale again={newest.again} /> : null}
       {newest.data === null ? (
         <Unread read={newest} />
       ) : !lines.length ? (
-        <StatePanel testID="activity-empty" title={CHAT.activityEmpty} body={WORK.historyEmptyBody} actions={[start]} />
+        <p className="px-4 py-3 text-sm text-muted-foreground" data-testid="activity-empty">{CHAT.activityEmpty}</p>
       ) : (
-        <List testID="activity">
+        <ul data-testid="activity">
           {lines.map((l) => {
             const Icon = ICON[l.icon] || Bot;
             const { link } = l;
@@ -153,7 +145,7 @@ export function History() {
               {page.error !== null ? <Problem text={page.error} testID="activity-more-problem" /> : null}
             </li>
           ) : null}
-        </List>
+        </ul>
       )}
     </>
   );

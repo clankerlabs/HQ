@@ -1,5 +1,6 @@
-// A row of choices where exactly one is on: the Overview's period, which
-// agent's log the Team page shows, the appearance, what a pod's dev URL shows.
+// A row of choices where exactly one is on: the appearance, what a pod's dev
+// URL shows, who may use a connector. The one that is on is set apart in grey:
+// the accent is kept for what to do next.
 // An option may carry an `icon`, be `disabled`, or be `busy` (a switch on its
 // way); `grid` spreads the options evenly across the width.
 
@@ -72,7 +73,7 @@ export function Segmented<V extends string = string>({
               grid && options.length > 3 ? "px-1 tracking-tight" : "px-3",
               Icon && "flex-col",
               on
-                ? "bg-primary text-primary-foreground"
+                ? "bg-secondary text-foreground"
                 : o.busy
                   ? "bg-warning/20 text-warning"
                   : "text-muted-foreground hover:bg-accent",

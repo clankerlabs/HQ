@@ -4,8 +4,8 @@
 // protocol name reaches the screen: the server keeps its name in code and in
 // the README, and this file is where the screen's own words live.
 //
-// THE WORDS: channel, thread, reply, agent, inbox,
-// board, connection. What the app does not say to a person: workspace, server,
+// THE WORDS: conversation, channel, thread, reply, agent,
+// space, connector. What the app does not say to a person: workspace, server,
 // coordination, fleet, dev host, plumbing, and pod (bar the one allow-listed
 // sentence that says where an agent lives). `copy.test.ts` reads every string
 // here and fails on one of them. A sentence is short, a button is a verb.
@@ -32,22 +32,21 @@ export const docsPage = (page: string, base: string = DOCS_URL) => (base ? `${ba
 // titled (see src/main.tsx).
 const TITLES = {
   '/': 'Home',
-  '/settings': 'Settings',
-  '/inbox': 'Inbox',
-  '/tasks': 'Work',
-  '/work': 'Work',
-  '/agents': 'Agents',
+  '/team': 'Team',
+  '/you': 'You',
+  '/you/connectors': 'Connectors',
+  '/you/automations': 'Automations',
+  '/you/agent': 'Your agent',
   '/search': 'Search',
   '/login': 'Sign in',
 };
 
-// The four places a phone's bottom bar (and a wide screen's list) goes to (src/places.ts).
+// The three places a phone's bottom bar (and a wide screen's list) goes to (src/places.ts).
 const TABS = {
   label: 'Main navigation',
   home: 'Home',
-  inbox: 'Inbox',
-  work: 'Work',
-  agents: 'Agents',
+  team: 'Team',
+  you: 'You',
 };
 
 // The one route anyone may load without a session.
@@ -62,7 +61,7 @@ const SERVER = {
   accessDeniedTitle: 'You cannot open this team yet',
   noWorkspace: 'HQ is not set up yet. Ask whoever set it up for your team to finish the setup.',
   retry: 'Try again',
-  openSettings: 'Open Settings',
+  openSettings: 'Open You',
 };
 
 // The login screen.  One button: GitHub's redirect, and back.
@@ -104,8 +103,6 @@ const LOGIN = {
 // The board.  Sentences a person reads; functions where a name goes in.
 const CHAT = {
   channels: 'Channels',
-  myPod: 'Your agents',
-  otherAgents: "Teammates' agents",
   newChannel: 'New channel',
   // the empty board's two actions (a button is a verb)
   createChannel: 'Create a channel',
@@ -151,9 +148,7 @@ const CHAT = {
   agentChannelHint: 'Each message starts a thread. Reply in the thread to go on with the same subject.',
   composer: (title: string) => `Write in ${title}`,
   composerAgent: (name: string) => `Ask ${name}`,
-  replyPlaceholder: 'Reply in thread',
-  replyAgentPlaceholder: 'Reply: the agent carries on from here',
-  composerHint: 'Enter sends · Shift+Enter adds a line',
+  replyPlaceholder: 'Reply',
   send: 'Send',
   react: 'React',
   reply: 'Reply in thread',
@@ -192,7 +187,7 @@ const CHAT = {
   asked: 'Asked',
   askSent: 'Answer sent',
   // What became of a question (the agent marks it once it has the answer).
-  askAnswer: { allow: 'allowed', allow_session: 'allowed until it finishes', deny: 'denied', cancel: 'called off', expired: 'nobody answered in time' },
+  askAnswer: { allow: 'Allowed', allow_session: 'Allowed until it finishes', deny: 'Denied', cancel: 'Called off', expired: 'Nobody answered in time' },
   allow: 'Allow',
   allowSession: 'Allow until it finishes',
   deny: 'Deny',
@@ -208,27 +203,21 @@ const CHAT = {
   signInLater: 'Not now',
   signInNeeded: 'Not signed in',
   signInHint: 'Send a message to sign in.',
+  worked: (time: string) => `Worked ${time}`,
+  noSteps: 'No steps, only an answer.',
+  homeList: 'What you asked for, and what needs you',
   agentStatus: { active: 'Online', working: 'Working', offline: 'Offline' },
   save: 'Save',
   offline: 'Reconnecting. New messages appear when you are back online.',
   noAccessTitle: 'You cannot open this space',
   sideLost: 'Updates from your agents stopped. Reload the page to get them back.',
   reload: 'Reload',
-  notifyAsk: 'Get a notification for mentions and your agents',
-  notifyEnable: 'Turn on',
-  gotIt: 'Got it',
   // the inbox, search, the pod screen
   searchPlaceholder: 'Search',
-  searchAll: (q: string) => `Search all channels for "${q}"`,
   searchTitle: 'Search',
   searchNone: (q: string) => `No message has "${q}". Try another word.`,
   searchHint: 'Finds words in messages, in every channel.',
-  inbox: 'Inbox',
-  inboxEmpty: 'Nothing waiting on you',
-  inboxEmptyBody: 'Questions your agents ask you, reviews that need you and threads that mention you show here.',
-  inboxKinds: { ask: 'wants your OK', login: 'needs signing in', review: 'needs your review', mention: 'mentioned you', failed: "couldn't finish" },
-  inboxNeeds: 'Needs you',
-  inboxRest: 'Recent',
+  inboxKinds: { ask: 'Wants your OK', login: 'Needs signing in', review: 'Needs your review', mention: 'Mentioned you', failed: "Couldn't finish" },
   inboxReadAll: 'Mark mentions read',
   attach: 'Attach files',
   voiceNote: 'Voice note',
@@ -262,7 +251,6 @@ const CHAT = {
   download: 'Download',
   activityEmpty: 'Nothing has happened yet.',
   activityMore: 'Older',
-  activityPlumbing: 'Show everything',
   loading: 'Loading…',
   outOfDate: 'This may be out of date.',
   // runs
@@ -277,9 +265,8 @@ const CHAT = {
     select: 'Choose which project your preview address shows',
     help: 'What these commands do',
   },
-  slashHint: '/ commands',
   suggestions: 'Things to ask',
-  suggestionGone: 'That automation could not be found. Add it in Settings, Connectors.',
+  suggestionGone: 'That automation could not be found. Add it in You, under Connectors.',
 };
 
 // A service that has given the team no access (gateway: `access`, `access_required`).
@@ -290,7 +277,7 @@ const CHAT = {
 const ACCESS = (service: string, host: string | null | undefined) => `Your team does not have ${service} access yet. ${host ? `Request it from ${host}.` : 'Ask whoever runs your team.'}`;
 const ACCESS_GENERIC = 'Your team does not have access to this service yet. Request it from the service.';
 
-// Settings -> Connectors. The tools server beside the gateway is not named to anybody: its connectors are simply the
+// You -> Connectors. The tools server beside the gateway is not named to anybody: its connectors are simply the
 // team's (CONNECTORS below). Any other outside service has a card of its own in the same section: it may be connected for
 // two things, each its own approval there, your agents using it and using its automations here (gateway's /connect
 // rows, grouped by `service`). Its display name is the data's own; no name of one is written here.
@@ -326,9 +313,9 @@ const CONNECT = {
     app: 'You can no longer start its automations here. Nothing is deleted, and you can connect again any time.',
   },
   cancel: 'Cancel',
-  // The Agents screen's one line while the agents' half is not connected: the card is in Settings.
-  agentsNeed: (service: string | null | undefined) => `Your agents cannot use ${service || 'it'} yet. Allow it in Settings, under Connectors.`,
-  openSettings: 'Open Settings',
+  // The one line on your agent's page while the agents' half is not connected: the card is in You.
+  agentsNeed: (service: string | null | undefined) => `Your agents cannot use ${service || 'it'} yet. Allow it in You, under Connectors.`,
+  openSettings: 'Open Connectors',
   // A connection (or a disconnection) reaches your agents by itself, in a few seconds.
   applyHint: 'Done. Your agents can use it in a few seconds.',
   // One only this app uses (no agents' approval on it): ready at once.
@@ -347,7 +334,7 @@ const CONNECT = {
     access: ACCESS_GENERIC,
     discovery: 'The service could not be reached to sign in. Try again later.',
     unsupported: 'This service does not let people sign in from here. Choose another connector.',
-    unknown_server: 'That connector is no longer here. Open Settings to see the ones your team has.',
+    unknown_server: 'That connector is no longer here. Open You to see the ones your team has.',
     not_configured: 'Connectors are not set up yet. Ask whoever set HQ up for your team.',
     failed: 'The connection did not complete. Try again.',
     client_needed: 'This service has to be set up once for your team first. Ask whoever looks after your team’s connectors.',
@@ -381,8 +368,8 @@ const CONNECTORS = {
   details: (app: string) => `Open ${app}`,
   // who sets one up for the team
   ask: (login: string) => `Ask @${login}`,
-  asked: (login: string) => `You asked @${login}. They find it in their Inbox.`,
-  askMessage: (login: string, app: string) => `@${login} please connect ${app} for the team. It is in Settings, under Connectors.`,
+  asked: (login: string) => `You asked @${login}. They see it on their Home.`,
+  askMessage: (login: string, app: string) => `@${login} please connect ${app} for the team. It is in You, under Connectors.`,
   managers: (logins: readonly string[]) => `${logins.map((l) => `@${l}`).join(', ')} can set up connectors for the team.`,
   noManager: 'Nobody can set up connectors yet. Ask whoever set up HQ to choose a manager.',
   chooseManager: 'How to choose a manager',
@@ -617,7 +604,7 @@ const APPROVE = {
   over: 'This request is over. Your agent can ask again.',
 };
 
-// Work's Workflows view: the runs at every connected integration.
+// Automations: the runs at every connected integration.
 const RUNS = {
   title: 'Automations',
   empty: 'No automation has started yet',
@@ -625,7 +612,7 @@ const RUNS = {
   none: 'No automations yet',
   noneBody: 'Ask your agent to make one.',
   notConnected: (service: string | null) => (service ? `Connect ${service} to see its automations.` : 'Connect one of your connectors to see your automations.'),
-  connect: 'Open Settings',
+  connect: 'Open Connectors',
   status: { queued: 'Waiting to start', running: 'Running', waiting: 'Waiting', paused: 'Paused', complete: 'Done', errored: 'Failed', terminated: 'Stopped' },
   stop: 'Stop',
   stopping: 'Stopping…',
@@ -650,19 +637,19 @@ const RUN = {
   cancel: 'Cancel',
   retry: 'Try again',
   started: (name: string) => `Started ${name}`,
-  startedNotPosted: (name: string) => `Started ${name}, but no message was posted. Find it in Work, under Automations.`,
+  startedNotPosted: (name: string) => `Started ${name}, but no message was posted. Find it in You, under Automations.`,
   required: (field: string) => `Fill in ${field}.`,
   badNumber: (field: string) => `${field} is a number. Use digits only.`,
   badJson: (field: string) => `${field} is not in a format we can read. Check it and try again.`,
   connectTitle: 'No connector is connected yet',
-  connectBody: 'Automations use your connectors. Connect one in Settings, then come back.',
-  connect: 'Open Settings',
+  connectBody: 'Automations use your connectors. Connect one in You, then come back.',
+  connect: 'Open Connectors',
   reconnectTitle: 'Connect again',
-  reconnectBody: 'Automations need your yes again. Open Settings, then Connectors.',
+  reconnectBody: 'Automations need your yes again. Open You, then Connectors.',
   errors: {
-    not_connected: 'Connect your account first, in Settings, under Connectors.',
-    scope_missing: 'Your account does not allow this yet. Connect again in Settings, under Connectors.',
-    manager_only: 'Only a manager can change this. Settings, under Connectors, says who that is.',
+    not_connected: 'Connect your account first, in You, under Connectors.',
+    scope_missing: 'Your account does not allow this yet. Connect again in You, under Connectors.',
+    manager_only: 'Only a manager can change this. Open You, then Connectors, to see who that is.',
     access_required: ACCESS_GENERIC,
     upstream_refused: 'The automation did not start. Check what you filled in, then try again.',
     workflow_not_found: 'That automation was removed. Choose another one.',
@@ -675,7 +662,7 @@ const RUN = {
     upstream_timeout: 'The connector took too long to answer. Try again.',
     upstream_unavailable: 'The connector is having a problem. Try again in a few minutes.',
     not_configured: 'Connectors are not set up yet. Ask whoever set HQ up for your team.',
-    unknown_server: 'That connector is no longer here. Open Settings to see the ones your team has.',
+    unknown_server: 'That connector is no longer here. Open You to see the ones your team has.',
     no_channel: 'That channel was removed. Choose another one.',
     not_allowed: 'You cannot write in that channel. Choose another one.',
     bad_channel: 'Automations cannot start from this channel. Choose another one.',
@@ -725,7 +712,7 @@ const ERRORS = {
   claimLost: 'This task is no longer yours. Open it to see who has it.',
   taken: 'Someone else took that task first. Choose another one.',
   notYourTask: 'You can’t say no to this task. Ask whoever turned on the release checks.',
-  haveIt: 'Your team has this one already. Find it in Settings, under Connectors.',
+  haveIt: 'Your team has this one already. Open You, then Connectors.',
   finished: 'That task is already finished. There is nothing left to do.',
   lockout: 'That would lock you out of the channel. Keep yourself among its people.',
   needsToken: 'That address takes only a key, and has no sign-in. Ask one of your agents to make a connector for it.',
@@ -770,16 +757,15 @@ const ERRORS = {
 // Tasks: a board's threads that have a state, taken and finished by people and agents.
 const TASKS = {
   title: 'Tasks',
-  tabs: { open: 'Open', mine: 'Mine', done: 'Done' },
-  empty: { open: 'No open tasks. Add one, or turn a thread into a task.', mine: 'Nothing is yours right now.', done: 'Nothing is finished yet.' },
+  showDone: 'Show what is done',
   state: { waiting: 'Waiting', ready: 'Not started', claimed: 'Being done', blocked: 'Stuck', completed: 'Done', failed: 'Could not do it', canceled: 'Canceled' },
   take: 'Take it',
   finish: 'Finish',
   giveBack: 'Give back',
-  askAgent: 'Ask my agent',
-  askMessage: (agent: string) => `@${agent} please look at this release. If it is worth taking, make the upgrade and finish this task. If not, tell me why.`,
+  askAgent: 'Give to my agent',
+  askMessage: (agent: string) => `@${agent} please do this task, and finish it when it is done. If something stops you, tell me what.`,
+  askRelease: (agent: string) => `@${agent} please look at this release. If it is worth taking, make the upgrade and finish this task. If not, tell me why.`,
   notNow: 'Not now',
-  openThread: 'Open the thread',
   yoursFor: (left: string) => `Yours for ${left} more`,
   takenBy: (name: string) => `Being done by ${name}`,
   lost: 'You took this in another browser. It frees itself when the time is up.',
@@ -845,34 +831,28 @@ const INCOMING = {
   neverUsed: 'Not used yet',
 };
 
-// Work: what is being made, in three views.
-const WORK = {
-  title: 'Work',
-  tabsLabel: 'Work view',
-  history: 'History',
-  historyEmptyBody: 'What your agents do shows here, newest first.',
+// Team: the other people, the channels and the tasks (src/app/Team.tsx), and one person's page.
+const TEAM = {
+  people: 'People',
+  online: (agent: string) => `${agent} is online`,
+  offline: (agent: string) => `${agent} is offline`,
+  seen: (agent: string, when: string) => `${agent} was here ${when}`,
+  agent: 'Agent',
+  agents: 'Agents',
+  history: 'What happened',
   folderOpen: (folder: string, n: number) => `${folder} · ${n} ${n === 1 ? 'file' : 'files'}`,
 };
 
-// Agents: who works here and what each is doing. What one asks you is answered in the Inbox.
-const AGENTS = {
-  title: 'Agents',
-  empty: 'No agent is online',
-  emptyBody: 'Your team’s agents show here when their computers are on, with what each is doing.',
-  message: 'Message',
-  waiting: (n: number) => (n === 1 ? 'Waits for your answer' : `${n} questions wait for your answer`),
-  toInbox: 'Open Inbox',
+// You (src/app/You.tsx).
+const YOURS = {
+  agent: 'Your agent',
+  agents: 'Your agents',
+  spaceName: 'Space',
 };
 
 // Reviews: a change an agent or a teammate asks the team to read, comment on and decide on.
 const REVIEWS = {
   title: 'Review',
-  list: 'Reviews',
-  needs: 'Needs you',
-  open: 'In progress',
-  done: 'Done',
-  empty: 'No reviews yet',
-  emptyBody: 'When an agent or a teammate asks for a review, it shows here.',
   state: { open: 'Open', changes_requested: 'Changes asked', approved: 'Approved', closed: 'Closed' },
   decide: { approved: 'Approve', changes_requested: 'Request changes', closed: 'Close review', open: 'Reopen' },
   decided: { approved: 'Approved.', changes_requested: 'Changes requested.', closed: 'Closed.', open: 'Open again.' },
@@ -922,11 +902,24 @@ const REVIEWS = {
   missingBody: 'The review may have been removed, or it belongs to another team.',
 };
 
-// Home, beside its lists (src/chat/Home.tsx).
+// Home's one list (src/chat/Home.tsx), and a conversation (src/chat/Channel.tsx).
 const HOME = {
-  recent: 'Recent',
-  standing: { needs: 'Needs you', asked: 'Sent' },
+  needs: 'Needs you',
+  working: 'Working',
+  done: 'Done',
+  more: 'Show more',
+  asked: 'Sent',
   ask: (agent: string) => `Ask ${agent}`,
+  askNew: 'Ask for something new',
+  pick: 'Which agent to ask',
+  start: 'What should I work on?',
+  review: (by: string | null) => (by ? `${by} asks for a review` : 'Ready to review'),
+  mentioned: (by: string) => `${by} mentioned you`,
+  changes: 'Changes',
+  preview: 'Preview',
+  seeAll: 'Open review',
+  askChanges: 'Ask for changes',
+  notAsked: 'Your message did not go. It is still in the box above.',
 };
 
 // The first time on Home (src/first-steps.ts).
@@ -943,21 +936,15 @@ const FIRST_STEPS = {
   notify: 'Turn on',
 };
 
-// Settings, behind your name.
+// The choices of You.
 const SETTINGS = {
-  account: 'Account',
   notifications: 'Notifications',
-  notificationsLabel: 'Tell me when someone mentions me or an agent needs me',
   notificationsBlocked: 'This browser blocks notifications for the app. Allow them in its site settings.',
   notificationsNone: 'This browser has no notifications.',
   notificationsInstall: 'To hear from your agents here, tap Share, then Add to Home Screen. Open HQ from your Home Screen and turn this on.',
-  notificationsClosed: 'They reach this device even with the app closed. What an agent asks is never shown in them.',
-  notificationsAsk: 'Turn this on and your browser asks you to allow it.',
-  notificationsHint: 'Shown while the app is in the background. They say only that something needs you.',
   appearance: 'Appearance',
   appearanceModes: { system: 'System', dark: 'Dark', light: 'Light' },
   statusOff: 'Reconnecting',
-  help: 'Help',
   guide: 'Read the guide',
 };
 
@@ -975,4 +962,4 @@ const GATEWAYS = {
   signOutFailed: 'Could not sign out of that team. Try again.',
 };
 
-export { APP_NAME, DOCS_URL, TITLES, TABS, SERVER, LOGIN, LOGIN_PATH, CHAT, CONNECT, CONNECTORS, IDEAS, MANAGE, APPROVE, RUNS, RUN, TASKS, SHARING, INCOMING, WORK, AGENTS, REVIEWS, HOME, FIRST_STEPS, SETTINGS, GATEWAYS, DETAILS, ERRORS };
+export { APP_NAME, DOCS_URL, TITLES, TABS, SERVER, LOGIN, LOGIN_PATH, CHAT, CONNECT, CONNECTORS, IDEAS, MANAGE, APPROVE, RUNS, RUN, TASKS, SHARING, INCOMING, TEAM, YOURS, REVIEWS, HOME, FIRST_STEPS, SETTINGS, GATEWAYS, DETAILS, ERRORS };

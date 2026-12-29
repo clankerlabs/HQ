@@ -2,28 +2,22 @@
 //
 //   /login                     the one route anyone may load
 //   /                          the board last open here, or the workspace's own
-//   /boards/:board             a board: on a phone its channel list; on a wide
-//                              screen the channel you had open last, or its first
-//   /boards/:board/c/<channel> one channel (its path may hold slashes);
-//                              `?thread=<message>` opens a thread beside it or
-//                              (on a phone) instead of it
-//   /boards/:board/inbox       what is waiting on me there (src/inbox.ts)
+//   /boards/:board             Home: the one list; on a wide screen, beside it, a new conversation
+//   /boards/:board/c/<channel> one channel (its path may hold slashes); `?thread=<message>` opens one
+//                              conversation instead of it
+//   /boards/:board/team        Team: the people, the channels, the tasks
 //   /boards/:board/search      words in its messages (?q=)
-//   /boards/:board/tasks       its tasks: take one, finish it, give it back (src/tasks.ts)
 //   /boards/:board/access?of=<channel>   who can read a channel, and the apps that post in it
-//   /work                      what is being made: ?tab=reviews (default) or history; its third view, the
-//                              tasks, is a board's: /boards/:board/tasks
+//   /team/:login               one person: their agents, and what the two did
 //   /reviews/:id               one review: its files, its comments, its decision (src/review/Review.tsx)
-//   /agents                    who works here, what each is doing, and the computer it runs on
-//   /settings                  Settings, behind your name: the account, the integrations (one card per
-//                              service; `?connected=` / `?connect_error=`, where the service's consent page
-//                              returns, land here), notifications, appearance, the state
-//   /pod /overview /review /activity, /agents?tab=   earlier addresses: src/places.ts `movedTo`
+//   /you                       You, with /you/connectors (where a service's consent page returns, with
+//                              `?connected=` / `?connect_error=`), /you/automations and /you/agent
+//   /settings /inbox /work /agents …   earlier addresses: src/places.ts `movedTo`
 //
 // A board's pages are under `/boards`, never `/b`: that prefix is the boards'
 // API, which the app's worker forwards (apps/client/pages/_worker.js).
 //
-// Which of the four places (Home, Inbox, Work, Agents) an address is in, and whether the phone's bar shows
+// Which of the three places (Home, Team, You) an address is in, and whether the phone's bar shows
 // there, is one table: src/places.ts. The map for people is docs/app.md.
 
 import { StrictMode, Suspense, lazy, useEffect, type ComponentType, type ReactNode } from 'react';
@@ -49,8 +43,9 @@ import { PhoneTabs } from '@/app/Tabs.tsx';
 import * as store from '@/chat-store.ts';
 import { GatewaysProvider, useManyBoards } from '@/app/Gateways.tsx';
 import { usePush } from '@/app/push.ts';
+import { useMyAgent } from '@/app/useAsk.ts';
 import { useWaiting } from '@/app/useWaiting.ts';
-import { movedTo, workView } from '@/places.ts';
+import { movedTo } from '@/places.ts';
 import { boardPath, parseBoardPath } from '@/view.ts';
 import { APP_NAME, CHAT, LOGIN, LOGIN_PATH, TITLES } from '@/copy.ts';
 
@@ -59,7 +54,6 @@ import { APP_NAME, CHAT, LOGIN, LOGIN_PATH, TITLES } from '@/copy.ts';
 function named<K extends string, P>(load: () => Promise<Record<K, ComponentType<P>>>, name: K) {
   return lazy(() => load().then((m) => ({ default: m[name] })));
 }
-const Settings = named(() => import('@/app/Settings.tsx'), 'Settings');
 const AccountPage = named(() => import('@/app/AccountPage.tsx'), 'AccountPage');
 const AppInstalled = named(() => import('@/app/AppInstalled.tsx'), 'AppInstalled');
 const AppMade = named(() => import('@/app/AppMade.tsx'), 'AppMade');
@@ -71,14 +65,17 @@ const AppCode = named(() => import('@/app/AppCode.tsx'), 'AppCode');
 const WebhookPage = named(() => import('@/app/WebhookPage.tsx'), 'WebhookPage');
 const ToolCalls = named(() => import('@/app/ToolCalls.tsx'), 'ToolCalls');
 const Groups = named(() => import('@/app/Groups.tsx'), 'Groups');
-const Inbox = named(() => import('@/app/Inbox.tsx'), 'Inbox');
-const Agents = named(() => import('@/app/Agents.tsx'), 'Agents');
+const Team = named(() => import('@/app/Team.tsx'), 'Team');
+const PersonPage = named(() => import('@/app/Person.tsx'), 'PersonPage');
+const You = named(() => import('@/app/You.tsx'), 'You');
+const ConnectorsPage = named(() => import('@/app/You.tsx'), 'ConnectorsPage');
+const AutomationsPage = named(() => import('@/app/You.tsx'), 'AutomationsPage');
+const MyAgent = named(() => import('@/app/MyAgent.tsx'), 'MyAgent');
 const ReviewPage = named(() => import('@/review/Review.tsx'), 'ReviewPage');
 const Search = named(() => import('@/app/Search.tsx'), 'Search');
-const Work = named(() => import('@/app/Work.tsx'), 'Work');
 const ChannelSettings = named(() => import('@/app/ChannelSettings.tsx'), 'ChannelSettings');
 
-// The tab's title: the screen, and in front the count of what wants you (the Inbox's own count,
+// The tab's title: the screen, and in front the count of what needs you (Home's own,
 // src/app/useWaiting.ts), so a background tab says so.
 function useDocumentTitle() {
   const [path] = useLocation();
@@ -97,27 +94,18 @@ function useDocumentTitle() {
   }, [count]);
 }
 
-// An address of an earlier version goes where the thing is now; a current one shows its screen.
-function Current({ children }: { children?: ReactNode }) {
-  const [path] = useLocation();
-  const to = movedTo(path, useSearch());
-  return to ? <Redirect to={to} replace /> : <ChatGate>{children}</ChatGate>;
-}
-
-// Work's three views have three addresses; the tasks are the open board's.
-function WorkRoute() {
-  const view = workView(useSearch());
-  return view === 'tasks' ? <ToBoard page="tasks" /> : <Work view={view} />;
-}
-
 function NotFound() {
   const { navigate } = useApp();
+  // An address of an earlier version goes where the thing is now.
+  const [path] = useLocation();
+  const to = movedTo(path, useSearch());
+  if (to) return <Redirect to={to} replace />;
   return <StatePanel testID="not-found" title={CHAT.noPage} body={CHAT.noPageBody} actions={[{ label: CHAT.back, onPress: () => navigate('/', { replace: true }) }]} />;
 }
 
 type BoardPage = NonNullable<Parameters<typeof boardPath>[1]>['page'];
 
-// `/`, and the addresses of the inbox, search and tasks that name no board: the board this browser shows.
+// `/`, and the addresses of Team and of the search that name no board: the board this browser shows.
 function ToBoard({ page = null }: { page?: BoardPage }) {
   const { board, setCreating } = useChat();
   const search = useSearch();
@@ -125,17 +113,15 @@ function ToBoard({ page = null }: { page?: BoardPage }) {
   return <StatePanel testID="no-board" icon={<MessagesSquare className="size-10 text-primary" />} title={CHAT.noBoardTitle} body={CHAT.noBoardBody} actions={[{ label: CHAT.newBoard, variant: 'default', testID: 'no-board-new', onPress: () => setCreating('board') }]} />;
 }
 
-// A board's home: the list on a phone; on a wide screen where you were, else the first place to be.
+// A board's home: the list on a phone; beside it on a wide screen, a new conversation with my agent.
 function BoardHome() {
   const narrow = useNarrow();
-  const { settings } = useApp();
   const { board, agentsHere, sidebar: sb } = useChat();
+  const { agent } = useMyAgent();
   if (narrow) return <Sidebar full />;
-  const last = settings && settings.last ? parseBoardPath(settings.last) : null;
-  if (last && last.board === board && last.channel) return <Redirect to={boardPath(board, { channel: last.channel })} replace />;
-  const first = sb.channels[0] ? sb.channels[0].path : agentsHere && sb.myAgents[0] ? store.agentChannel(sb.myAgents[0].id) : null;
-  if (first) return <Redirect to={boardAt(board, { channel: first })} replace />;
-  return <FirstRun />;
+  if (agent && agentsHere) return <Channel channel={store.agentChannel(agent.id)} thread={null} />;
+  // With no agent the list stands beside the team's channels: none is opened, and so read, by itself.
+  return sb.channels.length && board ? <Redirect to={boardPath(board, { page: 'team' })} replace /> : <FirstRun />;
 }
 
 // Everything under /boards/<board>: the address is read here, because a
@@ -156,9 +142,8 @@ function BoardRoute() {
     return <StatePanel testID="board-missing" tone="warning" title={CHAT.noSuchBoard(board)} body={own ? CHAT.noSuchBoardOwn : null} actions={actions} />;
   }
   if (at.channel) return <Channel channel={at.channel} thread={params.get('thread') || null} />;
-  if (at.page === 'inbox') return <Inbox />;
   if (at.page === 'search') return <Search />;
-  if (at.page === 'tasks') return <Work view="tasks" />;
+  if (at.page === 'team') return <Team />;
   if (at.page === 'access') {
     const of = params.get('of');
     return of ? <ChannelSettings channel={of} /> : <NotFound />;
@@ -199,9 +184,12 @@ function Shell({ login }: { login: boolean }) {
         <main className="flex min-h-0 min-w-0 flex-1 flex-col">
           <Suspense fallback={<StatePanel busy title={CHAT.loading} />}>
             <Switch>
-              <Route path="/settings"><Settings /></Route>
-              <Route path="/agents"><Current><Agents /></Current></Route>
-              <Route path="/work"><ChatGate><WorkRoute /></ChatGate></Route>
+              <Route path="/you"><You /></Route>
+              <Route path="/you/connectors"><ConnectorsPage /></Route>
+              <Route path="/you/automations"><AutomationsPage /></Route>
+              <Route path="/you/agent"><ChatGate><MyAgent /></ChatGate></Route>
+              <Route path="/team"><ChatGate><ToBoard page="team" /></ChatGate></Route>
+              <Route path="/team/:login">{(at) => <ChatGate><PersonPage key={at.login} login={at.login} /></ChatGate>}</Route>
               <Route path="/reviews/:id"><ChatGate><ReviewPage /></ChatGate></Route>
               <Route path="/account/return"><AccountReturn /></Route>
               <Route path="/account/installed"><AppInstalled /></Route>
@@ -214,11 +202,6 @@ function Shell({ login }: { login: boolean }) {
               <Route path="/manage/:integration/apps/:app/code">{(at) => <AppCode key={at.app} integration={at.integration} app={at.app} />}</Route>
               <Route path="/manage/:integration/apps/:app/webhooks/:webhook">{(at) => <WebhookPage key={at.webhook} integration={at.integration} app={at.app} webhook={at.webhook} />}</Route>
               <Route path="/approve/:id">{(at) => <Approve key={at.id} id={at.id} />}</Route>
-              <Route path="/pod"><Current /></Route>
-              <Route path="/overview"><Current /></Route>
-              <Route path="/review"><Current /></Route>
-              <Route path="/activity"><Current /></Route>
-              <Route path="/inbox"><ChatGate><ToBoard page="inbox" /></ChatGate></Route>
               <Route path="/search"><ChatGate><ToBoard page="search" /></ChatGate></Route>
               <Route path="/boards/*"><ChatGate><BoardRoute /></ChatGate></Route>
               <Route path="/"><ChatGate><ToBoard /></ChatGate></Route>

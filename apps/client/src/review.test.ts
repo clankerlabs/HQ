@@ -10,7 +10,7 @@ import {
   dropDraft,
   fileTree,
   findHits,
-  groupReviews,
+  isShort,
   highlight,
   isViewed,
   lineAnchor,
@@ -61,21 +61,11 @@ const FILES = [
   { path: 'config/.env', status: 'M', added: 1, removed: 1 },
 ];
 
-test('the list in three sections: what waits on me, what is in progress, what is done; newest change first', () => {
-  const g = groupReviews([
-    { id: 'a', state: 'open', needs_me: false, updated_at: 1 },
-    { id: 'b', state: 'open', needs_me: true, updated_at: 5 },
-    { id: 'c', state: 'closed', needs_me: false, updated_at: 9 },
-    { id: 'd', state: 'changes_requested', needs_me: true, updated_at: 7 },
-    { id: 'e', state: 'approved', needs_me: false, updated_at: 3 },
-    { id: 'f', state: 'closed', needs_me: true, updated_at: 2 },
-    null,
-    { id: '', state: 'open' },
-  ]);
-  assert.deepEqual(g.needs.map((r) => r.id), ['d', 'b']);
-  assert.deepEqual(g.open.map((r) => r.id), ['a']);
-  assert.deepEqual(g.done.map((r) => r.id), ['c', 'e', 'f'], 'an approved one is decided, and a closed one waits on nobody');
-  assert.deepEqual(groupReviews(undefined), { needs: [], open: [], done: [] });
+test('a change of a few files and lines is read in the conversation; a longer one is not', () => {
+  const file = (lines: number) => ({ path: 'a', status: 'M', added: lines, removed: 0, withheld: false, diff: { lines: Array.from({ length: lines }) } }) as unknown as Parameters<typeof isShort>[0][number];
+  assert.equal(isShort([file(40), file(40)]), true);
+  assert.equal(isShort([file(81)]), false);
+  assert.equal(isShort([file(1), file(1), file(1), file(1)]), false);
 });
 
 test('only a person decides: an agent signed in is offered nothing; each state offers its next steps', () => {

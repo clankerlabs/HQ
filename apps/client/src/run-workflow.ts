@@ -41,7 +41,7 @@ const RUN_ERRORS: Readonly<Record<string, string | undefined>> = RUN.errors;
 const isField = (x: unknown): x is WorkflowField => typeof x === 'object' && x !== null && 'name' in x && typeof x.name === 'string' && !!x.name;
 
 /** The `code` of a failure, when it carries one. */
-const codeOf = (e: unknown): unknown => (typeof e === 'object' && e !== null && 'code' in e ? e.code : undefined);
+export const codeOf = (e: unknown): unknown => (typeof e === 'object' && e !== null && 'code' in e ? e.code : undefined);
 
 /** A workflow's input fields as the sheet draws them: [] when it takes none. */
 function fieldsOf(workflow?: WorkflowLike | null): WorkflowField[] {

@@ -1,4 +1,4 @@
-// src/inbox.ts -- what is waiting on me, in one list: the questions my agents ask (a
+// src/inbox.ts -- what is waiting on me (Home's "Needs you"): the questions my agents ask (a
 // permission, a sign-in), the reviews that need me, the threads that mention me, and
 // my agents' failed runs. Plain TypeScript over the store's state and the reviews the
 // gateway says need me (inbox.test.ts).
@@ -6,17 +6,16 @@
 // A thing is here ONCE. A review's news also reaches me as a mention in its board
 // thread; while the review itself waits on me, that mention is the same thing and is left out.
 //
-// `hot` marks what needs ME: an answer, or a thread that mentions me with
-// something in it I have not read (the read position is this browser's, per
-// board and thread: chat-store.ts `threadUnread`). The rest is for my
-// information. Newest first.
+// `hot` marks what needs ME: an answer, or a thread with something in it I have not
+// read, because it mentions me or an answer in it failed (the read position is this
+// browser's, per board and thread: chat-store.ts `threadUnread`). Newest first.
 
 import type { Message } from './api.ts';
 import { askSubject } from './ask-text.ts';
 import { reviewPath } from './review.ts';
 import type { ReviewSummary } from './review/shared.ts';
 import { boardPath } from './view.ts';
-import { at, authorOf, type ChatState, isMyAgents, isRun, threadUnread, waitingAsks } from './chat-store.ts';
+import { agentChannel, at, authorOf, type ChatState, isMyAgents, isRun, latestRun, ownerOf, threadUnread, waitingAsks } from './chat-store.ts';
 
 // A run that failed longer ago than this is history, not something to look at.
 const FAILED_MS = 24 * 60 * 60 * 1000;
@@ -43,7 +42,8 @@ interface FailedItem {
   readonly root: string;
   readonly agent: string;
   readonly at: number;
-  readonly hot: false;
+  /** Until I have seen it. */
+  readonly hot: boolean;
 }
 
 /** A thread that mentions me. */
@@ -68,25 +68,40 @@ interface ReviewItem {
   readonly title: string;
   readonly repo: string;
   readonly by: string;
+  readonly files: number;
+  readonly added: number;
+  readonly removed: number;
+  /** My own conversation it was asked for in: it is read and decided there. */
+  readonly conversation: Conversation | null;
   readonly at: number;
   readonly hot: true;
 }
 
+/** One of my conversations with an agent of mine. */
+interface Conversation {
+  readonly channel: string;
+  readonly root: string;
+}
+
+/** Where a review belongs in my conversations: only one my own agent opened there is mine to read there. */
+const conversationOf = (r: Pick<ReviewSummary, 'author_agent' | 'asked_in'>, me: string | null | undefined): Conversation | null =>
+  me && r.asked_in && r.author_agent && ownerOf(r.author_agent).toLowerCase() === me.toLowerCase() ? { channel: agentChannel(r.author_agent), root: r.asked_in } : null;
+
 /** What the inbox reads of a review (`GET /w/:ws/reviews?needs=me`). */
-export type WaitingReview = Pick<ReviewSummary, 'id' | 'title' | 'repo' | 'author' | 'author_agent' | 'updated_at'>;
+export type WaitingReview = Pick<ReviewSummary, 'id' | 'title' | 'repo' | 'author' | 'author_agent' | 'updated_at' | 'files' | 'added' | 'removed' | 'asked_in'>;
 
 /** One line of a board's inbox. `hot` marks what needs me. */
 type BoardItem = AskItem | FailedItem | MentionItem;
 export type InboxItem = BoardItem | ReviewItem;
 
-const reviewItems = (reviews: readonly WaitingReview[]): ReviewItem[] =>
-  reviews.map((r) => ({ kind: 'review', id: `review:${r.id}`, review: r.id, title: r.title, repo: r.repo, by: r.author_agent || r.author, at: r.updated_at, hot: true }));
+const reviewItems = (reviews: readonly WaitingReview[], me: string | null | undefined): ReviewItem[] =>
+  reviews.map((r) => ({ kind: 'review', id: `review:${r.id}`, review: r.id, title: r.title, repo: r.repo, by: r.author_agent || r.author, files: r.files, added: r.added, removed: r.removed, conversation: conversationOf(r, me), at: r.updated_at, hot: true }));
 
 const newestFirst = (a: InboxItem, b: InboxItem) => b.at - a.at;
 
 /** Where a row opens: the review, or the thread on its board. */
 const itemPath = (board: string | null, i: InboxItem): string =>
-  i.kind === 'review' || (i.kind === 'mention' && i.review) ? reviewPath(i.review) : board ? boardPath(board, { channel: i.channel, thread: i.root }) : '/';
+  i.kind === 'review' && i.conversation && board ? boardPath(board, { channel: i.conversation.channel, thread: i.conversation.root }) : i.kind === 'review' || (i.kind === 'mention' && i.review) ? reviewPath(i.review) : board ? boardPath(board, { channel: i.channel, thread: i.root }) : '/';
 
 /** What a board holds for me; `reviews` are the ones listed beside it. */
 function boardItems(state: ChatState, now: number = Date.now(), reviews: readonly WaitingReview[] = []): BoardItem[] {
@@ -101,7 +116,10 @@ function boardItems(state: ChatState, now: number = Date.now(), reviews: readonl
     if (!isRun(m) || m.deleted || m.labels?.run !== 'failed' || !isMyAgents(state, m)) continue;
     const when = Math.max(at(m), m.editedAt ? Date.parse(m.editedAt) || 0 : 0);
     if (now - when > FAILED_MS) continue;
-    out.push({ kind: 'failed', id: `failed:${m.id}`, channel: m.channel, root: m.re || m.id, agent: authorOf(m), at: when, hot: false });
+    const root = m.re || m.id;
+    // Asked again since: what counts is how the newest answer went.
+    if ((latestRun(state, root)?.id ?? m.id) !== m.id) continue;
+    out.push({ kind: 'failed', id: `failed:${m.id}`, channel: m.channel, root, agent: authorOf(m), at: when, hot: threadUnread(state, root) });
   }
   for (const id of state.mentions.ids) {
     const root = state.messages[id];
@@ -121,7 +139,7 @@ function boardItems(state: ChatState, now: number = Date.now(), reviews: readonl
 
 /** The open board's inbox: what it holds for me and the reviews that need me, newest first. */
 function inboxItems(state: ChatState, now: number = Date.now(), reviews: readonly WaitingReview[] = []): InboxItem[] {
-  return state.me ? [...reviewItems(reviews), ...boardItems(state, now, reviews)].sort(newestFirst) : [];
+  return state.me ? [...reviewItems(reviews, state.me.handle), ...boardItems(state, now, reviews)].sort(newestFirst) : [];
 }
 
 export { inboxItems, boardItems, reviewItems, itemPath };

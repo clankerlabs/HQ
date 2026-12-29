@@ -33,9 +33,9 @@ test('news: a question, a failed run and a finished run of my agent, never an ol
     { labels: { ask: 'permission' }, replyTo: 'm0', text: '**Permission needed:** rm -rf secrets' },
     { labels: { run: 'failed' } },
     { labels: { run: 'done' }, re: 'root1' },
-    { labels: { run: 'done' }, createdAt: iso(NOW - 2 * NEWS_MS), editedAt: iso(NOW - 2 * NEWS_MS) },
-    { by: 'bob.pod', labels: { run: 'done' } },
-    { labels: { run: 'canceled' } },
+    { labels: { run: 'done' }, re: 'root3', createdAt: iso(NOW - 2 * NEWS_MS), editedAt: iso(NOW - 2 * NEWS_MS) },
+    { by: 'bob.pod', labels: { run: 'done' }, re: 'root4' },
+    { labels: { run: 'canceled' }, re: 'root2' },
   ]);
   const items = newsItems(s, NOW);
   assert.deepEqual(items.map((i) => [i.kind, i.key, i.channel, i.root]).sort(), [

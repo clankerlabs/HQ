@@ -1,14 +1,14 @@
-// src/app/Screen.tsx -- the frame every full-page screen shares (Inbox,
-// Work, Agents, Search, Settings): the header with its
+// src/app/Screen.tsx -- the frame every full-page screen shares (Team,
+// You, Search, a review): the header with its
 // back arrow, the not-ready-yet states, and the readable column.
 //
 // The back arrow is the layout's decision, not the screen's: on a phone a
 // screen replaces the conversation list, so it shows the way back (`back`,
 // the list by default); on a wide screen the list is already beside it. The front
-// of a place (Inbox, Work, Agents) passes `back={null}`: nothing is behind it.
+// of a place (Team, You) passes `back={null}`: nothing is behind it.
 
 import type { ReactNode } from 'react';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, ChevronRight } from 'lucide-react';
 
 import { Button } from '@clankerlabs/common/ui';
 import { cn } from '@clankerlabs/common/ui';
@@ -26,18 +26,15 @@ interface ScreenHeaderProps {
 
 function ScreenHeader({ title, onBack, children }: ScreenHeaderProps) {
   return (
-    <>
-      <header className="flex min-h-14 shrink-0 items-center gap-2 px-2 pt-[env(safe-area-inset-top)] sm:px-4">
+      <header className={cn('flex min-h-14 shrink-0 items-center gap-2 border-b border-border px-2 pt-[env(safe-area-inset-top)] sm:px-4', !onBack && 'pl-4')}>
         {onBack ? (
           <Button variant="ghost" size="icon" onClick={onBack} aria-label={CHAT.back} data-testid="screen-back">
             <ArrowLeft className="size-5" />
           </Button>
         ) : null}
-        <h1 className="label min-w-0 flex-1 truncate text-[length:var(--title-size,13px)]">{title}</h1>
+        <h1 className="min-w-0 flex-1 truncate text-base font-semibold">{title}</h1>
         {children}
       </header>
-      <div className="rule" />
-    </>
   );
 }
 
@@ -72,15 +69,15 @@ export function Screen({ title, back = '/', deep = false, testID, loading = fals
 }
 
 /** The scrolling, readable column most screens put their sections in. */
-export function Page({ children, narrow = false }: { children?: ReactNode; narrow?: boolean }) {
+export function Page({ children, narrow = false, flush = false }: { children?: ReactNode; narrow?: boolean; /** Its lines reach the edges. */ flush?: boolean }) {
   return (
     <div className="flex-1 overflow-y-auto">
-      <div className={cn('mx-auto flex w-full flex-col gap-6 p-4 pb-[max(2rem,env(safe-area-inset-bottom))]', narrow ? 'max-w-2xl' : 'max-w-3xl')}>{children}</div>
+      <div className={cn('mx-auto flex w-full flex-col gap-6 py-4 pb-[max(2rem,env(safe-area-inset-bottom))]', !flush && 'px-4', narrow ? 'max-w-2xl' : 'max-w-3xl')}>{children}</div>
     </div>
   );
 }
 
-/** A full-width list (Inbox, Search, Activity) that scrolls under the header. */
+/** A full-width list (Search, History) that scrolls under the header. */
 export function List({ children, testID }: { children?: ReactNode; testID?: string }) {
   return (
     <ul className="flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]" data-testid={testID}>
@@ -95,6 +92,34 @@ export function Section({ title, children, testID }: { title: ReactNode; childre
       <h2 className="eyebrow px-1">{title}</h2>
       <div className="flex flex-col gap-4 rounded-(--radius-panel) border border-border bg-card p-4">{children}</div>
     </section>
+  );
+}
+
+/** A part of a place's front page: its name, one thing to do, and its lines, with no box around them. */
+export function Group({ title, testID, action = null, children }: { title: ReactNode; testID?: string; action?: { label: string; onPress: () => void; testID: string } | null; children?: ReactNode }) {
+  return (
+    <section className="flex flex-col" data-testid={testID}>
+      <div className="flex min-h-9 items-center justify-between gap-3 px-4">
+        <h2 className="eyebrow">{title}</h2>
+        {action ? <button type="button" className="tap text-xs text-muted-foreground hover:text-foreground" onClick={action.onPress} data-testid={action.testID}>{action.label}</button> : null}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/** One line of a front page that opens something. */
+export function LinkRow({ title, sub, end, onOpen, testID, children }: { title: ReactNode; sub?: ReactNode; end?: ReactNode; onOpen: () => void; testID?: string; children?: ReactNode }) {
+  return (
+    <button type="button" onClick={onOpen} data-testid={testID} className="flex min-h-14 w-full min-w-0 items-center gap-3 px-4 py-2 text-left hover:bg-accent/60">
+      {children}
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate text-sm text-foreground">{title}</span>
+        {sub ? <span className="truncate text-xs text-muted-foreground">{sub}</span> : null}
+      </span>
+      {end}
+      <ChevronRight aria-hidden className="size-4 shrink-0 text-dim" />
+    </button>
   );
 }
 

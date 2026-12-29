@@ -1,5 +1,5 @@
 // src/app/Decide.tsx -- the decision a person takes on the spot: allow or deny
-// what one of their agents asks, right in its Inbox row: one tap, not four. "Allow for now"
+// what one of their agents asks, right in its row on Home: one tap, not four. "Allow for now"
 // and a sign-in code are a tap on the question in its thread.
 
 import { Button } from '@clankerlabs/common/ui';
@@ -22,7 +22,7 @@ export function Decide({ ask, id, className = '' }: Props) {
   return (
     <span className={`flex gap-2 max-sm:*:flex-1 ${className}`}>
       <Button size="sm" disabled={off} onClick={() => take('allow')} data-testid={`${id}-allow`}>{CHAT.allow}</Button>
-      <Button size="sm" variant="destructive" disabled={off} onClick={() => take('deny')} data-testid={`${id}-deny`}>{CHAT.deny}</Button>
+      <Button size="sm" variant="outline" disabled={off} onClick={() => take('deny')} data-testid={`${id}-deny`}>{CHAT.deny}</Button>
     </span>
   );
 }

@@ -33,7 +33,7 @@ before(async () => {
   await context.addCookies([{ name: 'e2e_user', value: 'ada', url: h.appUrl }]);
   page = await context.newPage();
   page.setDefaultTimeout(WAIT);
-  await page.goto(`${h.appUrl}/settings`);
+  await page.goto(`${h.appUrl}/you/connectors`);
   await page.locator(id(`connect-${NAME}`)).click();
   await page.locator(id(`connectors-${NAME}`)).waitFor();
 });
@@ -114,14 +114,14 @@ test('code: what does not work is said and not used, and what does is; an earlie
 });
 
 test('what was used, page by page; groups are made and removed', async () => {
-  await page.goto(`${h.appUrl}/settings`);
+  await page.goto(`${h.appUrl}/you/connectors`);
   await tap(`connectors-activity-${NAME}`);
   await see('tool-call', /send/);
   await tap('tool-calls-older');
   await page.locator(id('tool-call')).nth(1).waitFor();
   await gone('tool-calls-older');
 
-  await page.goto(`${h.appUrl}/settings`);
+  await page.goto(`${h.appUrl}/you/connectors`);
   await tap(`connectors-groups-${NAME}`);
   await tap('group-new');
   await page.locator(id('group-name')).fill('Sales');

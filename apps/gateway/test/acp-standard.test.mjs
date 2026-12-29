@@ -620,6 +620,7 @@ test("5.1 every session the runner opens, new or loaded, is handed the board's t
     const [server] = open.params.mcpServers;
     assert.equal(server.name, "gateway");
     assert.deepEqual(server.env.find((e) => e.name === "FACTORY_GATEWAY_LABEL"), { name: "FACTORY_GATEWAY_LABEL", value: "pod" });
+    assert.deepEqual(server.env.find((e) => e.name === "GATEWAY_THREAD"), { name: "GATEWAY_THREAD", value: m.id }, "the conversation a review it opens belongs to");
     assert.ok(path.isAbsolute(server.command), "ACP: the absolute path of the executable");
     assert.ok(server.args.includes("mcp") && server.args.includes("--workspace"));
     assert.equal(server.type, undefined, "a stdio entry has no type");
@@ -650,10 +651,12 @@ test("5.2 in a pod the entry is the pod's own wrapper, `factory-gateway mcp --wo
 test("5.4 the label in the entry is the agent's own: two runners of one pod hand over two labels", async () => {
   const a = rig({ profile: "pod-claude" });
   await a.start();
-  assert.equal(a.runner.mcpServers()[0].env[0].value, "pod-claude");
+  assert.equal(a.runner.mcpServers("team:m1")[0].env[0].value, "pod-claude");
   const b = rig({ harness: "codex", profile: "pod-codex" });
   await b.start();
-  assert.equal(b.runner.mcpServers()[0].env[0].value, "pod-codex");
+  assert.equal(b.runner.mcpServers("team:m1")[0].env[0].value, "pod-codex");
+  // a thread of a channel is not the agent's own conversation: no review is attached to it
+  assert.ok(!b.runner.mcpServers("team:m1")[0].env.some((e) => e.name === "GATEWAY_THREAD"));
 });
 
 test("5.5 the runner's A2A card claims no capability it does not serve: `capabilities` is empty", async () => {

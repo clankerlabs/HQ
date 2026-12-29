@@ -24,6 +24,8 @@ type TaskAction = 'take' | 'finish' | 'giveBack' | 'lost' | 'ask' | 'skip';
 /** One task as a row of the Tasks screen. */
 export interface TaskRow {
   id: string;
+  /** HQ made it itself: a release worth taking. */
+  suggested: boolean;
   channel: string;
   title: string;
   state: string;
@@ -39,8 +41,8 @@ export interface TaskRow {
   actions: TaskAction[];
 }
 
-/** The views of the Tasks screen. */
-export type TaskView = 'open' | 'mine' | 'done';
+/** The two lists of Team's tasks: `open` holds mine too, which come first. */
+export type TaskView = 'open' | 'done';
 
 /** What a claims store answers for one board. */
 export interface BoardClaims {
@@ -107,9 +109,9 @@ export function titleOf(m: { text?: string | null }): string {
  * One task as a row: {id, channel, title, state, mine, holder, until, owner, needs, result, reason, held,
  * actions}. `me` is my board actor (`gateway:user:ada`); `held` is the claim I still have the token of.
  * `actions` is what the buttons are: `take`, `finish`, `giveBack`, and `lost` (I hold it by the board's
- * record but this tab lost the token: it frees itself when the lease ends). One HQ suggested itself (a release,
- * gateway's src/release-checks.js) is answered instead of taken: `ask` hands it to my agent where I have one, and
- * `skip` declines it.
+ * record but this tab lost the token: it frees itself when the lease ends). `ask` hands it to my agent, where I have
+ * one. One HQ suggested itself (a release, gateway's src/release-checks.js) is answered instead of taken: `ask`, or
+ * `skip`, which declines it.
  */
 export function rowOf(m: TaskRoot, { me, claims, now, agent = false }: { me?: string | null; claims?: Pick<BoardClaims, 'get'> | null; now: number; agent?: boolean }): TaskRow {
   const t = m.task;
@@ -119,11 +121,16 @@ export function rowOf(m: TaskRoot, { me, claims, now, agent = false }: { me?: st
   const held = mine && claims ? claims.get(m.id, t.epoch, now) : null;
   const actions: TaskAction[] = [];
   const suggested = m.labels?.suggestion === 'release';
-  if (state === 'ready') actions.push(suggested && agent ? 'ask' : 'take', ...(suggested ? (['skip'] as const) : []));
+  if (state === 'ready') {
+    if (agent) actions.push('ask');
+    if (!agent || !suggested) actions.push('take');
+    if (suggested) actions.push('skip');
+  }
   if (mine && held) actions.push('finish', 'giveBack');
   else if (mine) actions.push('lost');
   return {
     id: m.id,
+    suggested,
     channel: m.channel,
     title: titleOf(m),
     state,
@@ -153,14 +160,13 @@ function isMine(m: TaskRoot, me: string | null | undefined, now: number): boolea
 const byAge = (a: TaskRoot, b: TaskRoot): number => (Date.parse(a.createdAt) || 0) - (Date.parse(b.createdAt) || 0);
 
 /**
- * The tasks of a board in `messages` (the store's), for a view: `open` (oldest first, the order they
- * are taken in), `mine` (open, and mine) or `done` (newest first).
+ * The tasks of a board in `messages` (the store's), for a view: `open` (mine first, then oldest first, the order they
+ * are taken in) or `done` (newest first).
  */
 export function listFor(messages: Readonly<Record<string, MaybeTask | undefined>>, view: TaskView, { me, now }: { me?: string | null; now: number }): TaskRoot[] {
   const all = Object.values(messages).filter(isTask);
   if (view === 'done') return all.filter((m) => isDone(m, now)).sort((a, b) => byAge(b, a));
-  const open = all.filter((m) => isOpen(m, now)).sort(byAge);
-  return view === 'mine' ? open.filter((m) => isMine(m, me, now)) : open;
+  return all.filter((m) => isOpen(m, now)).sort((a, b) => Number(isMine(b, me, now)) - Number(isMine(a, me, now)) || byAge(a, b));
 }
 
 // ---- the claims this tab holds --------------------------------------------------------

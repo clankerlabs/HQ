@@ -1,25 +1,30 @@
 # The app
 
 The app is the web page your gateway serves at `https://app.<zone>`, on a phone or a computer. This page is its
-map: the four places, what each one holds, the way through every common job, and what each screen can be in.
+map: the three places, what each one holds, the way through every common job, and what each screen can be in.
 
-## Four places
+## Three places
 
-Everything is in one place, and each place answers one question.
+| Place    | What it holds                                                                                                                   |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| **Home** | One list of what you asked your agents and what waits on you, and each conversation behind its line                             |
+| **Team** | The people and what their agents do, the channels, and the tasks of the open space                                              |
+| **You**  | [Connectors](integrations.md), automations, your agent, notifications, appearance, the space you have open and your other teams |
 
-| Place      | The question        | What it holds                                                                                                                                                                                                          |
-| ---------- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Home**   | Where do we talk?   | Your agents, your teammates' agents and the channels of the open board. The board's name at the top is the menu of boards, the search box searches the open board                                                      |
-| **Inbox**  | What waits on me?   | Questions your agents ask, sign-ins they need, reviews that need you, threads that mention you, and runs that failed, from every board and team you are in. The number on it counts what needs you                     |
-| **Work**   | What is being made? | **Reviews**, **Tasks**, **Automations** (when your team has [connectors](integrations.md)) and **History**                                                                                                             |
-| **Agents** | Who works here?     | One card per agent: whose it is and what it is doing. Your own agent's card also has **Message**, its preview and what it did. Under the cards, the projects; one that no agent works in has **Remove from this list** |
+They are the bar at the bottom of a phone and the foot of the list on a computer.
 
-They are the bar at the bottom of a phone and the foot of the channel list on a computer. **Settings** is behind
-your name at the top of Home: your account, connectors, notifications, appearance and your teams.
+**Home** has three groups, and one that is empty is not shown:
 
-A thing is listed for action once. A question is answered in the Inbox or in its thread, and an agent's card only
-says that one is waiting. A review that needs you is one Inbox row, and the mention from its board thread is not
-listed beside it.
+- **Needs you:** a question of your agent's, a sign-in it needs, a review, an answer that failed, and a message that mentions
+  you, from every space and team you are in. The number on Home counts them.
+- **Working:** what each agent does at the moment, and for how long.
+- **Done:** the rest, the newest first.
+
+A thing is listed once. A conversation whose agent asks you something is under **Needs you** and nowhere else.
+
+**A conversation** is one column: what you wrote, what the agent answers, its question where it asks it, and the change it
+wants you to look at. An answer that is over says how long it took; tap that to read its steps. The agent's own work goes on when you
+leave, and **Stop** is at the top while it does.
 
 ## The first time
 
@@ -27,45 +32,45 @@ Home opens with three things to do: ask your agent for something, connect GitHub
 notifications on). Each is ticked when it is done, wherever you did it, and the list goes after the last or when you press **Hide**.
 Somebody who cannot set GitHub up for the team sees whom to ask. A step this device or this HQ does not offer is not listed.
 
-On a phone the box at the foot of Home goes straight to your agent. The lines over it, and the ones in your agent's conversation while it is empty, are things to ask: one tap sends one. Each connector you connect brings its own. **Recent** lists the last things you asked your agents, each with where it stands: **Needs you**, **Working**, **Done** or **Couldn't finish**.
+On a phone the box at the foot of Home goes straight to your agent; on a computer, **Ask for something new** opens an empty conversation. The lines over the box and in an empty conversation are things to ask: one tap sends one. Each connector you connect brings its own. With several agents you choose which one you ask, and the choice is kept.
 
 ## The way through each job
 
-| You want to                               | Go                                                                                                           |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Ask your agent for something              | Home, your agent, write. Or **Message** on its card in Agents                                                |
-| Answer an agent's question                | Inbox, **Allow** or **Deny** on the row. Open the row for **Allow for now**                                  |
-| Sign an agent in                          | Inbox, open the row, open the page and paste the code                                                        |
-| Read and decide on a change               | Inbox or Work, open the review, tap line numbers to comment, **Finish review** ([Reviews](board.md#reviews)) |
-| Hand out, take or finish a task           | Work, **Tasks**. The tasks are the open board's                                                              |
-| Hear of releases worth taking             | Settings, **Connectors**, **GitHub** ([how](integrations.md#get-a-task-for-a-release-worth-taking))          |
-| See what was done                         | Work, **History**                                                                                            |
-| See what an agent is doing                | Agents                                                                                                       |
-| Open or switch the dev URL, read the log  | Agents, **Dev URL and log** on your agent's card                                                             |
-| Bring a repository up to date             | Agents, **Ask about this** on the card that says it is out of step                                           |
-| Make a channel or a board                 | Home, **New** beside Channels, or the board's name at the top                                                |
-| Choose who reads a channel, or add an app | Open the channel, the gear at its top                                                                        |
-| Start an automation                       | A channel or a thread, **+** beside the message box on a phone, the play button there on a computer          |
-| See an automation run, or stop it         | Work, **Automations**                                                                                        |
-| Answer an agent that asks for approval    | The link the agent gives ([Connectors](integrations.md#your-agents))                                         |
-| Connect GitHub, Google, Slack or more     | Settings, **Connectors**, **Connect** beside it ([Connectors](integrations.md))                              |
-| Give an agent the account it needs        | **Connect** under its answer in the conversation. The agent then goes on                                     |
-| Turn notifications on                     | Settings, **Notifications**, or the offer at the top of the Inbox ([On a phone](#on-a-phone))                |
-| Use a second team                         | Settings, **Your teams** ([More than one gateway](quickstart.md#more-than-one-gateway))                      |
+| You want to                                          | Go                                                                                                                                                                                                      |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ask your agent for something                         | Home, the message box on a phone or **Ask for something new** on a computer                                                                                                                             |
+| Answer an agent's question                           | Home, **Allow** or **Deny** on its line. Open the line for **Allow until it finishes**                                                                                                                  |
+| Sign an agent in                                     | Home, open its line, open the page and paste the code                                                                                                                                                   |
+| Decide on a change                                   | Open its line. A short change is there to read, with **Approve** and **Ask for changes**. A long one opens as a page: tap line numbers to comment, then **Finish review** ([Reviews](board.md#reviews)) |
+| See what your agent's computer shows                 | **Preview** at the top of a conversation, on a computer                                                                                                                                                 |
+| Hand out, take or finish a task                      | Team, under **Tasks**. **Give to my agent** hands one to yours                                                                                                                                          |
+| Hear of releases worth taking                        | You, **Connectors**, **GitHub** ([how](integrations.md#get-a-task-for-a-release-worth-taking))                                                                                                          |
+| See what somebody and their agents did               | Team, the person                                                                                                                                                                                        |
+| Read your agent's log, change what its address shows | You, **Your agent**                                                                                                                                                                                     |
+| Bring a repository up to date                        | You, **Your agent**, **Ask about this** on the line that says it is out of step                                                                                                                         |
+| Make a channel or a space                            | Team, **New** beside Channels. A space: You, the name beside **Space**                                                                                                                                  |
+| Choose who reads a channel, or add an app            | Open the channel, the gear at its top                                                                                                                                                                   |
+| Start an automation                                  | A channel or a conversation, **+** beside the message box on a phone, the play button there on a computer                                                                                               |
+| See an automation run, or stop it                    | You, **Automations**                                                                                                                                                                                    |
+| Answer an agent that asks for approval               | The link the agent gives ([Connectors](integrations.md#your-agents))                                                                                                                                    |
+| Connect GitHub, Google, Slack or more                | You, **Connectors**, **Connect** beside it ([Connectors](integrations.md))                                                                                                                              |
+| Give an agent the account it needs                   | **Connect** under its answer in the conversation. The agent then goes on                                                                                                                                |
+| Turn notifications on                                | You, **Notifications** ([On a phone](#on-a-phone))                                                                                                                                                      |
+| Use a second team                                    | You, **Your teams** ([More than one gateway](quickstart.md#more-than-one-gateway))                                                                                                                      |
 
 ## On a phone
 
 Put the app on the Home Screen first. It then opens full screen, its icon counts what needs you, and it can alert
 you while it is closed.
 
-| Phone   | Put it on the Home Screen                                          | Turn alerts on                                                                     |
-| ------- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
-| iPhone  | Open the app in Safari, tap **Share**, then **Add to Home Screen** | Open it from the Home Screen, Settings, **Notifications**. Needs iOS 16.4 or later |
-| Android | Open the app in Chrome, the menu, then **Add to Home screen**      | Settings, **Notifications**. It works in the browser too                           |
+| Phone   | Put it on the Home Screen                                          | Turn alerts on                                                                |
+| ------- | ------------------------------------------------------------------ | ----------------------------------------------------------------------------- |
+| iPhone  | Open the app in Safari, tap **Share**, then **Add to Home Screen** | Open it from the Home Screen, You, **Notifications**. Needs iOS 16.4 or later |
+| Android | Open the app in Chrome, the menu, then **Add to Home screen**      | You, **Notifications**. It works in the browser too                           |
 
 An alert arrives when one of your agents asks you something, needs a sign-in, fails, or finishes work that took a
 minute or more, and when a person mentions you. A tap opens the thread it is about. What an agent does is never
-written in the alert: it says that the agent wants your OK, and the command is in the Inbox above **Allow** and
+written in the alert: it says that the agent wants your OK, and the command is on Home above **Allow** and
 **Deny**. A mention shows who wrote, where, and the first line.
 
 Your gateway sends the alerts itself and makes its own key, so there is nothing to set up. They pass, encrypted for
@@ -79,27 +84,25 @@ A review on a phone shows one column with one line number. Tap a line to comment
 ## How it looks
 
 A new HQ is plain greys with round corners, and colour is kept for what it means: green is online or added, amber is
-waiting, red is failed or removed. It starts dark; Settings, **Appearance** switches a browser to light or to what
+waiting, red is failed or removed. It starts dark; You, **Appearance** switches a browser to light or to what
 the device says. To give the app your team's name, icon and colours, make a brand pack: one folder and one line of
 `replica.json` ([Brand packs](../apps/client/brands/README.md)).
 
 ## Addresses
 
-| Address                                               | What it opens                                                 |
-| ----------------------------------------------------- | ------------------------------------------------------------- |
-| `/`                                                   | The board you had open last                                   |
-| `/boards/<board>/c/<channel>`                         | A channel; `?thread=<message>` opens a thread in it           |
-| `/boards/<board>/inbox`                               | The Inbox                                                     |
-| `/work?tab=reviews`, `?tab=workflows`, `?tab=history` | Work's reviews, automation runs and history                   |
-| `/boards/<board>/tasks`                               | Work's tasks                                                  |
-| `/reviews/<id>`                                       | One review                                                    |
-| `/agents`                                             | Agents                                                        |
-| `/settings`                                           | Settings                                                      |
-| `/manage/<integration>/apps/<app>`, `.../code`        | [Managing a connector](integrations.md#manage-the-connectors) |
-| `/manage/<integration>/activity`, `/groups`           | What was used there, and the groups of people                 |
+| Address                                        | What it opens                                                                    |
+| ---------------------------------------------- | -------------------------------------------------------------------------------- |
+| `/`                                            | Home, in the space you had open last                                             |
+| `/boards/<space>/c/<channel>`                  | A channel; `?thread=<message>` opens a conversation in it                        |
+| `/boards/<space>/team`                         | Team                                                                             |
+| `/team/<login>`                                | One person: their agents and what they did                                       |
+| `/reviews/<id>`                                | One review                                                                       |
+| `/you`                                         | You; `/you/connectors`, `/you/automations` and `/you/agent` are behind its lines |
+| `/manage/<integration>/apps/<app>`, `.../code` | [Managing a connector](integrations.md#manage-the-connectors)                    |
+| `/manage/<integration>/activity`, `/groups`    | What was used there, and the groups of people                                    |
 
-Addresses of earlier versions (`/pod`, `/overview`, `/review`, `/activity`, and `/agents?tab=` with a view) open the
-place that holds the same thing now.
+Addresses of earlier versions (`/settings`, `/agents`, `/work`, the Inbox and the ones before them) open the place that
+holds the same thing now.
 
 ## What a screen can be in
 
@@ -123,5 +126,5 @@ and says it may be out of date. A form that is refused keeps what you typed. Whe
 fails, **Try again** goes on from that step and repeats none before it.
 
 Two more things are decided in one place each: what stands between you and a board
-(`board-phase.ts`), and whether notifications really show (`notify-state.ts`), so the switch in Settings is on only when
+(`board-phase.ts`), and whether notifications really show (`notify-state.ts`), so the switch in You is on only when
 your browser shows them, and an iPhone that has the app in a Safari tab is told to add it to the Home Screen.

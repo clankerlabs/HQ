@@ -2,9 +2,9 @@
 // (docs/board.md, "Reviews"). A board-side object: it lives in the workspace's
 // own database, beside the hooks, and talks through the workspace's board.
 //
-//   POST  /w/:ws/reviews                    {repo, title, base, head, patch, files, pr_url?, reviewers?}
+//   POST  /w/:ws/reviews                    {repo, title, base, head, patch, files, pr_url?, reviewers?, asked_in?}
 //                                           an agent's token or a person opens one: revision 1
-//   GET   /w/:ws/reviews?state=&needs=me    the list (needs=me: the ones waiting on the caller)
+//   GET   /w/:ws/reviews?state=&needs=me&asked_in=   the list (needs=me: the ones waiting on the caller; asked_in: a conversation's)
 //   GET   /w/:ws/reviews/:id                one: its revisions, the latest patch, every comment
 //   GET   /w/:ws/reviews/:id/revisions/:n   one revision with its patch
 //   POST  /w/:ws/reviews/:id/revisions      {base?, head, patch, files}  revision n+1 (its author agent, or a person)
@@ -23,10 +23,15 @@
 // is the review's `thread`), and one short reply per batch of comments, revision or decision, which
 // mentions the people it is for, so the inbox shows it like any mention.
 //
-// "Send to agent" goes the way the app sends anything to an agent: a new message in the agent's own
-// channel (`agents/<login>/<profile>`, apps/client/src/chat-store.ts `agentChannel`), posted on the
-// workspace's board as the person who sent it, so the board judges it as theirs. Each comment is in it
-// with its file and line; the comments are marked sent.
+// `asked_in` is the conversation the change was asked for in: the root message of its thread on the
+// workspace's board, in the agent's own channel, which the agent runner hands its board server for each session
+// (`GATEWAY_THREAD`). The app shows the review inside that conversation. A review opened outside one has none.
+//
+// "Send to agent" goes the way the app sends anything to an agent: a message on the workspace's board,
+// posted as the person who sent it, so the board judges it as theirs. It is a reply in the conversation the
+// review was asked for in, or, where there is none, a new message in the agent's own channel
+// (`agents/<login>/<profile>`, apps/client/src/chat-store.ts `agentChannel`). Each comment is in it with its
+// file and line; the comments are marked sent.
 //
 // Who: a person is a login (`alice`), an agent `<login>.<label>` (src/index.js `actingAs` decides,
 // from the token or, on an open server, `?as=`). A guest's token reaches no workspace route
@@ -53,6 +58,7 @@ CREATE TABLE IF NOT EXISTS reviews (
   state        TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'changes_requested', 'approved', 'closed')),
   channel      TEXT,
   thread       TEXT,
+  asked_in     TEXT,
   created_at   INTEGER NOT NULL,
   updated_at   INTEGER NOT NULL
 );
@@ -107,6 +113,7 @@ const BASE_RE = /^[A-Za-z0-9][A-Za-z0-9._/@^~-]{0,199}$/;
 const LOGIN_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
 const LABEL_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const STATUS_RE = /^[A-Za-z]{1,12}$/;
+const MESSAGE_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
 const json = (data, status = 200) => new Response(JSON.stringify(data, null, 2) + "\n", { status, headers: { "content-type": "application/json; charset=utf-8" } });
 /** Both error shapes at once (the protocol's `{error: {code, message}}` and the gateway's `code`/`detail`), as src/hooks.js answers. */
@@ -265,6 +272,12 @@ function prUrlOf(v) {
   return s;
 }
 
+function askedInOf(v) {
+  if (v === undefined || v === null || v === "") return null;
+  if (typeof v !== "string" || !MESSAGE_RE.test(v)) throw new Bad("bad_asked_in", "asked_in is the id of a message on the board");
+  return v;
+}
+
 function reviewersOf(v) {
   if (v === undefined || v === null) return [];
   if (!Array.isArray(v) || v.length > REVIEW_MAX.reviewers) throw new Bad("bad_reviewers", `reviewers is a list of at most ${REVIEW_MAX.reviewers} logins`);
@@ -285,6 +298,8 @@ export class Reviews {
   }
   init() {
     this.ws.sql.exec(REVIEWS_SCHEMA);
+    // A table made before a review said where it was asked for gets the column.
+    if (!this.q("PRAGMA table_info(reviews)").some((c) => c.name === "asked_in")) this.ws.sql.exec("ALTER TABLE reviews ADD COLUMN asked_in TEXT");
   }
   q(...a) {
     return this.ws.q(...a);
@@ -327,6 +342,7 @@ export class Reviews {
       state: r.state,
       channel: r.channel,
       thread: r.thread,
+      asked_in: r.asked_in,
       revision: last?.n ?? 0,
       base: last?.base ?? null,
       head: last?.head ?? null,
@@ -378,6 +394,22 @@ export class Reviews {
     }
   }
 
+  /**
+   * The conversation a review was asked for in, when it is the opener's to name: the root message of a thread in
+   * its own channel. Any other message is nobody's to attach a review to, so the review then has none.
+   */
+  async conversation(ws, who, id) {
+    const board = id && !who.person ? this.boardAs(ws, who) : null;
+    if (!board) return null;
+    try {
+      const r = await board("GET", `/messages/${encodeURIComponent(id)}`);
+      const m = r.ok ? (await r.json().catch(() => null))?.message : (r.body?.cancel?.(), null);
+      return m && !m.re && m.channel === agentChannel(who) ? m.id : null;
+    } catch {
+      return null;
+    }
+  }
+
   /** A reply in the review's thread (when it has one), mentioning `to` (logins other than the writer's). */
   async reply(ws, who, r, line, to = []) {
     if (!r.thread) return null;
@@ -399,6 +431,7 @@ export class Reviews {
     const rev = revisionOf(body);
     const pr = prUrlOf(body.pr_url);
     const reviewers = reviewersOf(body.reviewers);
+    const askedIn = await this.conversation(ws, me, askedInOf(body.asked_in));
     // A review is of one of the workspace's own repositories: a name nobody listed is a name made up.
     if (!this.one("SELECT 1 AS n FROM repos WHERE name = ?", repo)) throw new Bad("bad_repo", `${repo} is not one of the workspace's repositories: add it first`);
     const now = this.ws.now();
@@ -410,7 +443,7 @@ export class Reviews {
     const head = `Review: ${title} (${repo} ${rev.base}..${short(rev.head)}, ${rev.files.length} files, +${t.added} -${t.removed})`;
     const thread = await this.note(ws, me, { channel: REVIEW_CHANNEL, text: mention ? `${head}\n${mention}` : head, labels: { review: id } });
     this.q(
-      "INSERT INTO reviews (id, repo, title, author, author_agent, reviewers, pr_url, state, channel, thread, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO reviews (id, repo, title, author, author_agent, reviewers, pr_url, state, channel, thread, asked_in, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       id,
       repo,
       title,
@@ -421,6 +454,7 @@ export class Reviews {
       review.initial,
       thread ? REVIEW_CHANNEL : null,
       thread,
+      askedIn,
       now,
       now,
     );
@@ -434,9 +468,11 @@ export class Reviews {
     const state = url.searchParams.get("state");
     if (state && state !== "all" && !STATES.has(state)) throw new Bad("bad_state", "state is open, changes_requested, approved, closed or all");
     const needs = url.searchParams.get("needs");
+    const askedIn = url.searchParams.get("asked_in");
     if (needs && needs !== "me") throw new Bad("bad_needs", "needs is me");
     const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit")) || 50));
     let rows = state && state !== "all" ? this.q("SELECT * FROM reviews WHERE state = ? ORDER BY updated_at DESC, id", state) : this.q("SELECT * FROM reviews ORDER BY updated_at DESC, id");
+    if (askedIn) rows = rows.filter((r) => r.asked_in === askedIn);
     if (needs) rows = rows.filter((r) => this.needs(r, me));
     return json({ reviews: rows.slice(0, limit).map((r) => this.summary(r, me)), more: rows.length > limit });
   }
@@ -608,7 +644,7 @@ export class Reviews {
     if (message.length > TEXT_MAX) return fail(413, "too_large", `the comments make a message over ${TEXT_MAX} characters: send fewer at once`);
     const board = this.boardAs(ws, me);
     if (!board) return fail(501, "board_unavailable", "this server runs no board for this workspace to message the agent on");
-    const posted = await board("POST", "/messages", { channel: agentChannel(agent), text: message, labels: { review: r.id } });
+    const posted = await board("POST", "/messages", { ...(r.asked_in ? { re: r.asked_in } : { channel: agentChannel(agent) }), text: message, labels: { review: r.id } });
     if (!posted.ok) {
       const why = await posted.json().catch(() => null);
       return fail(posted.status === 401 || posted.status === 403 || posted.status === 404 ? 403 : 502, "not_allowed", why?.error?.message ?? "the board did not take the message");
@@ -616,7 +652,7 @@ export class Reviews {
     const m = (await posted.json().catch(() => null))?.message ?? null;
     const now = this.ws.now();
     this.q(`UPDATE review_comments SET sent_at = ? WHERE review_id = ? AND id IN (${ids.map(() => "?").join(",")})`, now, id, ...ids);
-    return json({ ok: true, agent: agent.id, channel: agentChannel(agent), message: m?.id ?? null, comments: rows.map((c) => c.id) }, 201);
+    return json({ ok: true, agent: agent.id, channel: m?.channel ?? agentChannel(agent), message: m?.id ?? null, comments: rows.map((c) => c.id) }, 201);
   }
 
   async route_(url, parts, method, body, meId, ws) {

@@ -12,7 +12,7 @@ import { lineOf } from '@/connectors.ts';
 import { CONNECTORS, MANAGE } from '@/copy.ts';
 import { toggled } from '@/form-fields.ts';
 import { timingOf, webhookState, wordsOf } from '@/manage.ts';
-import { managePath } from '@/places.ts';
+import { managePath, youPath } from '@/places.ts';
 import { ago, until } from '@/view.ts';
 import { AccountsOf } from './AccountsOf.tsx';
 import { useApp } from './AppContext.tsx';
@@ -205,7 +205,7 @@ export function ManageApp({ integration, app: id }: { integration: string; app: 
   const app = changed ?? read.data;
   if (app === null)
     return (
-      <Screen title={CONNECTORS.accountTitle} back="/settings" deep testID="manage-app">
+      <Screen title={CONNECTORS.accountTitle} back={youPath('connectors')} deep testID="manage-app">
         <Unread read={read} testID="manage-app-read" />
       </Screen>
     );
@@ -216,7 +216,7 @@ export function ManageApp({ integration, app: id }: { integration: string; app: 
   const missing = !!listed && !!at && ['connect', 'ask'].includes(lineOf(listed, at.canManage).is);
   const part: Part = { integration, app, onChanged: setChanged };
   return (
-    <Screen title={app.name} back="/settings" deep testID="manage-app">
+    <Screen title={app.name} back={youPath('connectors')} deep testID="manage-app">
       <Page narrow>
         {at === null && there.error ? <Section title={CONNECTORS.account}><Unshown again={there.again} /></Section> : null}
         {missing ? account : null}
@@ -243,7 +243,7 @@ export function ManageApp({ integration, app: id }: { integration: string; app: 
             testID="manage-remove"
             onConfirm={async () => {
               await api.removeApp(integration, app.id);
-              navigate('/settings', { replace: true });
+              navigate(youPath('connectors'), { replace: true });
             }}
           />
         ) : null}

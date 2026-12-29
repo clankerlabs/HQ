@@ -12,6 +12,7 @@ import { FIRST_STEPS, SETTINGS } from '@/copy.ts';
 import { oneOf } from '@/connectors.ts';
 import { allDone, firstSteps, type StepId } from '@/first-steps.ts';
 import { notifyState } from '@/notify-state.ts';
+import { codeOf } from '@/run-workflow.ts';
 import { useApp } from '@/app/AppContext.tsx';
 import { OneConnector } from '@/app/Connectors.tsx';
 import { enableNotifications, mustInstall, notificationPermission } from '@/app/hooks.ts';
@@ -55,7 +56,8 @@ function Steps() {
   const { state, sidebar } = useChat();
   const [chosen, setChosen] = useState<StepId | null>(null);
   const read = useRead(async () => {
-    const name = ownAppOf(await api.link());
+    // A server with no connectors has nothing to connect, which is an answer; another failure is not.
+    const name = ownAppOf(await api.link().catch((e: unknown) => (codeOf(e) === 'not_configured' ? null : Promise.reject(e))));
     return { name, at: name ? await api.integration(name) : null };
   }, [api]);
   const mine = sidebar.myAgents[0];

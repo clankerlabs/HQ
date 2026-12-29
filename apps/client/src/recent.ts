@@ -1,5 +1,5 @@
-// src/recent.ts -- what I asked my agents lately, for Home: each thread as one line, with where it stands in one word.
-// Plain TypeScript (chat-store.test.ts).
+// src/recent.ts -- what my agents were asked, by me or by a teammate: each conversation as one line, with where it stands in one word.
+// Plain TypeScript (chat-store.test.ts); src/home-list.ts puts them in Home's list.
 
 import * as store from './chat-store.ts';
 import type { ChatState, RunCardState } from './chat-store.ts';
@@ -13,24 +13,44 @@ export interface Recent {
   title: string;
   agent: string;
   standing: Standing;
+  /** What the agent does at the moment, in its own words, while it works. */
+  doing: string | null;
+  /** When the answer that stands there began; the conversation's last word when there is none. */
+  since: number;
   at: number;
 }
 
-const SHOWN = 5;
+/** What a conversation is called: the first line of what began it, or the file it began with. */
+export const titleOfThread = (root: store.Message): string => firstLine(root.text || '') || (root.attachments?.[0]?.name ?? '');
+
+// The runner writes what it does at the moment under the answer so far, in italics (packages/coordinator/src/agent.mjs).
+const DOING = /(?:^|\n\n)_([^\n]+)…_\s*$/;
+
+/** An answer while it is written: its words, and what the agent does at the moment. */
+export function progressOf(text: string): { said: string; doing: string | null } {
+  const m = DOING.exec(text);
+  return m ? { said: text.slice(0, m.index), doing: m[1] ?? null } : { said: text, doing: null };
+}
 
 /** The newest first; a command (`/new`) is not something asked for. */
-export function recentOf(state: ChatState, agents: readonly string[], now: number = Date.now(), shown = SHOWN): Recent[] {
+export function recentOf(state: ChatState, agents: readonly string[], now: number = Date.now()): Recent[] {
   const needs = new Set(store.waitingAsks(state, now).map((a) => a.message.re));
   const out = agents.flatMap((agent) => {
     const channel = store.agentChannel(agent);
-    return store.threadsOf(state, channel).filter((t) => store.isMine(state, t.root) && !t.root.deleted && !/^\/[a-z]/i.test(t.root.text || '')).map((t): Recent => ({
-      root: t.root.id,
-      channel,
-      title: firstLine(t.root.text || '') || (t.root.attachments?.[0]?.name ?? ''),
-      agent,
-      standing: needs.has(t.root.id) ? 'needs' : t.run ? store.runOf(state, t.run, now).state : 'asked',
-      at: t.at,
-    }));
+    return store.threadsOf(state, channel).filter((t) => !t.root.deleted && !/^\/[a-z]/i.test(t.root.text || '')).map((t): Recent => {
+      const run = t.run ? store.runOf(state, t.run, now) : null;
+      return {
+        root: t.root.id,
+        channel,
+        title: titleOfThread(t.root),
+        agent,
+        // What an agent wrote by itself waits for no answer of an agent's.
+        standing: needs.has(t.root.id) ? 'needs' : run ? run.state : store.isAgent(store.authorOf(t.root)) ? 'done' : 'asked',
+        doing: run?.running ? progressOf(run.text).doing : null,
+        since: t.run ? Date.parse(t.run.createdAt) || t.at : t.at,
+        at: t.at,
+      };
+    });
   });
-  return out.sort((a, b) => b.at - a.at).slice(0, shown);
+  return out.sort((a, b) => b.at - a.at);
 }

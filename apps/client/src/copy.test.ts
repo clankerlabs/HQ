@@ -220,8 +220,8 @@ test('short: no string over 140 characters, no sentence over 25 words, no dash a
   assert.deepEqual(long, []);
 });
 
-test('the four places of the tab bar have their own words', () => {
-  assert.deepEqual(Object.keys(copy.TABS).sort(), ['agents', 'home', 'inbox', 'label', 'work']);
-  const words = [copy.TABS.home, copy.TABS.inbox, copy.TABS.work, copy.TABS.agents, copy.CHAT.settings, copy.REVIEWS.list, copy.TASKS.title, copy.RUNS.title, copy.WORK.history];
-  assert.equal(new Set(words).size, words.length, 'no two places or views share a name');
+test('the three places have their own words', () => {
+  assert.deepEqual(Object.keys(copy.TABS).sort(), ['home', 'label', 'team', 'you']);
+  const words = [copy.TABS.home, copy.TABS.team, copy.TABS.you, copy.TEAM.people, copy.CHAT.channels, copy.TASKS.title, copy.CONNECT.title, copy.RUNS.title, copy.YOURS.agent, copy.HOME.needs, copy.HOME.working, copy.HOME.done];
+  assert.equal(new Set(words).size, words.length, 'no two places or parts share a name');
 });

@@ -302,6 +302,7 @@ export function Message({ m, head, me, onThread, inThread, plain: ours = false, 
           </div>
         ) : null}
         {!m.deleted && plain ? <Files files={m.attachments} /> : null}
+        {m.labels?.copy === 'new' && !m.deleted ? <span className="text-xs text-muted-foreground" data-testid="msg-copy">{CHAT.inCopy}</span> : null}
         {!m.deleted ? <Reactions m={m} actor={state.me && state.me.actor} onReact={(name) => opened(actions).react(m, name).catch(() => {})} /> : null}
         {thread && thread.run ? <ThreadRun run={thread.run} onThread={onThread} /> : null}
         {thread && thread.replies ? (

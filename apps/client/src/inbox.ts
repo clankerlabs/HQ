@@ -11,7 +11,7 @@
 // browser's, per board and thread: chat-store.ts `threadUnread`). Newest first.
 
 import type { Message } from './api.ts';
-import { askSubject } from './ask-text.ts';
+import { askSubject, guestQuestion } from './ask-text.ts';
 import { reviewPath } from './review.ts';
 import type { ReviewSummary } from './review/shared.ts';
 import { boardPath } from './view.ts';
@@ -30,6 +30,8 @@ export interface AskItem {
   readonly agent: string;
   /** What it wants to do, in plain text: read before Allow is tapped. */
   readonly wants: string;
+  /** The teammate whose question it is, when the agent asks whether to answer it. */
+  readonly from: string | null;
   readonly at: number;
   readonly hot: true;
 }
@@ -110,7 +112,7 @@ function boardItems(state: ChatState, now: number = Date.now(), reviews: readonl
   const out: BoardItem[] = [];
   for (const a of waitingAsks(state, now)) {
     const m = a.message;
-    out.push({ kind: a.kind === 'login' ? 'login' : 'ask', id: `ask:${m.id}`, ask: m.id, channel: m.channel, root: m.re || m.id, agent: a.agent, wants: a.kind === 'login' ? '' : askSubject(m.text), at: at(m), hot: true });
+    out.push({ kind: a.kind === 'login' ? 'login' : 'ask', id: `ask:${m.id}`, ask: m.id, channel: m.channel, root: m.re || m.id, agent: a.agent, wants: a.kind === 'login' ? '' : a.from ? guestQuestion(m.text) : askSubject(m.text), from: a.from, at: at(m), hot: true });
   }
   for (const m of Object.values(state.messages)) {
     if (!isRun(m) || m.deleted || m.labels?.run !== 'failed' || !isMyAgents(state, m)) continue;

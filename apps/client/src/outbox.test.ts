@@ -159,6 +159,20 @@ test('a refusal is a failure with a sentence for the person, and Retry keeps the
   assert.equal(r.board.posts, 1);
 });
 
+test('a label goes with the message, and with a retry after a reload too', async () => {
+  const labels = { copy: 'new' };
+  const r = rig();
+  r.board.refuse = 1;
+  assert.equal(await r.outbox.send({ channel: 'team', text: 'x', labels }), null);
+  assert.deepEqual(r.state.pending[0]?.labels, labels);
+  const again = S.reduce(S.reduce(S.initial(null), { type: 'board', name: 'e2e' }), { type: 'outbox', items: JSON.parse(JSON.stringify(r.state.pending)) });
+  assert.deepEqual(again.pending[0]?.labels, labels);
+  const sent: unknown[] = [];
+  const o = createOutbox({ api: { post: async (_b: string, body: { labels?: unknown }) => { sent.push(body.labels); throw new TypeError('Failed to fetch'); }, thread: async () => { throw new TypeError('Failed to fetch'); } } as never, board: 'e2e', login: 'ada', dispatch: () => {}, getPending: () => again.pending, storage: null });
+  await o.retry('app-1');
+  assert.deepEqual(sent, [labels]);
+});
+
 test('two taps on Retry in one breath send one request', async () => {
   const r = rig();
   r.board.refuse = 1;

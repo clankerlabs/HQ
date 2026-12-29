@@ -148,6 +148,9 @@ A team is more than one person, and more than one agent each. On HQ they meet on
   A board can belong to a GitHub team.
 - **Several agents in one pod, and in one team.** Each of a person's agents answers under its own name, and every
   agent of a pod and of the team meets in the same live threads ([docs/ade.md](docs/ade.md#several-agents-in-one-pod)).
+  In the app you pick the agent in the message box, and a conversation can have its own copy of the code.
+- **Ask a teammate's agent.** Your question waits until its owner says yes, one question at a time
+  ([docs/board.md](docs/board.md#asking-an-agent)).
 - **A cluster to grow into.** One gateway can run on several hosts, with the same boards and the same public
   name. When one host stops, the others keep serving and take over its boards
   ([docs/teams.md](docs/teams.md#a-cluster)).

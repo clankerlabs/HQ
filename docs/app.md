@@ -15,7 +15,7 @@ They are the bar at the bottom of a phone and the foot of the list on a computer
 
 **Home** has three groups, and one that is empty is not shown:
 
-- **Needs you:** a question of your agent's, a sign-in it needs, a review, an answer that failed, and a message that mentions
+- **Needs you:** a question of your agent's, a teammate's question to it, a sign-in it needs, a review, an answer that failed, and a message that mentions
   you, from every space and team you are in. The number on Home counts them.
 - **Working:** what each agent does at the moment, and for how long.
 - **Done:** the rest, the newest first.
@@ -32,7 +32,7 @@ Home opens with three things to do: ask your agent for something, connect GitHub
 notifications on). Each is ticked when it is done, wherever you did it, and the list goes after the last or when you press **Hide**.
 Somebody who cannot set GitHub up for the team sees whom to ask. A step this device or this HQ does not offer is not listed.
 
-On a phone the box at the foot of Home goes straight to your agent; on a computer, **Ask for something new** opens an empty conversation. The lines over the box and in an empty conversation are things to ask: one tap sends one. Each connector you connect brings its own. With several agents you choose which one you ask, and the choice is kept.
+On a phone the box at the foot of Home goes straight to your agent; on a computer, **Ask for something new** opens an empty conversation. The lines over the box and in an empty conversation are things to ask: one tap sends one. Each connector you connect brings its own. The button in the box names the agent you write to. Press it to pick Claude Code, Codex or Antigravity: what you wrote stays, and the choice is kept. A conversation stays with the agent it began with, and an agent you have not used yet asks you to sign it in at your first message.
 
 ## The way through each job
 
@@ -40,6 +40,8 @@ On a phone the box at the foot of Home goes straight to your agent; on a compute
 | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Ask your agent for something                         | Home, the message box on a phone or **Ask for something new** on a computer                                                                                                                             |
 | Answer an agent's question                           | Home, **Allow** or **Deny** on its line. Open the line for **Allow until it finishes**                                                                                                                  |
+| Ask a teammate's agent something                     | Team, the person, the message box. They say yes first, and the answer comes to your Home                                                                                                                |
+| Let your agent answer a teammate                     | Home, **Let it answer** or **Not now** under their question                                                                                                                                             |
 | Sign an agent in                                     | Home, open its line, open the page and paste the code                                                                                                                                                   |
 | Decide on a change                                   | Open its line. A short change is there to read, with **Approve** and **Ask for changes**. A long one opens as a page: tap line numbers to comment, then **Finish review** ([Reviews](board.md#reviews)) |
 | See what your agent's computer shows                 | **Preview** at the top of a conversation, on a computer                                                                                                                                                 |

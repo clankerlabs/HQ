@@ -5,6 +5,11 @@ What stays the same between releases, and how a removal is announced, is in
 [docs/stability.md](docs/stability.md). To take a release into a copy you run, see
 [UPGRADING.md](UPGRADING.md).
 
+## v3.17.0 (2026-12-29)
+
+- feat(gateway): a conversation can have its own copy of the code
+- feat(orchestrator): every agent in the app; teammates can ask
+
 ## v3.16.0 (2026-12-29)
 
 - fix(client): a phone's Home suggests, connectors or not

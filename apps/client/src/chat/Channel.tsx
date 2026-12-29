@@ -22,7 +22,7 @@ import { reviewPath } from '@/review.ts';
 import { ReviewCards, useReviewsHere } from '@/review/ReviewCard.tsx';
 import { useApp } from '@/app/AppContext.tsx';
 import { useNarrow } from '@/app/hooks.ts';
-import { useFollow } from '@/app/useAsk.ts';
+import { useFollow, useMyAgent } from '@/app/useAsk.ts';
 import { useRead } from '@/app/useRead.ts';
 import { useSubmit } from '@/app/useSubmit.ts';
 import { StatePanel } from '@clankerlabs/common/ui';
@@ -30,7 +30,6 @@ import { opened, useChat } from './ChatProvider.tsx';
 import { Composer } from './Composer.tsx';
 import { Suggestions } from './Suggestions.tsx';
 import { messageOf } from './failure.ts';
-import { AgentPick } from './Home.tsx';
 import { Message, Pending } from './Message.tsx';
 import { DayDivider, Timeline } from './Timeline.tsx';
 import { Who } from './Identity.tsx';
@@ -87,7 +86,9 @@ function Header({ channel, onBack }: { channel: string; onBack: (() => void) | n
 
 /** Where a conversation with my agent begins. What is sent opens as the conversation it is. */
 function NewConversation({ channel, agent, onBack }: { channel: string; agent: string; onBack: (() => void) | null }) {
-  const { state, me } = useChat();
+  const { state, me, board } = useChat();
+  const { navigate } = useApp();
+  const { all, choose } = useMyAgent();
   const follow = useFollow();
   const pending = store.pendingIn(state, channel, null);
   const name = store.nameOf(state, agent);
@@ -107,14 +108,13 @@ function NewConversation({ channel, agent, onBack }: { channel: string; agent: s
         ) : (
           <div className="m-auto flex w-full flex-col items-center gap-3 px-6 py-8 text-center" data-testid="channel-empty">
             <h1 className="text-xl font-semibold" data-testid="channel-title">{HOME.start}</h1>
-            <AgentPick />
             {/* Only what keeps it from answering is said of it. */}
             {auth === 'needed' ? <p className="text-sm text-warning" data-testid="channel-signin">{CHAT.signInHint}</p> : status === 'offline' ? <p className="text-sm text-muted-foreground" data-testid="channel-status">{CHAT.agentOffline(name)}</p> : null}
             {me ? <Suggestions agent={agent} /> : null}
           </div>
         )}
       </div>
-      <Composer channel={channel} placeholder={HOME.ask(name)} autoFocus={!onBack} onSent={(sent) => follow(channel, sent)} />
+      <Composer channel={channel} placeholder={HOME.what} autoFocus={!onBack} onSent={(sent) => follow(channel, sent)} pick={choose ? { agents: all, choose: (id) => { choose(id); navigate(boardTo(board, { channel: store.agentChannel(id) }), { replace: true }); } } : null} />
     </div>
   );
 }
@@ -141,7 +141,8 @@ function Conversation({ channel, id }: { channel: string; id: string }) {
   const first = state.messages[root];
   const latest = store.latestRun(state, root);
   const run = latest ? store.runOf(state, latest) : null;
-  const going = !!run && run.mine && (run.running || run.stopping);
+  // Who asked may stop it too. One that waits for my yes has "Not now".
+  const going = !!run && (run.mine || store.isMine(state, run.asked)) && (run.running || run.stopping) && !run.asks.some((a) => a.from && a.card === 'pending');
   // Back: to Home from a conversation of mine, which the wide list shows anyway; else to the channel it is in.
   const back = mine ? (narrow ? () => navigate(boardTo(board)) : null) : () => navigate(boardTo(board, { channel }), { replace: true });
   if (!list.length) {
@@ -264,7 +265,7 @@ export function Channel({ channel, thread }: { channel: string; thread?: string 
         testID="threads"
         header={
           <div className="flex flex-col items-center gap-2 px-6 py-8 text-center" data-testid={empty ? 'channel-empty' : 'channel-start'}>
-            <p className="max-w-sm text-sm text-muted-foreground">{agent ? CHAT.agentChannelStart(store.nameOf(state, agent)) : CHAT.emptyChannel(title)}</p>
+            <p className="max-w-sm text-sm text-muted-foreground">{agent ? CHAT.agentChannelStart(store.nameOf(state, agent), store.ownerOf(agent)) : CHAT.emptyChannel(title)}</p>
             {empty ? <p className="max-w-sm text-xs text-muted-foreground">{agent ? CHAT.agentChannelHint : CHAT.emptyHint}</p> : null}
           </div>
         }

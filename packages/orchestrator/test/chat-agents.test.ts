@@ -35,18 +35,18 @@ const base = (): Json =>
   ) as Json;
 
 /** The shipped example with `agents.chat` replaced (`undefined` leaves the key out). */
-function withChat(chat: unknown) {
+function withChat(chat: unknown, more: Json = {}) {
   const dc = base();
   const rep = (dc.customizations as { orchestrator: Json }).orchestrator;
-  const agents = { ...(rep.agents as Json) };
+  const agents = { ...(rep.agents as Json), ...more };
   if (chat === undefined) delete agents.chat;
   else agents.chat = chat;
   rep.agents = agents;
   return readDevcontainer(dc, OPTS);
 }
 
-function chatOf(chat: unknown) {
-  const r = withChat(chat);
+function chatOf(chat: unknown, more: Json = {}) {
+  const r = withChat(chat, more);
   if (!r.ok) throw new Error(r.errors.join("\n"));
   return r.manifest.agents.chat;
 }
@@ -73,19 +73,25 @@ describe("agents.chat.harnesses", () => {
     }
   });
 
-  it("the default is Claude Code alone, with nothing set and with only `listen` set", () => {
-    expect(chatOf(undefined)).toEqual({
+  it("the default is every agent the container sets up, each in worktrees of its own after the first", () => {
+    const all = {
       enabled: true,
-      harnesses: ["claude"],
+      harnesses: ["claude", "codex", "antigravity"],
       listen: "owner",
-      worktrees: false,
-    });
+      worktrees: true,
+    };
+    expect(chatOf(undefined)).toEqual(all);
     expect(chatOf({ listen: "workspace" })).toEqual({
-      enabled: true,
-      harnesses: ["claude"],
+      ...all,
       listen: "workspace",
-      worktrees: false,
     });
+    expect(chatOf(undefined, { codex: false }).harnesses).toEqual([
+      "claude",
+      "antigravity",
+    ]);
+    expect(
+      chatOf(undefined, { codex: false, antigravity: false }).harnesses,
+    ).toEqual(["claude"]);
   });
 
   it("`harness` is the shorthand for a list of one, and the resolved manifest does not carry it", () => {
@@ -127,16 +133,16 @@ describe("agents.chat.harnesses", () => {
       enabled: false,
       harnesses: ["codex"],
       listen: "owner",
-      worktrees: false,
+      worktrees: true,
     });
     expect(withChat({ harnesses: ["codex"], threads: 4 }).ok).toBe(false);
   });
 });
 
 describe("agents.chat.worktrees", () => {
-  it("is off unless it is asked for: every agent works in the pod's checkout, as before", () => {
-    expect(chatOf(undefined).worktrees).toBe(false);
-    expect(chatOf({ harnesses: ["claude", "codex"] }).worktrees).toBe(false);
+  it("is on unless it is turned off", () => {
+    expect(chatOf(undefined).worktrees).toBe(true);
+    expect(chatOf({ harnesses: ["claude", "codex"] }).worktrees).toBe(true);
     expect(
       chatOf({ harnesses: ["claude", "codex"], worktrees: false }).worktrees,
     ).toBe(false);
@@ -184,12 +190,12 @@ describe("agents.chat.worktrees", () => {
     };
     expect(chat.properties.worktrees).toMatchObject({
       type: "boolean",
-      default: false,
+      default: true,
     });
     expect(chat.default).toEqual({
       enabled: true,
       listen: "owner",
-      worktrees: false,
+      worktrees: true,
     });
   });
 });

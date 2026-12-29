@@ -27,6 +27,21 @@ the engine, the image sources, the actions) are the ones a release changes. Keep
 `.devcontainer/`, `orchestrator.config.ts`) out of the orchestrator's directories so a merge never
 has to touch them.
 
+## 3.17.0: every agent in the app, and asking a teammate's agent
+
+- **A pod answers with Claude Code, Codex and the Antigravity CLI from the start.** The two new ones ask for a sign-in at your
+  first message to them. Each waiting agent takes about 50 MB of memory. To keep one agent, set
+  `"agents": { "chat": { "harnesses": ["claude"] } }` in the dev-container file and provision the pod again.
+- **Each agent after the first works in git worktrees of its own**, unless `agents.chat.worktrees` is `false`.
+- **An agent's name no longer depends on how many there are.** Claude Code is always `<login>.<label>`, Codex `<label>-codex` and
+  Antigravity `<label>-agy`. If your file listed several, Claude Code loses its `-claude` suffix; if it listed only Codex or
+  only Antigravity, that agent gains its suffix. The conversations you had with an agent that changes its name stay on the
+  board, where the app's search finds them, and new ones begin under the new name.
+- **A conversation can work in a new copy of the code.** Choose **New copy** in the message box, and two conversations with the same
+  agent no longer edit the same files. The main copy stays the default, and it is what your dev server shows.
+- **A teammate's question to your agent now asks you first** instead of being ignored: **Let it answer** or **Not now** on your Home. Nothing
+  runs before your yes, and the card says what the agent can use. `listen: "workspace"` works as before.
+
 ## 3.16.0: a simpler web app
 
 Nothing in your files has to change. The new app and the gateway belong together, so move both to this release.

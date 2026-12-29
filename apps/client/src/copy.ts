@@ -100,6 +100,14 @@ const LOGIN = {
   signInAgain: 'Sign in again',
 };
 
+// How a teammate's question treats the owner's connectors (packages/coordinator/src/agent.mjs, `guestEnv`). Antigravity has no
+// switch that leaves out what its owner installed in it.
+const GUEST_USES: Record<string, string> = {
+  claude: ', without your connectors here or in Claude',
+  codex: ', without your connectors here or in ChatGPT',
+  antigravity: ', and can use the plugins you installed in it',
+};
+
 // The board.  Sentences a person reads; functions where a name goes in.
 const CHAT = {
   channels: 'Channels',
@@ -144,7 +152,7 @@ const CHAT = {
   opening: 'Opening',
   emptyChannel: (title: string) => `This is the start of ${title}.`,
   emptyHint: 'Write a message to start. Type @ and an agent’s name to ask it for something.',
-  agentChannelStart: (name: string) => `Whatever you write here goes to ${name}.`,
+  agentChannelStart: (name: string, owner: string) => `Whatever you write here goes to ${name}, which answers once ${owner} says yes.`,
   agentChannelHint: 'Each message starts a thread. Reply in the thread to go on with the same subject.',
   composer: (title: string) => `Write in ${title}`,
   composerAgent: (name: string) => `Ask ${name}`,
@@ -192,6 +200,15 @@ const CHAT = {
   allowSession: 'Allow until it finishes',
   deny: 'Deny',
   waitingFor: (owner: string) => `Waiting for ${owner} to answer.`,
+  // a teammate's question to my agent
+  guestAsks: (who: string, agent: string) => `${who} asks ${agent}`,
+  // What a yes lets the agent use, by coding agent: only what is known of it is promised.
+  guestNote: (agent: string, harness: string | null) => `${agent} reads the code on your computer to answer${GUEST_USES[harness ?? ''] ?? ''}.`,
+  letAnswer: 'Let it answer',
+  inCopy: 'In a new copy of the code',
+  notNow: 'Not now',
+  waitingForYes: (owner: string) => `Waiting for ${owner} to say yes`,
+  agentOf: (agent: string, owner: string) => `${owner}’s ${agent}`,
   signInHead: 'Sign-in needed',
   signInHeadFor: (agent: string) => `Sign-in needed: ${agent}`,
   signInState: { sent: 'Signing in…', done: 'Signed in', failed: 'Sign-in failed', cancel: 'Not signed in', expired: 'Sign-in expired' },
@@ -910,8 +927,11 @@ const HOME = {
   more: 'Show more',
   asked: 'Sent',
   ask: (agent: string) => `Ask ${agent}`,
+  what: 'Describe what you want',
   askNew: 'Ask for something new',
   pick: 'Which agent to ask',
+  copy: 'Which copy of the code to work on',
+  copies: { main: 'Main copy', own: (agent: string) => `${agent}’s copy`, new: 'New copy' },
   start: 'What should I work on?',
   review: (by: string | null) => (by ? `${by} asks for a review` : 'Ready to review'),
   mentioned: (by: string) => `${by} mentioned you`,

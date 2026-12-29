@@ -48,6 +48,8 @@ export interface AgentRow {
   state: AgentState;
   auth: string;
   harness: string | null;
+  /** The code a conversation with it works on unless it asks for a new copy: the main one or the agent's own; null when it can make no copy. */
+  copies: 'main' | 'own' | null;
   task: string;
   pod: { project?: string } | null;
   card: { name?: string; description?: string; iconUrl?: string; version?: string } | null;
@@ -84,6 +86,7 @@ export interface PendingPost {
   re: string | null;
   text: string;
   readonly attachments: readonly Attachment[];
+  readonly labels?: Labels;
   createdAt: string;
   state: OutboxState;
   failed: string | null;
@@ -142,6 +145,8 @@ export interface AskView {
   known: boolean;
   owner: string;
   agent: string;
+  /** The teammate whose question this is, when it asks whether to answer it. */
+  from: string | null;
   provider: string | null;
   providerName: string | null;
   secretWanted: boolean;
@@ -186,7 +191,7 @@ export type Action =
   | { type: 'page'; messages?: Views | null }
   | { type: 'thread'; message?: Message | null; replies?: Views | null; full?: boolean }
   | { type: 'olderReplies'; root: string; replies?: Views | null; complete?: boolean }
-  | { type: 'sending'; board?: string | null; key: string; channel: string; re?: string | null; text: string; attachments?: readonly Attachment[]; now: number }
+  | { type: 'sending'; board?: string | null; key: string; channel: string; re?: string | null; text: string; attachments?: readonly Attachment[]; labels?: Labels; now: number }
   | { type: 'sent'; board?: string | null; key: string | null; message: Message }
   | { type: 'sendRefused'; board?: string | null; key: string; error?: string | null }
   | { type: 'sendLost'; board?: string | null; key: string }
@@ -205,8 +210,10 @@ export type Action =
 /** What a run's message says before the answer has a first word (the runner's own constant). */
 const WORKING = '_working…_';
 const PRINCIPAL = 'gateway:user:';
-// A question nobody answered in this long is dead: its agent stopped waiting.
+// A question nobody answered in this long is dead: its agent stopped waiting. A teammate's question
+// (label `ask.from`: who asks) waits for a day (packages/coordinator/src/agent.mjs GUEST_WAIT_MS).
 const ASK_FRESH_MS = 60 * 60 * 1000;
+const GUEST_FRESH_MS = 25 * 60 * 60 * 1000;
 // A run the board calls working, whose agent is offline, is "not responding" after this long (a blip
 // of the agent's connection is not a dead agent); one whose agent is there but silent, after this.
 const RUN_GONE_MS = 90 * 1000;
@@ -405,6 +412,8 @@ const isAttachment = (f: unknown): f is Attachment => !!f && typeof f === 'objec
 
 // A pending post as storage gave it back: only what a post is made of, and never "in flight" (the
 // request that was is gone with the page).
+const isLabels = (v: unknown): v is Labels => !!v && typeof v === 'object' && Object.values(v).every((x) => typeof x === 'string');
+
 function restored(value: unknown): PendingPost | null {
   if (!value || typeof value !== 'object') return null;
   const raw = value as Record<string, unknown>; // storage's own words: every field is checked below
@@ -415,6 +424,7 @@ function restored(value: unknown): PendingPost | null {
     re: typeof raw.re === 'string' && raw.re ? raw.re : null,
     text: typeof raw.text === 'string' ? raw.text : '',
     attachments: Array.isArray(raw.attachments) ? raw.attachments.filter(isAttachment) : [],
+    ...(isLabels(raw.labels) ? { labels: raw.labels } : {}),
     createdAt: typeof raw.createdAt === 'string' && Number.isFinite(Date.parse(raw.createdAt)) ? raw.createdAt : new Date(0).toISOString(),
     state: raw.state === 'failed' ? 'failed' : 'unknown',
     failed: raw.state === 'failed' && typeof raw.failed === 'string' ? raw.failed : null,
@@ -505,6 +515,7 @@ function agentRow(a: WorkspaceAgent): AgentRow {
     state: !a.online ? 'offline' : info.working ? 'working' : 'active',
     auth: info.auth || 'unknown',
     harness: info.harness || null,
+    copies: info.copies || null,
     task: info.task || '',
     pod: info.pod || null,
     card: a.card || null,
@@ -636,7 +647,7 @@ function reduce(state: ChatState, a: Action): ChatState {
       if (otherBoard(state, a)) return state;
       const known = state.pending.find((p) => p.key === a.key);
       if (known) return moved(state, a.key, 'retry', { failed: null, tries: known.tries + 1 });
-      const post: PendingPost = { key: a.key, channel: a.channel, re: a.re || null, text: a.text, attachments: a.attachments || [], createdAt: new Date(a.now).toISOString(), state: 'sending', failed: null, tries: 0 };
+      const post: PendingPost = { key: a.key, channel: a.channel, re: a.re || null, text: a.text, attachments: a.attachments || [], ...(a.labels ? { labels: a.labels } : {}), createdAt: new Date(a.now).toISOString(), state: 'sending', failed: null, tries: 0 };
       return Object.assign({}, state, { pending: state.pending.concat(post) });
     }
     case 'sent': {
@@ -779,6 +790,9 @@ function agentState(state: ChatState | null | undefined, id: Id): AgentState {
   return g ? g.state : 'offline';
 }
 
+/** The coding agent an agent of the board is (`claude`, `codex`, `antigravity`), or null when it has not said. */
+const harnessOf = (state: ChatState, id: Id): string | null => agentOf(state, id)?.harness ?? null;
+
 /** Whether a pod's agent is signed in to its harness: ok | needed | signing-in | unknown. */
 function agentAuth(state: ChatState | null | undefined, id: Id): string {
   const g = agentOf(state, id);
@@ -826,6 +840,9 @@ const harnessRank = (g: AgentRow): number => {
   return i < 0 ? HARNESS_ORDER.length : i;
 };
 
+/** The order agents of one person are listed in, whatever they do at the moment. */
+const byHarness = (a: AgentRow, b: AgentRow): number => harnessRank(a) - harnessRank(b) || a.id.localeCompare(b.id);
+
 // The channel list: my agents (each opens its own channel), the channels, and
 // other people's agents' channels apart.
 function sidebar(state: ChatState): SidebarLists {
@@ -833,7 +850,7 @@ function sidebar(state: ChatState): SidebarLists {
   const mine = (id: string): boolean => !!me && ownerOf(id).toLowerCase() === me.toLowerCase();
   const myAgents = Object.values(state.agents)
     .filter((g) => isAgent(g.id) && mine(g.id))
-    .sort((a, b) => podName(a).localeCompare(podName(b)) || harnessRank(a) - harnessRank(b) || a.id.localeCompare(b.id));
+    .sort((a, b) => podName(a).localeCompare(podName(b)) || byHarness(a, b));
   const all = Object.values(state.channels).sort((a, b) => a.path.localeCompare(b.path));
   const channels = all.filter((c) => !c.path.startsWith('agents/'));
   const agentChannels = all.filter((c) => {
@@ -904,6 +921,8 @@ interface RunObs extends RunCardObservation {
   gap: boolean;
 }
 
+const askFresh = (m: Message, now: number): boolean => now - at(m) <= (labelsOf(m)['ask.from'] ? GUEST_FRESH_MS : ASK_FRESH_MS);
+
 function runObs(state: ChatState, m: Message, now: number): RunObs {
   const all = repliesOf(state, m.re);
   const mine = (r: Message): boolean => r.replyTo === m.id && !r.deleted;
@@ -915,7 +934,7 @@ function runObs(state: ChatState, m: Message, now: number): RunObs {
   const stamp = (x: Message): number => Math.max(at(x), x && x.editedAt ? Date.parse(x.editedAt) || 0 : 0);
   const lastActivity = Math.max(stamp(m), ...parts.map(stamp), ...asks.map(stamp));
   // A question that waits for its owner is the agent waiting, not the agent gone.
-  const waiting = asks.some((a) => labelsOf(a).answer === undefined && now - at(a) <= ASK_FRESH_MS);
+  const waiting = asks.some((a) => labelsOf(a).answer === undefined && askFresh(a, now));
   const quiet = label === 'running' && ((offline && now - lastActivity > RUN_GONE_MS) || (!waiting && now - lastActivity > RUN_QUIET_MS));
   const stopping = all.some((r) => mine(r) && isMine(state, r) && labelsOf(r).answer === 'cancel');
   // The parts are numbered from 1: a number missing below the highest is part of the answer not here.
@@ -941,7 +960,7 @@ function askOf(state: ChatState, m: Message, now: number = Date.now()): AskView 
   // Past its window, or its run is over without marking it (the agent was stopped, or is gone).
   const run = m.replyTo ? state.messages[m.replyTo] : null;
   const runState = run && isRun(run) ? runCardState(runObs(state, run, now)) : 'running';
-  const stale = now - at(m) > ASK_FRESH_MS || (runState !== 'running' && runState !== 'stopping');
+  const stale = !askFresh(m, now) || (runState !== 'running' && runState !== 'stopping');
   const card = askCardState({ mine, answer: labels.answer === undefined ? null : labels.answer, posted: posted || handed, stale });
   return {
     id: m.id,
@@ -955,6 +974,7 @@ function askOf(state: ChatState, m: Message, now: number = Date.now()): AskView 
     known,
     owner: ownerOf(authorOf(m)),
     agent: authorOf(m),
+    from: labels['ask.from'] ? handleOfActor(labels['ask.from']) : null,
     // a sign-in: what a stranger's question says is never offered as a link or a field
     provider: labels['login.provider'] || null,
     providerName: harnessName(labels['login.provider']),
@@ -1121,6 +1141,7 @@ export {
   agentOf,
   nameOf,
   harnessName,
+  harnessOf,
   whoseOf,
   cardOf,
   agentState,
@@ -1154,5 +1175,6 @@ export {
   threadUnread,
   pendingIn,
   waitingAsks,
+  byHarness,
   at,
 };

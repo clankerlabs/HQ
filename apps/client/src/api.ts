@@ -194,7 +194,7 @@ export interface StateRepo {
 export interface WorkspaceAgent {
   id: string;
   online?: boolean;
-  info?: { working?: boolean; auth?: string; harness?: string | null; task?: string; pod?: { project?: string } | null };
+  info?: { working?: boolean; auth?: string; harness?: string | null; task?: string; copies?: 'main' | 'own' | null; pod?: { project?: string } | null };
   card?: { name?: string; description?: string; iconUrl?: string; version?: string } | null;
   last_seen?: number | string | null;
   repos?: Record<string, AgentCheckout | undefined> | null;

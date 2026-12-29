@@ -6,7 +6,7 @@
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { addChip, chipEvent, clearChips, forgetChipMemory, getChips, readyAttachments, subscribeChips, type Chip, type NewChip } from './chips.ts';
+import { addChip, chipEvent, clearChips, forgetChipMemory, getChips, moveChips, readyAttachments, subscribeChips, type Chip, type NewChip } from './chips.ts';
 import type { Attachment } from './api.ts';
 
 function fakeStorage() {
@@ -119,4 +119,11 @@ test('storage that refuses is survived: the page still remembers', () => {
   addChip('k', chip('a'));
   chipEvent('k', 'a', 'uploaded', { file: file('f1') });
   assert.deepEqual(readyAttachments('k').map((f) => f.id), ['f1']);
+});
+
+test('a message that changes hands takes its files along, and leaves none behind', () => {
+  addChip('from', chip('a'));
+  addChip('to', chip('b'));
+  moveChips('from', 'to');
+  assert.deepEqual([getChips('from').map((c) => c.key), getChips('to').map((c) => c.key)], [[], ['b', 'a']]);
 });

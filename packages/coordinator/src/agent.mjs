@@ -3,8 +3,9 @@
 // It follows the board's event feed as `<login>.<label>` (to the board: its owner's
 // principal with the profile `<label>`) and answers the messages addressed to it: one that
 // mentions its handle, or any message in its own channel (`agents/<handle>`). By default
-// only its owner, and their own agents, may ask it; `--listen workspace` lets everyone on
-// the board. Each such message becomes a turn of a coding agent (Claude Code, Codex, Antigravity)
+// only its owner, and their own agents, may ask it; another PERSON's question is put to the owner first,
+// under the run, and is answered only after their yes (a yes is for that one question). `--listen workspace`
+// lets everyone on the board ask with no yes. Each such message becomes a turn of a coding agent (Claude Code, Codex, Antigravity)
 // driven over the Agent Client Protocol: the adapter (`claude-agent-acp`, `codex-acp`; the
 // Antigravity CLI is its own, `agy acp`) is a
 // child process in its own process group, talking newline-delimited JSON-RPC on
@@ -12,7 +13,7 @@
 // turn at a time per thread; a few threads at once.
 //
 // SEVERAL AGENTS OF ONE POD (Claude Code, Codex and the Antigravity CLI side by side) are several
-// processes of this runner, each its own identity (`<login>.<label>-claude`, `-codex`, `-agy`), with its
+// processes of this runner, each its own identity (`<login>.<label>`, `<label>-codex`, `<label>-agy`), with its
 // own token, handle, channel, saved sessions (the state file is named for the identity), sign-in card and
 // login code. They share nothing but the working directory. A message is answered by the agent it
 // is addressed to and by no other: one that mentions a handle, or is written in a channel that is that
@@ -47,6 +48,7 @@
 // turn runs again, once.
 
 import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, renameSync } from "node:fs";
 import { accessSync, constants as FS, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -110,6 +112,17 @@ const GO_ON = [
   { optionId: "go-on", kind: "allow_once", name: "Keep going" },
   { optionId: "stop", kind: "reject_once", name: "Stop here" },
 ];
+/**
+ * A teammate's question (`isGuest`) waits for the owner's yes under its own run, a day at most, before anything
+ * is opened. It holds none of the runner's places meanwhile. There is no "always": each question is asked about.
+ */
+const GUEST_WAIT_MS = 24 * 60 * 60 * 1000;
+const LET_IT_ANSWER = [
+  { optionId: "answer", kind: "allow_once", name: "Let it answer" },
+  { optionId: "not-now", kind: "reject_once", name: "Not now" },
+];
+/** What stands between the thread and the teammate in the key of a teammate's session. */
+const GUEST_KEY = "#guest:";
 const CHAIN_STOPPED = `stopped after ${MAX_HOPS} turns in a row between agents: write to me to go on`;
 /** What the board says of a run that was running when its runner died. */
 const INTERRUPTED = "interrupted: the agent restarted";
@@ -269,6 +282,11 @@ export const isAuthRequired = (e) => e?.code === AUTH_REQUIRED || /authenticatio
 //     owner's place, so a session is moved (and `INITIAL_AGENT_MODE` asks the adapter to open in the
 //     right one to begin with).
 //   - the Antigravity CLI `default`: it asks; its other modes accept edits or only plan.
+// `guestMode` is the mode of a teammate's session where that mode edits files without asking: Codex's
+// `read-only` asks its owner before any edit, so a question somebody else wrote changes nothing by itself.
+// `guestEnv` is what leaves out the connectors of the account the agent is signed in with (claude.ai's, and
+// ChatGPT's, which Codex calls apps and has on by default). The Antigravity CLI
+// has no switch for one session: the plugins its owner installed in it stay, and the app says so before the yes.
 // So "the owner answers" means: every question an agent RAISES is answered by its owner in person
 // or not at all. Which actions an agent raises a question for is the agent's rule in that mode.
 //
@@ -281,8 +299,8 @@ export const isAuthRequired = (e) => e?.code === AUTH_REQUIRED || /authenticatio
 //     turns that off, so the entry handed over (with the label) is the one that is configured.
 //   - the Antigravity CLI is a program whose code is not read here; it is handed the same entry.
 const HARNESSES = {
-  claude: { name: "Claude Code", command: "claude-agent-acp", args: [], mode: "default" },
-  codex: { name: "Codex", command: "codex-acp", args: [], mode: "workspace-write", env: { INITIAL_AGENT_MODE: "workspace-write", DISABLE_MCP_CONFIG_FILTERING: "true" } },
+  claude: { name: "Claude Code", command: "claude-agent-acp", args: [], mode: "default", guestEnv: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" } },
+  codex: { name: "Codex", command: "codex-acp", args: [], mode: "workspace-write", guestMode: "read-only", guestEnv: { CODEX_CONFIG: JSON.stringify({ features: { apps: false } }) }, env: { INITIAL_AGENT_MODE: "workspace-write", DISABLE_MCP_CONFIG_FILTERING: "true" } },
   antigravity: { name: "Antigravity", command: "agy", args: ["acp"], mode: "default", env: { AGY_CLI_DISABLE_AUTO_UPDATE: "true" } },
 };
 
@@ -656,6 +674,17 @@ export function addressedTo(m, me) {
   return me.listen === "workspace" || (by.principal === me.principal && !isFrontendProfile(by.profile));
 }
 
+/**
+ * Is board message `m` a question from another PERSON to an agent that listens to its owner alone? It would be
+ * addressed to the agent were it open to everyone, and is written by someone else in person: another
+ * person's agent, a hook and a board frontend (all of them profiles) never are. `agent run` puts it to the
+ * owner; `mcp --channel` (a session the owner is in) does not hear it.
+ */
+export function isGuest(m, me) {
+  const by = m?.by ?? {};
+  return me.listen !== "workspace" && !by.profile && !!by.principal && by.principal !== me.principal && addressedTo(m, { ...me, listen: "workspace" });
+}
+
 /** Who the board says the agent of `client` is: its actor, its owner's principal, its handle and its own channel. */
 export async function boardSelf(client) {
   const who = await client.board("GET", "/me");
@@ -680,14 +709,29 @@ function worktreeBranch(dir) {
   }
 }
 
+/** The client's own command, for what it does in a process of its own (making and removing worktrees). */
+const COORDINATOR = fileURLToPath(new URL("../bin/coordinator.mjs", import.meta.url));
+const COPY_TIMEOUT_MS = 5 * 60_000;
+/** The label of a conversation's first message that asks for a copy of the code of its own. */
+export const COPY = Object.freeze({ label: "copy", own: "new" });
+
+/** The folder a coding agent works in below `cwd`: the pod's HQ when it is one of its directories, else `cwd`. */
+function workDirOf(cwd, hq) {
+  const inside = hq ? path.relative(cwd, hq) : "";
+  return inside && !inside.startsWith("..") && !path.isAbsolute(inside) ? hq : cwd;
+}
+
 export class AgentRunner {
-  constructor({ client, harness = "claude", command, args, cwd = process.cwd(), hq = "", listen = "owner", maxThreads = 2, stateDir, pollWaitMs = 25_000, flushMs = FLUSH_MS, askTimeoutMs = ASK_TIMEOUT_MS, cancelGraceMs = CANCEL_GRACE_MS, beatMs = BEAT_MS, retryMs = 4000, writeRetryMs = 250, authTries = AUTH_TRIES, login, pod = "", podFile, selectCommand = "factory-select", version = "0.0.0", status = null, log = () => {} }) {
+  constructor({ client, harness = "claude", command, args, cwd = process.cwd(), hq = "", listen = "owner", maxThreads = 2, stateDir, pollWaitMs = 25_000, flushMs = FLUSH_MS, askTimeoutMs = ASK_TIMEOUT_MS, guestWaitMs = GUEST_WAIT_MS, cancelGraceMs = CANCEL_GRACE_MS, beatMs = BEAT_MS, retryMs = 4000, writeRetryMs = 250, authTries = AUTH_TRIES, login, pod = "", podFile, selectCommand = "factory-select", version = "0.0.0", status = null, log = () => {} }) {
     this.client = client; // createClient(...) from src/client.mjs
     const h = HARNESSES[harness] ?? HARNESSES.claude;
     this.harness = harness;
     this.agentSpec = { name: h.name, command: command || h.command, args: args ?? h.args };
     // The one mode this agent's sessions are run in (HARNESSES).
     this.requiredMode = h.mode;
+    // The same for a teammate's session.
+    this.guestMode = h.guestMode ?? h.mode;
+    this.guestEnv = h.guestEnv ?? {};
     // What tells the terminal where each thread stands (src/status-osc.mjs): `status({label, app})`
     // answers an emitter, or null when this process has no terminal. Nothing is told without one.
     this.statusFor = status;
@@ -701,7 +745,8 @@ export class AgentRunner {
     // Where the coding agent itself works: the pod's HQ when it is one of the directories of `cwd`
     // (its AGENTS.md, skills and settings are what the agent reads), else `cwd`. `cwd` stays where the pod's
     // repositories are: what is scanned, reported and shared.
-    this.workDir = hq && hq !== cwd && path.relative(cwd, hq) && !path.relative(cwd, hq).startsWith("..") && !path.isAbsolute(path.relative(cwd, hq)) ? hq : cwd;
+    this.workDir = workDirOf(cwd, hq);
+    this.copying = Promise.resolve(); // copies are made and removed one at a time: they share the repositories
     this.pod = pod; // the pod's name (dev-alice), when it runs in one
     // The pod record (readPod) and the switch it offers (images/bin/factory-select).
     this.podFile = podFile;
@@ -731,6 +776,7 @@ export class AgentRunner {
     };
     this.threads = new Map(); // key -> { queue: [], busy, conn, sessionId, idleTimer }
     this.active = 0;
+    this.placeWanted = []; // turns that gave their place up to wait for a yes, have it, and want a place again
     // What this agent asked and waits on: the asking message's id -> an ask { run, kind, machine,
     // state, done(answer), ... } (src/run.machine.mjs ASK / LOGIN_ASK decide what an answer does).
     this.waiting = new Map();
@@ -748,6 +794,7 @@ export class AgentRunner {
     this.beatMs = beatMs;
     this.flushMs = flushMs;
     this.askTimeoutMs = askTimeoutMs;
+    this.guestWaitMs = guestWaitMs;
     this.cancelGraceMs = cancelGraceMs;
     this.stopped = false;
     this.stateDir = stateDir;
@@ -925,7 +972,7 @@ export class AgentRunner {
   async heartbeat(working) {
     const log = this.logOut.splice(0, LOG_PER_BEAT);
     const r = await this.call("POST", `/agents/${encodeURIComponent(this.me)}/heartbeat`, {
-      info: { harness: this.harness, working: !!working, task: working ? this.doing || "answering on the board" : "", auth: this.auth, pod: this.podInfo },
+      info: { harness: this.harness, working: !!working, task: working ? this.doing || "answering on the board" : "", auth: this.auth, pod: this.podInfo, copies: this.copies() },
       repos: this.repos,
       log,
     }).catch((e) => ({ ok: false, status: 0, data: { detail: e.message } }));
@@ -955,6 +1002,60 @@ export class AgentRunner {
       this.log(`repository status: ${e.message}`);
     }
     this.podInfo = readPod(this.podFile === undefined ? podRecordPath() : this.podFile);
+  }
+
+  /** What a conversation can work in, for the app: `main` (the pod's checkouts) or `own` (this agent's worktrees), beside a new copy; null when no copy can be made. */
+  copies() {
+    return !this.checkouts().length ? null : this.ownWorktrees().length ? "own" : "main";
+  }
+
+  /** The checkouts a conversation's own copy is made of: the repositories here, or the one repository this is. */
+  checkouts() {
+    const repos = this.repositories().map((r) => path.join(this.cwd, r));
+    return repos.length ? repos : existsSync(path.join(this.cwd, ".git")) ? [this.cwd] : [];
+  }
+
+  /** Where this agent works unless a conversation asked for a copy of its own. */
+  ownPlace() {
+    return { cwd: this.cwd, workDir: this.workDir, branch: `agent/${this.me.slice(this.me.indexOf(".") + 1)}`, copy: null };
+  }
+
+  /**
+   * Where the conversation of a message works: the agent's own place, or, when its first message carries the label
+   * `copy=new`, git worktrees made for it alone (`hq worktree add`, from the trunk). The label on the board is the
+   * record, so a restart finds the same copy again. `onMake` is told when one has to be made.
+   */
+  async placeOf(m, onMake = () => {}) {
+    const root = m.re ? (await this.board("GET", `/messages/${encodeURIComponent(m.re)}`)).message : m;
+    if (root?.labels?.[COPY.label] !== COPY.own) return this.ownPlace();
+    const [first] = this.checkouts();
+    if (!first) throw new Error("there is no git repository here to make a copy of");
+    const label = `${this.me.slice(this.me.indexOf(".") + 1).slice(0, 31)}-${createHash("sha256").update(String(root.id)).digest("hex").slice(0, 8)}`;
+    onMake();
+    // One line for each repository.
+    const made = (await this.worktree(first, ["add", label, ...(first === this.cwd ? [] : ["--all"]), "--json"])).trim().split("\n").map((l) => JSON.parse(l));
+    const cwd = first === this.cwd ? made[0].path : path.dirname(made[0].path);
+    const hq = this.workDir === this.cwd ? "" : path.join(cwd, path.basename(this.workDir));
+    return { cwd, workDir: hq && existsSync(hq) ? hq : cwd, branch: `agent/${label}`, copy: label };
+  }
+
+  /** `hq worktree <args>` in a process of its own (it fetches), after the one before it. -> what it printed */
+  worktree(cwd, args) {
+    const run = () =>
+      new Promise((resolve, reject) => {
+        execFile(process.execPath, [COORDINATOR, "worktree", ...args], { cwd, timeout: COPY_TIMEOUT_MS, maxBuffer: 1 << 20 }, (e, out, err) =>
+          e ? reject(new Error(`the copy of the code: ${redactLine(String(err).trim().split("\n").pop() || e.message)}`)) : resolve(out),
+        );
+      });
+    const done = this.copying.then(run);
+    this.copying = done.catch(() => {});
+    return done;
+  }
+
+  /** Where each repository of a place stands (the agent's own is kept by refreshRepos). */
+  async reposOf(place) {
+    if (!place?.copy) return this.repos;
+    return await this.client.repoStatus(place.cwd, { ownBranch: place.branch });
   }
 
   // A run started or finished, for the workspace's feed (src/work.js): where
@@ -1136,6 +1237,12 @@ export class AgentRunner {
     const held = target ? this.runs.get(target) : null;
     const running = held?.state === "unsettled" ? null : held;
     const answer = inPerson ? answerOf(m) : null;
+    // An answer word from someone else, under a question or a run under way, answers nothing and asks nothing.
+    // But the teammate whose question a run is about may stop it: it is their run.
+    if (!inPerson && !by.profile && (waiting || running) && answerOf(m)) {
+      if (answerOf(m) === "cancel" && running?.guest === by.principal) return this.cancel(target, m.author?.handle ?? by.actor);
+      return;
+    }
     if (waiting || running) {
       if (answer === "cancel") {
         if (waiting && !this.runs.has(waiting.run)) return this.answerAsk(waiting, target, answer, m);
@@ -1157,8 +1264,10 @@ export class AgentRunner {
   // not set each other off.
   // Who may ask is `addressedTo`'s rule. (A permission answer is stricter still: the owner in person only, `handle`.)
   consider(m) {
-    if (!addressedTo(m, { actor: this.actor, principal: this.principal, handle: this.boardHandle, home: this.home, listen: this.listen })) return;
-    return this.enqueue({ message: m });
+    const me = { actor: this.actor, principal: this.principal, handle: this.boardHandle, home: this.home, listen: this.listen };
+    if (addressedTo(m, me)) return this.enqueue({ message: m, guest: null });
+    // A teammate's question: the owner is asked first (`turn`).
+    if (isGuest(m, me)) return this.enqueue({ message: m, guest: m.by.principal });
   }
 
   // The owner said an answer word to a message that is neither a question being waited on nor a
@@ -1360,9 +1469,11 @@ export class AgentRunner {
     return 1 + hops(last);
   }
 
-  // One session per thread of the board: a reply continues the conversation its thread is.
+  // One session per thread of the board: a reply continues the conversation its thread is. A teammate who asks
+  // in it has a session of their own: what the owner said to theirs is not in it, and neither waits for the other.
   threadKey(d) {
-    return `${d.message.channel}:${d.message.re ?? d.message.id}`;
+    const thread = `${d.message.channel}:${d.message.re ?? d.message.id}`;
+    return d.guest ? `${thread}${GUEST_KEY}${d.guest}` : thread;
   }
 
   /** Queues a message for its thread's turn. The promise ends when the message has been handled. */
@@ -1379,13 +1490,38 @@ export class AgentRunner {
     return done;
   }
 
+  /**
+   * Waits for `answer` (a promise of a yes or a no) without holding a place: other threads go on meanwhile, and
+   * the message counts as handled (its run says where it stands, and the next start ends it if this one dies).
+   * A yes waits for a place again. -> whether it was a yes.
+   */
+  async withoutPlace(d, answer) {
+    d.placed = false;
+    this.active--;
+    d.resolve();
+    this.heartbeat(this.active > 0);
+    this.pump();
+    if (!(await answer)) return false;
+    await new Promise((go) => {
+      this.placeWanted.push(go);
+      this.pump();
+    });
+    d.placed = true;
+    return true;
+  }
+
   pump() {
+    while (this.placeWanted.length && this.active < this.maxThreads) {
+      this.active++;
+      this.placeWanted.shift()();
+    }
     for (const [key, t] of this.threads) {
       if (this.active >= this.maxThreads) return;
       if (t.busy || !t.queue.length) continue;
       t.busy = true;
       this.active++;
       const d = t.queue.shift();
+      d.placed = true;
       const turn = this.turn(key, t, d).then(
         () => d.resolve(),
         (e) => {
@@ -1397,7 +1533,7 @@ export class AgentRunner {
       turn.finally(() => {
         this.turns.delete(turn);
         t.busy = false;
-        this.active--;
+        if (d.placed) this.active--;
         // A run may have committed, pushed or edited: say where things stand.
         // (the run's own end already did, unless it never got that far)
         this.refreshRepos().then(() => this.heartbeat(this.active > 0));
@@ -1494,10 +1630,12 @@ export class AgentRunner {
       return;
     }
     const wrote = Date.parse(m.createdAt ?? "");
-    if (Number.isFinite(wrote) && Date.now() - wrote > STALE_DISPATCH_MS) {
+    // (A teammate's question is put to the owner anyway, who sees what it says: it may be as old as it may wait.)
+    const stale = d.guest ? this.guestWaitMs : STALE_DISPATCH_MS;
+    if (Number.isFinite(wrote) && Date.now() - wrote > stale) {
       // Too old to be answered the way it was asked (the agent was away or busy): say so, so the
       // person who wrote it is not left waiting on silence.
-      this.log(`skipping a message older than ${STALE_DISPATCH_MS / 60000} min (${m.id})`);
+      this.log(`skipping a message older than ${Math.round(stale / 60000)} min (${m.id})`);
       await this.post({ re: m.id, text: SKIPPED, labels: { run: "failed", "run.reason": "skipped", "run.of": m.id }, id: startKey });
       return;
     }
@@ -1532,20 +1670,26 @@ export class AgentRunner {
     // `/select [name]`: which dev container the pod's public name shows,
     // switched through the pod's own factory-select. The runner answers it.
     const select = /^\/select(?:\s+(\S+))?\s*$/i.exec(asked);
-    if (select) {
+    if (select && !d.guest) {
       const r = await this.select(byOwner, select[1]);
       await settle(r.ok ? "done" : "failed", r.text);
       return;
     }
     const startedAt = Date.now();
-    const reposBefore = this.repos;
+    let reposBefore = this.repos;
     let usage = null;
     const steps = [];
     // The workspace's feed is read by everyone in it, and a board's channel may be closed to
     // some of them: the feed says only what kind of place a run happened in.
     const where = m.channel === this.home ? "a direct message" : "a board thread";
-    this.activity({ kind: "run.started", run: runId, where, conversation: null, asked_by: asker });
-    this.heartbeat(true);
+    // (A teammate's question nobody said yes to is no work: the feed never hears of it.)
+    let begun = false;
+    const begin = () => {
+      begun = true;
+      this.activity({ kind: "run.started", run: runId, where, conversation: null, asked_by: asker });
+      this.heartbeat(true);
+    };
+    if (!d.guest) begin();
     let text = "";
     let doing = "";
     // The answer on the board: the run's own message, and one more reply per further part of
@@ -1585,7 +1729,7 @@ export class AgentRunner {
     };
     const timer = setInterval(() => flush(), this.flushMs);
     let wake;
-    const run = { id: runId, state: "queued", conn: null, sessionId: null, cancelled: false, aborted: null, abort: null, asks: 0, card: null, wake: () => wake(), wakeP: new Promise((r) => (wake = r)) };
+    const run = { id: runId, state: "queued", conn: null, sessionId: null, cancelled: false, aborted: null, abort: null, guest: d.guest, asks: 0, card: null, wake: () => wake(), wakeP: new Promise((r) => (wake = r)) };
     // Where this thread stands, for the terminal the runner is in: told after every move.
     const thread = String(m.re ?? m.id);
     run.tell = () => this.tell(thread, run);
@@ -1680,9 +1824,9 @@ export class AgentRunner {
             // The session's mode was read where the connection hears it (open). The turn ends the
             // moment the session leaves the mode it is run in: what it did since may not have been asked.
             // Once the prompt is answered the turn is over: the next one moves the session back.
-            if (t.mode && t.mode.id !== this.requiredMode && !run.aborted && !ctx.answered) {
+            if (t.mode && t.mode.id !== this.modeFor(key) && !run.aborted && !ctx.answered) {
               this.log(`${key}: the agent switched to mode ${t.mode.id}; ending the turn`);
-              abort(`the agent switched to mode "${t.mode.id}"; only "${this.requiredMode}" is run, because in any other mode its questions may never reach its owner`);
+              abort(`the agent switched to mode "${t.mode.id}"; only "${this.modeFor(key)}" is run, because in any other mode its questions may never reach its owner`);
             }
             break;
           case "usage_update":
@@ -1794,9 +1938,11 @@ export class AgentRunner {
       if (landed) finished();
       else step("label_failed");
       this.clearDoing(runId);
+      let reposAfter = this.repos;
       // What the run changed, then the feed's line about it. Neither can keep the line from the feed.
       try {
         await this.refreshRepos(true);
+        reposAfter = await this.reposOf(t.place);
       } catch (e) {
         this.log(`run ${runId}: could not read the repositories: ${e.message}`);
       }
@@ -1804,8 +1950,9 @@ export class AgentRunner {
       let files = [];
       let lines = { added: 0, removed: 0 };
       try {
-        files = await committedFiles(this.cwd, reposBefore, this.repos);
-        lines = await committedLines(this.cwd, reposBefore, this.repos);
+        const at = t.place?.cwd ?? this.cwd;
+        files = await committedFiles(at, reposBefore, reposAfter);
+        lines = await committedLines(at, reposBefore, reposAfter);
       } catch (e) {
         this.log(`run ${runId}: could not tell what it changed: ${e.message}`);
       }
@@ -1823,14 +1970,17 @@ export class AgentRunner {
         usage,
         error: error === undefined || error === null ? error : redactLine(error),
       };
-      if (landed) await this.activity(report);
+      const tell = async () => {
+        if (begun) await this.activity(report);
+      };
+      if (landed) await tell();
       else
         this.unsettled.set(runId, {
           what,
           write,
           landed: async () => {
             finished();
-            await this.activity(report);
+            await tell();
           },
         });
       this.heartbeat(this.active > 1);
@@ -1847,14 +1997,54 @@ export class AgentRunner {
       await this.wrote(`start the count of run ${runId} over`, () => this.labelled(runId, { "run.hops": "0" }));
       return true;
     };
+    // A teammate asks: the owner says yes or no to this one question before anything is opened. -> null for a
+    // yes, else how the run ends.
+    const refusedByOwner = async () => {
+      if (!d.guest) return null;
+      this.log(`${key}: ${asker} asks; waiting for ${owner} to say yes`);
+      const list = optionList(LET_IT_ANSWER).map((o) => `${o.n}. ${o.name}`).join("\n");
+      let said = null;
+      run.asks += 1;
+      run.tell();
+      const yes = await this.withoutPlace(
+        d,
+        this.ask(
+          runId,
+          "permission",
+          `**${cardText(asker, 100)} asks me:** ${clip(redactText(asked), 2000)}\n\n${list}\n\nOnly ${owner} can answer. Reply to this message with the number of your choice (or \`allow\`, \`deny\`).`,
+          this.guestWaitMs,
+          { "ask.from": m.by.actor },
+          LET_IT_ANSWER,
+        ).then(async (asking) => {
+          await this.closeAsk(asking);
+          said = asking.answer;
+          return said?.option?.optionId === "answer";
+        }),
+      ).finally(() => {
+        run.asks -= 1;
+        run.tell();
+      });
+      if (yes) begin();
+      if (yes || run.cancelled) return yes ? null : "";
+      if (this.stopped) return INTERRUPTED;
+      return said ? `${owner} said not now` : `${owner} did not answer in time`;
+    };
     try {
       clearTimeout(t.idleTimer);
+      const no = await refusedByOwner();
+      if (no !== null) return await end("cancelled", no || undefined);
       if (!(await mayGoOn())) return await end("cancelled", run.cancelled ? undefined : CHAIN_STOPPED);
       for (let attempt = 0; ; attempt++) {
         try {
           // Stop (or the runner's own end) is honoured before anything starts, and again after a
           // sign-in: a prompt is never sent for a run that is ending.
           if (run.state === "ending") return await end(run.aborted ? "failed" : "cancelled", run.aborted ?? undefined);
+          if (!t.place) {
+            t.place = d.guest ? this.ownPlace() : await this.placeOf(m, () => (doing = "Making a copy of the code"));
+            doing = "";
+            if (t.place.copy) reposBefore = await this.reposOf(t.place);
+            if (run.state === "ending") return await end(run.aborted ? "failed" : "cancelled", run.aborted ?? undefined);
+          }
           const fresh = !t.conn;
           if (fresh) await this.open(key, t);
           step("session_open");
@@ -1865,10 +2055,10 @@ export class AgentRunner {
           run.conn = t.conn;
           run.sessionId = t.sessionId;
           const files = await this.filesFor(m, asker, t.caps);
-          const prompt = await this.promptFor(m, asked, asker, fresh, files.lines);
+          const prompt = await this.promptFor(m, asked, asker, fresh, files.lines, !!d.guest, t.place);
           // The mode is read again where nothing can come between it and the prompt: the session may
           // have left it while the files and the prompt were made (the open handler keeps `t.mode` current).
-          if (t.mode?.id !== this.requiredMode) await this.ensureMode(key, t);
+          if (t.mode?.id !== this.modeFor(key)) await this.ensureMode(key, t);
           if (run.state === "ending") return await end(run.aborted ? "failed" : "cancelled", run.aborted ?? undefined);
           if (!step("prompt_sent").ok) throw new Error(`the run cannot send its prompt while ${run.state}`);
           ctx.answered = false;
@@ -2082,14 +2272,20 @@ export class AgentRunner {
    * The environment the harness and its login CLI run in: this process's, less what is the pod's
    * own. The agent's label is in it, so a tool the coding agent starts from its own settings (the
    * pod's entry for the board's tool server) acts as this agent and not as another one of the pod.
+   *
+   * A teammate's session (`guest`) gets none of the owner's connected accounts: the credentials the pod's tool
+   * servers read from the environment are blank in it (GATEWAY_AGENT_PRIVATE_ENV names them), and the agent
+   * leaves out the connectors of the account it is signed in with (`guestEnv`).
    */
-  childEnv() {
+  childEnv({ guest = false, place = null } = {}) {
+    const names = guest ? String(process.env.GATEWAY_AGENT_PRIVATE_ENV ?? "").split(",").filter(Boolean) : [];
     return agentEnv(process.env, {
       ...this.harnessEnv,
+      ...(guest ? { ...this.guestEnv, ...Object.fromEntries(names.map((n) => [n, ""])) } : {}),
       ...(this.label ? { FACTORY_GATEWAY_LABEL: this.label } : {}),
       // An agent that works in worktrees of its own runs the board's tools (sync, publish) on them:
       // the workspace root of its tools is the folder that holds them, never the pod's shared checkouts.
-      ...(this.me && this.ownWorktrees(this.repositories()).length ? { GATEWAY_ROOT: this.cwd } : {}),
+      ...(place?.copy ? { GATEWAY_ROOT: place.cwd } : this.me && this.ownWorktrees().length ? { GATEWAY_ROOT: this.cwd } : {}),
     });
   }
 
@@ -2107,8 +2303,14 @@ export class AgentRunner {
 
   /** The servers a thread's session is handed (ACP `mcpServers`): the board's own, as this agent. */
   mcpServers(key) {
-    const thread = key.startsWith(`${this.home}:`) ? key.slice(this.home.length + 1) : "";
+    // A teammate's session opens nothing in the owner's conversation: it is not told which one it is in.
+    const thread = !key.includes(GUEST_KEY) && key.startsWith(`${this.home}:`) ? key.slice(this.home.length + 1) : "";
     return [gatewayServer({ label: this.label, workspace: this.client.options.workspace || "default", server: this.client.options.server, thread })];
+  }
+
+  /** The mode a session is run in: the agent's own, or the one for a teammate's question. */
+  modeFor(key) {
+    return key.includes(GUEST_KEY) ? this.guestMode : this.requiredMode;
   }
 
   /**
@@ -2117,7 +2319,7 @@ export class AgentRunner {
    * be moved, or names no mode at all: it is then not run.
    */
   async ensureMode(key, t, conn = t.conn) {
-    const want = this.requiredMode;
+    const want = this.modeFor(key);
     const from = t.mode;
     if (from?.id === want) return;
     const refused = (why) => new Error(`the agent's session is in mode "${from?.id ?? "unknown"}" and ${why}; only "${want}" is run, because in any other mode its questions may never reach its owner`);
@@ -2174,8 +2376,8 @@ export class AgentRunner {
   async open(key, t) {
     const conn = new AcpConnection({
       ...this.agentSpec,
-      env: this.childEnv(),
-      cwd: this.workDir,
+      env: this.childEnv({ guest: key.includes(GUEST_KEY), place: t.place }),
+      cwd: t.place.workDir,
       onUpdate: (u) => {
         // The mode is the session's, between turns as much as during one: it is read before each turn.
         const x = u?.update;
@@ -2214,7 +2416,7 @@ export class AgentRunner {
       const caps = init?.agentCapabilities ?? {};
       // What a prompt may carry besides text (ACP promptCapabilities): images.
       t.caps = caps.promptCapabilities ?? {};
-      const where = { cwd: this.workDir, mcpServers: this.mcpServers(key) };
+      const where = { cwd: t.place.workDir, mcpServers: this.mcpServers(key) };
       let opened;
       t.created = false;
       if (t.sessionId && caps.loadSession) {
@@ -2266,15 +2468,18 @@ export class AgentRunner {
       t.conn?.kill().catch(() => {});
       t.conn = null;
       this.threads.delete(key);
+      // A copy that holds nothing the trunk lacks is taken away; one that holds work is refused and stays. The next
+      // message in the conversation makes it again.
+      if (t.place?.copy) this.worktree(this.checkouts()[0], ["remove", t.place.copy]).then(() => this.log(`${key}: removed its copy ${t.place.copy}`), (e) => this.log(`${key}: kept its copy (${e.message})`));
     }, IDLE_SESSION_MS);
     t.idleTimer.unref?.();
   }
 
   /** The repositories under the working directory: each child holding a `.git`. */
-  repositories() {
+  repositories(cwd = this.cwd) {
     try {
-      return readdirSync(this.cwd, { withFileTypes: true })
-        .filter((d) => d.isDirectory() && !d.name.startsWith(".") && existsSync(path.join(this.cwd, d.name, ".git")))
+      return readdirSync(cwd, { withFileTypes: true })
+        .filter((d) => d.isDirectory() && !d.name.startsWith(".") && existsSync(path.join(cwd, d.name, ".git")))
         .map((d) => d.name)
         .sort()
         .slice(0, 50);
@@ -2293,7 +2498,7 @@ export class AgentRunner {
     const repos = this.repositories();
     return {
       name: this.agentSpec.name,
-      description: `${this.agentSpec.name}, a coding agent of ${where}. It answers on the board when ${this.listen === "workspace" ? "anyone on it" : owner} mentions it or writes in its channel, and works in ${this.cwd}.`,
+      description: `${this.agentSpec.name}, a coding agent of ${where}. It answers on the board when ${this.listen === "workspace" ? "anyone on it" : owner} mentions it or writes in its channel, and works in ${this.cwd}.${this.listen === "workspace" ? "" : ` A teammate may ask it too: ${owner} says yes to each question first.`}`,
       version: this.version,
       // Who runs this agent and where its docs are: this replica's, handed
       // to the pod as environment; absent, the card simply omits them (this
@@ -2329,26 +2534,28 @@ export class AgentRunner {
 
   /**
    * The repositories under the working directory that are this agent's OWN worktrees: a linked git
-   * worktree on the branch `agent/<its label>` (what `factory-start` makes under `agents.chat.worktrees`).
+   * worktree on the branch `agent/<its label>` (what `factory-start` makes under `agents.chat.worktrees`), or on the
+   * branch of a conversation's own copy.
    */
-  ownWorktrees(repos) {
-    const label = this.me.slice(this.me.indexOf(".") + 1);
-    return repos.filter((r) => worktreeBranch(path.join(this.cwd, r)) === `agent/${label}`);
+  ownWorktrees(place = this.ownPlace()) {
+    return this.repositories(place.cwd).filter((r) => worktreeBranch(path.join(place.cwd, r)) === place.branch);
   }
 
   /** What a new session is told about itself first: facts, so it never guesses. */
-  context() {
+  context(place = this.ownPlace()) {
     const owner = this.me.slice(0, this.me.indexOf("."));
-    const repos = this.repositories();
-    const own = this.ownWorktrees(repos);
+    const repos = this.repositories(place.cwd);
+    const trees = this.ownWorktrees(place);
+    // A copy of one repository is that repository itself, not a folder that holds it.
+    const own = !trees.length && place.copy ? [path.basename(place.cwd)] : trees;
     const lines = [
       `[context] You are ${this.me}, the ${this.agentSpec.name} agent of ${this.pod ? `${owner}'s pod ${this.pod}` : owner}, answering on the team's board.`,
-      this.workDir === this.cwd
-        ? `Your working directory is ${this.cwd}${repos.length ? `, and these repositories are directories in it: ${repos.join(", ")}` : ""}. Work there; do not assume you are inside any one repository unless you cd into it.`
-        : `Your working directory is ${this.workDir}, the pod's HQ: follow its AGENTS.md and use its skills. The pod's repositories are directories of ${this.cwd}${repos.length ? ` (${repos.join(", ")})` : ""}, next to it; cd into one to change it, and read its own AGENTS.md first.`,
+      place.workDir === place.cwd
+        ? `Your working directory is ${place.cwd}${repos.length ? `, and these repositories are directories in it: ${repos.join(", ")}` : ""}. Work there; do not assume you are inside any one repository unless you cd into it.`
+        : `Your working directory is ${place.workDir}, the pod's HQ: follow its AGENTS.md and use its skills. The pod's repositories are directories of ${place.cwd}${repos.length ? ` (${repos.join(", ")})` : ""}, next to it; cd into one to change it, and read its own AGENTS.md first.`,
       ...(own.length
         ? [
-            `${own.join(", ")} ${own.length === 1 ? "is" : "are"} your own git ${own.length === 1 ? "worktree" : "worktrees"}, on the branch agent/${this.me.slice(this.me.indexOf(".") + 1)}: change files there and commit there. To land, rebase on origin/main and push HEAD:main (that branch is yours alone and is never pushed). The pod's own checkouts belong to another agent; leave them as they are.`,
+            `${own.join(", ")} ${own.length === 1 ? "is" : "are"} your own git ${own.length === 1 ? "worktree" : "worktrees"}, on the branch ${place.branch}: change files there and commit there. To land, rebase on origin/main and push HEAD:main (that branch is yours alone and is never pushed). ${place.copy ? "They were made for this conversation alone, without installed packages: install what you need. The other checkouts belong to other conversations" : "The pod's own checkouts belong to another agent"}; leave them as they are.`,
           ]
         : []),
       "Coordination with other agents (the board's threads and tasks, repository heads) goes through the `coordinator` CLI and its `gateway` MCP server. Nothing else coordinates this workspace.",
@@ -2396,10 +2603,16 @@ export class AgentRunner {
 
   // The prompt for a message addressed to this agent: who wrote it, where, and -- when the
   // session is new -- the thread so far, so the agent has the context a person reading it has.
-  async promptFor(m, asked, asker, fresh, fileLines = []) {
+  async promptFor(m, asked, asker, fresh, fileLines = [], guest = false, place = this.ownPlace()) {
     const where = m.channel === this.home ? "your own channel on the board" : `#${m.channel} on the board`;
     const lines = [];
-    if (fresh) lines.push(this.context(), "");
+    if (fresh) lines.push(this.context(place), "");
+    if (guest) {
+      lines.push(
+        `[context] ${asker} is a teammate of ${this.me.split(".")[0]}, whose agent you are, and ${this.me.split(".")[0]} said yes to this one question. Answer it for ${asker}. Change a file, a branch or anything outside this conversation only if the question asks for it.`,
+        "",
+      );
+    }
     lines.push(`[board] ${asker} wrote to you in ${where}:`, "");
     if (asked) lines.push(asked);
     // What they attached, right under what they wrote (it may be all of it).

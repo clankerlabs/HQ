@@ -76,18 +76,23 @@ const joined = (...parts: (string | null | undefined | false)[]): string => part
 /** `thread`: the conversation open beside the list. */
 export function HomeList({ thread }: { thread: string | null }) {
   const { state, sidebar, board, defaultBoard, agentsHere, actions, me } = useChat();
-  const { navigate, go } = useApp();
+  const { api, navigate, go } = useApp();
   const { here, away, now } = useWaiting();
   const { labelled } = useMerged(board);
   const [shown, setShown] = useState(SHOWN);
   const mine = useMemo(() => (agentsHere ? sidebar.myAgents.map((g) => g.id) : []), [agentsHere, sidebar.myAgents]);
   const channels = mine.map(store.agentChannel);
   // Read as a channel is when it is opened; the feed keeps it current.
-  useRead(actions ? () => Promise.all(channels.map((c) => actions.openChannel(c))) : null, [actions, mine.join(' ')]);
-  const list = homeList(here, recentOf(state, mine, now));
+  // What I asked a teammate's agent is mine to follow as well: one read says which of them I wrote to.
+  const asked = useRead(agentsHere && board && me ? async () => [...new Set((await api.threads(board, { by: 'me', limit: 100 })).threads?.map((t) => store.channelAgent(t.message?.channel)).filter((a) => a !== null))] : null, [api, board, agentsHere, me]);
+  const theirs = sidebar.agentChannels.flatMap((c) => store.channelAgent(c.path) ?? []).filter((a) => agentsHere && (asked.data?.includes(a) || state.lists[store.agentChannel(a)]?.loaded));
+  const read = [...channels, ...theirs.map(store.agentChannel)];
+  useRead(actions ? () => Promise.all(read.map((c) => actions.openChannel(c))) : null, [actions, read.join(' ')]);
+  const list = homeList(here, recentOf(state, mine, now, theirs));
   const several = mine.length > 1;
 
-  const nameOf = (agent: string) => (several ? store.nameOf(state, agent) : null);
+  const isMine = (agent: string) => mine.includes(agent);
+  const nameOf = (agent: string) => (!isMine(agent) ? CHAT.agentOf(store.nameOf(state, agent), store.ownerOf(agent)) : several ? store.nameOf(state, agent) : null);
   const conversation = (root: string, agent: string): string => {
     const m = state.messages[root];
     return (m && titleOfThread(m)) || store.nameOf(state, agent);
@@ -95,19 +100,27 @@ export function HomeList({ thread }: { thread: string | null }) {
   const need = (i: InboxItem) => {
     const by = i.kind === 'mention' || i.kind === 'review' ? store.nameOf(state, i.by) : '';
     const root = i.kind === 'review' ? (i.conversation?.root ?? null) : i.root;
-    const title = i.kind === 'review' ? (root && state.messages[root] ? conversation(root, i.by) : i.title) : i.kind === 'mention' ? firstLine(i.text) || by : conversation(i.root, i.agent);
+    const from = i.kind === 'ask' ? i.from : null;
+    const title = from && i.kind === 'ask' ? CHAT.guestAsks(from, store.nameOf(state, i.agent)) : i.kind === 'review' ? (root && state.messages[root] ? conversation(root, i.by) : i.title) : i.kind === 'mention' ? firstLine(i.text) || by : conversation(i.root, i.agent);
     const sub =
       i.kind === 'review'
         ? joined(HOME.review(i.conversation ? null : by), `${plural(i.files, 'file')} +${i.added} −${i.removed}`)
         : i.kind === 'mention'
           ? joined(HOME.mentioned(by), store.titleOf(state, i.channel))
-          : joined(CHAT.inboxKinds[i.kind], nameOf(i.agent), ago(now, i.at));
+          : from
+            ? ago(now, i.at)
+            : joined(CHAT.inboxKinds[i.kind], nameOf(i.agent), ago(now, i.at));
     return (
       <Line key={i.id} testID={`need-${i.id}`} tone="needs" kind={i.kind} title={title} sub={sub} open={!!root && root === thread} onOpen={() => navigate(itemPath(i.kind === 'review' ? defaultBoard : board, i))}>
         {i.kind === 'ask' ? (
           <span className="flex flex-col gap-2 pr-4 pb-3 pl-9">
-            {i.wants ? <code className="line-clamp-6 rounded-(--radius-inline) bg-muted px-2 py-1.5 font-mono text-[13px] break-words whitespace-pre-wrap" data-testid="need-wants">{i.wants}</code> : null}
-            <Decide ask={i.ask} id={`need-${i.id}`} />
+            {from ? (
+              <>
+                <span className="text-sm break-words whitespace-pre-wrap" data-testid="need-question">{i.wants}</span>
+                <span className="text-xs text-muted-foreground">{CHAT.guestNote(store.nameOf(state, i.agent), store.harnessOf(state, i.agent))}</span>
+              </>
+            ) : i.wants ? <code className="line-clamp-6 rounded-(--radius-inline) bg-muted px-2 py-1.5 font-mono text-[13px] break-words whitespace-pre-wrap" data-testid="need-wants">{i.wants}</code> : null}
+            <Decide ask={i.ask} id={`need-${i.id}`} guest={!!from} />
           </span>
         ) : null}
       </Line>
@@ -116,13 +129,13 @@ export function HomeList({ thread }: { thread: string | null }) {
   const line = (r: Recent, tone: Tone) => {
     const by = store.authorOf(state.messages[r.root]);
     const other = by && !store.isAgent(by) && by.toLowerCase() !== String(me || '').toLowerCase() ? by : null;
-    const where = tone === 'working' ? (r.standing === 'running' ? joined(r.doing || CHAT.runState.running, duration(now - r.since)) : r.standing === 'asked' ? HOME.asked : CHAT.runState[r.standing as 'stale']) : joined(r.standing === 'done' || r.standing === 'asked' ? null : CHAT.runState[r.standing as 'failed'], ago(now, r.at));
+    const where = r.waitsFor ? CHAT.waitingForYes(r.waitsFor) : tone === 'working' ? (r.standing === 'running' ? joined(r.doing || CHAT.runState.running, duration(now - r.since)) : r.standing === 'asked' ? HOME.asked : CHAT.runState[r.standing as 'stale']) : joined(r.standing === 'done' || r.standing === 'asked' ? null : CHAT.runState[r.standing as 'failed'], ago(now, r.at));
     return <Line key={r.root} testID={`recent-${r.root}`} tone={tone} standing={r.standing} title={r.title} sub={joined(other, nameOf(r.agent), where)} unread={tone === 'done' && store.threadUnread(state, r.root)} open={r.root === thread} onOpen={() => navigate(boardAt(defaultBoard, { channel: r.channel, thread: r.root }))} />;
   };
-  const more = list.done.length > shown || channels.some((c) => state.lists[c]?.older);
+  const more = list.done.length > shown || read.some((c) => state.lists[c]?.older);
   const showMore = () => {
     setShown((n) => n + 20);
-    if (list.done.length <= shown + 20) for (const c of channels) void actions?.older(c);
+    if (list.done.length <= shown + 20) for (const c of read) void actions?.older(c);
   };
   const mentions = here.filter((i) => i.kind === 'mention');
 
@@ -157,23 +170,11 @@ export function HomeList({ thread }: { thread: string | null }) {
   );
 }
 
-/** Which of my agents a new conversation is with: only where there are several. */
-export function AgentPick() {
-  const { state } = useChat();
-  const { agent, all, choose } = useMyAgent();
-  if (!agent || !choose) return null;
-  return (
-    <select value={agent.id} onChange={(e) => choose(e.target.value)} aria-label={HOME.pick} data-testid="agent-pick" className="h-9 max-w-full self-start rounded-(--radius-control) border border-input bg-card px-2 text-sm text-foreground">
-      {all.map((g) => <option key={g.id} value={g.id}>{store.nameOf(state, g.id)}</option>)}
-    </select>
-  );
-}
-
 /** The message box to my agent. What is sent opens as its conversation. */
 export function AskBox() {
-  const { state, defaultBoard } = useChat();
+  const { defaultBoard } = useChat();
   const { settings } = useApp();
-  const { agent, choose } = useMyAgent();
+  const { agent, all, choose } = useMyAgent();
   const follow = useFollow();
   if (!agent || !defaultBoard) return null;
   const channel = store.agentChannel(agent.id);
@@ -181,8 +182,7 @@ export function AskBox() {
     <div className="border-t border-border bg-background">
       {/* While the first steps are there, they hold the examples. */}
       {settings?.firstSteps ? <Suggestions agent={agent.id} row /> : null}
-      {choose ? <div className="flex px-3 pt-2"><AgentPick /></div> : null}
-      <Composer channel={channel} placeholder={HOME.ask(store.nameOf(state, agent.id))} testID="home-composer" onSent={(sent) => follow(channel, sent)} />
+      <Composer channel={channel} placeholder={HOME.start} pick={choose ? { agents: all, choose } : null} testID="home-composer" onSent={(sent) => follow(channel, sent)} />
     </div>
   );
 }

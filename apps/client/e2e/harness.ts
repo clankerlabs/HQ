@@ -59,6 +59,7 @@ interface CoordinatorClient {
   board: () => Promise<unknown>;
 }
 interface CoordinatorRunner {
+  harnessEnv: Record<string, string>;
   stopped: boolean;
   call: () => Promise<unknown>;
   start(): Promise<void>;
@@ -68,6 +69,7 @@ interface CoordinatorRunner {
 interface CoordinatorAgent {
   AgentRunner: new (options: {
     client: CoordinatorClient;
+    harness: string;
     command: string;
     args: string[];
     cwd: string;
@@ -121,6 +123,8 @@ export interface AgentOptions {
   pod?: boolean;
   write?: { file: string; text: string } | null;
   listen?: AgentListen;
+  /** Which coding agent it is: claude (default), codex or antigravity. */
+  harness?: string;
 }
 
 /** A message of a board, as its server answers it: the labels a run, a question or a review carry sit in `labels`. */
@@ -594,7 +598,7 @@ export async function startHarness({ workspace = 'e2e', gateway = {}, owner = 'r
   // `listen`: 'owner' (the default a pod runs with, GATEWAY_AGENT_LISTEN=owner:
   // only its owner and their own agents may ask it) or 'workspace' (anyone on
   // the board).
-  async function startAgent(id: string, { mode = 'ask', signedOut = false, code = 'good#code', repo = null, pod = false, write = null, listen = 'owner' }: AgentOptions = {}): Promise<AgentHandle> {
+  async function startAgent(id: string, { mode = 'ask', signedOut = false, code = 'good#code', repo = null, pod = false, write = null, listen = 'owner', harness = 'claude' }: AgentOptions = {}): Promise<AgentHandle> {
     const { AgentRunner } = (await import(path.join(COORDINATOR, 'src', 'agent.mjs'))) as CoordinatorAgent;
     const { loginSpec } = (await import(path.join(COORDINATOR, 'src', 'login.mjs'))) as CoordinatorLogin;
     const { createClient } = (await import(path.join(COORDINATOR, 'src', 'client.mjs'))) as CoordinatorClientModule;
@@ -663,6 +667,7 @@ export async function startHarness({ workspace = 'e2e', gateway = {}, owner = 'r
     const client = createClient({ server: gwUrl, workspace, agent: id, root: dir, token: minted?.token ?? '' });
     const runner = new AgentRunner({
       client,
+      harness,
       command: process.execPath,
       args: [path.join(GATEWAY, 'test', 'fixtures', 'fake-acp.mjs')],
       cwd: dir,
@@ -675,6 +680,8 @@ export async function startHarness({ workspace = 'e2e', gateway = {}, owner = 'r
       selectCommand,
       log: (m: string) => process.env.E2E_VERBOSE && console.error(`[${id}]`, m),
     });
+    // The fake agent answers as the adapter of its harness does, and writes what it was asked in its own log.
+    runner.harnessEnv = { ...runner.harnessEnv, FAKE_ACP_HARNESS: harness, FAKE_ACP_LOG: log };
     await runner.start();
     const loop = runner.loop();
     const handle: AgentHandle = {

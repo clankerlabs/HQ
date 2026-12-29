@@ -823,3 +823,18 @@ test('recent on Home: what my agents were asked, newest first, each with where i
   assert.deepEqual(progressOf('Looking now.\n\n_Running the tests…_'), { said: 'Looking now.', doing: 'Running the tests' });
   assert.deepEqual(progressOf('_really_'), { said: '_really_', doing: null });
 });
+
+test('a teammate\'s question to an agent: its owner has a day to say yes, the teammate follows it, and nobody else is asked', () => {
+  const HOME = 'agents/ada/pod';
+  const ask = msg(3, 'ada.pod', { channel: HOME, re: '1', replyTo: '2', text: '**bob asks me:** where is it?', labels: { ask: 'permission', 'ask.from': 'gateway:user:bob' } });
+  const replies = [msg(2, 'ada.pod', { channel: HOME, re: '1', replyTo: '1', labels: { run: 'running' } }), ask];
+  const seenBy = (who: string) => run(start(who), { type: 'agents', list: [{ id: 'ada.pod', online: true, info: {} }] }, { type: 'channels', list: [{ path: HOME, messages: 3 }] }, { type: 'threads', channel: HOME, threads: [] }, { type: 'thread', message: msg(1, 'bob', { channel: HOME, text: 'where is it?' }), replies });
+  const hours = (n: number) => S.at(ask) + n * 60 * 60 * 1000;
+  const ada = seenBy('ada');
+  assert.deepEqual(S.waitingAsks(ada, hours(20)).map((a) => [a.id, a.from]), [['3', 'bob']]);
+  assert.deepEqual(S.waitingAsks(ada, hours(26)), []);
+  const bob = seenBy('bob');
+  assert.deepEqual(S.waitingAsks(bob, hours(1)), []);
+  assert.deepEqual(recentOf(bob, [], hours(1), ['ada/pod']).map((r) => [r.title, r.waitsFor]), [['where is it?', 'ada']]);
+  assert.deepEqual(recentOf(seenBy('cy'), [], hours(1), ['ada/pod']), [], 'only what I asked myself');
+});

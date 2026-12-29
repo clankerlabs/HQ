@@ -172,6 +172,21 @@ test("1.3 Codex is asked to open in the right mode to begin with, and its adapte
   assert.equal((await endOf(r, m)).labels.run, "done");
 });
 
+test("1.3 Codex answers a teammate in `read-only`, where it asks before any edit; its owner's own session stays in `workspace-write`", async () => {
+  const r = rig({ harness: "codex" });
+  await r.start();
+  const own = r.fake.say("go");
+  const ask = await until(() => r.fake.asks(own.id)[0], 6000, "Codex's question");
+  ownerSays(r, "allow", ask.id);
+  assert.equal((await endOf(r, own)).labels.run, "done");
+  assert.equal(r.sent("session/set_mode").length, 0);
+  assert.equal(r.runner.modeFor("eng#guest:p2"), "read-only");
+  assert.deepEqual(JSON.parse(r.runner.childEnv({ guest: true }).CODEX_CONFIG), { features: { apps: false } }, "ChatGPT's connectors are left out");
+  assert.equal(r.runner.childEnv().CODEX_CONFIG, undefined);
+  await r.runner.ensureMode("eng#guest:p2", [...r.runner.threads.values()][0]);
+  assert.deepEqual(r.sent("session/set_mode").map((x) => x.params.modeId), ["read-only"]);
+});
+
 test("1.4 a session that cannot be moved is not run, and the run says why", async () => {
   for (const [how, saying] of [
     ["refuse", /could not be moved/],

@@ -8,7 +8,7 @@
 // is cut off (src/api.ts) and the post becomes UNKNOWN: it is read back by its key, and the
 // feed settles it too (the message with that id arrives). Plain TypeScript (outbox.test.ts).
 
-import type { Api, Attachment, Message } from './api.ts';
+import type { Api, Attachment, Labels, Message } from './api.ts';
 import type { Action, PendingPost } from './chat-store.ts';
 import { classify, type OutboxState } from './outbox.machine.ts';
 
@@ -22,6 +22,7 @@ export interface PostToSend {
   readonly re?: string | null;
   readonly text: string;
   readonly files?: readonly Attachment[];
+  readonly labels?: Labels;
 }
 
 /** The calls of the board's api this module makes. */
@@ -47,7 +48,7 @@ function defaultStorage(): OutboxStorage | null {
 /**
  * createOutbox({ api, board, login, gateway?, dispatch, getPending, storage?, newKey?, now?, timeoutMs? })
  *
- *   send({channel, re, text, files})  press-send: shown at once, posted, -> the message or null
+ *   send({channel, re, text, files, labels})  press-send: shown at once, posted, -> the message or null
  *   retry(key)                        again, with the SAME key (only for an unknown or failed post)
  *   discard(key)                      gives up on an unknown or failed post
  *   restore()                         what this tab kept for this person and board, settled
@@ -91,12 +92,12 @@ export function createOutbox({ api, board, login, gateway = '', dispatch, getPen
     }
   }
 
-  async function attempt(item: Pick<PendingPost, 'key' | 'channel' | 're' | 'text' | 'attachments'>): Promise<Message | null> {
+  async function attempt(item: Pick<PendingPost, 'key' | 'channel' | 're' | 'text' | 'attachments' | 'labels'>): Promise<Message | null> {
     const key = item.key;
     if (inflight.has(key)) return null;
     inflight.add(key);
     try {
-      const r = await api.post(board, { channel: item.channel, re: item.re, text: item.text, attachments: (item.attachments || []).map((f) => f.id), id: key }, { timeoutMs });
+      const r = await api.post(board, { channel: item.channel, re: item.re, text: item.text, attachments: (item.attachments || []).map((f) => f.id), labels: item.labels, id: key }, { timeoutMs });
       dispatch({ type: 'sent', key, board, message: r.message });
       return r.message;
     } catch (e) {
@@ -113,10 +114,10 @@ export function createOutbox({ api, board, login, gateway = '', dispatch, getPen
   }
 
   return {
-    async send({ channel, re = null, text, files = [] }: PostToSend): Promise<Message | null> {
+    async send({ channel, re = null, text, files = [], labels }: PostToSend): Promise<Message | null> {
       const key = newKey();
-      dispatch({ type: 'sending', key, board, channel, re, text, attachments: files, now: now() });
-      return attempt({ key, channel, re, text, attachments: files });
+      dispatch({ type: 'sending', key, board, channel, re, text, attachments: files, labels, now: now() });
+      return attempt({ key, channel, re, text, attachments: files, labels });
     },
     async retry(key: string): Promise<Message | null> {
       const item = getPending().find((p) => p.key === key);

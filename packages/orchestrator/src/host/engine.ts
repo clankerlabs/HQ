@@ -2014,10 +2014,9 @@ const hostDiagnosticsScript = (engine: ContainerEngineId | undefined): string =>
     'user_servers=$(jq -r \'[.. | objects | select(has("mcpServers")) | .mcpServers | objects | keys[]] | unique | join(",")\' "$home/.claude.json" 2>/dev/null || echo none)',
     "skills=$(ls -1 \"$root/.claude/skills\" 2>/dev/null | tr '\\n' ',' || true)",
     'printf \'root-mcp-servers=%s user-mcp-servers=%s root-skills=%s\\n\' "${root_servers:-none}" "${user_servers:-none}" "${skills%,}"',
-    // The chat agents (factory-start's `chat` window, or `chat-claude`, `chat-codex` and `chat-antigravity`
-    // when a pod answers with several; one set per pod): which are there, and each one's last lines -- the
+    // The chat agents (factory-start's windows `chat` (Claude Code), `chat-codex` and `chat-antigravity`; one set per pod): which are there, and each one's last lines -- the
     // runner prints its id, what it answers and why it stopped, never a secret; tokens are redacted anyway.
-    "chats=$(sudo -u \"$repo_user\" tmux list-windows -a -F '#S:#W' 2>/dev/null | grep -E ':chat(-claude|-codex|-antigravity)?$' || true)",
+    "chats=$(sudo -u \"$repo_user\" tmux list-windows -a -F '#S:#W' 2>/dev/null | grep -E ':chat(-codex|-antigravity)?$' || true)",
     'if [ -n "$chats" ]; then',
     "  for chat in $chats; do",
     "    printf 'chat-window=%s\\n' \"$chat\"",

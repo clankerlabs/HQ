@@ -28,6 +28,6 @@ export function peopleOf(state: ChatState): Person[] {
   }
   for (const x of Object.values(state.actors)) if (x.kind === 'person' && x.handle && !store.isAgent(x.handle)) add(x.handle);
   const rank = (p: Person): number => RANK[p.agents[0]?.state ?? ''] ?? 3;
-  for (const p of people.values()) p.agents.sort((a, b) => (RANK[a.state] ?? 3) - (RANK[b.state] ?? 3) || a.id.localeCompare(b.id));
+  for (const p of people.values()) p.agents.sort((a, b) => (RANK[a.state] ?? 3) - (RANK[b.state] ?? 3) || store.byHarness(a, b));
   return [...people.values()].sort((a, b) => rank(a) - rank(b) || a.login.localeCompare(b.login));
 }

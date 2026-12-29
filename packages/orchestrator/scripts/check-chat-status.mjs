@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // check-chat-status -- what a client attached to a pod's tmux sees of the chat agents' status
 // records (OSC 7501), with a REAL tmux server and the pod's own scripts: factory-start makes the
-// windows, factory-status-resend is the hooks' helper. Two chat windows (`chat-claude`,
+// windows, factory-status-resend is the hooks' helper. Two chat windows (`chat`,
 // `chat-codex`), one window that is not a chat window (`web`), and one client attached through a
 // pseudo-terminal that this script reads. A stand-in for the chat runner writes the records the
 // way the runner does: wrapped in tmux's DCS passthrough, a record again on SIGUSR2, a clear when
@@ -207,7 +207,7 @@ try {
     .filter(Boolean);
   check(
     "the pod has a window for each chat agent and one that is not",
-    ["chat-claude", "chat-codex", "web"].every((w) => names.includes(w)),
+    ["chat", "chat-codex", "web"].every((w) => names.includes(w)),
     names.join(","),
   );
   const bothStarted = await waitFor(
@@ -222,7 +222,7 @@ try {
   check(
     "the runner of each chat window started",
     bothStarted,
-    ["chat-claude", "chat-codex"]
+    ["chat", "chat-codex"]
       .map(
         (w) =>
           `${w}: ${tmux("capture-pane", "-p", "-t", `hello:${w}`)
@@ -250,8 +250,8 @@ try {
     ).stdout.trim();
   check(
     "passthrough is on for each chat window",
-    opt("chat-claude") === "on" && opt("chat-codex") === "on",
-    `${opt("chat-claude")} ${opt("chat-codex")}`,
+    opt("chat") === "on" && opt("chat-codex") === "on",
+    `${opt("chat")} ${opt("chat-codex")}`,
   );
   check(
     "passthrough is not set for a window that is not a chat window",
@@ -275,13 +275,13 @@ try {
     : "";
   check(
     "the runner of each window runs under its own label and with the Codex adapter's setting that keeps the runner's server",
-    /^octo-claude \d+ true$/m.test(startedLog) &&
+    /^octo \d+ true$/m.test(startedLog) &&
       /^octo-codex \d+ true$/m.test(startedLog),
     startedLog,
   );
 
-  // A client shows chat-claude.
-  tmux("select-window", "-t", "hello:chat-claude");
+  // A client shows chat.
+  tmux("select-window", "-t", "hello:chat");
   client = spawn(
     "script",
     ["-qefc", "stty cols 120 rows 40; exec tmux attach -t hello", "/dev/null"],
@@ -289,7 +289,7 @@ try {
   );
   client.stdout.on("data", (d) => (seen += d.toString("latin1")));
   const gotClaude = await waitFor("claude's record on attach", () =>
-    status().some((s) => s.id === "octo-claude.t1" && s.state === "working"),
+    status().some((s) => s.id === "octo.t1" && s.state === "working"),
   );
   check(
     "a client that attaches gets the record of the window it shows (the hook asks that runner to send it again)",
@@ -303,11 +303,11 @@ try {
 
   // A change in the shown window arrives at once.
   let n = mark();
-  process.kill(runnerOf("octo-claude"), "SIGUSR1");
+  process.kill(runnerOf("octo"), "SIGUSR1");
   check(
     "a change in the window the client shows arrives",
     await waitFor("blocked", () =>
-      since(n).some((s) => s.id === "octo-claude.t1" && s.state === "blocked"),
+      since(n).some((s) => s.id === "octo.t1" && s.state === "blocked"),
     ),
   );
 
@@ -320,19 +320,19 @@ try {
     ),
   );
   n = mark();
-  process.kill(runnerOf("octo-claude"), "SIGUSR2");
+  process.kill(runnerOf("octo"), "SIGUSR2");
   await sleep(700);
   check(
     "a report from a window that is not shown is not passed on",
-    !since(n).some((s) => String(s.id).startsWith("octo-claude")),
+    !since(n).some((s) => String(s.id).startsWith("octo.")),
     JSON.stringify(since(n)),
   );
   n = mark();
-  tmux("select-window", "-t", "hello:chat-claude");
+  tmux("select-window", "-t", "hello:chat");
   check(
     "when that window comes up the reader gets its current state, not an older one",
     await waitFor("claude again", () =>
-      since(n).some((s) => s.id === "octo-claude.t1" && s.state === "blocked"),
+      since(n).some((s) => s.id === "octo.t1" && s.state === "blocked"),
     ),
   );
 
@@ -347,9 +347,7 @@ try {
   tmux("switch-client", "-c", clientName, "-t", "hello");
   check(
     "returning to the session brings the shown window's record",
-    await waitFor("back", () =>
-      since(n).some((s) => s.id === "octo-claude.t1"),
-    ),
+    await waitFor("back", () => since(n).some((s) => s.id === "octo.t1")),
   );
 
   // A window that is not a chat window cannot write to the client.
@@ -392,7 +390,7 @@ try {
     "-t",
     "hello:=" + `chat-x$(touch ${pwned});touch ${pwned}\`touch ${pwned}\`"`,
   );
-  tmux("select-window", "-t", "hello:chat-claude");
+  tmux("select-window", "-t", "hello:chat");
   await sleep(900);
   check(
     "a window named with shell syntax is not run by the hooks",
@@ -400,14 +398,14 @@ try {
   );
 
   // A chat runner that dies leaves a clear behind: the restart loop sends it.
-  tmux("select-window", "-t", "hello:chat-claude");
+  tmux("select-window", "-t", "hello:chat");
   await sleep(300);
   n = mark();
-  process.kill(runnerOf("octo-claude"), "SIGKILL");
+  process.kill(runnerOf("octo"), "SIGKILL");
   check(
     "the restart loop clears the agent's records after the runner is gone",
     await waitFor("clear", () =>
-      since(n).some((s) => s.state === "clear" && s.id === "octo-claude"),
+      since(n).some((s) => s.state === "clear" && s.id === "octo"),
     ),
   );
 

@@ -90,8 +90,8 @@ export function renderOnboarding(c: {
     lines.push(
       `Coordination: \`factory-gateway pod status\` (workspace \`${plan.coordination.space}\`, agent \`${plan.coordination.actorLabel}\`); ${
         chat.length > 1
-          ? `the app's chat answers with ${chat.length} coding agents (${chat.join(", ")}), each through \`hq agent run\` in a \`chat-<agent>\` window.`
-          : "the app's chat answers through `hq agent run` in the `chat` window."
+          ? `the app's chat answers with ${chat.length} coding agents (${chat.join(", ")}), each through \`hq agent run\` in a window of its own (\`chat\` for Claude Code, \`chat-<agent>\` for the others).`
+          : `the app's chat answers through \`hq agent run\` in the \`${chat[0] === "claude" ? "chat" : `chat-${chat[0]}`}\` window.`
       }`,
     );
   }

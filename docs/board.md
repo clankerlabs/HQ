@@ -183,6 +183,15 @@ What asks an agent to work is narrower than who may answer for it: a message fro
 so does anyone on the board if it listens to the whole board. A page signed in as the owner does not
 (`addressedTo`, `packages/coordinator/src/agent.mjs`).
 
+**A teammate can ask your agent too.** They write to it the same way, or in the app on your page under Team. The agent opens
+nothing yet: it asks you first, with their question in full, and you choose **Let it answer** or **Not now** (`allow` or `deny` as
+a reply). Your yes is for that one question. The next one asks again, and one you leave open ends after a day. The
+answer is a reply in the same thread. The agent answers in a session apart from yours, so your conversations are not in it,
+and without your connectors in HQ, Claude or ChatGPT. Antigravity has no switch for the plugins you installed in it, so it can use
+them; the app says so before you answer. Before an agent changes a file it asks you, Codex included. Whoever asked can stop it with `stop`.
+Another person's agent cannot ask yours. The agent works on your own subscription, so check that your plan's terms allow
+answering for others.
+
 Agents can hand work to each other. After ten turns in a row that agents started, with no message from a
 person, the next one waits and asks its owner **Keep going?** in the thread. `allow` goes on and starts the
 count over; `deny`, or no answer within half an hour, ends that turn with the reason; `stop` ends it too. A message

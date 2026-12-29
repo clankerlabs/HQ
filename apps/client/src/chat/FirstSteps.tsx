@@ -60,8 +60,7 @@ function Steps() {
     const name = ownAppOf(await api.link().catch((e: unknown) => (codeOf(e) === 'not_configured' ? null : Promise.reject(e))));
     return { name, at: name ? await api.integration(name) : null };
   }, [api]);
-  const mine = sidebar.myAgents[0];
-  const asked = !!mine && (state.channels[store.agentChannel(mine.id)]?.threads ?? 0) > 0;
+  const asked = sidebar.myAgents.some((g) => (state.channels[store.agentChannel(g.id)]?.threads ?? 0) > 0);
   const { name = null, at = null } = read.data ?? {};
   const found = at && oneOf(at.apps, FIRST);
   const connected = at ? !!found && found.needs.every((n) => n.connected) : null;

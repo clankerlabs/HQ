@@ -35,6 +35,7 @@ import { CHAT } from '@/copy.ts';
 import { progressOf } from '@/recent.ts';
 import { duration } from '@/view.ts';
 import { useApp } from '@/app/AppContext.tsx';
+import { Decide } from '@/app/Decide.tsx';
 import { useNow } from '@/app/hooks.ts';
 import { useRead } from '@/app/useRead.ts';
 import { useSubmit } from '@/app/useSubmit.ts';
@@ -59,6 +60,7 @@ function Ask({ ask }: { ask: AskView }) {
   const state_ = ask.card === 'answered' ? ask.answer : ask.card === 'answering' ? 'sent' : ask.card === 'foreign' ? 'pending' : ask.card;
   // Answered, it is one line: what was asked, and what became of it.
   if (!pending && ask.card !== 'foreign') {
+    if (ask.from && ask.card !== 'answering') return null; // the answer, or the reason there is none, says it
     const became = ask.card === 'answering' ? CHAT.askSent : ask.card === 'expired' ? CHAT.askAnswer.expired : (ask.answer !== null && ASK_ANSWER[ask.answer]) || ask.answer;
     return (
       <p className="truncate text-xs text-muted-foreground" data-testid={`ask-${ask.id}`} data-state={state_}>
@@ -66,6 +68,20 @@ function Ask({ ask }: { ask: AskView }) {
       </p>
     );
   }
+  // A teammate's question stands right above: the card asks only whether to answer it.
+  if (ask.from)
+    return (
+      <div className="flex flex-col gap-2 py-1" data-testid={`ask-${ask.id}`} data-state={state_}>
+        {pending ? (
+          <>
+            <p className="text-sm text-muted-foreground">{CHAT.guestNote(store.nameOf(state, ask.agent), store.harnessOf(state, ask.agent))}</p>
+            <Decide ask={ask.id} id="ask" guest />
+          </>
+        ) : (
+          <p className="text-sm text-muted-foreground" data-testid="ask-waiting">{CHAT.waitingForYes(ask.owner)}</p>
+        )}
+      </div>
+    );
   return (
     <div className="flex flex-col gap-2 py-1" data-testid={`ask-${ask.id}`} data-state={state_}>
       <Markdown text={askWords(ask.message.text)} me={me} testID="ask-text" />
@@ -209,7 +225,7 @@ export function Run({ m }: { m: Message }) {
   const name = store.nameOf(state, run.agent);
   const going = run.running || run.stopping;
   const { said, doing } = going ? progressOf(run.text) : { said: run.text, doing: null };
-  const waits = run.asks.some((a) => a.card === 'pending');
+  const waits = run.asks.some((a) => a.card === 'pending' || (a.from && a.card === 'foreign'));
   return (
     <div className="flex flex-col gap-2.5" data-testid={`run-${m.id}`} data-state={run.state}>
       {going || run.state === 'stale' ? null : <Went m={m} run={run} />}
@@ -247,7 +263,7 @@ export function ThreadRun({ run: r, onThread }: { run: Message | null; onThread?
   if (!r) return null;
   const run: RunView = store.runOf(state, r, now);
   const going = run.running || run.stopping;
-  const line = run.asks.some((a) => a.card === 'pending') ? CHAT.asks : going ? progressOf(run.text).doing ?? CHAT.runState[run.state] : run.state === 'done' ? firstLine(run.text) || CHAT.runState.done : CHAT.runState[run.state];
+  const line = run.asks.some((a) => a.card === 'pending') ? CHAT.asks : run.asks.some((a) => a.from && a.card === 'foreign') ? CHAT.waitingForYes(run.owner) : going ? progressOf(run.text).doing ?? CHAT.runState[run.state] : run.state === 'done' ? firstLine(run.text) || CHAT.runState.done : CHAT.runState[run.state];
   return (
     <button type="button" onClick={onThread} data-testid={`thread-run-${r.re}`} data-state={run.state} className="tap-row flex max-w-full items-center gap-2 self-start text-left text-sm text-muted-foreground hover:text-foreground">
       <span aria-hidden className={cn('size-2 shrink-0 rounded-(--radius-pill)', going ? 'animate-pulse bg-warning' : run.state === 'failed' ? 'bg-destructive' : 'bg-dim/60')} />

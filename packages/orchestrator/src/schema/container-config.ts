@@ -699,7 +699,7 @@ export const Agents = z
           })
           .optional()
           .describe(
-            "The coding agents that answer in the chat, each its own agent in the app, each signed in on its own: `claude` (Claude Code), `codex` (Codex) and `antigravity` (the Antigravity CLI), driven over the Agent Client Protocol with the developer's own login. Default `[claude]`; list each once. With one the agent is `<login>.<label>` as before; with several each is `<login>.<label>-claude`, `-codex` or `-agy`. The first works in the pod's checkout; `worktrees` gives each of the others a git worktree of its own.",
+            "The coding agents that answer in the chat, each its own agent in the app, each signed in on its own: `claude` (Claude Code), `codex` (Codex) and `antigravity` (the Antigravity CLI), driven over the Agent Client Protocol with the developer's own login. Default: all three, less the ones `codex: false` and `antigravity: false` leave out; list each once. Claude Code is `<login>.<label>`, Codex `<login>.<label>-codex` and Antigravity `<login>.<label>-agy`. The first works in the pod's checkout; `worktrees` gives each of the others a git worktree of its own.",
           ),
         harness: z
           .enum(CHAT_HARNESSES)
@@ -711,13 +711,13 @@ export const Agents = z
           .enum(["owner", "workspace"])
           .default("owner")
           .describe(
-            "Whose messages every chat agent acts on without asking: `owner` (only yours; anyone else's waits for your yes in the app) or `workspace` (anyone in the workspace).",
+            "Whose messages every chat agent acts on without asking: `owner` (only yours; a teammate's waits for your yes on your Home) or `workspace` (anyone in the workspace, with no yes from you: they then use your agent, your files and your connected accounts).",
           ),
         worktrees: z
           .boolean()
-          .default(false)
+          .default(true)
           .describe(
-            "With several chat agents: give each agent after the first its own git worktree of every repository of the pod, made when its window starts on the branch `agent/<its label>`, kept when the agent is switched off, so two agents never edit the same files. The first agent keeps the pod's checkout. Default `false`: every agent works in the pod's checkout. With one agent it changes nothing.",
+            "With several chat agents: give each agent after the first its own git worktree of every repository of the pod, made when its window starts on the branch `agent/<its label>`, kept when the agent is switched off, so two agents never edit the same files. The first agent keeps the pod's checkout. `false`: every agent works in the pod's checkout. With one agent it changes nothing.",
           ),
       })
       .strict()
@@ -726,7 +726,7 @@ export const Agents = z
         message:
           "`harness` and `harnesses` are the same setting: use `harnesses: [..]`, or `harness: ..` for one agent, not both",
       })
-      .default({ enabled: true, listen: "owner", worktrees: false })
+      .default({ enabled: true, listen: "owner", worktrees: true })
       .describe("The agents that answer for this container in the app's chat."),
   })
   .strict();
@@ -1007,7 +1007,7 @@ const ContainerConfigBase = z
       plugins: [],
       codex: true,
       antigravity: true,
-      chat: { enabled: true, listen: "owner", worktrees: false },
+      chat: { enabled: true, listen: "owner", worktrees: true },
     }),
     features: z
       .object({
@@ -1411,7 +1411,7 @@ export const ContainerConfigSchema = ContainerConfigBase.transform(
     const cache = resolveCache(cacheBlock);
     const { coordination, ...rest } = m;
     // The chat agents as one list: `harnesses`, else the one-agent shorthand
-    // `harness`, else Claude Code. Spread over `m`, not `rest`: the keys keep
+    // `harness`, else every agent this container sets up. Spread over `m`, not `rest`: the keys keep
     // their positions, and the serialisation the goldens pin is in producer order.
     const { enabled, harness, harnesses, listen, worktrees } = m.agents.chat;
     const resolved = {
@@ -1420,7 +1420,13 @@ export const ContainerConfigSchema = ContainerConfigBase.transform(
         ...m.agents,
         chat: {
           enabled,
-          harnesses: harnesses ?? [harness ?? "claude"],
+          harnesses:
+            harnesses ??
+            (harness
+              ? [harness]
+              : CHAT_HARNESSES.filter(
+                  (h) => h === "claude" || m.agents[h] !== false,
+                )),
           listen,
           worktrees,
         },

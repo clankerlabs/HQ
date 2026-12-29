@@ -6,9 +6,11 @@
 import { execFileSync } from "node:child_process";
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { client as http, testServer, tmp } from "./helpers.mjs";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { client as http, fakeAcpEnv, testServer, tmp } from "./helpers.mjs";
 import { createClient } from "@clankerlabs/coordinator/client";
 import { AgentRunner } from "@clankerlabs/coordinator/agent";
 
@@ -118,7 +120,7 @@ test("the runner starts in the agent's own worktrees: its repositories are the w
   assert.equal(mine.cwd, tree);
   assert.equal(mine.workDir, path.join(tree, "hq"), "the coding agent starts in the HQ's worktree");
   assert.deepEqual(mine.repositories(), ["api", "hq"], "the worktrees are the repositories of its root");
-  assert.deepEqual(mine.ownWorktrees(mine.repositories()), ["api", "hq"]);
+  assert.deepEqual(mine.ownWorktrees(), ["api", "hq"]);
   const said = mine.context();
   assert.match(said, /Your working directory is .*\/hq, the pod's HQ/);
   assert.match(said, /api, hq are your own git worktrees, on the branch agent\/alice-agy: change files there and commit there. To land, rebase on origin\/main and push HEAD:main \(that branch is yours alone and is never pushed\)/);
@@ -130,10 +132,91 @@ test("the runner starts in the agent's own worktrees: its repositories are the w
   // The agent that works in the pod's checkout is told nothing of the kind, and a worktree somebody
   // else made on another branch is not called its own.
   const shared = runner("wtcontext", "alice.alice-claude", p.root);
-  assert.deepEqual(shared.ownWorktrees(shared.repositories()), []);
+  assert.deepEqual(shared.ownWorktrees(), []);
   assert.doesNotMatch(shared.context(), /your own git worktree/);
   assert.equal(shared.childEnv().GATEWAY_ROOT, process.env.GATEWAY_ROOT, "the agent in the pod's checkout keeps the pod's own root setting");
   const other = p.trees("alice-other");
   const stranger = runner("wtcontext", "alice.alice-agy", other);
-  assert.deepEqual(stranger.ownWorktrees(stranger.repositories()), []);
+  assert.deepEqual(stranger.ownWorktrees(), []);
+});
+
+const FAKE = fileURLToPath(new URL("./fixtures/fake-acp.mjs", import.meta.url));
+async function until(fn, ms = 15_000) {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) {
+    const v = await fn();
+    if (v) return v;
+  }
+  throw new Error("timed out");
+}
+
+test("a conversation that asks for a new copy works in worktrees of its own; a reply and a restart find them, and they go only when they hold nothing", async () => {
+  const ws = "wtcopies";
+  const p = pod();
+  const record = path.join(p.base, "record.jsonl");
+  writeFileSync(record, "");
+  Object.assign(process.env, fakeAcpEnv({ FAKE_ACP_MODE: "say", FAKE_ACP_SAY: "Done.", FAKE_ACP_RECORD: record }));
+  const as = (who) => async (method, url, body) => (await fetch(`${srv.url}/b/${ws}${url}`, { method, headers: { authorization: `Bearer ${who}`, "content-type": "application/json" }, body: body && JSON.stringify(body) })).json();
+  await fetch(`${srv.url}/b`, { method: "POST", headers: { authorization: "Bearer alice", "content-type": "application/json" }, body: JSON.stringify({ name: ws }) });
+  const alice = as("alice");
+  const stateDir = tmp("worktrees-state-");
+  const start = async () => {
+    const r = runner(ws, "alice.pod", p.root, { command: process.execPath, args: [FAKE], stateDir, hq: path.join(p.root, "hq"), pollWaitMs: 200, flushMs: 50 });
+    await r.start();
+    return { r, loop: r.loop() };
+  };
+  const stop = async ({ r, loop }) => {
+    await r.stop();
+    await loop.catch(() => {});
+  };
+  const opened = () => readFileSync(record, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((x) => /^session\/(new|load)$/.test(x.method));
+  const ask = async (body) => (await alice("POST", "/messages", body)).message;
+  const done = (root, n = 1) => until(async () => (await alice("GET", `/messages/${encodeURIComponent(root)}`)).replies.filter((m) => m.labels?.run === "done").length >= n);
+
+  let a = await start();
+  assert.equal(a.r.copies(), "main", "without a new copy it works in the pod's checkouts, and the app says so");
+  const plain = await ask({ channel: "team", text: "@alice/pod hello" });
+  await done(plain.id);
+  assert.equal(opened()[0].params.cwd, path.join(p.root, "hq"));
+
+  const mine = await ask({ channel: "team", text: "@alice/pod change it", labels: { copy: "new" } });
+  await done(mine.id);
+  const at = opened()[1].params.cwd;
+  const copy = path.dirname(at);
+  assert.match(copy, /shared\/\.worktrees\/pod-[0-9a-f]{8}$/, "a folder beside the checkouts, named after the conversation");
+  assert.equal(path.basename(at), "hq", "it starts in the HQ of its copy");
+  const branch = `agent/${path.basename(copy)}`;
+  for (const name of ["api", "hq"]) assert.equal(git(path.join(copy, name), "branch", "--show-current"), branch);
+  const other = await ask({ channel: "team", text: "@alice/pod another", labels: { copy: "new" } });
+  await done(other.id);
+  assert.notEqual(path.dirname(opened()[2].params.cwd), copy, "each conversation has its own");
+
+  // Another runner (the pod restarted) finds the same copy for a reply, with what is in it.
+  writeFileSync(path.join(copy, "api", "notes.md"), "not committed\n");
+  await stop(a);
+  a = await start();
+  await ask({ re: mine.id, text: "@alice/pod go on" });
+  await done(mine.id, 2);
+  assert.equal(path.dirname(opened()[3].params.cwd), copy);
+
+  // Idle: the copy with work in it is refused and stays; the one that holds nothing goes, with its folder.
+  const kept = await a.r.worktree(path.join(p.root, "api"), ["remove", path.basename(copy)]).then(() => "", (e) => e.message);
+  assert.ok(existsSync(path.join(copy, "api", "notes.md")), `the work is still there (${kept})`);
+  const empty = path.dirname(opened()[2].params.cwd);
+  await a.r.worktree(path.join(p.root, "api"), ["remove", path.basename(empty)]);
+  assert.ok(!existsSync(empty));
+  assert.equal(git(path.join(p.root, "api"), "status", "--porcelain"), "", "the pod's checkouts were never touched");
+  await stop(a);
+});
+
+test("a folder without a repository offers no copy, and one repository by itself gives a copy of that one", async () => {
+  const none = runner("wtnone", "alice.pod", tmp("no-repo-"));
+  assert.equal(none.copies(), null);
+  const p = pod();
+  const one = runner("wtone", "alice.pod", path.join(p.root, "api"));
+  assert.equal(one.copies(), "main");
+  const place = await one.placeOf({ id: "m1", labels: { copy: "new" } });
+  assert.equal(path.basename(place.cwd), "api");
+  assert.equal(git(place.cwd, "branch", "--show-current"), place.branch);
+  assert.ok(!existsSync(path.join(path.dirname(place.cwd), "hq")), "only the repository it works in");
+  assert.match(one.context(place), /api is your own git worktree/);
 });

@@ -37,7 +37,7 @@ import { connect, browserSocket, type OpenSocket, type SocketApi } from '@/socke
 import { gatewayBase } from '@/gateways.ts';
 import { messageOf, statusOf } from './failure.ts';
 import type { Attachment, BoardEvent, BoardThread, ChatState, Message, PendingPost, SidebarLists } from '@/chat-store.ts';
-import type { WorkspaceEvent, WorkspaceState } from '@/api.ts';
+import type { Labels, WorkspaceEvent, WorkspaceState } from '@/api.ts';
 import type { ComposeRequest } from '@/compose.ts';
 import type { FeedStatus, PhaseDetail } from '@/board-feed.ts';
 import type { FeedState as FeedPhase } from '@/feed.machine.ts';
@@ -54,6 +54,7 @@ interface OutgoingPost {
   re?: string | null;
   text: string;
   files?: Attachment[];
+  labels?: Labels;
 }
 
 /** The board's answer to a read of threads. */

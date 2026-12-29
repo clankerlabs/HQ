@@ -283,7 +283,9 @@ function devcontainerToManifestInput(
                 cn.agents?.chat.harnesses ??
                 (cn.agents?.chat.harness
                   ? [cn.agents.chat.harness]
-                  : ["claude"])
+                  : (["claude", "codex", "antigravity"] as const).filter(
+                      (x) => x === "claude" || cn.agents?.[x] !== false,
+                    ))
               ).includes(h),
             f,
             `the \`${h}\` chat agent`,

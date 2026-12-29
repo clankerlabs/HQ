@@ -263,7 +263,7 @@ maybe(
       [
         "several chat agents",
         ["claude", "codex", "antigravity"],
-        ["chat-claude", "chat-codex", "chat-antigravity"],
+        ["chat", "chat-codex", "chat-antigravity"],
       ],
     ])(
       "the session is an agent of its own, never a chat agent (%s): a message to a chat agent is not pushed into it",

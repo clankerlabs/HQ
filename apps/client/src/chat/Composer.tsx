@@ -11,7 +11,7 @@
 // put in the message's text; dictation types what you say.
 
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ClipboardEvent, type DragEvent, type KeyboardEvent, type SyntheticEvent } from 'react';
-import { ArrowUp, AudioLines, Bot, Check, FileText, ImagePlus, LoaderCircle, Mic, Paperclip, Play, Plus, User, X } from 'lucide-react';
+import { ArrowUp, AudioLines, Bot, Check, ChevronDown, FileText, ImagePlus, LoaderCircle, Mic, Paperclip, Play, Plus, User, X } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -20,9 +20,9 @@ import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from '@clankerl
 import { cn } from '@clankerlabs/common/ui';
 import * as store from '@/chat-store.ts';
 import { mentionAt, mentionCandidates, applyMention } from '@/chat-view.ts';
-import { addChip, chipEvent, clearChips, getChips, readyAttachments, subscribeChips, type Chip, type NewChip } from '@/chips.ts';
+import { addChip, chipEvent, clearChips, getChips, moveChips, readyAttachments, subscribeChips, type Chip, type NewChip } from '@/chips.ts';
 import { composeExpiresIn, composeFor } from '@/compose.ts';
-import { CHAT } from '@/copy.ts';
+import { CHAT, HOME } from '@/copy.ts';
 import { friendly } from '@/errors.ts';
 import { clearDraft, getDraft, setDraft } from '@/drafts.ts';
 import { youPath } from '@/places.ts';
@@ -78,6 +78,8 @@ interface Props {
   testID?: string;
   /** After a message was sent from here, with the board's copy of it once it is there: where it is shown is somewhere else. */
   onSent?: (sent: Promise<Message | null>) => void;
+  /** Where a conversation begins and there are several agents to choose from: a button in the box says which one it is with, and changes it. */
+  pick?: { agents: readonly { id: string }[]; choose: (id: string) => void } | null;
 }
 
 /** A file to upload for the chip of `key`. */
@@ -87,16 +89,33 @@ interface ChipUpload {
   blob: Blob;
 }
 
-export function Composer({ channel, re = null, placeholder, autoFocus, testID = 'composer', onSent }: Props) {
+/** One quiet choice inside the box: its value, and the device's own list over the whole button. */
+function Choice({ value, options, label, testID, disabled, onChoose }: { value: string; options: readonly { id: string; name: string }[]; label: string; testID: string; disabled?: boolean; onChoose: (id: string) => void }) {
+  return (
+    <label className="relative flex min-h-11 min-w-0 items-center gap-1 pr-2 pl-3 text-xs text-muted-foreground hover:text-foreground sm:min-h-9">
+      <span className="truncate">{options.find((o) => o.id === value)?.name}</span>
+      <ChevronDown aria-hidden className="size-3.5 shrink-0" />
+      {/* 16px, or a phone zooms in on it. */}
+      <select value={value} disabled={disabled} onChange={(e) => onChoose(e.target.value)} aria-label={label} data-testid={testID} className="absolute inset-0 w-full cursor-pointer appearance-none text-base opacity-0">
+        {options.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+      </select>
+    </label>
+  );
+}
+
+export function Composer({ channel, re = null, placeholder, autoFocus, testID = 'composer', onSent, pick: agents = null }: Props) {
   const { actions, me, board, agentsHere, state, compose, setCompose } = useChat();
   const { navigate, api, ensureSession } = useApp();
   const coarse = useMedia('(pointer: coarse)');
   const narrow = useNarrow();
   const offered = useOffered(api);
+  // The code the conversation begun here works on: as the agent does, unless a new copy is chosen for it.
+  const [ownCopy, setOwnCopy] = useState(false);
   const [plusOpen, setPlusOpen] = useState(false);
   const [runOpen, setRunOpen] = useState(false);
   // What you were writing waits per person, board, channel and thread (drafts.ts).
-  const key = `${me || ''}:${board}:${channel}:${re || ''}`;
+  const keyIn = (c: string) => `${me || ''}:${board}:${c}:${re || ''}`;
+  const key = keyIn(channel);
   const [text, setText] = useState(() => getDraft(key));
   const [sel, setSel] = useState(0);
   const [pick, setPick] = useState(0);
@@ -142,6 +161,9 @@ export function Composer({ channel, re = null, placeholder, autoFocus, testID = 
   // My own agent's channel: what is written here is addressed to it, and it takes commands.
   const owner = store.channelAgent(channel);
   const myAgent = agentsHere && owner && store.ownerOf(owner).toLowerCase() === String(me || '').toLowerCase() ? owner : null;
+  // Who the box is to, where that can be changed.
+  const to = agents && agents.agents.length > 1 ? (agents.agents.find((g) => store.agentChannel(g.id) === channel)?.id ?? null) : null;
+  const copies = !re && myAgent ? (store.agentOf(state, myAgent)?.copies ?? null) : null;
   const at = sel >= 0 ? mentionAt(text, sel) : null;
   const mentionOptions = at && !(dismissed !== null && dismissed !== 'slash' && dismissed.start === at.start) ? mentionCandidates(members, at.query) : [];
   const slashQuery = myAgent && /^\/[a-z]*$/i.test(text) && dismissed !== 'slash' ? text.slice(1).toLowerCase() : null;
@@ -291,6 +313,15 @@ export function Composer({ channel, re = null, placeholder, autoFocus, testID = 
     if (typeof cursor === 'number') setSel(cursor);
   };
 
+  // What is written so far goes with the choice.
+  const pickAgent = (id: string) => {
+    const next = keyIn(store.agentChannel(id));
+    setDraft(next, text);
+    clearDraft(key);
+    moveChips(key, next);
+    agents?.choose(id);
+  };
+
   const clear = () => {
     clearDraft(key);
     setText('');
@@ -352,7 +383,8 @@ export function Composer({ channel, re = null, placeholder, autoFocus, testID = 
     const files = readyAttachments(key);
     clear();
     clearChips(key);
-    const sent = opened(actions).send({ channel, re, text: body, files });
+    const sent = opened(actions).send({ channel, re, text: body, files, ...(copies && ownCopy ? { labels: { copy: 'new' } } : {}) });
+    setOwnCopy(false);
     onSent?.(sent);
     return undefined;
   };
@@ -517,29 +549,47 @@ export function Composer({ channel, re = null, placeholder, autoFocus, testID = 
             <RunWorkflow channel={channel} threadRoot={re} testID={testID} />
           </>
         )}
-        <textarea
-          ref={input}
-          data-testid={testID}
-          value={text}
-          rows={1}
-          onChange={(e) => change(e.target.value, e.target.selectionStart)}
-          onSelect={track}
-          onKeyUp={track}
-          onClick={track}
-          onKeyDown={onKeyDown}
-          onPaste={(e: ClipboardEvent<HTMLTextAreaElement>) => {
-            const files = e.clipboardData && e.clipboardData.files;
-            if (files && files.length) {
-              e.preventDefault();
-              addFiles(files);
-            }
-          }}
-          placeholder={placeholder}
-          aria-label={placeholder}
-          autoFocus={autoFocus}
-          enterKeyHint={coarse ? 'enter' : 'send'}
-          className="max-h-[168px] min-h-11 min-w-0 flex-1 resize-none rounded-(--radius-control) border border-input bg-card px-3 py-2.5 text-base leading-6 outline-none placeholder:text-dim focus:border-primary md:text-[15px]"
-        />
+        <div className="flex min-w-0 flex-1 flex-col rounded-(--radius-control) border border-input bg-card focus-within:border-primary">
+          <textarea
+            ref={input}
+            data-testid={testID}
+            value={text}
+            rows={1}
+            onChange={(e) => change(e.target.value, e.target.selectionStart)}
+            onSelect={track}
+            onKeyUp={track}
+            onClick={track}
+            onKeyDown={onKeyDown}
+            onPaste={(e: ClipboardEvent<HTMLTextAreaElement>) => {
+              const files = e.clipboardData && e.clipboardData.files;
+              if (files && files.length) {
+                e.preventDefault();
+                addFiles(files);
+              }
+            }}
+            placeholder={placeholder}
+            aria-label={placeholder}
+            autoFocus={autoFocus}
+            enterKeyHint={coarse ? 'enter' : 'send'}
+            className="max-h-[168px] min-h-11 w-full min-w-0 resize-none bg-transparent px-3 py-2.5 text-base leading-6 outline-none placeholder:text-dim md:text-[15px]"
+          />
+          {(to && agents) || (copies && myAgent) ? (
+            <div className="flex max-w-full self-start">
+              {to && agents ? (
+                <Choice value={to} disabled={uploading} label={HOME.pick} testID="agent-pick" onChoose={pickAgent} options={agents.agents.map((g) => ({ id: g.id, name: store.nameOf(state, g.id) }))} />
+              ) : null}
+              {copies && myAgent ? (
+                <Choice
+                  value={ownCopy ? 'new' : 'agent'}
+                  label={HOME.copy}
+                  testID="copy-pick"
+                  onChoose={(id) => setOwnCopy(id === 'new')}
+                  options={[{ id: 'agent', name: copies === 'main' ? HOME.copies.main : HOME.copies.own(store.nameOf(state, myAgent)) }, { id: 'new', name: HOME.copies.new }]}
+                />
+              ) : null}
+            </div>
+          ) : null}
+        </div>
         {dictateOk ? (
           <Button
             type="button"

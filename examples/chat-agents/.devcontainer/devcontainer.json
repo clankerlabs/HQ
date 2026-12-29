@@ -1,7 +1,8 @@
 {
   // A repository whose pod answers in the app's chat with all three coding agents, each its own agent:
-  // Claude Code, Codex and the Antigravity CLI. Each signs in on its own, from the chat. With
-  // `worktrees` the first keeps the pod's checkout and the other two each work in their own git worktrees.
+  // Claude Code, Codex and the Antigravity CLI. Each signs in on its own, from the chat. The first keeps
+  // the pod's checkout and the other two each work in their own git worktrees. This is what a pod does
+  // with no `chat` at all; it is written out here so you can change it.
   // The keys are explained in docs/devcontainer.md, "Several agents in the chat".
   // Set `image` to the base image of your release, as `hq init` writes it.
   "image": "ghcr.io/example/factory-base:3",
@@ -9,7 +10,7 @@
   "portsAttributes": { "3000": { "label": "web" } },
   "customizations": {
     "orchestrator": {
-      "engine": ">=3.16.0 <4.0.0",
+      "engine": ">=3.17.0 <4.0.0",
       "repo": { "name": "acme-api" },
       "ports": { "web": { "public": true, "health": "/" } },
       "coordination": { "actorLabel": "dev" },

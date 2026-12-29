@@ -219,7 +219,7 @@ test('my agent, from Home: the answer grows, it asks me, I allow, it finishes; a
   }
 });
 
-test("someone else's agent: bob's mention reaches it only when it listens to everyone; bob never gets the buttons, and only ada's answer counts", async () => {
+test("someone else's agent: bob's mention waits for ada's yes unless it listens to everyone; bob never gets the buttons, and only ada's answer counts", async () => {
   let agent = await h.startAgent('ada.pod');
   try {
     const ada = await signIn('ada');
@@ -228,7 +228,7 @@ test("someone else's agent: bob's mention reaches it only when it listens to eve
     await bob.page.goto(at('e2e', 'ops'));
     await bob.page.locator(id('channel-title')).filter({ hasText: '#ops' }).waitFor();
 
-    // It answers its owner only: bob's mention starts nothing.
+    // It asks its owner first: bob's mention runs nothing before her yes, and says so in its thread.
     await send(bob.page, '@ada/pod do it for me');
     await row(ada.page, 'do it for me').waitFor({ timeout: 10000 });
     // ada's own mention does: the run shows under her message, for both.
@@ -239,8 +239,8 @@ test("someone else's agent: bob's mention reaches it only when it listens to eve
     assert.equal(agent.prompts().length, 1, 'nothing ran for bob');
     // The mention reads as a mention, whether the board rewrote it or not.
     assert.equal(await row(bob.page, 'deploy it').locator(id('mention')).innerText(), '@ada/pod');
-    // Nothing hangs under his own; under hers he is told who decides: no buttons, no Stop.
-    assert.equal(await row(bob.page, 'do it for me').locator('[data-testid^="thread-run-"]').count(), 0);
+    // Under his own he waits for her yes; under hers he is told who decides: no buttons, no Stop.
+    await row(bob.page, 'do it for me').locator('[data-testid^="thread-run-"]').filter({ hasText: 'Waiting for ada to say yes' }).waitFor();
     await row(bob.page, 'deploy it').locator('[data-testid^="thread-run-"]').click();
     await bob.page.locator(id('ask-waiting')).filter({ hasText: 'Waiting for ada to answer.' }).waitFor({ timeout: 10000 });
     assert.equal(await bob.page.locator(id('ask-allow')).count(), 0);

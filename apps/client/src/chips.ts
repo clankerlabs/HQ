@@ -115,6 +115,14 @@ function hydrate(key: string): readonly Chip[] {
   return list.length ? list : EMPTY;
 }
 
+/** The files of one composer go to another: the message is for someone else now. */
+export function moveChips(from: string, to: string): void {
+  const list = getChips(from);
+  if (!list.length || from === to) return;
+  set(to, getChips(to).concat(list));
+  set(from, EMPTY);
+}
+
 function set(key: string, list: readonly Chip[]): void {
   if (list.length) lists.set(key, list);
   else lists.set(key, EMPTY);

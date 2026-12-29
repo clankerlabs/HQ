@@ -271,10 +271,12 @@
     "chat": {
       "enabled": true,
       "harnesses": [
-        "claude"
+        "claude",
+        "codex",
+        "antigravity"
       ],
       "listen": "owner",
-      "worktrees": false
+      "worktrees": true
     }
   },
   "features": {

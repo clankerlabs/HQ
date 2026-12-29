@@ -196,25 +196,100 @@ test("a message in my agent's channel is answered: a reply that grows, asks, is 
   }
 });
 
-test("someone else's mention does not reach my agent; one that listens to the whole board answers them", async () => {
-  const mine = await runnerFor("agentws2", "alice.pod");
-  await mine.runner.start();
-  const loop = mine.runner.loop();
+const LET = "Let it answer";
+/** The question a teammate's message put to alice, once it is there. */
+const guestAsk = (board, root) => until(async () => (await board.asks(root)).find((m) => m.labels["ask.from"] && !m.labels.answer));
+
+test("a teammate's question waits for my yes: nothing is opened before it, each one asks again, and mine never wait for theirs", async () => {
+  process.env.GATEWAY_AGENT_PRIVATE_ENV = "TEAM_TOOLS_KEY";
+  process.env.TEAM_TOOLS_KEY = "alice-only";
+  const mine = await runnerFor("agentws2", "alice.pod", { FAKE_ACP_MODE: "say", FAKE_ACP_SAY: "Here it is." }, { maxThreads: 1 });
+  const { runner, board, prompts } = mine;
+  await runner.start();
+  const loop = runner.loop();
   try {
-    const m = await mine.board.post("bob", "team", "@alice/pod do something");
-    // alice's OTHER agents may ask it, as she may: they are hers (a frontend of hers may not: the next test).
-    await sleep(1200);
-    assert.equal(mine.prompts().length, 0, "nothing ran for bob");
-    assert.equal(await mine.board.run(m.id), null);
-    // What merely names the agent in code, or in another agent's run, asks nothing.
-    await mine.board.post("alice", "team", "the handle is `@alice/pod`");
-    await mine.board.post("alice.other", "team", "@alice/pod see my run", { labels: { run: "done" } });
+    const m = await board.post("bob", "team", "@alice/pod where is the login code?");
+    const ask = await guestAsk(board, m.id);
+    assert.match(ask.text, /^\*\*bob asks me:\*\* where is the login code\?/);
+    assert.ok(ask.text.includes(LET) && ask.text.includes("Not now") && ask.text.includes("Only alice can answer"));
+    assert.equal(ask.labels["ask.from"], "gateway:user:bob");
+    assert.equal(prompts().length, 0, "nothing ran for bob yet");
+    // Bob cannot say yes to himself.
+    await board.reply("bob", ask.id, "allow");
+    // Alice asks in the same thread: her own message runs now, though the runner has one place.
+    await board.reply("alice", m.id, "@alice/pod hello there");
+    await until(async () => prompts().length === 1);
+    assert.match(prompts()[0].text, /alice wrote to you/);
+    await until(async () => (await board.runs(m.id)).some((r) => r.labels.run === "done"));
+    assert.equal(prompts().length, 1);
+
+    await board.reply("alice", ask.id, "1");
+    await until(async () => prompts().length === 2);
+    const theirs = prompts()[1];
+    assert.match(theirs.text, /bob is a teammate of alice.*said yes to this one question/);
+    assert.match(theirs.text, /where is the login code\?/);
+    assert.notEqual(theirs.sessionId, prompts()[0].sessionId, "a session of their own");
+    await until(async () => (await board.runs(m.id)).every((r) => r.labels.run === "done"));
+
+    // The next question asks again; "not now" ends it, and says who said so.
+    const again = await board.reply("bob", m.id, "@alice/pod and the tests?");
+    const ask2 = await guestAsk(board, m.id);
+    await board.reply("alice", ask2.id, "no", { answer: "deny" });
+    const no = await until(async () => (await board.runs(m.id)).find((r) => r.labels["run.of"] === again.id && r.labels.run === "canceled"));
+    assert.match(no.text, /alice said not now/);
+    assert.equal(prompts().length, 2);
+
+    // Bob takes a question back himself.
+    const third = await board.reply("bob", m.id, "@alice/pod never mind this one");
+    await guestAsk(board, m.id);
+    const run3 = (await board.runs(m.id)).find((r) => r.labels["run.of"] === third.id);
+    await board.reply("bob", run3.id, "stop", { answer: "cancel" });
+    await until(async () => (await board.runs(m.id)).find((r) => r.id === run3.id).labels.run === "canceled");
+    assert.equal(prompts().length, 2);
+
+    // What a teammate's session is started with: none of alice's connected accounts.
+    const env = runner.childEnv({ guest: true });
+    assert.equal(env.TEAM_TOOLS_KEY, "");
+    assert.equal(env.ENABLE_CLAUDEAI_MCP_SERVERS, "false");
+    assert.equal(runner.childEnv().TEAM_TOOLS_KEY, "alice-only");
+
+    // What merely names the agent in code, or in another agent's run, asks nothing; nor does bob's own agent.
+    const count = (await board.runs(m.id)).length;
+    await board.post("alice", "team", "the handle is `@alice/pod`");
+    await board.post("alice.other", "team", "@alice/pod see my run", { labels: { run: "done" } });
+    const byAgent = await board.post("bob.pod", "team", "@alice/pod do something");
     await sleep(900);
-    assert.equal(mine.prompts().length, 0);
+    assert.equal(prompts().length, 2);
+    assert.equal(await board.run(byAgent.id), null);
+    assert.equal((await board.runs(m.id)).length, count);
   } finally {
-    await mine.runner.stop();
+    delete process.env.GATEWAY_AGENT_PRIVATE_ENV;
+    delete process.env.TEAM_TOOLS_KEY;
+    await runner.stop();
     await loop.catch(() => {});
   }
+});
+
+test("a teammate's question nobody answers ends by itself, and says so", async () => {
+  const { runner, board, prompts } = await runnerFor("agentws2t", "alice.pod", {}, { guestWaitMs: 1500 });
+  await runner.start();
+  const loop = runner.loop();
+  try {
+    const m = await board.post("bob", HOME, "are you there?");
+    const run = await until(async () => {
+      const r = await board.run(m.id);
+      return r?.labels.run === "canceled" ? r : null;
+    });
+    assert.match(run.text, /alice did not answer in time/);
+    assert.equal((await board.asks(m.id))[0].labels.answer, "expired");
+    assert.equal(prompts().length, 0);
+  } finally {
+    await runner.stop();
+    await loop.catch(() => {});
+  }
+});
+
+test("an agent that listens to the whole board answers everyone, with no yes from its owner", async () => {
   const open = await runnerFor("agentws2b", "alice.pod", {}, { listen: "workspace" });
   await open.runner.start();
   const loop2 = open.runner.loop();

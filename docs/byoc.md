@@ -265,15 +265,15 @@ reads `AGENTS.md` and `.agents/skills` as they are.
 
 ### Several agents in the chat
 
-A pod answers in the app's chat with Claude Code by default. List more and each one is its own agent in the app,
-signed in on its own, working at the same time as the others:
+A pod answers in the app's chat with Claude Code, Codex and the Antigravity CLI. Each one is its own agent in the app,
+signed in on its own, working at the same time as the others. List fewer to have fewer:
 
 ```json
-"agents": { "chat": { "harnesses": ["claude", "codex", "antigravity"], "worktrees": true } }
+"agents": { "chat": { "harnesses": ["claude", "codex"] } }
 ```
 
-(`harness: "codex"` still means a list of one; setting both is an error.) The app shows Claude Code, Codex and
-Antigravity as three agents with a channel each. You start a chat with any of them, address one by its handle
+(`harness: "codex"` means a list of one; setting both is an error.) The app shows them as
+agents with a channel each. You start a chat with any of them, address one by its handle
 (`@<login>/<label>-codex`) and see which ones are signed in and which wait for you. A message is answered by the
 agent it is addressed to: one that mentions its handle, or one written in its own channel. A message that mentions
 no agent in a channel they all follow is answered by none of them, and one that mentions two is answered by both,
@@ -281,11 +281,10 @@ each in its own reply. Each asks for its own sign-in, with its own page and its 
 once. Permissions are as strict as for one agent: nothing answers a question for you, and an answer counts only from
 you in person. [The config, the names and the window each agent runs in](devcontainer.md#several-agents-in-the-chat).
 
-Two things to plan for when you turn them on:
+Two things to plan for:
 
-- **Their own checkouts.** By default every agent works in the pod's directories. Set `worktrees: true` beside the
-  list and each agent after the first gets a git worktree of every repository of the pod, made when its window
-  starts, so two agents never edit the same files and the app's change list for an agent is that agent's own
+- **Their own checkouts.** The first agent works in the pod's directories. Each agent after it gets a git worktree of
+  every repository of the pod, made when its window starts, so two agents never edit the same files and the app's change list for an agent is that agent's own
   ([how it works](devcontainer.md#several-agents-in-the-chat)).
 - **They cost memory.** Each agent runs up to two conversations at once, and each conversation is a process of that
   coding agent. All three agents on a busy pod are six of them. List only the agents you use, and size the pod for

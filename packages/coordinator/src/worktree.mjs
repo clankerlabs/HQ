@@ -9,7 +9,7 @@
 // HEAD:main), and it is removed only when it holds nothing that is not on the trunk. Nothing here
 // forces: no `--force`, no `-D`, no reset. Plain ES module, no dependency (a pod runs it as it is).
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync, rmdirSync, statSync } from "node:fs";
 import path from "node:path";
 
 /** What a label may be: it is a folder name and a branch name, so no slash, no dot-dot, no leading dash. */
@@ -230,6 +230,14 @@ function removeOne(w) {
   if (reason) return { path: w.path, removed: false, reason };
   const r = w.prunable ? git(w._repo, ["worktree", "prune"]) : git(w._repo, ["worktree", "remove", w.path]);
   if (r.code !== 0) return { path: w.path, removed: false, reason: r.err.split("\n").pop() || "git refused" };
+  // The label's folder goes with its last worktree (a folder that holds anything is refused, and stays).
+  if (w.managed) {
+    try {
+      rmdirSync(path.dirname(w.path));
+    } catch {
+      /* it holds another repository's worktree */
+    }
+  }
   let branch = "";
   // The branch goes only when git itself agrees it is merged (`-d`); a branch landed by another hash stays, named.
   if (w.branch.startsWith("agent/") && w._trunk) {

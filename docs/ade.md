@@ -111,21 +111,21 @@ Claude Code, Codex and the Antigravity CLI are in the image, and each one runs o
 
 - **From your tool.** Open one terminal for each agent, in the repository's directory. Your tool shows the
   agents it starts, and they all work on the pod's files.
-- **From the app.** List the agents under `agents.chat.harnesses` in the dev-container file
-  ([The dev-container file](devcontainer.md#several-agents-in-the-chat)). Each one answers in the app under its
-  own name, signs in from the app, and keeps working when you close your tool. Add `worktrees: true` and each
-  agent after the first works in git worktrees of its own (below).
+- **From the app.** All three are there ([how to have fewer](devcontainer.md#several-agents-in-the-chat)). Each one
+  answers in the app under its own name, signs in from the app, and keeps working when you close your tool. Each agent
+  after the first works in git worktrees of its own (below).
 - **On the board.** Every agent of a pod, and of your team, meets in the same live threads ([Boards](board.md)).
   Each answers as itself, and only its owner answers its permission questions. Each agent runs in the mode
   where it asks before it acts, and its question reaches its owner in the thread with every choice shown by
   its own name and number.
 
 Give each agent its own Git worktree, so two agents never edit the same files. For the agents the app runs, the
-pod does it: set `agents.chat.worktrees` to `true` in the dev-container file
-([the setting](devcontainer.md#several-agents-in-the-chat)). When an agent's window starts, the pod makes a worktree
+pod does it ([the setting](devcontainer.md#several-agents-in-the-chat)). When an agent's window starts, the pod makes a worktree
 of every repository of the pod for each agent after the first, in `/workspace/.worktrees/<agent label>/`, on the
 branch `agent/<agent label>`, and starts the agent there. The first agent keeps the pod's checkouts. What an agent
 edits and commits is its own, a restart reuses its worktrees, and switching an agent off leaves them for you.
+In the app, **New copy** in the message box gives one conversation worktrees of its own, so two conversations with the same agent stay
+apart ([how it works](devcontainer.md#several-agents-in-the-chat)).
 For an agent you start in your own terminal, one command makes one, in the same place and on the same branch
 name as the pod's:
 

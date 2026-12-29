@@ -3,35 +3,6 @@
  * Zero dependencies; `fetch`, `URL` and `Response` are the only platform globals used.
  */
 export {
-  ApiError,
-  ErrorCodes,
-  codeForStatus,
-  defineErrorCodes,
-  errorBody,
-  errorResponse,
-  isErrorCode,
-  readErrorEnvelope,
-  type CodeForStatusOptions,
-  type ErrorBody,
-  type ErrorCode,
-  type ErrorCodeTable,
-  type ErrorEnvelope,
-} from "./error-envelope.js";
-export {
-  ACCESS_REQUIRED,
-  ORG_MEMBERSHIP_REQUIRED_CODE,
-  ORG_MEMBERSHIP_REQUIRED_QUERY,
-  SignInRefusedError,
-  isAccessRequiredBody,
-  isAccessRequiredError,
-  isAccessRequiredResponse,
-  isOrgRefusalQuery,
-  otherSignInErrorFromQuery,
-  refusalFromBridgeResponse,
-  type SignInRefusalCode,
-  type SignInRefusalReason,
-} from "./access-refusal.js";
-export {
   THEME_MODES,
   THEME_STORAGE_KEY,
   applyStoredTheme,
@@ -52,27 +23,6 @@ export {
   type ThemeStorage,
 } from "./theme.js";
 export { parseSSEChunk, type SSECallbacks } from "./sse.js";
-export {
-  formatFutureTime,
-  formatRelativeTime,
-  type RelativeTimeOptions,
-} from "./time.js";
-export {
-  contrastRatio,
-  ensureContrast,
-  parseHex,
-  readableForeground,
-  relativeLuminance,
-  toHex,
-} from "./color.js";
-export {
-  CODE_ALPHABET,
-  CODE_LENGTH,
-  formatCode,
-  isCompleteCode,
-  normalizeCode,
-} from "./link-code.js";
-export { constantTimeEqual } from "./compare.js";
 export {
   MachineSpecError,
   defineMachine,

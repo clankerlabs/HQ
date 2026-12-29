@@ -19,7 +19,7 @@ export type { TaskRoot };
 export type MaybeTask = Pick<Message, 'id'> & Partial<Message>;
 
 /** What a task's buttons are. */
-type TaskAction = 'take' | 'finish' | 'giveBack' | 'lost';
+type TaskAction = 'take' | 'finish' | 'giveBack' | 'lost' | 'ask' | 'skip';
 
 /** One task as a row of the Tasks screen. */
 export interface TaskRow {
@@ -57,7 +57,7 @@ export interface ClaimStorage {
 }
 
 /** The calls the task actions make (src/api.ts). */
-export type TaskApi = Pick<Api, 'claimTask' | 'completeTask' | 'failTask' | 'releaseTask' | 'createTask'>;
+export type TaskApi = Pick<Api, 'claimTask' | 'completeTask' | 'failTask' | 'cancelTask' | 'releaseTask' | 'createTask'>;
 
 /** The read `loadTasks` makes (src/api.ts). */
 export interface TasksApi {
@@ -107,16 +107,19 @@ export function titleOf(m: { text?: string | null }): string {
  * One task as a row: {id, channel, title, state, mine, holder, until, owner, needs, result, reason, held,
  * actions}. `me` is my board actor (`gateway:user:ada`); `held` is the claim I still have the token of.
  * `actions` is what the buttons are: `take`, `finish`, `giveBack`, and `lost` (I hold it by the board's
- * record but this tab lost the token: it frees itself when the lease ends).
+ * record but this tab lost the token: it frees itself when the lease ends). One HQ suggested itself (a release,
+ * gateway's src/release-checks.js) is answered instead of taken: `ask` hands it to my agent where I have one, and
+ * `skip` declines it.
  */
-export function rowOf(m: TaskRoot, { me, claims, now }: { me?: string | null; claims?: Pick<BoardClaims, 'get'> | null; now: number }): TaskRow {
+export function rowOf(m: TaskRoot, { me, claims, now, agent = false }: { me?: string | null; claims?: Pick<BoardClaims, 'get'> | null; now: number; agent?: boolean }): TaskRow {
   const t = m.task;
   const state = stateOf(m, now);
   const claim = state === 'claimed' ? t.claim : null;
   const mine = !!(claim && me && claim.actor === me);
   const held = mine && claims ? claims.get(m.id, t.epoch, now) : null;
   const actions: TaskAction[] = [];
-  if (state === 'ready') actions.push('take');
+  const suggested = m.labels?.suggestion === 'release';
+  if (state === 'ready') actions.push(suggested && agent ? 'ask' : 'take', ...(suggested ? (['skip'] as const) : []));
   if (mine && held) actions.push('finish', 'giveBack');
   else if (mine) actions.push('lost');
   return {
@@ -283,6 +286,9 @@ export function createTaskActions({
       const r = await guard(id, () => api.releaseTask(board, id, c));
       claims.drop(id);
       return r.task;
+    },
+    async skip(id: string, reason: string) {
+      return (await api.cancelTask(board, id, reason)).task;
     },
     // A new task in a channel.
     async create(channel: string, text: string, key?: string) {

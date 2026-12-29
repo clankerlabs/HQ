@@ -1,5 +1,5 @@
 import { expectTable } from "../src/machine/machine-test.js";
-import { expiryEffects, expiryMachine } from "../src/host/expiry.machine.js";
+import { expiryMachine } from "../src/host/expiry.machine.js";
 
 describe("the host expiry machine: every (state, event) pair is decided", () => {
   it("decides all of them", () => {
@@ -30,14 +30,5 @@ describe("the host expiry machine: every (state, event) pair is decided", () => 
       },
     });
     expect(pairs).toBe(9);
-  });
-
-  it("names the effects of a move, and none for a refused one", () => {
-    expect(expiryEffects("armed", "deadline")).toEqual([
-      "sweep-scratch",
-      "stop-containers",
-      "record-expired",
-    ]);
-    expect(expiryEffects("unarmed", "deadline")).toEqual([]);
   });
 });

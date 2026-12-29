@@ -60,6 +60,8 @@ export interface Kept {
   requested?: boolean;
   /** The conversation it was started from. */
   back?: string;
+  /** The page of this app it is a step of (ReleaseChecks.tsx), which says whose account it becomes: they go back there by themselves. */
+  page?: string;
 }
 
 type Store = Pick<Storage, 'getItem' | 'setItem'>;
@@ -81,6 +83,7 @@ export function keptOf(store: Store | null, connection: string): Kept {
     ...('go' in v && isGoing(v.go) ? { go: v.go } : {}),
     ...('requested' in v && v.requested === true ? { requested: true } : {}),
     ...('back' in v && inside(v.back) ? { back: v.back } : {}),
+    ...('page' in v && inside(v.page) ? { page: v.page } : {}),
   };
 }
 
@@ -93,11 +96,12 @@ export function keep(store: Store | null, connection: string, more: Kept): void 
 }
 
 /**
- * Whether the step is gone straight through to the service. An account everyone will use is said to be one first, and
+ * Whether the step is gone straight through to the service. An account everyone will use is said to be one first (the
+ * page it is a step of has said so already), and
  * where there is more than one way to sign in the person chooses.
  */
 export function goesOn(step: Step, kept: Kept, { shared, ways }: { shared: boolean | null; ways: number }): boolean {
-  return step.at === kept.go && (step.at === 'projects' || (shared === false && ways === 1));
+  return step.at === kept.go && (step.at === 'projects' || ((shared === false || (shared === true && kept.page !== undefined)) && ways === 1));
 }
 
 /** How the last try ended, at the step it was made at; null when there was none. `ended`: what the service came back with. */

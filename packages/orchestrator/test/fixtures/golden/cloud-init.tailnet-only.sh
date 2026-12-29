@@ -62,7 +62,7 @@ mkdir -p /opt/factory/dynamic
 docker network inspect traefik-public >/dev/null 2>&1 || docker network create traefik-public
 
 # ── Warm the service images so the first converge is fast ─────────────────────
-docker pull traefik:v3.3.7 || true
-docker pull cloudflare/cloudflared:2025.11.1 || true
+docker pull traefik:v3.8.3 || true
+docker pull cloudflare/cloudflared:2026.12.2 || true
 
 echo "=== orchestrator host tailnet-only: cloud-init complete ==="

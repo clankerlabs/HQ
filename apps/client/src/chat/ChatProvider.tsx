@@ -27,7 +27,7 @@ import { THREAD_LIMIT, maybeMore, olderReplies } from '@/thread-pages.ts';
 import { createClaims, createTaskActions, loadTasks, tabStorage } from '@/tasks.ts';
 import { firstLine } from '@/chat-view.ts';
 import { fresh, newsItems, TEXT as NEWS_TEXT } from '@/notify.ts';
-import { CHAT } from '@/copy.ts';
+import { CHAT, TASKS } from '@/copy.ts';
 import { loadSeen, saveSeen } from '@/settings.ts';
 import { boardPhase, type BoardPhase } from '@/board-phase.ts';
 import { mergeMarks } from '@/marks.ts';
@@ -95,6 +95,7 @@ export interface ChatActions {
   finishTask(id: string, epoch: number, note?: string): Promise<Message | null>;
   failTask(id: string, epoch: number, reason?: string): Promise<Message | null>;
   giveBackTask(id: string, epoch: number): Promise<Message | null>;
+  skipTask(id: string): Promise<Message | null>;
   createTask(channel: string, text: string): Promise<Message | null>;
   access: ReturnType<typeof createAccess>;
   incoming: ReturnType<typeof createIncoming>;
@@ -608,6 +609,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       finishTask: async (id, epoch, note) => landed(await calls.finish(id, epoch, note)),
       failTask: async (id, epoch, reason) => landed(await calls.fail(id, epoch, reason)),
       giveBackTask: async (id, epoch) => landed(await calls.giveBack(id, epoch)),
+      skipTask: async (id) => landed(await calls.skip(id, TASKS.notNow)),
       createTask: async (channel, text) => landed(await calls.create(channel, text, newKey())),
       // Who may read a channel (src/access.ts) and the apps that post in it (src/incoming.ts).
       access: createAccess({ api, board: b, me: login }),

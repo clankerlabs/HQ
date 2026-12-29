@@ -273,7 +273,7 @@ export const isAuthRequired = (e) => e?.code === AUTH_REQUIRED || /authenticatio
 // or not at all. Which actions an agent raises a question for is the agent's rule in that mode.
 //
 // The board's tool server is handed to each session under the name `gateway` (gatewayServer). When
-// the same name is already in an agent's own settings, what happens is the adapter's (SAME_NAME):
+// the same name is already in an agent's own settings, what happens is the adapter's:
 //   - Claude Code's adapter builds ONE entry for a name, the one handed over, so it never starts the
 //     server twice; the agent's own user and project settings are merged inside Claude Code itself.
 //   - Codex's adapter, by default, drops a handed-over server whose name its own config already has
@@ -285,14 +285,6 @@ const HARNESSES = {
   codex: { name: "Codex", command: "codex-acp", args: [], mode: "workspace-write", env: { INITIAL_AGENT_MODE: "workspace-write", DISABLE_MCP_CONFIG_FILTERING: "true" } },
   antigravity: { name: "Antigravity", command: "agy", args: ["acp"], mode: "default", env: { AGY_CLI_DISABLE_AUTO_UPDATE: "true" } },
 };
-/** What each adapter does with a handed-over server whose name its own settings have too (see HARNESSES). */
-export const SAME_NAME = Object.freeze({
-  claude: "one entry: the handed-over one is the adapter's entry for that name",
-  codex: "the adapter drops the handed-over one unless DISABLE_MCP_CONFIG_FILTERING is true, which this runner sets",
-  antigravity: "not known: the CLI's code is not read; it is handed the same entry",
-});
-/** The mode each coding agent is run in. */
-export const REQUIRED_MODES = Object.freeze(Object.fromEntries(Object.entries(HARNESSES).map(([k, h]) => [k, h.mode])));
 
 // Every kind of `session/update` of ACP v1, accounted for: handled below (AgentRunner.turn), or
 // ignored on purpose with the reason. One that is in neither list is new to this runner: it is
@@ -491,11 +483,6 @@ export function modeState(opened) {
   if (option) return { id: option.currentValue, via: "config", configId: option.id, available: selectValues(option), legacy };
   if (modes && typeof modes.currentModeId === "string") return { id: modes.currentModeId, via: "modes", configId: null, available: legacy ?? [], legacy };
   return null;
-}
-
-/** The mode a session is in, or null when the agent names none. */
-export function modeOf(opened) {
-  return modeState(opened)?.id ?? null;
 }
 
 // Text an agent wrote, as a card on the board shows it: no control character and no character that

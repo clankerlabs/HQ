@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Dependency advisories: `pnpm audit` over the root workspace and the three standalone
-// units (apps/gateway, apps/client, apps/site), with an allow-list that must explain
-// every advisory it lets through.
+// units (apps/gateway, apps/client, apps/site), and the container images the engine pins
+// (scripts/audit-images.mjs), with an allow-list that must explain every advisory it lets through.
 //
 //   node scripts/audit.mjs                       # fails on any unexplained advisory of high or worse
 //   node scripts/audit.mjs --audit-level moderate
@@ -23,10 +23,13 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { auditImages, pinnedImages } from "./audit-images.mjs";
 
 const HERE = fileURLToPath(import.meta.url);
 const ROOT = path.resolve(path.dirname(HERE), "..");
 export const UNITS = [".", "apps/gateway", "apps/client", "apps/site"];
+/** The unit an allow-list entry names for a container image's advisory. */
+const IMAGES = "images";
 const LEVELS = ["info", "low", "moderate", "high", "critical"];
 const ALLOW_FILE = path.join(path.dirname(HERE), "audit-allow.json");
 
@@ -70,8 +73,10 @@ export function loadAllow(text) {
       errors.push(`${at}: "reason" is required (a sentence, not a word)`);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(e?.date ?? ""))
       errors.push(`${at}: "date" must be YYYY-MM-DD`);
-    if (e?.unit !== undefined && !UNITS.includes(e.unit))
-      errors.push(`${at}: "unit" must be one of ${UNITS.join(", ")}`);
+    if (e?.unit !== undefined && ![...UNITS, IMAGES].includes(e.unit))
+      errors.push(
+        `${at}: "unit" must be one of ${[...UNITS, IMAGES].join(", ")}`,
+      );
   });
   return { entries, errors };
 }
@@ -101,7 +106,9 @@ export function evaluate(rows, unit, allow, level, used = new Set()) {
 
 /** Whether this tree holds the unit: a unit it does not carry (the published copy lacks the site app) has nothing to audit. */
 export function unitPresent(unit, root = ROOT) {
-  return fs.existsSync(path.join(root, unit, "pnpm-lock.yaml"));
+  return (
+    unit === IMAGES || fs.existsSync(path.join(root, unit, "pnpm-lock.yaml"))
+  );
 }
 
 /**
@@ -128,7 +135,7 @@ function runAudit(unit) {
     : { error: (r.stderr || r.stdout || "no answer").trim().split("\n")[0] };
 }
 
-function main(argv) {
+async function main(argv) {
   const flag = (n) => argv.includes(n);
   const values = (n) =>
     argv.flatMap((a, i) => (a === n && argv[i + 1] ? [argv[i + 1]] : []));
@@ -155,14 +162,20 @@ function main(argv) {
   const blocked = [];
   const allowed = [];
   const unavailable = [];
-  const units = fixtures.size ? [...fixtures.keys()] : UNITS;
+  const units = fixtures.size ? [...fixtures.keys()] : [...UNITS, IMAGES];
   for (const unit of units) {
     const res = fixtures.has(unit)
       ? {
           rows: parseAudit(fs.readFileSync(fixtures.get(unit), "utf8")) ?? [],
         }
-      : runAudit(unit);
+      : unit === IMAGES
+        ? await auditImages(pinnedImages(ROOT))
+        : runAudit(unit);
     if (res.skip) continue;
+    if (res.invalid) {
+      console.error(`audit images:\n  ${res.invalid.join("\n  ")}`);
+      return 1;
+    }
     if (res.error) {
       unavailable.push(`${unit}: ${res.error}`);
       continue;
@@ -171,7 +184,7 @@ function main(argv) {
     blocked.push(...e.blocked);
     allowed.push(...e.allowed);
     console.log(
-      `audit ${unit}: ${res.rows.length} advisories, ${e.blocked.length} unexplained at ${level} or worse, ${e.allowed.length} explained`,
+      `audit ${unit}: ${res.rows.length} advisories, ${e.blocked.length} unexplained at ${level} or worse, ${e.allowed.length} explained${res.read ? ` (${res.read.length} images read, ${res.unread.length} not: ${res.unread.map((i) => i.name).join(", ")})` : ""}`,
     );
   }
   if (flag("--verbose"))
@@ -191,7 +204,7 @@ function main(argv) {
         `  ${b.severity.padEnd(8)} ${b.id} ${b.package} ${b.vulnerable} (fixed in ${b.patched}) in ${b.unit}: ${b.path}`,
       );
     console.error(
-      "Fix them (an override in pnpm-workspace.yaml, or a newer release) or explain them in scripts/audit-allow.json.",
+      "Fix them (an override in pnpm-workspace.yaml, a newer release, or the image's pin) or explain them in scripts/audit-allow.json.",
     );
     return 1;
   }
@@ -205,4 +218,4 @@ function main(argv) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === HERE)
-  process.exit(main(process.argv.slice(2)));
+  process.exit(await main(process.argv.slice(2)));

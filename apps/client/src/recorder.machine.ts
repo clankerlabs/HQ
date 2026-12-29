@@ -53,4 +53,3 @@ export const recorder = defineMachine({
 });
 
 export type RecorderState = (typeof recorder.stateNames)[number];
-type RecorderEvent = (typeof recorder.events)[number];

@@ -126,6 +126,14 @@ test('a row says what its person can do: take a ready task, finish or give back 
   assert.equal(rowOf(task('7', { needs: ['1', '2'], state: 'waiting' }), { me: ME, claims, now: NOW }).needs, 2);
 });
 
+test('a release HQ suggests is answered: handed to my agent where I have one, taken where I have none, or declined', () => {
+  const suggested = { ...task('8'), labels: { suggestion: 'release', release: 'npm:react' } };
+  assert.deepEqual(rowOf(suggested, { me: ME, now: NOW, agent: true }).actions, ['ask', 'skip']);
+  assert.deepEqual(rowOf(suggested, { me: ME, now: NOW }).actions, ['take', 'skip']);
+  assert.deepEqual(rowOf({ ...suggested, task: { state: 'claimed', claim: { actor: 'gateway:user:bob', until: later } } }, { me: ME, now: NOW, agent: true }).actions, [], 'somebody is on it');
+  assert.deepEqual(rowOf(task('8'), { me: ME, now: NOW, agent: true }).actions, ['take'], 'any other task is as it was');
+});
+
 const now = () => NOW;
 const ROOT = task('1');
 const CLAIM = { epoch: 4, token: 'tok', until: later };
@@ -138,6 +146,7 @@ function fakeApi(over: Partial<TaskApi> = {}) {
     async completeTask(board, id, claim, result) { calls.push(['complete', board, id, claim, result]); return { task: ROOT }; },
     async failTask(board, id, claim, reason) { calls.push(['fail', board, id, claim, reason]); return { task: ROOT }; },
     async releaseTask(board, id, claim) { calls.push(['release', board, id, claim]); return { task: ROOT }; },
+    async cancelTask(board, id, reason) { calls.push(['cancel', board, id, reason]); return { task: ROOT }; },
     async createTask(board, opts) { calls.push(['create', board, opts]); return { task: task('9') }; },
     ...over,
   };
@@ -202,6 +211,13 @@ test('a refusal that says the claim is over drops what the tab held and is throw
   const taken = createTaskActions({ api: fakeApi({ claimTask: async () => { throw refusal('task_claimed'); } }), board: 'team', claims, now });
   await assert.rejects(taken.take('1'), hasCode('task_claimed'));
   assert.equal(claims.get('1', 4, NOW), null);
+});
+
+test('declining a task says why on the board, and holds nothing', async () => {
+  const api = fakeApi();
+  const actions = createTaskActions({ api, board: 'team', claims: createClaims(null).at('team'), now });
+  assert.deepEqual(await actions.skip('1', 'Not now'), ROOT);
+  assert.deepEqual(api.calls, [['cancel', 'team', '1', 'Not now']]);
 });
 
 test('a new task goes to a channel with its text, and a key makes a retry safe', async () => {

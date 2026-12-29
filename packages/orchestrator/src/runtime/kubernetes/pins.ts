@@ -15,15 +15,15 @@ export interface PinnedFile {
 }
 
 const GATEWAY_API_CRDS: PinnedFile = {
-  url: "https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.2.1/standard-install.yaml",
-  sha256: "97598bf6ab3b33b9b5c5432bdd24de091e4e9c3aa0575ebb0710a2a19cd64d64",
-  why: "the Gateway API's resource definitions (standard channel, v1.2.1)",
+  url: "https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.7.0/standard-install.yaml",
+  sha256: "4e2602c4cbe1afbc394d86f4ac6522e1a5263b01133bba1e40a6d1a549e753a1",
+  why: "the Gateway API's resource definitions (standard channel, v1.7.0)",
 };
 
 const TRAEFIK_CRDS: PinnedFile = {
-  url: "https://raw.githubusercontent.com/traefik/traefik/v3.3.7/docs/content/reference/dynamic-configuration/kubernetes-crd-definition-v1.yml",
-  sha256: "acea271c30ab7ccc589ad8ca7e8d1c499ef7fc7b9e10a0d7858764c93b2140ac",
-  why: "Traefik's resource definitions (v3.3.7), for the forward-auth Middleware",
+  url: "https://raw.githubusercontent.com/traefik/traefik/v3.8.3/docs/content/reference/dynamic-configuration/kubernetes-crd-definition-v1.yml",
+  sha256: "738e117f2ef0b8301c12eb05046515a7466c6d95bc46b1365f6801cfa39dbaeb",
+  why: "Traefik's resource definitions (v3.8.3), for the forward-auth Middleware",
 };
 
 export const CLUSTER_PINS: readonly PinnedFile[] = [

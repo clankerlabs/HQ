@@ -46,11 +46,6 @@ export function placeholders(text) {
   return [...new Set([...body.matchAll(PLACEHOLDER)].map((m) => m[1]))];
 }
 
-/** The names a template's sections ask about. */
-export function sectionNames(text) {
-  return [...new Set([...text.matchAll(SECTION)].map((m) => m[2]))];
-}
-
 export function render(text, values) {
   const kept = sections(text, values);
   const missing = placeholders(kept).filter(

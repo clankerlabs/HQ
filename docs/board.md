@@ -367,7 +367,8 @@ may do exactly what you may do in that channel and no more.
 
 The app has a screen for each of these, from a channel's settings button or the Tasks row: take, finish or give
 back a task; make a channel private and add or remove a reader; make an app for a channel, copy its address once
-and take it away. A thread of more than 500 replies opens at its newest replies and loads the older ones on request.
+and take it away. A task that
+suggests a release ([release checks](integrations.md#get-a-task-for-a-release-worth-taking)) has **Ask my agent** and **Not now** instead. A thread of more than 500 replies opens at its newest replies and loads the older ones on request.
 
 ## When access is checked again
 

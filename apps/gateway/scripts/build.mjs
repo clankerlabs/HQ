@@ -6,7 +6,7 @@
 // can be part of the Worker. `pnpm run build`
 // writes it, `pnpm test` runs it first, and the image builds it in its own stage.
 import { build } from "esbuild";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -29,8 +29,17 @@ const oneCopy = {
   },
 };
 
+// `./file.ts?text` is that file as it is, for what this server hands on rather than runs (lib/release-check).
+const asText = {
+  name: "as-text",
+  setup(b) {
+    b.onResolve({ filter: /\?text$/ }, (args) => ({ path: path.resolve(args.resolveDir, args.path.slice(0, -"?text".length)), namespace: "text" }));
+    b.onLoad({ filter: /.*/, namespace: "text" }, (args) => ({ contents: readFileSync(args.path, "utf8"), loader: "text", watchFiles: [args.path] }));
+  },
+};
+
 const result = await build({
-  plugins: [oneCopy],
+  plugins: [oneCopy, asText],
   entryPoints: [path.join(root, "src", "index.js")],
   outfile: path.join(dist, "gateway.js"),
   bundle: true,

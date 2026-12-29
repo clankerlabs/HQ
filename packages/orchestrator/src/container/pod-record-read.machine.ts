@@ -161,18 +161,3 @@ export function podRecordReadNext(
     }
   }
 }
-
-/** The effects the table asks for on `event` (none when the pair is refused). */
-export function podRecordReadEffects(
-  loop: PodRecordRead,
-  event: PodRecordReadEvent,
-  facts: { leftoverPending?: boolean } = {},
-): readonly string[] {
-  const r = step(
-    podRecordReadMachine,
-    loop.state,
-    event,
-    contextOf(loop, facts),
-  );
-  return r.ok ? r.effects : [];
-}

@@ -207,17 +207,6 @@ export function commitEntries(cwd, from, to) {
     });
 }
 
-/** Subjects of the commits in `from..to` (or all of `to` when there is no `from`), newest first. */
-export function commitSubjects(cwd, from, to) {
-  const range = from ? `${from}..${to}` : to;
-  const out = execFileSync(
-    "git",
-    ["log", "--no-merges", "-z", "--format=%s", range],
-    { cwd, encoding: "utf8", maxBuffer: 1 << 28 },
-  );
-  return out.split("\0").filter(Boolean);
-}
-
 /**
  * The kept subjects, once each, and how many were left out for each reason. A commit is kept only when it
  * opted in (`optedIn`) and its subject passes `scrubSubject`; every other is counted and never shown.

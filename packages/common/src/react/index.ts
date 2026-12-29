@@ -1,7 +1,6 @@
 /**
  * `@clankerlabs/common/react`: the hooks over `./core`. No DOM import: the platform is read
- * through `globalThis`, so a native client takes what applies (`useNow`,
- * `useRelativeTimeTick`) and a web app the rest.
+ * through `globalThis`.
  */
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import {
@@ -26,26 +25,6 @@ type Platform = Omit<ThemeGlobals, "matchMedia"> & {
 };
 
 const platform = (): Platform => globalThis as unknown as Platform;
-
-/** A clock that ticks every `every` ms, for "typing…" and "5m ago". */
-export function useNow(every = 1000): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), every);
-    return () => clearInterval(t);
-  }, [every]);
-  return now;
-}
-
-/** A counter that advances every `intervalMs`, so a relative time re-renders instead of freezing at first paint. */
-export function useRelativeTimeTick(intervalMs = 60_000): number {
-  const [tick, setTick] = useState(0);
-  useEffect(() => {
-    const id = setInterval(() => setTick((t) => t + 1), intervalMs);
-    return () => clearInterval(id);
-  }, [intervalMs]);
-  return tick;
-}
 
 // One list and one subscribe/read pair per query, made once: a fresh subscribe function
 // each render makes React unsubscribe and subscribe again on every render.

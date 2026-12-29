@@ -65,6 +65,7 @@ async function phoneAt(on: Harness, more: { userAgent?: string } = {}) {
     const does = `${route.request().method()} ${at.pathname.split(`/integrations/${NAME}`)[1]}`;
     if (does === 'GET ') return route.fulfill(now.read === 200 ? { json: now.apps } : { status: now.read, json: { error: 'x', code: 'upstream_unavailable' } });
     if (does === 'GET /catalog') return route.fulfill({ json: { entries: [{ id: 'github', name: 'GitHub', description: '', way: 'sign-in' }, { id: 'ghe', name: 'GitHub Enterprise', description: '', way: 'token' }] } });
+    if (does === 'GET /release-checks') return route.fulfill({ json: { on: false, canManage: true, projects: [] } });
     if (does.startsWith('GET /connections/')) return route.fulfill({ json: now.connection });
     now.did.push(does);
     if (does === 'POST /apps') {

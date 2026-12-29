@@ -1,12 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { PER_CHANNEL, applies, createIncoming, hooksFor, validName, type IncomingApi } from './incoming.ts';
+import { applies, createIncoming, hooksFor, validName, type IncomingApi } from './incoming.ts';
 
 test('a hook name is letters, digits, spaces, - and _, up to 60, and starts with a letter or digit', () => {
   for (const ok of ['Build bot', 'ci-1', 'a', 'x_y z', ' padded ', 'a'.repeat(60)]) assert.equal(validName(ok), true, ok);
   for (const bad of ['', '   ', '-start', '_start', 'a/b', 'bot!', 'a'.repeat(61), 'tab\there']) assert.equal(validName(bad), false, JSON.stringify(bad));
-  assert.equal(PER_CHANNEL, 20);
 });
 
 test('hooks post to the workspace\'s own board only', () => {

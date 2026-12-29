@@ -9,6 +9,7 @@ import { ChevronRight } from 'lucide-react';
 import { Button, Input, Label } from '@clankerlabs/common/ui';
 import type { CatalogEntry, Integration, IntegrationApp } from '@/api.ts';
 import { ResponsiveSheet } from '@/components/ui/responsive-sheet.tsx';
+import { offered } from '@/releases.ts';
 import { entryOf, lineOf, startersOf, oneOf } from '@/connectors.ts';
 import { CHAT, CONNECTORS, docsPage } from '@/copy.ts';
 import { managePath } from '@/places.ts';
@@ -17,6 +18,7 @@ import { useApp } from './AppContext.tsx';
 import { AskManager } from './AskManager.tsx';
 import { Confirmed, Problem } from './Confirmed.tsx';
 import { useConnect } from './connecting-store.ts';
+import { ReleasesLine } from './ReleasesLine.tsx';
 import { messageOf } from './hooks.ts';
 import { useRead } from './useRead.ts';
 import { useSubmit } from './useSubmit.ts';
@@ -195,11 +197,13 @@ const whoMay = (at: Integration): string => (at.managers === undefined ? CONNECT
 
 /** The connectors of the integration `name`; `hosted` when they are the team's own. */
 export function Connectors({ name, hosted = false }: { name: string; hosted?: boolean }) {
-  const { api, navigate } = useApp();
+  const { api, navigate, workspace } = useApp();
   const read = useRead(() => api.integration(name), [api, name]);
   const connecting = useConnect(name);
   const [catalog, setCatalog] = useState<string | null>(null); // open, searched for this to begin with
   const at = read.data;
+  const may = !!at && at.manages && at.canManage && !!workspace;
+  const checks = useRead(may ? () => api.releaseChecks(workspace, name) : null, [api, name, workspace, may]).data;
   // Added: on to the account it needs, or back to the list with it there.
   const added = async (app: IntegrationApp) => {
     setCatalog(null);
@@ -214,7 +218,8 @@ export function Connectors({ name, hosted = false }: { name: string; hosted?: bo
       <p className="text-sm text-subtle-foreground" role="status">{CONNECTORS.loading}</p>
     );
   // One that needs no account is only a manager's concern, unless a person can put a schedule of their own on it here.
-  const apps = at.apps.filter((a) => at.canManage || at.manages || a.needs.length);
+  // The release checks have a line of their own, which says more than their app's.
+  const apps = at.apps.filter((a) => !(checks?.on && a.id === checks.app)).filter((a) => at.canManage || at.manages || a.needs.length);
   // Nobody may set one up: a list of what nobody can press is no list.
   const nobody = !at.canManage && at.managers?.length === 0;
   const starters = hosted && !nobody ? startersOf(CONNECTORS.starters, apps) : [];
@@ -227,6 +232,7 @@ export function Connectors({ name, hosted = false }: { name: string; hosted?: bo
         <ul className="flex flex-col">
           {apps.map((app) => <Connector key={app.id} name={name} at={at} app={app} onChanged={read.again} />)}
           {starters.map((s) => <Starter key={s} name={name} starter={s} at={at} onAdded={added} onChoose={() => setCatalog(s)} />)}
+          {checks && offered(checks, apps) ? <ReleasesLine className={ROW} integration={name} checks={checks} /> : null}
         </ul>
       ) : nobody ? null : (
         <p className="text-sm text-body" data-testid={`connectors-none-${name}`}>{CONNECTORS.none}</p>

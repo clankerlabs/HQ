@@ -736,6 +736,15 @@ const HARNESS_ORDER = ['claude', 'codex', 'antigravity'];
 const harnessName = (harness: Id): string | null => HARNESS_NAMES[String(harness || '')] || null;
 
 /**
+ * What a post that came in from outside is signed with: a hook writes as the profile `hook-<name>` of whoever made
+ * it (apps/gateway/src/hooks.js), and nothing runs on anybody's computer. `ada/hook-release-checks` -> 'Release checks'.
+ */
+function hookNameOf(id: Id): string | null {
+  const name = /^hook-(.+)$/.exec(handleOf(id).split('/')[1] ?? '')?.[1]?.replaceAll('-', ' ');
+  return name ? name.charAt(0).toUpperCase() + name.slice(1) : null;
+}
+
+/**
  * What someone is called on screen. A person is their login; an agent is the
  * name in its description (apps/gateway/src/card.js: its `name` field), else
  * the coding agent it says it is (a pod can answer with several, each its own agent), else
@@ -744,7 +753,7 @@ const harnessName = (harness: Id): string | null => HARNESS_NAMES[String(harness
 function nameOf(state: ChatState | null | undefined, id: Id): string {
   if (!isAgent(id)) return String(id || '');
   const g = agentOf(state, id);
-  return (g && g.card && g.card.name) || (g && harnessName(g.harness)) || handleOf(id).split('/')[1] || String(id);
+  return (g && g.card && g.card.name) || (g && harnessName(g.harness)) || hookNameOf(id) || handleOf(id).split('/')[1] || String(id);
 }
 
 /** Whose an agent is, from where I stand: 'your computer' or "ada's computer" (where it runs). `me` is my login. */
@@ -1095,6 +1104,7 @@ export {
   
   principalOf,
   handleOf,
+  hookNameOf,
   handleOfActor,
   actorOf,
   

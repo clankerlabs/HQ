@@ -67,6 +67,7 @@ const AccountReturn = named(() => import('@/app/AccountReturn.tsx'), 'AccountRet
 const Approve = named(() => import('@/app/Approve.tsx'), 'Approve');
 const ApproveRun = named(() => import('@/app/Approve.tsx'), 'ApproveRun');
 const ManageApp = named(() => import('@/app/ManageApp.tsx'), 'ManageApp');
+const ReleaseChecks = named(() => import('@/app/ReleaseChecks.tsx'), 'ReleaseChecks');
 const AppCode = named(() => import('@/app/AppCode.tsx'), 'AppCode');
 const WebhookPage = named(() => import('@/app/WebhookPage.tsx'), 'WebhookPage');
 const ToolCalls = named(() => import('@/app/ToolCalls.tsx'), 'ToolCalls');
@@ -210,6 +211,7 @@ function Shell({ login }: { login: boolean }) {
               <Route path="/approve/run/:id">{(at) => <ApproveRun key={at.id} id={at.id} />}</Route>
               <Route path="/manage/:integration/activity">{(at) => <ToolCalls integration={at.integration} />}</Route>
               <Route path="/manage/:integration/groups">{(at) => <Groups integration={at.integration} />}</Route>
+              <Route path="/manage/:integration/releases">{(at) => <ReleaseChecks integration={at.integration} />}</Route>
               <Route path="/manage/:integration/apps/:app">{(at) => <ManageApp key={at.app} integration={at.integration} app={at.app} />}</Route>
               <Route path="/manage/:integration/apps/:app/code">{(at) => <AppCode key={at.app} integration={at.integration} app={at.app} />}</Route>
               <Route path="/manage/:integration/apps/:app/webhooks/:webhook">{(at) => <WebhookPage key={at.webhook} integration={at.integration} app={at.app} webhook={at.webhook} />}</Route>

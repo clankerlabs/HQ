@@ -2,7 +2,7 @@
   "name": "@clankerlabs/common",
   "version": "0.0.0",
   "private": true,
-  "description": "What the repositories built on this engine share: the error envelope and the theme contract (./core), the hooks over them (./react), the one auth stack over Better Auth (./auth). Shipped as source.",
+  "description": "What the repositories built on this engine share: the theme contract, the SSE parser and the state-machine kit (./core), the hooks over them (./react), the one auth stack over Better Auth (./auth). Shipped as source.",
   "license": "Apache-2.0",
   "main": "src/core/index.ts",
   "types": "src/core/index.ts",

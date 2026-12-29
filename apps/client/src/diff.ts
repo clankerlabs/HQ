@@ -21,14 +21,6 @@ export interface PatchFile {
   lines: PatchLine[];
 }
 
-/** A changes summary: how many files, lines added and removed, and commits not sent yet. */
-export interface ChangesSummary {
-  readonly files?: number;
-  readonly added?: number;
-  readonly removed?: number;
-  readonly commits?: number;
-}
-
 /**
  * parsePatch(text) -> [{ path, isNew, isDeleted, added, removed, lines }]
  * lines: [{ kind: 'hunk' | 'add' | 'del' | 'ctx' | 'note', text, oldNo, newNo }]
@@ -103,22 +95,3 @@ export function parsePatch(text: string | null | undefined): PatchFile[] {
   return files;
 }
 
-/** "3 files +20 −4 · 1 not sent yet" for a changes summary ({files, added, removed, commits}). */
-export function changesLine(c: ChangesSummary | null | undefined): string {
-  if (!c) return '';
-  const parts: string[] = [];
-  if (c.files) parts.push(`${plural(c.files, 'file')} +${c.added || 0} −${c.removed || 0}`);
-  if (c.commits) parts.push(`${c.commits} not sent yet`);
-  return parts.join(' · ');
-}
-
-/** The text of a NEW file from its parsed diff (every line was added), or null for anything else. */
-export function addedText(file: PatchFile | null | undefined): string | null {
-  if (!file || !file.isNew) return null;
-  return file.lines.filter((l) => l.kind === 'add').map((l) => l.text).join('\n') + '\n';
-}
-
-/** A parsed file's diff as plain text, the way `git diff` prints it (for copying). */
-export function diffText(file: PatchFile): string {
-  return file.lines.map((l) => (l.kind === 'add' ? '+' : l.kind === 'del' ? '-' : l.kind === 'ctx' ? ' ' : '') + l.text).join('\n') + '\n';
-}

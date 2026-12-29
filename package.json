@@ -10,7 +10,7 @@
   },
   "scripts": {
     "test": "sh scripts/loopback.sh jest",
-    "typecheck": "tsc --noEmit -p tests/tsconfig.json && pnpm -r --if-present run check:types",
+    "typecheck": "tsc --noEmit -p tests/tsconfig.json && tsc --noEmit -p apps/gateway/tsconfig.json && pnpm -r --if-present run check:types",
     "schema:check": "pnpm --filter @clankerlabs/orchestrator run schema:check",
     "lint": "oxlint --deny-warnings",
     "lint:fix": "oxlint --deny-warnings --fix",

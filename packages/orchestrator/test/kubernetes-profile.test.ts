@@ -448,7 +448,7 @@ const facts = (spec: HostSpec): KubeHostFacts => ({
   id: spec.id,
   cluster,
   frontDoor: FRONT_DOOR,
-  traefikImage: "traefik:v3.3.7@sha256:abc",
+  traefikImage: "traefik:v3.8.3@sha256:abc",
   crds: [],
   ...(exposureOf(spec) ? { exposure: exposureOf(spec)! } : {}),
 });
@@ -457,7 +457,7 @@ const names = (objects: { kind: string; metadata: { name: string } }[]) =>
   objects.map((o) => `${o.kind}/${o.metadata.name}`);
 
 /**
- * The names of every resource definition in the two pinned files (Gateway API v1.2.1, Traefik v3.3.7). The
+ * The names of every resource definition in the two pinned files (Gateway API v1.7.0, Traefik v3.8.3). The
  * network lane (`runtime-kubernetes.net.test.ts`) downloads each pinned file and proves this list is exactly
  * what the bytes declare; the tests here need no network, so they declare one definition for each name.
  */

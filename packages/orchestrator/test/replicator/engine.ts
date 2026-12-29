@@ -220,7 +220,6 @@ export const notes = load<{
   assertPublicText: (text: string, what: string, deny?: Deny) => string;
   changelogSection: (o: { tag: string; date: string; notes: string }) => string;
   commitMessage: (o: { tag: string; notes: string }) => string;
-  commitSubjects: (cwd: string, from: string | null, to: string) => string[];
   /** The commits of a range with their subjects and whether they opted in to the public notes (`Public: yes`). */
   commitEntries: (
     cwd: string,

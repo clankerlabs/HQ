@@ -2,7 +2,6 @@ import { expectTable } from "../../src/machine/machine-test.js";
 import {
   POD_GUARD_ATTEMPTS,
   PodRecordReadRefused,
-  podRecordReadEffects,
   podRecordReadMachine,
   podRecordReadNext,
   podRecordReadStart,
@@ -93,9 +92,6 @@ describe("the loop that carries the state and its two counters", () => {
     let l = podRecordReadNext(podRecordReadStart(), "read");
     l = podRecordReadNext(l, "moved");
     expect(l).toEqual({ state: "reading", attempt: 2, leftoverDone: false });
-    expect(podRecordReadEffects(at("applying"), "moved")).toEqual([
-      "read-again",
-    ]);
   });
 
   it("gives up after the last allowed read", () => {
@@ -130,6 +126,5 @@ describe("the loop that carries the state and its two counters", () => {
     expect(() => podRecordReadNext(at("exhausted"), "moved")).toThrow(
       /moved is not allowed while exhausted/,
     );
-    expect(podRecordReadEffects(at("done"), "read")).toEqual([]);
   });
 });

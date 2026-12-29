@@ -219,8 +219,23 @@ describe("the Caddyfile", () => {
     expect(f).toContain("ask http://127.0.0.1:9123/ask");
     expect(f).toContain("http://127.0.0.1:9123 {\n\tbind 127.0.0.1\n");
     expect(f).toContain(
-      "@known query domain=dev.example.test domain=*.dev.example.test domain=pods.example.test domain=*.pods.example.test",
+      String.raw`@known vars_regexp {query.domain} (?i)^([a-z0-9_-]+\.)*(dev\.example\.test|pods\.example\.test)$`,
     );
+    // Every name inside a zone and none that only looks like one.
+    const known = new RegExp(/\(\?i\)(\S+)/.exec(f)?.[1] ?? "no rule", "i");
+    for (const name of [
+      "dev.example.test",
+      "alice.dev.example.test",
+      "a.b.pods.example.test",
+    ])
+      expect(known.test(name)).toBe(true);
+    for (const name of [
+      "example.test",
+      "xdev.example.test",
+      "dev-example.test",
+      "dev.example.test.evil.org",
+    ])
+      expect(known.test(name)).toBe(false);
     // A 200 only for a known name, then everything else refused.
     expect(f).toMatch(/respond @known 200\n\trespond 403/);
   });

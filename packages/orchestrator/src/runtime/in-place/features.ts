@@ -1,4 +1,4 @@
-import { FEATURE_NAMES, type FeatureName } from "../../features/catalog.js";
+import { type FeatureName } from "../../features/catalog.js";
 
 /**
  * WHAT EACH ENGINE FEATURE IS WHEN THERE IS NO CONTAINER (`runtime: in-place`). A Feature is one
@@ -57,6 +57,3 @@ export const IN_PLACE_FEATURES = {
 export function inPlaceHow(name: FeatureName): InPlaceHow {
   return IN_PLACE_FEATURES[name];
 }
-
-/** The names the table decides (every Feature of the catalog, no more). */
-export const IN_PLACE_FEATURE_NAMES: readonly FeatureName[] = FEATURE_NAMES;

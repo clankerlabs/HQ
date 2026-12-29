@@ -20,7 +20,7 @@
 #
 # The ClusterRole reads Secrets (get, list, watch) although no listener terminates TLS: Traefik's
 # Kubernetes providers start an informer on Secrets in every namespace they watch and wait for its
-# first list before they serve anything (pkg/provider/kubernetes/{gateway,crd}/client.go, v3.3.7), and
+# first list before they serve anything (pkg/provider/kubernetes/{gateway,crd}/client.go, v3.8.3), and
 # that read has no label filter. Without it Traefik never becomes ready. What bounds it: Traefik's own
 # container is read-only, non-root, with every capability dropped, and its dashboard and API are off.
 apiVersion: v1
@@ -46,7 +46,15 @@ rules:
     verbs: [list, watch]
   - apiGroups: [gateway.networking.k8s.io]
     resources:
-      [gatewayclasses, gateways, httproutes, grpcroutes, referencegrants]
+      - gatewayclasses
+      - gateways
+      - httproutes
+      - grpcroutes
+      - tcproutes
+      - tlsroutes
+      - referencegrants
+      - backendtlspolicies
+      - listenersets
     verbs: [get, list, watch]
   - apiGroups: [gateway.networking.k8s.io]
     resources:
@@ -54,7 +62,11 @@ rules:
       - gateways/status
       - httproutes/status
       - grpcroutes/status
+      - tcproutes/status
+      - tlsroutes/status
       - referencegrants/status
+      - backendtlspolicies/status
+      - listenersets/status
     verbs: [update]
   - apiGroups: [traefik.io]
     resources:

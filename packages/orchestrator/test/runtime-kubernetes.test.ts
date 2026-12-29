@@ -856,7 +856,7 @@ describe("the host's front door", () => {
       path.join(REPO_ROOT, "packages/orchestrator/host/k8s/front-door.yaml"),
       "utf8",
     ),
-    traefikImage: "traefik:v3.3.7@sha256:abc",
+    traefikImage: "traefik:v3.8.3@sha256:abc",
     ...(hostPort !== undefined ? { hostPort } : {}),
     crds: [],
   });
@@ -884,7 +884,7 @@ describe("the host's front door", () => {
       image: string;
       ports: { name: string; hostPort?: number }[];
     };
-    expect(traefik.image).toBe("traefik:v3.3.7@sha256:abc");
+    expect(traefik.image).toBe("traefik:v3.8.3@sha256:abc");
     expect(traefik.ports.find((p) => p.name === "web")!.hostPort).toBe(80);
     expect(
       frontDoorObjects(facts())
@@ -928,6 +928,21 @@ describe("the host's front door", () => {
     ).toThrow(
       /holds Namespace x, and the front door declares resource definitions alone/,
     );
+    // The Gateway API's release file carries an admission policy of its own, which is the cluster owner's
+    // to add: left out by its name, while any other policy is still refused.
+    const policy = (kind: string, name: string) =>
+      `---\napiVersion: admissionregistration.k8s.io/v1\nkind: ${kind}\nmetadata:\n  name: ${name}\n`;
+    const guard = "safe-upgrades.gateway.networking.k8s.io";
+    expect(
+      definitionObjects([
+        CRD("xs.x.test") +
+          policy("ValidatingAdmissionPolicy", guard) +
+          policy("ValidatingAdmissionPolicyBinding", guard),
+      ]).map((o) => o.metadata.name),
+    ).toEqual(["xs.x.test"]);
+    expect(() =>
+      definitionObjects([policy("ValidatingAdmissionPolicy", "other")]),
+    ).toThrow(/holds ValidatingAdmissionPolicy other/);
     const { run, outputs } = await runProgram(async () => ({
       objects: declareKubeHost({ ...facts(), crds: texts }),
     }));

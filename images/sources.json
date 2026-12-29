@@ -82,6 +82,7 @@
       "mcp.tavily.com": "Tavily, when the team adds it by signing in",
       "mcp.vercel.com": "Vercel, when the team adds it by signing in",
       "accounts.google.com": "Google, when an app of the team's signs people in there",
+      "registry.npmjs.org": "the release checks, when a manager turns them on: which version of a package is the current one",
       "slack.com": "Slack, when an app of the team's signs people in there"
     },
     "pages": {

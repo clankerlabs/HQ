@@ -22,6 +22,8 @@ export function managedState() {
     scheduled: [],
     /** An app cannot say what it declares before its account is there. */
     undeclared: false,
+    /** Apps made from their files: {id, name, files, deployed, accounts: {requirement: fields}, daily, ran}. */
+    made: [],
     hooks: [],
     config: {},
     files: [
@@ -38,8 +40,70 @@ export function managedState() {
   };
 }
 
+/** What the release checks declare (lib/release-check/index.ts), as the server reads it from the code once it is built. */
+const RELEASE_ACCOUNTS = {
+  github: { name: "GitHub", auth: { oauth: { type: "oauth2", authorizationUrl: "https://github.com/login/oauth/authorize", tokenUrl: "https://github.com/login/oauth/access_token", scopes: ["repo"] } } },
+  hq: { name: "HQ", auth: { key: { type: "secrets", label: "Key", plain: ["address"], fields: { type: "object", properties: { address: { type: "string" }, key: { type: "string" } }, required: ["address", "key"] } } } },
+};
+const madeApp = (a) => ({
+  id: a.id,
+  name: a.name,
+  activeVersion: a.deployed ? "dpl_1" : null,
+  copiedFrom: null,
+  requirements: { accounts: a.deployed ? Object.fromEntries(Object.entries(RELEASE_ACCOUNTS).map(([k, definition]) => [k, { scope: "app", provider: `prv_${k}`, definition, cardinality: "one" }])) : {} },
+});
+
+/** The apps made from files, for the inventory: them, and the accounts linked to them. */
+export const madeOf = (m) => ({
+  apps: m.made.map(madeApp),
+  accounts: m.made.flatMap((a) => Object.keys(a.accounts).map((k) => ({ id: `acc_${a.id}_${k}`, provider: `prv_${k}`, label: k === "github" ? "ada" : "HQ" }))),
+  appLinks: m.made.flatMap((a) => Object.keys(a.accounts).map((k) => ({ app: a.id, requirement: k, account: `acc_${a.id}_${k}`, provider: `prv_${k}`, label: k === "github" ? "ada" : "HQ" }))),
+});
+
+/** What is asked of an app made from files, or of a connection of one (`con_<app>_<requirement>`); null for anything else. */
+function madeApi(m, { method, path, body, manager, base }) {
+  if (method === "POST" && path === "/apps") {
+    if (!manager) return refused(403, "Forbidden");
+    m.made.push({ id: `app_made_${m.made.length + 1}`, name: body.name, files: body.files, deployed: false, accounts: {}, daily: false, ran: 0 });
+    return [200, madeApp(m.made.at(-1))];
+  }
+  const c = /^\/connections\/con_(app_made_\d+)_(github|hq)(\/submit|\/oauth\/start)?$/.exec(path);
+  const at = c ?? /^\/apps\/(app_made_\d+)(\/.*)?$/.exec(path);
+  if (!at) return null;
+  const app = m.made.find((a) => a.id === at[1]);
+  if (!app) return refused(404, "AppNotFound");
+  const connection = (k) => ({ id: `con_${app.id}_${k}`, target: { name: app.name, app: app.id, requirement: k }, provider: { id: `prv_${k}`, definition: RELEASE_ACCOUNTS[k] }, redirectUri: `${base}/back`, url: `${base}/finish/con_${app.id}_${k}`, state: app.accounts[k] ? { status: "completed", account: { label: "ada" } } : { status: "pending" } });
+  if (c) {
+    if (c[3] === "/submit") app.accounts[c[2]] = body.fields;
+    return c[3] === "/oauth/start" ? [200, { status: "redirect", authorizationUrl: `${base}/finish/con_${app.id}_${c[2]}` }] : [200, connection(c[2])];
+  }
+  const rest = at[2] ?? "";
+  if (method === "GET" && rest === "") return [200, madeApp(app)];
+  if (method === "DELETE" && rest === "") {
+    m.made = m.made.filter((a) => a !== app);
+    return [200, {}];
+  }
+  if (rest === "/deploy") {
+    Object.assign(app, { deployed: true, files: body.files });
+    return [200, { app: madeApp(app) }];
+  }
+  const connecting = /^\/accounts\/app\/(github|hq)\/connections$/.exec(rest);
+  if (connecting) return [200, connection(connecting[1])];
+  if (rest.startsWith("/schedules/daily")) {
+    // A real one refuses both until every account of the app is there.
+    if (!app.accounts.github || !app.accounts.hq) return refused(409, "AccountRequired");
+    if (method === "PATCH") app.daily = body.enabled && body.scope === "app";
+    else if (!app.daily) return refused(404, "ScheduleNotFound");
+    else app.ran += 1;
+    return [200, {}];
+  }
+  return null;
+}
+
 /** Answers `[status, body]` for a call under the organization, or null when it is not one of managing. */
-export function managedApi(m, { method, path, query, body, manager, add }) {
+export function managedApi(m, { method, path, query, body, manager, add, base }) {
+  const made = madeApi(m, { method, path, body, manager, base });
+  if (made) return made;
   const at = (verb, re) => (method === verb ? re.exec(path) : null);
   if (at("POST", /^\/apps\/import$/)) {
     const { name, url } = body.source;

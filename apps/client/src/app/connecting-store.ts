@@ -36,10 +36,10 @@ export function useConnect(integration: string) {
   const { api, navigate } = useApp();
   const { run, busy, error } = useSubmit();
   const connect = useCallback(
-    (app: IntegrationApp['id'], requirement: AccountNeed['requirement'], options: { back?: string | undefined; replace?: boolean } = {}) =>
+    (app: IntegrationApp['id'], requirement: AccountNeed['requirement'], options: { back?: string | undefined; page?: string | undefined; replace?: boolean } = {}) =>
       run(async () => {
         const begun = await api.connectAccount(integration, app, requirement);
-        remember(begun.id, { go: 'sign-in', ...(options.back ? { back: options.back } : {}) });
+        remember(begun.id, { go: 'sign-in', ...(options.back ? { back: options.back } : {}), ...(options.page ? { page: options.page } : {}) });
         navigate(accountPath(integration, begun.id), { replace: options.replace === true });
       }),
     [api, integration, navigate, run],

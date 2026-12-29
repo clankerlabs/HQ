@@ -5,7 +5,7 @@
 //  - an upload that finishes after the person moved on lands on the composer it began in,
 //  - a reload keeps the files that were uploaded (the attachment ids, in session storage;
 //    the bytes of one still going, or one that failed, cannot outlive the page),
-//  - a chip whose upload failed BLOCKS the send (`blockedBy`): it is shown as failed with a
+//  - a chip whose upload failed BLOCKS the send (Composer.tsx): it is shown as failed with a
 //    way to retry or remove it, never dropped when the message goes without it.
 // Plain TypeScript (chips.test.ts): the preview object URLs are revoked when a chip leaves.
 
@@ -160,11 +160,6 @@ export function chipEvent(key: string, chipKey: string, event: ChipEvent, patch:
   if (event === 'retry') next.error = null;
   set(key, list.map((x) => (x === c ? next : x)));
   return r;
-}
-
-/** The first chip that failed: what stops the message going. null when none did (an upload still going is waited for). */
-export function blockedBy(key: string): Chip | null {
-  return getChips(key).find((c) => c.status === 'failed') || null;
 }
 
 /** The attachments of the chips that are ready, in order. */

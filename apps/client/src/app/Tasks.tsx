@@ -126,7 +126,8 @@ interface RowProps {
 }
 
 function Row({ row, now, onOpen, onFinish, onRefused }: RowProps) {
-  const { state, actions } = useChat();
+  const { state, actions, sidebar } = useChat();
+  const agent = sidebar.myAgents[0]?.id;
   const { busy, error: problem, run } = useSubmit();
   const call = async (what: (a: ChatActions) => Promise<unknown>) => {
     if (!(await run(() => what(opened(actions))))) onRefused();
@@ -149,6 +150,21 @@ function Row({ row, now, onOpen, onFinish, onRefused }: RowProps) {
       {row.actions.includes('lost') ? <p className="text-xs text-muted-foreground" data-testid={`task-lost-${row.id}`}>{TASKS.lost}</p> : null}
       {row.actions.some((a) => a !== 'lost') ? (
         <span className="flex flex-wrap gap-2">
+          {row.actions.includes('ask') && agent ? (
+            <Button
+              size="sm"
+              disabled={busy}
+              onClick={() => {
+                // Asked in the task's own thread, where the agent then answers.
+                opened(actions).send({ channel: row.channel, re: row.id, text: TASKS.askMessage(store.handleOf(agent)) });
+                onOpen();
+              }}
+              data-testid={`task-ask-${row.id}`}
+              className="pointer-coarse:h-11"
+            >
+              {TASKS.askAgent}
+            </Button>
+          ) : null}
           {row.actions.includes('take') ? (
             <Button size="sm" disabled={busy} onClick={() => call((a) => a.takeTask(row.id))} data-testid={`task-take-${row.id}`} className="pointer-coarse:h-11">{TASKS.take}</Button>
           ) : null}
@@ -157,6 +173,9 @@ function Row({ row, now, onOpen, onFinish, onRefused }: RowProps) {
           ) : null}
           {row.actions.includes('giveBack') ? (
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => call((a) => a.giveBackTask(row.id, row.held ? row.held.epoch : 0))} data-testid={`task-give-${row.id}`} className="pointer-coarse:h-11">{TASKS.giveBack}</Button>
+          ) : null}
+          {row.actions.includes('skip') ? (
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => call((a) => a.skipTask(row.id))} data-testid={`task-skip-${row.id}`} className="pointer-coarse:h-11">{TASKS.notNow}</Button>
           ) : null}
         </span>
       ) : null}
@@ -167,7 +186,7 @@ function Row({ row, now, onOpen, onFinish, onRefused }: RowProps) {
 
 export function Tasks() {
   const { navigate } = useApp();
-  const { state, board, actions } = useChat();
+  const { state, board, actions, sidebar } = useChat();
   const [view, setView] = useState<TaskView>('open');
   const now = useNow(15000); // a lease runs out while the page is open: the row says so without a reload
   const [finishing, setFinishing] = useState<TaskRow | null>(null);
@@ -177,7 +196,7 @@ export function Tasks() {
 
   // The tasks land in the store; what is read here is only how the reading went.
   const read = useRead(actions ? () => actions.loadTasks(everything) : null, [actions, everything]);
-  const rows = listFor(state.messages, view, { me: actor, now }).map((m) => rowOf(m, { me: actor, claims: actions ? actions.taskClaims : null, now }));
+  const rows = listFor(state.messages, view, { me: actor, now }).map((m) => rowOf(m, { me: actor, claims: actions ? actions.taskClaims : null, now, agent: sidebar.myAgents.length > 0 }));
 
   return (
     <>

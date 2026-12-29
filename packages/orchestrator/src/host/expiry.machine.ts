@@ -1,4 +1,4 @@
-import { defineMachine, step } from "../machine/machine.js";
+import { defineMachine } from "../machine/machine.js";
 
 /**
  * The expiry of a host that should not outlive its run (an `ephemeral` state, `host up --ttl`) as ONE machine.
@@ -47,19 +47,7 @@ export const expiryMachine = defineMachine({
   },
 });
 
-export type ExpiryState = "unarmed" | "armed" | "expired";
-export type ExpiryEvent = "arm" | "deadline" | "disarm";
-
 /** What the host says about its expiry: the state, and its moment when it has one. */
 export type ExpiryStatus =
   | { state: "unarmed" }
   | { state: "armed" | "expired"; expiresAt: string };
-
-/** The effects the machine asks for, or none when the pair is refused. */
-export function expiryEffects(
-  state: ExpiryState,
-  event: ExpiryEvent,
-): readonly string[] {
-  const r = step(expiryMachine, state, event);
-  return r.ok ? r.effects : [];
-}

@@ -216,6 +216,16 @@ export function hostNamespaceObject(id: string): KubeObject {
   };
 }
 
+/**
+ * The admission policy the Gateway API's release file has carried beside its definitions since v1.5, and its
+ * binding: they refuse an older or experimental set of definitions over this one. They are not declared: they
+ * bind every tenant of the cluster, and whether to have them is its owner's choice.
+ */
+const isUpgradeGuard = (o: KubeObject): boolean =>
+  o.apiVersion === "admissionregistration.k8s.io/v1" &&
+  o.kind.startsWith("ValidatingAdmissionPolicy") &&
+  o.metadata.name === "safe-upgrades.gateway.networking.k8s.io";
+
 /** The resource definitions of the pinned files, each refused when it is anything else. */
 export function definitionObjects(texts: readonly string[]): KubeObject[] {
   return texts.flatMap((text) =>
@@ -223,6 +233,7 @@ export function definitionObjects(texts: readonly string[]): KubeObject[] {
       .parseAllDocuments(text)
       .map((d) => d.toJS() as KubeObject | null)
       .filter((o): o is KubeObject => o !== null)
+      .filter((o) => !isUpgradeGuard(o))
       .map((o) => {
         if (
           o.apiVersion !== "apiextensions.k8s.io/v1" ||

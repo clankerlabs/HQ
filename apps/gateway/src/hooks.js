@@ -77,7 +77,7 @@ export const hookError = (status, code, message, headers = {}) => json({ error: 
 export const hookNotFound = () => hookError(404, "not_found", "not found");
 
 const bytes = (s) => new TextEncoder().encode(s).length;
-function randomHex(n) {
+export function randomHex(n) {
   const a = new Uint8Array(n);
   crypto.getRandomValues(a);
   return Array.from(a, (b) => b.toString(16).padStart(2, "0")).join("");

@@ -30,8 +30,14 @@ describe("@clankerlabs/common core and react are DOM-free", () => {
     ...sources(path.join(PKG, "src", "react")),
   ];
 
-  it("has files to check", () => {
-    expect(files.length).toBeGreaterThan(8);
+  it("finds the sources of both", () => {
+    expect(files.map((f) => path.relative(path.join(PKG, "src"), f))).toEqual(
+      expect.arrayContaining([
+        path.join("core", "index.ts"),
+        path.join("core", "machine.ts"),
+        path.join("react", "index.ts"),
+      ]),
+    );
   });
 
   it("core imports nothing but its siblings; react imports react and core", () => {

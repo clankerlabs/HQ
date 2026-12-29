@@ -19,7 +19,7 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fakeAcpEnv, projectRoot, sleep, tmp, watchAcpViolations } from "./helpers.mjs";
-import { AgentRunner, REQUIRED_MODES, SAME_NAME, SESSION_UPDATES, answerOf, chooseOption, gatewayServer, modeState, optionList, rejectOption, usageOf } from "@clankerlabs/coordinator/agent";
+import { AgentRunner, SESSION_UPDATES, answerOf, chooseOption, gatewayServer, modeState, optionList, rejectOption, usageOf } from "@clankerlabs/coordinator/agent";
 import { loginSpec } from "@clankerlabs/coordinator/login";
 import { FakeBoard } from "./fixtures/fake-board.mjs";
 import { SESSION_UPDATE_KINDS, SCHEMA_FILE } from "./acp-wire.mjs";
@@ -127,10 +127,6 @@ const ownerSays = (r, text, re) => r.fake.say(text, { re });
 const responseTo = (r, id) => r.record().find((x) => x.id === id && !x.method);
 
 // ---- 1: the mode each coding agent is run in ------------------------------------------------------
-
-test("1.1 the mode each coding agent is run in is written once per agent, from its adapter's own table", () => {
-  assert.deepEqual(REQUIRED_MODES, { claude: "default", codex: "workspace-write", antigravity: "default" });
-});
 
 test("1.2 Claude Code and the Antigravity CLI open in the mode that asks: no request moves them, and the turn asks", async () => {
   for (const harness of ["claude", "antigravity"]) {
@@ -648,13 +644,6 @@ test("5.2 in a pod the entry is the pod's own wrapper, `factory-gateway mcp --wo
   assert.deepEqual(outside.env, [{ name: "FACTORY_GATEWAY_LABEL", value: "claude" }, { name: "GATEWAY_ROLE", value: "agent" }]);
   // a directory of that name is not the wrapper
   mkdirSync(path.join(tmp("pod-dir-"), "factory-gateway"));
-});
-
-test("5.3 when the same server name is already in an agent's own settings, each adapter's way is written down and the Codex one is switched on", () => {
-  assert.deepEqual(Object.keys(SAME_NAME).sort(), ["antigravity", "claude", "codex"]);
-  assert.match(SAME_NAME.codex, /DISABLE_MCP_CONFIG_FILTERING/);
-  assert.match(SAME_NAME.claude, /one entry/);
-  assert.match(SAME_NAME.antigravity, /not known/);
 });
 
 // The label in the entry is the agent's own, not a name the board returned for another.

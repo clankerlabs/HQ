@@ -7,7 +7,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { managedApi, managedState } from "./fake-managed.mjs";
+import { madeOf, managedApi, managedState } from "./fake-managed.mjs";
 
 export const CONTRACT = JSON.parse(readFileSync(new URL("./fixtures/integration-api.json", import.meta.url), "utf8"));
 export const SCOPES = ["connector:list", "connector:connect", "library:read", "workflow:run", "offline_access"];
@@ -70,18 +70,19 @@ export async function startFakeIntegration() {
       return app;
     };
     state.managed.provider ??= Object.values(CONTRACT.install.requirements.accounts)[0].definition.name;
-    const did = managedApi(state.managed, { method, path, query, body, manager: state.role !== "member", add });
+    const did = managedApi(state.managed, { method, path, query, body, manager: state.role !== "member", add, base });
     if (did) return did;
     const missing = [404, { _tag: "AppNotFound", error: { code: "NOT_FOUND", message: "SECRET-SERVICE-TEXT" } }];
     if (method === "GET" && path === "/inventory") {
       const on = connected();
+      const made = madeOf(state.managed);
       return [
         200,
         {
           ...CONTRACT.inventory,
-          apps: [CONTRACT.app, ...state.servers, ...on.map(({ entry }) => appOfEntry(entry))],
-          accounts: on.map(({ account }) => account),
-          appLinks: on.map(({ entry, account }) => ({ app: appOfEntry(entry).id, requirement: "account", account: account.id, provider: account.provider, label: account.label })),
+          apps: [CONTRACT.app, ...state.servers, ...on.map(({ entry }) => appOfEntry(entry)), ...made.apps],
+          accounts: [...on.map(({ account }) => account), ...made.accounts],
+          appLinks: [...on.map(({ entry, account }) => ({ app: appOfEntry(entry).id, requirement: "account", account: account.id, provider: account.provider, label: account.label })), ...made.appLinks],
         },
       ];
     }
@@ -208,6 +209,12 @@ export async function startFakeIntegration() {
       const finish = /^\/finish\/([^/]+)$/.exec(at);
       if (finish && pending.has(finish[1])) {
         connect(pending.get(finish[1]));
+        return send(200, "<!doctype html><title>Connected</title><p>Connected. You can close this page.</p>", { "content-type": "text/html" });
+      }
+      // The same for an app made from its files: signing in at GitHub, which agrees at once.
+      const made = /^\/finish\/con_(app_made_\d+)_github$/.exec(at);
+      if (made) {
+        state.managed.made.find((a) => a.id === made[1]).accounts.github = {};
         return send(200, "<!doctype html><title>Connected</title><p>Connected. You can close this page.</p>", { "content-type": "text/html" });
       }
       if (at.startsWith("/api/")) {

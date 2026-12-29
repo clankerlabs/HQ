@@ -9,10 +9,7 @@ import { egressToken } from "../src/container/egress.js";
 import { replicaRoot } from "../src/replica.js";
 import { FEATURE_NAMES } from "../src/features/catalog.js";
 import { runtimeOf } from "../src/runtime/index.js";
-import {
-  IN_PLACE_FEATURES,
-  IN_PLACE_FEATURE_NAMES,
-} from "../src/runtime/in-place/features.js";
+import { IN_PLACE_FEATURES } from "../src/runtime/in-place/features.js";
 import { buildInPlaceModel } from "../src/runtime/in-place/model.js";
 import {
   antigravityEnvironment,
@@ -201,9 +198,6 @@ afterEach(() => {
 
 describe("what each Feature is without a container", () => {
   it("decides every Feature of the catalog, and no other", () => {
-    expect([...IN_PLACE_FEATURE_NAMES].sort()).toEqual(
-      [...FEATURE_NAMES].sort(),
-    );
     expect(Object.keys(IN_PLACE_FEATURES).sort()).toEqual(
       [...FEATURE_NAMES].sort(),
     );

@@ -8,12 +8,10 @@
  *   - new accounts come from GitHub: every other social provider is sign-in only
  *     (`disableSignUp` AND the `user.create.before` hook, see sign-in-only.ts);
  *   - admission is enforced at Better Auth's own boundary when a gate is given: the
- *     account and session hooks (layers 1 and 2) are wired here, and `accessGate(deps)`,
- *     layer 3, is the caller's to place among its plugins (it must precede an OAuth
- *     provider plugin so its hook runs ahead of the endpoint that would record a grant).
+ *     account and session hooks are wired here (access-gate.ts).
  *
- * The session a product hands out afterwards is the bridge's (session-bridge.ts), never
- * Better Auth's: Better Auth never becomes the source of truth for a product's sessions.
+ * The session a product hands out afterwards is its own, never Better Auth's: Better Auth
+ * never becomes the source of truth for a product's sessions.
  */
 import {
   betterAuth,
@@ -57,7 +55,7 @@ export interface CreateAuthOptions {
   signInOnlyProviders?: Iterable<string>;
   /** Admission at Better Auth's boundary (the account and session hooks); `null` = no gate. */
   gate?: AccessGateDeps | null;
-  /** The product's plugins, in the order it needs (place `accessGate(deps)` before an OAuth provider). */
+  /** The product's plugins, in the order it needs. */
   plugins?: BetterAuthPlugin[];
   /**
    * Name every cookie `__Host-better-auth.*` (the default): a cookie with that prefix is accepted only

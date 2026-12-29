@@ -4,9 +4,7 @@
  * Who may sign in is the product's decision (`deps.admit`: an access grant, a listed
  * organisation, push access to a repository). This module decides WHERE it is enforced,
  * because enforcing it only on the page the login lands on left a window: the callback
- * had already written a Better Auth session and set its cookie, and Better Auth's own
- * endpoints (`/oauth2/consent`, `/oauth2/authorize`, `/oauth2/register`, ...) answer on
- * that cookie alone, so an outsider could POST consent and walk away with a real grant.
+ * had already written a Better Auth session and set its cookie.
  *
  * Layers, one decision (`enforceAccessGate`, fail closed):
  *
@@ -15,9 +13,6 @@
  *     adapter), so nothing of them persists, not even the provider's token.
  *  2. `databaseHooks.session.create.before`: a person Better Auth already knows gets no
  *     session unless admitted. Every sign-in path ends in `createSession`.
- *  3. a before-hook on every session-authenticated `/oauth2/*` endpoint, for a session
- *     issued before the gate was deployed. The refresh grant (`/oauth2/token`, sessionless)
- *     is asked through `deps.refreshHasAccess`.
  *
  * What no layer does, deliberately: re-check a member later. Sign-in is the checkpoint.
  * A refusal is recorded (`onRefused`, never with a credential). Gate off = every layer
@@ -25,14 +20,8 @@
  * product's end-to-end test runs this very code on the real plugins; `better-auth/api`
  * is ESM-only and is loaded only on use.
  */
-import type { BetterAuthPlugin } from "better-auth";
-import { ORG_MEMBERSHIP_REQUIRED_QUERY } from "../core/access-refusal.js";
-
 /** The `?error=` / `body.code` the login screen renders the refusal for. */
-export const ORG_REFUSAL_CODE = ORG_MEMBERSHIP_REQUIRED_QUERY;
-
-/** `body.code` of a refused OAuth refresh: the grant behind it has no access. */
-export const ACCESS_REFUSAL_CODE = "access_required";
+export const ORG_REFUSAL_CODE = "org_membership_required";
 
 /** What `deps.admit` throws to refuse: a reason and, when known, the person's GitHub login. */
 export interface AccessRefusal {
@@ -89,8 +78,6 @@ export interface GateContext {
   params?: { id?: unknown } | null;
   request?: { headers?: Headers } | null;
   headers?: Headers | null;
-  /** The parsed request body (the token endpoint's `grant_type`, ...). */
-  body?: Record<string, unknown> | null;
   context?: {
     adapter?: {
       findMany(input: {
@@ -107,7 +94,7 @@ export interface GateContext {
 }
 
 export interface AccessGateRefusal {
-  /** Where it was caught: `account`, `session`, or the `/oauth2/...` path. */
+  /** Where it was caught: `account` or `session`. */
   stage: string;
   reason: string;
   githubLogin: string | null;
@@ -132,8 +119,6 @@ export interface AccessGateDeps {
     account: GateAccount,
     ctx: GateContext | null | undefined,
   ) => Promise<boolean>;
-  /** Does the person behind this OAuth refresh token still hold access? `null` = unknown. */
-  refreshHasAccess?: (refreshToken: string) => Promise<boolean | null>;
   /** The numeric GitHub user id in an account id; default: the id when it is all digits. */
   githubUserIdFrom?: (accountId: string | null | undefined) => number | null;
   /** Recorded on every refusal. Failures here never change the answer. */
@@ -360,98 +345,3 @@ export function accessGateSessionCreateBefore(deps: AccessGateDeps) {
     }
   };
 }
-
-/**
- * The `/oauth2/*` endpoints that do NOT act on the caller's session (they authenticate the
- * CLIENT, a token or a signed hint): they stay open. Everything else under `/oauth2/` is
- * gated, so a NEW endpoint of the plugin is gated until someone decides otherwise.
- */
-export const OAUTH_SESSIONLESS_PATHS: ReadonlySet<string> = new Set([
-  "/oauth2/token",
-  "/oauth2/introspect",
-  "/oauth2/revoke",
-  "/oauth2/userinfo",
-  "/oauth2/public-client",
-  "/oauth2/public-client-prelogin",
-  "/oauth2/end-session",
-]);
-
-export function isGatedOAuthPath(path: string | undefined): boolean {
-  return (
-    !!path && path.startsWith("/oauth2/") && !OAUTH_SESSIONLESS_PATHS.has(path)
-  );
-}
-
-/** The before-hook body: refuse a signed-in outsider on a gated endpoint. */
-export function accessGateOAuthHook(deps: AccessGateDeps) {
-  return async (ctx: GateContext): Promise<void> => {
-    if (!deps.enabled()) return;
-    const { getSessionFromCtx } = await import("better-auth/api");
-    const session = await getSessionFromCtx(ctx as never).catch(() => null);
-    // No session: the endpoint sends the person to sign in (and sign-in is gated).
-    const userId = session?.user?.id;
-    if (!userId) return;
-    try {
-      // The attribution of THIS request is the oauth endpoint, not a callback.
-      await enforceAccessGate(
-        userId,
-        { ...ctx, path: undefined },
-        ctx.path ?? "",
-        deps,
-      );
-    } catch (err) {
-      throw await toApiError(err);
-    }
-  };
-}
-
-/**
- * The REFRESH grant at `/oauth2/token`, sessionless and so outside the hook above: a
- * person whose access was withdrawn must not keep minting access tokens from a refresh
- * token they hold. Answers an OAuth `access_denied` carrying `code: access_required`. A
- * refresh token that resolves to nobody (or an unknown verdict) is left to the endpoint.
- */
-export function accessGateTokenHook(deps: AccessGateDeps) {
-  return async (ctx: GateContext): Promise<void> => {
-    if (!deps.enabled() || !deps.refreshHasAccess) return;
-    const body = ctx.body ?? {};
-    const refreshToken = body.refresh_token;
-    if (body.grant_type !== "refresh_token" || typeof refreshToken !== "string")
-      return;
-    if ((await deps.refreshHasAccess(refreshToken)) !== false) return;
-    try {
-      await deps.onRefused?.({
-        stage: "/oauth2/token",
-        reason: "no_grant",
-        githubLogin: null,
-        ip: (deps.clientIp ?? clientIp)(ctx),
-      });
-    } catch {
-      // Recording must never turn a refusal into an admission.
-    }
-    const { APIError } = await import("better-auth/api");
-    throw new APIError("FORBIDDEN", {
-      error: "access_denied",
-      error_description: deps.refusalMessage,
-      code: ACCESS_REFUSAL_CODE,
-      message: deps.refusalMessage,
-    });
-  };
-}
-
-/** The plugin: layer 3 (and the refresh grant). Layers 1 and 2 are database hooks (`createAuth` wires them). */
-export const accessGate = (deps: AccessGateDeps): BetterAuthPlugin => ({
-  id: "access-gate",
-  hooks: {
-    before: [
-      {
-        matcher: (ctx) => isGatedOAuthPath(ctx.path),
-        handler: accessGateOAuthHook(deps) as never,
-      },
-      {
-        matcher: (ctx) => ctx.path === "/oauth2/token",
-        handler: accessGateTokenHook(deps) as never,
-      },
-    ],
-  },
-});

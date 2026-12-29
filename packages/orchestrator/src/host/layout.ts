@@ -8,8 +8,8 @@ import { machineProvider } from "../providers/machine/index.js";
  */
 
 /** Image pins for the two host-level services, `traefik` and `cloudflared`. */
-export const TRAEFIK_IMAGE = "traefik:v3.3.7";
-export const CLOUDFLARED_IMAGE = "cloudflare/cloudflared:2025.11.1";
+export const TRAEFIK_IMAGE = "traefik:v3.8.3";
+export const CLOUDFLARED_IMAGE = "cloudflare/cloudflared:2026.12.2";
 /**
  * The same two images by DIGEST: what the host RUNS. A tag is a pointer the
  * registry's owner can move; the digest is the content. The tag constants above stay
@@ -18,8 +18,8 @@ export const CLOUDFLARED_IMAGE = "cloudflare/cloudflared:2025.11.1";
  * digest. Moving a pin: pull the new tag, read its index digest, change tag and digest
  * together (`cloud-init.golden.test.ts` keeps the compose files equal to these).
  */
-export const TRAEFIK_IMAGE_PINNED = `${TRAEFIK_IMAGE}@sha256:2cd5cc75530c8d07ae0587c743d23eb30cae2436d07017a5ff78498b1a43d09f`;
-export const CLOUDFLARED_IMAGE_PINNED = `${CLOUDFLARED_IMAGE}@sha256:89ee50efb1e9cb2ae30281a8a404fed95eb8f02f0a972617526f8c5b417acae2`;
+export const TRAEFIK_IMAGE_PINNED = `${TRAEFIK_IMAGE}@sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09`;
+export const CLOUDFLARED_IMAGE_PINNED = `${CLOUDFLARED_IMAGE}@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4`;
 /**
  * cloudflared's argv on the host network. `--metrics` pinned to loopback: the
  * default binds every interface, which the cloud firewall hides from the
@@ -52,11 +52,11 @@ export const CLOUDFLARED_FLAGS =
   "--cap-drop ALL --security-opt no-new-privileges:true --read-only --tmpfs /tmp --pids-limit 256 --memory 256m --memory-swap 256m";
 /**
  * The edge proxy of `ingress.provider: caddy-direct`, pinned the same way (tag and index digest,
- * read from the registry for `2.10.2`). It is pulled by the converge on first use, never by cloud-init,
+ * read from the registry for `2.11.9`). It is pulled by the converge on first use, never by cloud-init,
  * whose text is the host's byte-pinned user data.
  */
-export const CADDY_IMAGE = "caddy:2.10.2";
-export const CADDY_IMAGE_PINNED = `${CADDY_IMAGE}@sha256:c3d7ee5d2b11f9dc54f947f68a734c84e9c9666c92c88a7f30b9cba5da182adb`;
+export const CADDY_IMAGE = "caddy:2.11.9";
+export const CADDY_IMAGE_PINNED = `${CADDY_IMAGE}@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7`;
 /**
  * Caddy's container flags: it binds 80 and 443 and nothing else, so one capability; nothing gained
  * through a setuid program, a read-only root (its certificates are the one writable mount), and

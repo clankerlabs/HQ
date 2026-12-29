@@ -267,6 +267,34 @@ export interface AccountNeed {
   connected: boolean;
 }
 
+/** Something the projects are built on (`npm:react`, `image:traefik`), as the last check found it. `on`: its releases are looked at. */
+interface FoundRelease {
+  key: string;
+  version: string;
+  projects: string[];
+  on: boolean;
+}
+
+/** The daily look for releases of what the projects are built on (gateway's src/release-checks.js). */
+export type ReleaseChecks =
+  | { on: false; canManage: boolean; projects: string[] }
+  | {
+      on: true;
+      canManage: boolean;
+      /** Its app at the integration, and whether GitHub is connected to it. */
+      app: string;
+      connected: boolean;
+      channel: string;
+      by: string;
+      /** Whoever turned it on left the team. */
+      stopped: boolean;
+      started: boolean;
+      running: boolean;
+      checkedAt: number | null;
+      problems: string[];
+      found: FoundRelease[];
+    };
+
 /** An app at an integration, with the accounts connected to it. */
 export interface IntegrationApp {
   id: string;
@@ -574,9 +602,7 @@ function createApi({ fetch: f }: { fetch?: FetchLike } = {}) {
     }
     if (res.ok || (okStatuses && okStatuses.includes(res.status))) return { status: res.status, data };
     // Either shape gateway answers: the envelope `{error: {code, message}}` (the boards'
-    // own, too), or the older flat `{error, code, detail}` (the same reading
-    // @clankerlabs/common's `readErrorEnvelope` does; this file stays dependency-free
-    // for `node --test`).
+    // own, too), or the older flat `{error, code, detail}`.
     const body = asRecord(data);
     const env = body && typeof body.error === 'object' && body.error ? asRecord(body.error) : null;
     const code = env ? env.code : body && body.code;
@@ -720,6 +746,7 @@ function createApi({ fetch: f }: { fetch?: FetchLike } = {}) {
     renewTask: (board: string, id: string, claim: ClaimToken, { lease }: { lease?: number } = {}) => post<{ task: TaskRoot }>(b(board, `/tasks/${enc(id)}/renew`), { epoch: claim.epoch, token: claim.token, ...(lease ? { lease } : {}) }),
     releaseTask: (board: string, id: string, claim: ClaimToken) => post<{ task: TaskRoot }>(b(board, `/tasks/${enc(id)}/release`), { epoch: claim.epoch, token: claim.token }),
     completeTask: (board: string, id: string, claim: ClaimToken, result?: string) => post<{ task: TaskRoot }>(b(board, `/tasks/${enc(id)}/complete`), { epoch: claim.epoch, token: claim.token, ...(result ? { result } : {}) }),
+    cancelTask: (board: string, id: string, reason: string) => post<{ task: TaskRoot }>(b(board, `/tasks/${enc(id)}/cancel`), { reason }),
     failTask: (board: string, id: string, claim: ClaimToken, reason?: string) => post<{ task: TaskRoot }>(b(board, `/tasks/${enc(id)}/fail`), { epoch: claim.epoch, token: claim.token, reason }),
 
     // Who may do what, per channel (the board's grants). Listing them takes managing the board.
@@ -847,6 +874,11 @@ function createApi({ fetch: f }: { fetch?: FetchLike } = {}) {
     workflows: (name: string) => get<{ workflows: Workflow[]; unread: string[] }>(i(name, '/workflows')),
     runs: (name: string) => get<{ runs: WorkflowRun[]; unread: string[] }>(i(name, '/runs')),
     stopRun: (name: string, app: string, run: string) => post<WorkflowRun>(i(name, `/apps/${enc(app)}/runs/${enc(run)}/stop`)),
+    releaseChecks: (ws: string, name: string) => get<ReleaseChecks>(w(ws, `${i(name)}/release-checks`)),
+    releaseChecksOn: (ws: string, name: string, channel: string) => post<ReleaseChecks & { on: true }>(w(ws, `${i(name)}/release-checks`), { channel }),
+    changeReleaseChecks: (ws: string, name: string, to: { channel?: string; follow?: readonly string[] }) => patch<ReleaseChecks>(w(ws, `${i(name)}/release-checks`), to),
+    runReleaseChecks: (ws: string, name: string) => post<ReleaseChecks>(w(ws, `${i(name)}/release-checks/run`)),
+    releaseChecksOff: (ws: string, name: string) => del(w(ws, `${i(name)}/release-checks`)),
     // A run is announced on the board named for `ws`, in `channel` (as a reply when `threadId` names a message),
     // as me. `key` is the request's own: sending it again answers the run it started.
     startRun: (ws: string, name: string, body: RunBody, key: string) => post<StartedRun>(w(ws, `${i(name)}/runs`), body, { headers: { 'idempotency-key': key } }),

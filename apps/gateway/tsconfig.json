@@ -1,0 +1,16 @@
+{
+  // The release check (lib/release-check) is the one part written in TypeScript: the tools server builds it from these
+  // files. Its index.ts is left out: what it imports, `apps`, is there and not here.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "noEmit": true,
+    "types": []
+  },
+  "include": ["lib/release-check/check.ts", "lib/release-check/rules.ts"]
+}

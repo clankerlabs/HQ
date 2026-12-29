@@ -116,7 +116,7 @@ describe("toolchain pins", () => {
 
 /**
  * `scripts/audit.mjs` (security review, section 4): `pnpm audit` over the root and the
- * three standalone units with an allow-list that must explain every advisory it lets
+ * three standalone units, and the engine's pinned images, with an allow-list that must explain every advisory it lets
  * through. EXECUTED here on captured `pnpm audit --json` documents (`--fixture`), so the
  * test needs no network.
  */
@@ -279,6 +279,54 @@ describe("scripts/audit.mjs", () => {
     expect(r.stderr).toBe("");
     // The entry of the absent unit is left out; one that names no unit, or a unit that is here, still is reported.
     expect(JSON.parse(r.stdout)).toEqual(["GHSA-a-b", "GHSA-e-f"]);
+  });
+
+  it("the pinned container images are read against the Go vulnerability database, and an image without a row is refused", () => {
+    const r = spawnSync(
+      "node",
+      [
+        "--input-type=module",
+        "-e",
+        `import { PROGRAMS, advisoryFor, auditImages, compareVersions, pinnedImages } from ${JSON.stringify(path.join(ROOT, "scripts", "audit-images.mjs"))};
+         const M = "github.com/traefik/traefik/v3";
+         const entry = (events, custom) => ({
+           id: "GO-1", aliases: ["CVE-1", "GHSA-a-b"], summary: "s",
+           affected: [{ package: { name: M }, ranges: [{ events }], ecosystem_specific: custom ? { custom_ranges: [{ events: custom }] } : {} }],
+         });
+         const two = [{ introduced: "0" }, { fixed: "3.6.14" }, { introduced: "3.7.0-ea.1" }, { fixed: "3.7.0-rc.2" }];
+         const at = (e, v) => advisoryFor(e, M, v)?.patched ?? null;
+         const db = { "index/modules.json": [{ path: M, vulns: [{ id: "GO-1" }] }], "ID/GO-1.json": entry(two) };
+         const ask = async (f) => db[f];
+         const images = pinnedImages(${JSON.stringify(ROOT)});
+         console.log(JSON.stringify({
+           two: ["v3.3.7", "3.6.14", "3.7.0-rc.1", "3.8.3"].map((v) => at(entry(two), v)),
+           // the plain range knows the fix; the publisher's own range does not
+           plainWins: at(entry(two, [{ introduced: "3.0.0-beta1" }]), "3.8.3"),
+           customWins: [at(entry([{ introduced: "0" }], [{ introduced: "0" }, { fixed: "3.5.0" }]), "3.8.3"), at(entry([{ introduced: "0" }]), "3.8.3")],
+           withdrawn: at({ ...entry(two), withdrawn: "2026-01-01" }, "3.3.7"),
+           order: [compareVersions("3.7.0-rc.2", "3.7.0"), compareVersions("3.7.0-ea.10", "3.7.0-ea.9"), compareVersions("2026.12.2", "2025.11.1")],
+           hit: (await auditImages([{ name: "traefik", version: "v3.3.7" }], ask)).rows.map((x) => x.id),
+           unknown: (await auditImages([{ name: "new/image", version: "1" }], ask)).invalid.length,
+           offline: (await auditImages([{ name: "traefik", version: "v3.3.7" }], async () => { throw new Error("no network"); })).error,
+           everyImageHasARow: images.length > 9 && images.every((i) => PROGRAMS[i.name]),
+           everyRowIsPinned: Object.keys(PROGRAMS).filter((n) => !images.some((i) => i.name === n)),
+         }));`,
+      ],
+      { encoding: "utf8" },
+    );
+    expect(r.stderr).toBe("");
+    expect(JSON.parse(r.stdout)).toEqual({
+      two: ["3.6.14", null, "3.7.0-rc.2", null],
+      plainWins: null,
+      customWins: [null, "no release"],
+      withdrawn: null,
+      order: [-1, 1, 1],
+      hit: ["GHSA-a-b"],
+      unknown: 1,
+      offline: "no network",
+      everyImageHasARow: true,
+      everyRowIsPinned: [],
+    });
   });
 
   it("is a step of `pnpm run verify`, offline-tolerant", () => {

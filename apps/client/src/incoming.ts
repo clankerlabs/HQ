@@ -19,8 +19,6 @@ interface NameError extends Error {
 }
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9 _-]{0,59}$/;
-// The most one channel may have (gateway's HOOKS_PER_CHANNEL), so the form can say so before asking.
-export const PER_CHANNEL = 20;
 
 /** Does a hook name pass the gateway's rule: letters, digits, spaces, - and _, up to 60? */
 export const validName = (text: unknown): boolean => NAME.test(String(text || '').trim());

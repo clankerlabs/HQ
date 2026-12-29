@@ -6,7 +6,7 @@
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { addChip, blockedBy, chipEvent, clearChips, forgetChipMemory, getChips, readyAttachments, subscribeChips, type Chip, type NewChip } from './chips.ts';
+import { addChip, chipEvent, clearChips, forgetChipMemory, getChips, readyAttachments, subscribeChips, type Chip, type NewChip } from './chips.ts';
 import type { Attachment } from './api.ts';
 
 function fakeStorage() {
@@ -59,14 +59,13 @@ test('a reload keeps the files that were uploaded; one that never finished canno
   assert.equal(back[0]?.file?.id, 'f1');
 });
 
-test('a failed upload blocks the send, visibly, until it is retried or removed', () => {
+test('a failed upload stays, with its reason, until it is retried or removed', () => {
   addChip('k', chip('a'));
   addChip('k', chip('b'));
   chipEvent('k', 'a', 'uploaded', { file: file('f1') });
-  assert.equal(blockedBy('k'), null, 'uploads in flight are waited for, not a failure');
   chipEvent('k', 'b', 'failed', { error: 'could not upload b' });
-  assert.equal(blockedBy('k')?.key, 'b');
-  assert.equal(blockedBy('k')?.error, 'could not upload b');
+  assert.equal(chipOf('k', 'b').status, 'failed');
+  assert.equal(chipOf('k', 'b').error, 'could not upload b');
   assert.deepEqual(readyAttachments('k').map((f) => f.id), ['f1']);
   // retry: uploading again, no longer a failure, still waited for
   assert.equal(chipEvent('k', 'b', 'retry').ok, true);
@@ -74,7 +73,7 @@ test('a failed upload blocks the send, visibly, until it is retried or removed',
   assert.equal(chipOf('k', 'b').error, null);
   chipEvent('k', 'b', 'failed', { error: 'again' });
   chipEvent('k', 'b', 'remove');
-  assert.equal(blockedBy('k'), null, 'removed: the rest can go');
+  assert.deepEqual(getChips('k').map((c) => c.status), ['ready'], 'removed: the rest can go');
 });
 
 test('an answer for a chip that was removed does not bring it back', () => {

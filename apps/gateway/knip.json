@@ -9,6 +9,9 @@
     "test/**/*.test.mjs",
     "src/index.js"
   ],
+  "ignoreDependencies": [
+    "apps"
+  ],
   "ignoreBinaries": [
     "script",
     "openssl"

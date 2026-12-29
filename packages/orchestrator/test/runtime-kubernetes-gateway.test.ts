@@ -359,7 +359,7 @@ describe("the host's stack under the provider's mocks", () => {
       path.join(__dirname, "..", "host", "k8s", "front-door.yaml"),
       "utf8",
     ),
-    traefikImage: "traefik:v3.3.7@sha256:abc",
+    traefikImage: "traefik:v3.8.3@sha256:abc",
     crds: [],
     ...(gateway ? { gateway: { model } } : {}),
   });

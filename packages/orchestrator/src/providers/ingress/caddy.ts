@@ -45,7 +45,8 @@ export function renderCaddyfile(spec: HostSpec): string {
     throw new Error(
       `host ${spec.id}: ingress is caddy-direct but \`ingress.tls\` is missing`,
     );
-  const zones = spec.dns.zones.flatMap((z) => [`domain=${z}`, `domain=*.${z}`]);
+  // A regular expression, because Caddy's `query` matcher reads `*.<zone>` as those very characters.
+  const zones = spec.dns.zones.map((z) => z.replaceAll(".", "\\.")).join("|");
   const ca = tls.caServer
     ? `acme_ca ${JSON.stringify(tls.caServer)}`
     : "# acme_ca: the authority's production directory (the default)";
@@ -68,7 +69,7 @@ export function renderCaddyfile(spec: HostSpec): string {
 # Does this host want a certificate for this name? Loopback inside the container.
 http://${ASK_ADDRESS} {
 	bind 127.0.0.1
-	@known query ${zones.join(" ")}
+	@known vars_regexp {query.domain} (?i)^([a-z0-9_-]+\\.)*(${zones})$
 	respond @known 200
 	respond 403
 }

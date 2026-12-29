@@ -66,6 +66,7 @@ import { AuthError, authenticate, sha256 } from "./auth.js";
 import { integrationConnection } from "./connect.js";
 import { clean, fieldsOf, isObject } from "./fields.js";
 import { CHANGE, ID_RE, NAME_MAX, READ, RUN, Upstream, ask, audit, connectHint, enc, fail, idOf, json, listOf, need, noContent, seg } from "./integration-call.js";
+import { releaseCheckRoute } from "./release-checks.js";
 import { MANAGE_ROUTES, SIGN_IN_SERVERS, addServer, shareWithEveryone, wayOf } from "./integrations-manage.js";
 import { beginApp, installed, makingOf, pendingInstall, takeApp } from "./team-apps.js";
 import { isHosted, managersOf } from "./tools.js";
@@ -563,6 +564,22 @@ export async function integrationRoutes(env, request, url) {
     const conn = { ...(await connectionFor(env, login, name)), env, person: principal, store: (op) => storeCall(env, op) };
     if (route.managed && !conn.manages) return fail(404, "not_managed_here", `${conn.server.label} is managed on its own pages`);
     return route.handle(conn, await contextOf(conn), route.args, { url, login, body: parsed.body });
+  });
+}
+
+/**
+ * One request about the release checks of a workspace (src/release-checks.js), with the person's own connection to the
+ * integration they run at. `more` is what the Worker brings: the workspace, its board, and what is kept of them.
+ */
+export async function releaseChecks(env, request, { name, principal, rest, ...more }) {
+  return answer(env, name, principal, async (login) => {
+    const parsed = ["POST", "PATCH"].includes(request.method) ? await readBody(request) : { body: {} };
+    if (parsed.error) return parsed.error;
+    const conn = { ...(await connectionFor(env, login, name)), env, person: principal };
+    if (!conn.manages) return fail(404, "not_managed_here", `${conn.server.label} is managed on its own pages`);
+    const org = await contextOf(conn);
+    const accountOf = async (app) => (await appsOf(conn, org)).find((a) => a.id === app)?.needs.find((n) => n.requirement === "github") ?? null;
+    return releaseCheckRoute({ env, method: request.method, rest, body: parsed.body, conn, org, accountOf, ...more });
   });
 }
 

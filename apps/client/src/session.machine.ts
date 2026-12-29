@@ -82,4 +82,3 @@ export const session = defineMachine({
 });
 
 export type SessionState = (typeof session.stateNames)[number];
-type SessionEvent = (typeof session.events)[number];

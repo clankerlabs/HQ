@@ -27,6 +27,7 @@
 //             fake ACP agent its tests use (test/fixtures/fake-acp.mjs),
 //             answering on the workspace's board.
 
+import { generateKeyPairSync } from 'node:crypto';
 import http from 'node:http';
 import net from 'node:net';
 import type { ChildProcess } from 'node:child_process';
@@ -52,7 +53,7 @@ interface GatewayServe {
   waitForServer(url: string, options: { child: ChildProcess }): Promise<void>;
 }
 interface GatewayHelpers {
-  fakeGithub(options: { users: Record<string, GatewayUser> }): Promise<{ url: string; close(): Promise<void> }>;
+  fakeGithub(options: { users: Record<string, GatewayUser>; app?: { id: number; publicKey: string; installations: Record<string, number>; permissions: Record<string, Record<string, string>> } }): Promise<{ url: string; close(): Promise<void> }>;
 }
 interface CoordinatorClient {
   board: () => Promise<unknown>;
@@ -98,6 +99,8 @@ export interface GatewayOptions {
   settings?: Record<string, string>;
   secrets?: Record<string, string>;
   users?: Record<string, GatewayUser>;
+  /** The team's repositories (`owner/name`), which every one of `users` may write to. */
+  repos?: readonly string[];
   tunables?: Record<string, string>;
 }
 
@@ -307,15 +310,23 @@ export async function startHarness({ workspace = 'e2e', gateway = {}, owner = 'r
   const gwPort = await freePort();
   const dataDir = mkdtempSync(path.join(tmpdir(), 'e2e-gw-'));
   const settings = { GATEWAY_PUBLIC_ORIGIN: `http://127.0.0.1:${gwPort}`, GATEWAY_APP_ORIGIN: appUrl, ...(gateway.settings || {}) };
+  const secrets: Record<string, string> = { ...(gateway.secrets || {}) };
   let gh: Awaited<ReturnType<GatewayHelpers['fakeGithub']>> | null = null;
   const tokens: Record<string, string> = {}; // login -> gateway token, signed-in mode only
   const users = gateway.users;
   if (users) {
     const { fakeGithub } = (await import(path.join(GATEWAY, 'test', 'helpers.mjs'))) as GatewayHelpers;
-    gh = await fakeGithub({ users });
+    const repos = gateway.repos ?? [];
+    const keys = generateKeyPairSync('rsa', { modulusLength: 2048, publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } });
+    const writers = Object.fromEntries(Object.values(users).map((u) => [u.login, 'write']));
+    gh = await fakeGithub({ users, ...(repos.length ? { app: { id: 77, publicKey: keys.publicKey, installations: Object.fromEntries(repos.map((r) => [r, 1])), permissions: Object.fromEntries(repos.map((r) => [r, writers])) } } : {}) });
+    if (repos.length) {
+      Object.assign(settings, { GATEWAY_GITHUB_REPOS: repos.join(','), GATEWAY_GITHUB_APP_ID: '77' });
+      Object.assign(secrets, { GATEWAY_GITHUB_APP_KEY: keys.privateKey });
+    }
     Object.assign(settings, { GATEWAY_GITHUB_API: gh.url, GATEWAY_GITHUB_URL: gh.url, GATEWAY_GITHUB_USERS: Object.values(users).map((u) => u.login).join(',') });
   }
-  const { child, url: gwUrl, board: boardService } = startServer({ port: gwPort, dataDir, stdio: ['ignore', 'pipe', 'pipe'], github: settings, secrets: gateway.secrets || {}, tunables: gateway.tunables || {} });
+  const { child, url: gwUrl, board: boardService } = startServer({ port: gwPort, dataDir, stdio: ['ignore', 'pipe', 'pipe'], github: settings, secrets, tunables: gateway.tunables || {} });
   let gwLog = '';
   child.stdout?.on('data', (d) => (gwLog += d));
   child.stderr?.on('data', (d) => (gwLog += d));
@@ -645,7 +656,11 @@ export async function startHarness({ workspace = 'e2e', gateway = {}, owner = 'r
     const login = signedOut
       ? { ...loginSpec('claude'), status: { command: process.execPath, args: [fakeLogin, 'status'] }, login: { command: process.execPath, args: [fakeLogin, 'login'] } }
       : undefined;
-    const client = createClient({ server: gwUrl, workspace, agent: id, root: dir, token: '' });
+    // Signed in, an agent works with a token of its owner's that names it, as the one its computer holds.
+    const [person, name] = id.split(/[/.]/);
+    const theirs = Object.entries(users ?? {}).find(([, u]) => u.login === person)?.[0];
+    const minted = theirs ? ((await (await fetch(`${gwUrl}/auth/token`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ github_token: theirs, agent: name }) })).json()) as { token: string }) : null;
+    const client = createClient({ server: gwUrl, workspace, agent: id, root: dir, token: minted?.token ?? '' });
     const runner = new AgentRunner({
       client,
       command: process.execPath,

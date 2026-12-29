@@ -134,10 +134,10 @@ export function plan(files, all, root = ROOT) {
       run: true,
     },
     {
-      // `pnpm audit` over the root and the three units against scripts/audit-allow.json;
+      // `pnpm audit` over the root and the three units, and the pinned images, against scripts/audit-allow.json;
       // a registry that cannot be reached is a warning here (the push is not blocked by
       // a train without a network), CI asks again.
-      name: "dependency advisories (pnpm audit, with the allow-list)",
+      name: "dependency advisories (packages and pinned images, with the allow-list)",
       cmds: [["node", ["scripts/audit.mjs", "--allow-offline"]]],
       run: true,
     },

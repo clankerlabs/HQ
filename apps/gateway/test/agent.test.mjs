@@ -11,7 +11,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { cliDaemon, client as http, projectRoot, sleep, testServer, tmp, fakeAcpEnv, watchAcpViolations } from "./helpers.mjs";
 import { createClient } from "@clankerlabs/coordinator/client";
-import { AcpConnection, AgentRunner, WORKING, agentEnv, answerOf, chooseOption, historyBlock, isAuthRequired, mentionsHandle, modeOf, splitParts, withoutMention } from "@clankerlabs/coordinator/agent";
+import { AcpConnection, AgentRunner, WORKING, agentEnv, answerOf, chooseOption, historyBlock, isAuthRequired, mentionsHandle, splitParts, withoutMention } from "@clankerlabs/coordinator/agent";
 import { loginSpec } from "@clankerlabs/coordinator/login";
 
 const FAKE = path.join(projectRoot, "test", "fixtures", "fake-acp.mjs");
@@ -91,8 +91,6 @@ test("small pieces: options, modes, the agent's environment", () => {
   assert.equal(chooseOption(opts, "deny").option.optionId, "r");
   assert.equal(chooseOption(opts, "#2").option.optionId, "A", "a number names the choice in the agent's own list");
   assert.equal(chooseOption(opts, "#9").option, null);
-  assert.equal(modeOf({ modes: { currentModeId: "default" } }), "default");
-  assert.equal(modeOf({}), null);
   const env = agentEnv({ HOME: "/h", GATEWAY_TOKEN: "x", FACTORY_BROKER_SECRET: "y", ANTHROPIC_API_KEY: "k" });
   assert.deepEqual(Object.keys(env).sort(), ["ANTHROPIC_API_KEY", "GATEWAY_ROLE", "HOME"]);
   assert.equal(env.GATEWAY_ROLE, "agent", "everything the agent runs is marked: its coordinator acts as an agent only");

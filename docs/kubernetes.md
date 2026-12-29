@@ -93,8 +93,9 @@ the rest of the host uses, so a preview names each object and a removal takes ea
   cluster still has them, and the provider refuses to create what exists) and `purge` finds them and deletes
   them with the stage;
 - **the front door's stage**, `<host>-front-door`: the host's namespace (`<host>-system`), the Gateway API's
-  resource definitions (standard channel, v1.2.1) and `Traefik`'s (v3.3.7), each a release file pinned by its
-  SHA-256 and refused when the bytes differ, and the front door of `packages/orchestrator/host/k8s/front-door.yaml`:
+  resource definitions (standard channel, v1.7.0) and `Traefik`'s (v3.8.3), each a release file pinned by its
+  SHA-256 and refused when the bytes differ (the Gateway API's file also holds an admission policy,
+  `safe-upgrades.gateway.networking.k8s.io`, which binds the whole cluster and is left for its owner to add), and the front door of `packages/orchestrator/host/k8s/front-door.yaml`:
   `Traefik` as the Gateway API controller (pinned by digest, the same image the Compose runtime runs), its
   GatewayClass and the one Gateway (`hq`) every pod's routes attach to. The Gateway takes routes only from the
   host's own pods, and `Traefik` serves only the objects labelled `app.kubernetes.io/part-of: <host>` (its

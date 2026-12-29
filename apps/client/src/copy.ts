@@ -482,6 +482,34 @@ const CONNECTORS = {
   removeBody: (app: string) => `${app} is removed for everyone here, with the accounts it uses. You can add it again.`,
 };
 
+// Release checks: a daily look at what the projects are built on, and a task for what is worth taking.
+const RELEASES = {
+  title: 'Release checks',
+  service: 'GitHub',
+  offer: 'Get a task when something your projects use has a release worth taking.',
+  turnOn: 'Turn on',
+  body: 'Once a day, HQ looks at what your projects are built on. A release worth taking becomes a task, and you decide what to do with it.',
+  channel: 'Where the tasks go',
+  newChannel: (name: string) => `#${name} (new)`,
+  account: 'GitHub asks you to sign in once more, so HQ can look while you are away. HQ reads your projects as you and changes nothing.',
+  signIn: 'Go on to GitHub',
+  signInAgain: 'Sign in to GitHub again',
+  waits: 'Sign in to GitHub to finish turning this on.',
+  looking: 'Looking now…',
+  looked: (when: string) => `Last looked ${when}`,
+  notYet: 'Not looked yet',
+  lookNow: 'Look now',
+  stopped: (login: string) => `This stopped because @${login} is no longer on the team. Turn it off, then on again.`,
+  problem: 'The last look did not go well',
+  when: 'Every day',
+  follow: 'What to look at',
+  followBody: 'New features are suggested only for what you choose here. Security fixes are always suggested.',
+  usedIn: (projects: readonly string[]) => projects.join(', '),
+  nothing: 'We found nothing with releases in your projects.',
+  turnOff: 'Turn off',
+  turnOffBody: 'HQ stops looking for releases. The tasks it made stay.',
+};
+
 // One connector, on pages of its own behind its line in Settings.
 const MANAGE = {
   // who may use it
@@ -715,6 +743,7 @@ const ERRORS = {
   down: 'Something went wrong on our side. Try again in a moment.',
   claimLost: 'This task is no longer yours. Open it to see who has it.',
   taken: 'Someone else took that task first. Choose another one.',
+  notYourTask: 'You can’t say no to this task. Ask whoever turned on the release checks.',
   finished: 'That task is already finished. There is nothing left to do.',
   lockout: 'That would lock you out of the channel. Keep yourself among its people.',
   needsToken: 'That address takes only a key, and has no sign-in. Ask one of your agents to make a connector for it.',
@@ -751,6 +780,8 @@ const ERRORS = {
     unusable_server: 'unusableServer',
     changed_meanwhile: 'changed',
     too_many: 'tooManyApps',
+    already_on: 'changed',
+    task_not_owned: 'notYourTask',
   },
 };
 
@@ -763,6 +794,9 @@ const TASKS = {
   take: 'Take it',
   finish: 'Finish',
   giveBack: 'Give back',
+  askAgent: 'Ask my agent',
+  askMessage: (agent: string) => `@${agent} please look at this release. If it is worth taking, make the upgrade and finish this task. If not, tell me why.`,
+  notNow: 'Not now',
   openThread: 'Open the thread',
   yoursFor: (left: string) => `Yours for ${left} more`,
   takenBy: (name: string) => `Being done by ${name}`,
@@ -959,4 +993,4 @@ const GATEWAYS = {
   signOutFailed: 'Could not sign out of that team. Try again.',
 };
 
-export { APP_NAME, DOCS_URL, TITLES, TABS, SERVER, LOGIN, LOGIN_PATH, CHAT, CONNECT, CONNECTORS, MANAGE, APPROVE, RUNS, RUN, TASKS, SHARING, INCOMING, WORK, AGENTS, REVIEWS, HOME, FIRST_STEPS, SETTINGS, GATEWAYS, DETAILS, ERRORS };
+export { APP_NAME, DOCS_URL, TITLES, TABS, SERVER, LOGIN, LOGIN_PATH, CHAT, CONNECT, CONNECTORS, RELEASES, MANAGE, APPROVE, RUNS, RUN, TASKS, SHARING, INCOMING, WORK, AGENTS, REVIEWS, HOME, FIRST_STEPS, SETTINGS, GATEWAYS, DETAILS, ERRORS };

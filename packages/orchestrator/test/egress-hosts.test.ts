@@ -176,7 +176,16 @@ describe("egress hosts", () => {
     expect(names(input(host({ host: "tools.acme.example" })))).toEqual(
       expect.arrayContaining(offered),
     );
-    expect(names(input(host())).filter((h) => offered.includes(h))).toEqual([]);
+    // By the reason, not the name: a host may be needed for something else too (npm's registry is).
+    const reasons = Object.values(readImageSources(REPO_ROOT).runtime.tools);
+    const said = (i: ReturnType<typeof input>) =>
+      egressHosts(i).filter((h) =>
+        h.why.some((w) => reasons.some((r) => w.includes(r))),
+      );
+    expect(said(input(host({ host: "tools.acme.example" })))).toHaveLength(
+      offered.length,
+    );
+    expect(said(input(host()))).toEqual([]);
   });
 
   it("each seam states what it reaches: the tunnel's edge, the tailnet, the server's apt repositories", () => {

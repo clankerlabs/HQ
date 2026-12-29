@@ -32,6 +32,7 @@ test('a press goes straight on to the service once, unless there is something to
   assert.equal(goesOn(signing, { go: 'sign-in' }, own), true);
   assert.equal(goesOn(signing, {}, own), false, 'nobody pressed: an address opened by itself leaves for nowhere');
   assert.equal(goesOn(signing, { go: 'sign-in' }, { ...own, shared: true }), false);
+  assert.equal(goesOn(signing, { go: 'sign-in', page: '/manage/tools/releases' }, { ...own, shared: true }), true, 'the page it is a step of said whose it becomes');
   assert.equal(goesOn(signing, { go: 'sign-in' }, { ...own, shared: null }), false);
   assert.equal(goesOn(signing, { go: 'sign-in' }, { ...own, ways: 2 }), false);
   const projects = stepOf(at(), signIn(true, setup({ install })));
@@ -68,9 +69,11 @@ test('what this browser keeps is read back part by part, and only an address of 
   assert.deepEqual(keptOf(store, 'con_1'), { left: 'setup', go: 'projects', back: '/boards/team/c/general?thread=m1' });
   keep(store, 'con_1', { go: undefined });
   assert.deepEqual(keptOf(store, 'con_1'), { left: 'setup', back: '/boards/team/c/general?thread=m1' });
+  keep(store, 'con_3', { page: '/manage/tools/releases' });
+  assert.deepEqual(keptOf(store, 'con_3'), { page: '/manage/tools/releases' });
   assert.deepEqual(keptOf(store, 'con_2'), {});
   for (const back of ['https://elsewhere.example', '//elsewhere.example', '/\\elsewhere.example', 7]) {
-    kept.set('hq.connecting.con_1', JSON.stringify({ back, left: 'x' }));
+    kept.set('hq.connecting.con_1', JSON.stringify({ back, page: back, left: 'x' }));
     assert.deepEqual(keptOf(store, 'con_1'), {}, String(back));
   }
   kept.set('hq.connecting.con_1', '{');

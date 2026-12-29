@@ -413,6 +413,7 @@ test('agents come from the workspace: state in words, the card name, whose it is
   assert.equal(S.nameOf(s, 'ada/pod'), 'Claude Code', 'by its board handle too');
   assert.equal(S.nameOf(s, 'bob/pod'), 'pod');
   assert.equal(S.nameOf(s, 'bob'), 'bob');
+  assert.equal(S.nameOf(s, 'ada/hook-release-checks'), 'Release checks', 'a post from outside, not an agent');
   assert.equal(must(S.agentOf(s, 'cy/code-review')).id, 'cy.code_review');
   assert.equal(S.whoseOf('ada/pod', 'Ada'), 'your computer');
   assert.equal(S.whoseOf('bob.pod', 'ada'), "bob's computer");

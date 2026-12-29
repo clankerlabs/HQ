@@ -165,13 +165,35 @@ uses them never meets it.
 | Have a service tell it of something      | Open it, **When something happens at a service**                                                     |
 | See or change its code                   | Open it, **See the code**. What does not build is saved and not used                                 |
 | Add a tool server that is in no list     | **See all connectors**, **Not listed? Add it by its address**. It must be one that people sign in to |
+| Get a task when a release is worth it    | **Release checks**, in the list ([how it works](#get-a-task-for-a-release-worth-taking))             |
 | See what was used                        | **What was used**, under the list: 30 days, everyone's for a manager and your own otherwise          |
 
 Schedules and webhooks show only when the connector has some. A change to what your agents may use holds from their next call.
 
+### Get a task for a release worth taking
+
+Once GitHub is connected, **Release checks** stands under it in Settings, **Connectors**. A manager presses **Turn on**, chooses the
+channel the tasks go to, and signs in to GitHub once more, for the account that looks while nobody is there. HQ looks at
+once and then every day.
+
+- **What it reads:** the lock files (pnpm, npm, Yarn, Bun) and the container images in the Dockerfiles and Compose
+  files of the repositories your server knows. Then it reads the releases and security advisories on GitHub.
+- **What becomes a task:** a release that fixes a known security problem in the version you use, or a minor or major release that
+  is at least three days old and adds something. Not every release: a patch that only fixes small things is left out.
+- **How many:** at most three open at once, and one for each thing you use. A newer version is a comment on the open task. A
+  security fix never waits for the others.
+- **What you do with it:** **Ask my agent** hands it to your agent in the task's own thread. **Not now** closes it: that version is not
+  suggested again, and nothing but a security fix for 30 days.
+- **What it looks at:** untick what you do not want to hear about, under **What to look at** on its page. Security fixes are
+  suggested all the same.
+
+It changes nothing on GitHub, and on the board it can only write tasks in that one channel. It works with the tools
+server of your host, or an integration with `manage: true`. It stops when the person who turned it on leaves the team. It does
+not see versions written inside your own code, nor dependencies of languages other than JavaScript.
+
 ## What HQ keeps
 
-One thing: your connection, encrypted on the gateway. The connectors, the accounts, the automations and the state of every
+Your connection, encrypted on the gateway, and for the release checks the channel, what to look at and what the last look found. The connectors, the accounts, the automations and the state of every
 run are read from the integration each time they are shown. When some connectors do not answer, the list names them.
 
 Your token goes to `api` and nowhere else. It is never in a page, a log, an error or a pod.
@@ -247,6 +269,7 @@ Only an integration with `manage: true` must answer these. All are under `/organ
 | `GET` and `POST /groups`, `GET`, `PATCH` and `DELETE /groups/{group}`                                                                                | Groups of people                                        |
 | `GET /apps/{app}/schedules/definitions`, `PATCH /apps/{app}/schedules/{name}`, `POST …/run`, `GET /scheduled-runs?app=`                              | Schedules; a shared one is changed with `scope: "app"`  |
 | `GET /apps/{app}/webhook-definitions`, `…/webhook-sources`, `…/webhooks`, `PUT …/webhook-sources/{account}/config`, `POST …/webhooks/{id}/reconcile` | Webhooks                                                |
+| `POST /apps`, `DELETE /apps/{app}`, `POST …/accounts/app/{requirement}/connections`, `POST /connections/{connection}/submit`                         | Turning the release checks on and off                   |
 | `GET /apps/{app}/workspace`, `GET …/deployments`, `POST …/commits`, `POST …/deploy`, `POST …/activate`                                               | An app's code and its versions                          |
 | `GET /tool-calls?range=&status=&cursor=`                                                                                                             | What was used                                           |
 

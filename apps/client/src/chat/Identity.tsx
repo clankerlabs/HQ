@@ -69,7 +69,7 @@ export function NameOf({ id, me, className }: { id: string; me: string | null; c
   return (
     <span className={cn('font-semibold', className)} title={store.handleOf(id)}>
       {store.nameOf(state, id)}
-      <span className="font-normal text-muted-foreground">{` · ${store.whoseOf(id, me)}`}</span>
+      {store.hookNameOf(id) ? null : <span className="font-normal text-muted-foreground">{` · ${store.whoseOf(id, me)}`}</span>}
     </span>
   );
 }

@@ -27,6 +27,20 @@ the engine, the image sources, the actions) are the ones a release changes. Keep
 `.devcontainer/`, `orchestrator.config.ts`) out of the orchestrator's directories so a merge never
 has to touch them.
 
+## 3.14.0: newer proxies in front of your host
+
+- **Converge every host once.** Traefik moves to 3.8.3, `cloudflared` to 2026.12.2 and Caddy to 2.11.9, which close
+  published security advisories. Each proxy restarts once, so open connections drop for a few seconds.
+- **On Kubernetes, the front door updates the Gateway API's resource definitions to 1.7.0** and Traefik's to 3.8.3, for the
+  whole cluster. If another controller manages those definitions, check that it supports them first.
+- **Requests that change protocol to unencrypted HTTP/2 (`Upgrade: h2c`) are answered as plain HTTP/1.1.** WebSockets are not
+  affected.
+- **`caddy-direct` now gets certificates for the names under your zones.** Before, it asked for the zone's own name only, so
+  a pod's address had no certificate.
+- **A release worth taking can become a task on your board.** Once GitHub is connected, a manager turns on **Release checks** in
+  Settings, **Connectors**. They are off until then.
+- **`pnpm run verify` reads the pinned container images too**, against the Go vulnerability database.
+
 ## 3.13.1: a backup holds the connected accounts too
 
 - **Take a new backup once your host runs this version.** On a host with `gateway.tools`, `hq gateway backup` now puts the

@@ -88,4 +88,3 @@ export const workflowRun = defineMachine({
 });
 
 export type WorkflowRunState = (typeof workflowRun.stateNames)[number];
-type WorkflowRunEvent = (typeof workflowRun.events)[number];

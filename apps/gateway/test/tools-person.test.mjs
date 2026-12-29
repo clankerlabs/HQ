@@ -70,6 +70,11 @@ async function toolsDouble() {
         state.sessions.set(session, JSON.parse(Buffer.from((await r.json()).id_token.split(".")[1], "base64url")).name);
         return send(302, {}, { location: "/", "set-cookie": `${session}; Path=/; HttpOnly` });
       }
+      // What the app asks with the person's connection, not in a session of theirs.
+      if (req.headers.authorization?.startsWith("Bearer ")) {
+        if (at === "GET /api/context") return send(200, { organization: "org_1", slug: "acme", role: "member" });
+        if (at === "GET /api/organizations/org_1/inventory") return send(200, { apps: [], accounts: [], links: [], appLinks: [] });
+      }
       const person = state.sessions.get(cookie);
       if (!person) return send(401, {});
       if (req.method === "POST" && req.headers.origin !== base) return send(403, {});
@@ -180,12 +185,13 @@ before(async () => {
       GATEWAY_GITHUB_API: gh.url,
       GATEWAY_GITHUB_URL: gh.url,
       GATEWAY_GITHUB_USERS: "octocat,hubot",
+      GATEWAY_DEFAULT_MANAGERS: "octocat",
       GATEWAY_PUBLIC_ORIGIN: PUBLIC,
       GATEWAY_APP_ORIGIN: APP,
       GATEWAY_TOOLS_ORIGIN: double.url,
       GATEWAY_TOOLS_ADDRESS: double.address,
       GATEWAY_CONNECT_SERVERS: JSON.stringify([
-        { ...entry, name: "tools", label: "Team apps", url: `${double.url}/api`, api: `${double.url}/api`, manage: true },
+        { ...entry, name: "tools", label: "Apps", url: `${double.url}/api`, api: `${double.url}/api`, manage: true },
         { ...entry, name: "team-tools", label: "Agents", url: `${double.url}/mcp` },
       ]),
     },
@@ -220,6 +226,40 @@ test("connecting is one tap: the consent is the person's own, and what their age
   const given = double.state.consents.length;
   assert.equal((await api("POST", "/connect/tools/start", "octo")).data.url, `${APP}/settings?connected=tools`);
   assert.equal(double.state.consents.length, given);
+});
+
+test("opening the app connects a person and their agents by itself, once, and never over what they chose for their agents", async () => {
+  const link = (who) => api("POST", "/connect", who);
+  const on = (r) => r.data.servers.map((x) => [x.name, x.connected]);
+  const both = [["tools", true], ["team-tools", true]];
+  const before = double.state.consents.length;
+  // Two tabs opened together, and the app opened again later.
+  assert.deepEqual((await Promise.all([link("hubot"), link("hubot")])).map(on), [both, both]);
+  assert.deepEqual(on(await link("hubot")), both);
+  assert.deepEqual(double.state.consents.slice(before).map((c) => c.person), ["hubot", "hubot"]);
+
+  // Agents that may use nothing stay that way when the connection is made again.
+  await api("DELETE", "/connect/team-tools", "hubot");
+  assert.equal((await api("POST", "/tools/agents", "hubot", { apps: [] })).status, 204);
+  await link("hubot");
+  const [list] = double.state.lists;
+  assert.deepEqual([list.policy.apps, JSON.parse(double.state.consents.at(-1).grant).access], [[], { kind: "connection", id: list.id }]);
+  assert.equal((await api("GET", "/tools/agents", "hubot")).data.apps.some((a) => a.on), false);
+  await api("POST", "/tools/agents", "hubot", { apps: null });
+
+  assert.deepEqual([(await link("agent")).data.code, (await link()).status], ["person_only", 401]);
+  await api("DELETE", "/connect/tools", "hubot");
+  double.state.down = true;
+  assert.deepEqual([(await link("hubot")).status, (await link("hubot")).data.code], [502, "connectors_unavailable"]);
+  double.state.down = false;
+  assert.deepEqual(on(await link("hubot")), both);
+  for (const name of ["tools", "team-tools"]) await api("DELETE", `/connect/${name}`, "hubot");
+});
+
+test("both rows say they are the team's own apps, and a person who may not add one is told who can", async () => {
+  const rows = (await api("GET", "/connect", "hubot")).data.servers;
+  assert.deepEqual(rows.map((r) => [r.name, r.purpose, r.hosted]), [["tools", "app", true], ["team-tools", "agents", true]]);
+  assert.deepEqual((({ canManage, managers }) => ({ canManage, managers }))((await api("GET", "/integrations/tools", "octo")).data), { canManage: false, managers: ["octocat"] });
 });
 
 test("each session comes from an address of its own, so one person's sign-ins never use up another's", () => {
@@ -286,8 +326,9 @@ test("the links the server hands people, and the services' way back, go on to th
 test("a sign-in at a service is finished by the person who began it; a refusal there connects nothing; another person's is over", async () => {
   double.state.callbacks = { s1: { person: "octocat" } };
   const finish = (who, query) => api("POST", "/tools/callback", who, { query });
-  assert.deepEqual((await finish("octo", "code=c&state=s1")).data, { connected: true, integration: "tools", connection: "con_1" });
-  assert.equal((await finish("octo", "error=access_denied&state=s1")).data.connected, false);
+  assert.deepEqual((await finish("octo", "code=c&state=s1")).data, { ended: "connected", integration: "tools", connection: "con_1" });
+  assert.equal((await finish("octo", "error=access_denied&state=s1")).data.ended, "cancelled");
+  assert.equal((await finish("octo", "error=server_error&state=s1")).data.ended, "failed");
   for (const [who, query] of [["hubot", "code=c&state=s1"], ["octo", "code=c&state=other"]]) assert.deepEqual([(await finish(who, query)).status, (await finish(who, query)).data.code], [410, "sign_in_over"]);
   assert.equal((await finish("octo", "x".repeat(9000))).data.code, "bad_callback");
   assert.equal((await finish("agent", "code=c&state=s1")).data.code, "person_only");
@@ -350,7 +391,7 @@ test("a webhook made by hand: what to do at the service, that it was done, and t
 });
 
 test("every session but a consent's is ended; a server that is down is said as that; no log line holds a session or a code", async () => {
-  assert.equal(double.state.signIns - double.state.ended, 4, "the four connections' own");
+  assert.equal(double.state.signIns - double.state.ended, 8, "the connections' own");
   double.state.down = true;
   assert.deepEqual([(await api("GET", at("a1"), "octo")).status, (await api("GET", at("a1"), "octo")).data.code], [502, "upstream_unavailable"]);
   assert.notEqual((await api("POST", "/connect/tools/start", "hubot")).status, 200);

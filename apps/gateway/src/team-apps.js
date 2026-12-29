@@ -9,8 +9,11 @@
 //
 //   POST /integrations/:name/connections/:id/app       {method, owner}: {to, manifest}: what the browser posts to GitHub.
 //                                                      `owner` is an organization, or empty for the person's own account
-//   POST /integrations/:name/connections/:id/app/made  {code, state}: {install}: the app is saved, and where it is
-//                                                      given the repositories it may use
+//   POST /integrations/:name/connections/:id/app/made  {code, state}: the app is saved. 204
+//   POST /integrations/:name/connections/:id/app/installed   GitHub sent the manager back from choosing repositories. 204
+//
+// BETWEEN THE TWO the app has no repositories yet. That is kept here (`pendingInstall`), so a manager who leaves finds the
+// step again from any device, for as long as it is open.
 //
 // WHO MAY FINISH IT. The code GitHub sends back would save somebody else's app as well as ours, so it is taken once,
 // from the person who pressed the button, for the connection they pressed it at: that is the row `state` names.
@@ -21,6 +24,8 @@ import { isObject } from "./fields.js";
 import { gateRepos } from "./github-app.js";
 import { Upstream, seg } from "./integration-call.js";
 
+/** How long choosing the repositories stays open as a step. */
+const INSTALL_TTL_MS = 90 * 24 * 60 * 60_000;
 /** GitHub takes the code for an hour. */
 const STATE_TTL_MS = 60 * 60_000;
 const NAME_MAX = 34;
@@ -58,6 +63,17 @@ export function makingOf(conn, { issuer, auth, redirectUri }) {
 }
 
 const stateName = (conn) => `app:${conn.server.name}`;
+const installName = (conn) => `install:${conn.server.name}`;
+const installKey = (conn, clientId) => sha256(`${installName(conn)}:${clientId}`);
+
+/** Where the team's app at GitHub is still to be given its repositories, and the team's own by name; null once it was. */
+export async function pendingInstall(conn, clientId) {
+  const row = clientId ? await conn.store({ op: "connect_state_read", hash: await installKey(conn, clientId), name: installName(conn) }) : null;
+  return row ? { page: row.verifier, projects: gateRepos(conn.env) } : null;
+}
+
+/** It was given them. */
+export const installed = async (conn, clientId) => void (await conn.store({ op: "connect_state_take", hash: await installKey(conn, clientId), name: installName(conn) }));
 
 /** What the manager's browser posts to GitHub to make the app there, for the way `method` of a connection. */
 export async function beginApp(conn, { connection, method, owner, redirectUri }) {
@@ -84,7 +100,7 @@ export async function beginApp(conn, { connection, method, owner, redirectUri })
   };
 }
 
-/** Takes the code GitHub sent the manager back with: {method, clientId, clientSecret, install}. Throws an Upstream. */
+/** Takes the code GitHub sent the manager back with: {method, clientId, clientSecret}, and choosing its repositories is open. Throws an Upstream. */
 export async function takeApp(conn, { connection, code, state }) {
   const over = new Upstream(410, "app_over", "that was not started here, or it is over: press the button again");
   if (typeof code !== "string" || !CODE_RE.test(code) || typeof state !== "string") throw over;
@@ -107,5 +123,7 @@ export async function takeApp(conn, { connection, code, state }) {
   if (!isObject(made) || ![made.client_id, made.client_secret, made.slug].every((v) => typeof v === "string" && v)) throw new Upstream(502, "upstream_unavailable", "GitHub did not hand over the app it made: press the button again");
   // GitHub gives `state` back once the app has its repositories: it only names the page to go on at.
   const next = new URLSearchParams({ state: `${conn.server.name}/${connection}` });
-  return { method, clientId: made.client_id, clientSecret: made.client_secret, install: `${gh.url}/apps/${seg(made.slug)}/installations/new?${next}` };
+  const { login, github_id } = conn.person;
+  await conn.store({ op: "connect_state_put", hash: await installKey(conn, made.client_id), login, github_id, name: installName(conn), verifier: `${gh.url}/apps/${seg(made.slug)}/installations/new?${next}`, ttl_ms: INSTALL_TTL_MS });
+  return { method, clientId: made.client_id, clientSecret: made.client_secret };
 }

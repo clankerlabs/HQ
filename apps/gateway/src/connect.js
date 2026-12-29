@@ -120,6 +120,10 @@
 //        and the person's stored connection to that service (one that was
 //        working until access was withdrawn) is cleared, so Settings says Not
 //        connected and the next pod read carries no key.
+//   POST /connect                    the person and their agents are connected to the tools server this host runs, where
+//        they are not yet, and the same answer as GET. Nobody is asked: HQ is that server's only sign-in, so the app does
+//        this when it is opened. What the person's agents may use there is their own choice (src/tools-manage.js), kept there,
+//        and this never widens it. 502 `connectors_unavailable`: it could not be done, and nothing else changed
 //   GET  /connect                    {servers: [{name, label, service, host, purpose, connected,
 //                                       login?, since?, account?, workspaces?, manageUrl?}]}
 //        `service` is the display name of the service behind the row (serviceLabel:
@@ -164,7 +168,7 @@
 
 import { AuthError, LOGIN_RE, authenticate, outbox, podSettings } from "./auth.js";
 import { ToolsFailure, consentHere } from "./tools-session.js";
-import { toolsSettings } from "./tools.js";
+import { isHosted } from "./tools.js";
 
 const CONNECT_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const CONNECT_STATE_TTL_MS = 10 * 60 * 1000;
@@ -910,6 +914,78 @@ async function readJson(request) {
   }
 }
 
+/** What `GET /connect` answers the person `p`. */
+async function connectionsOf(env, s, p) {
+  const rows = await store(env, { op: "connect_list", login: p.login });
+  const byName = new Map(rows.map((r) => [r.name, r]));
+  // A credential the service did not take back when it was disconnected or replaced is still
+  // valid there: said plainly (never the credential), with the connection or without one.
+  const pending = new Set((await store(env, { op: "revoke_list", login: p.login }).catch(() => [])).map((x) => x.name));
+  // A service that said this team has no access, in the last day: marked, so the app does not send the person there to fail again.
+  const refused = new Set((await store(env, { op: "connect_refusals", login: p.login }).catch(() => [])).map((r) => r.name));
+  return {
+    servers: s.servers.map((x) => {
+      const r = byName.get(x.name);
+      // `service` is the display name people know it by, the same on both rows of one
+      // service; `purpose` says what the row is for: the pod's agents, or the app itself. `hosted`: it is
+      // the tools server beside this gateway, whose apps are the team's own (src/tools-manage.js).
+      const base = { name: x.name, label: x.label, service: serviceLabel(x, s.servers), ...(serviceHost(x) ? { host: serviceHost(x) } : {}), purpose: x.api ? "app" : "agents", ...(isHosted(env, x.url) ? { hosted: true } : {}), ...(pending.has(x.name) ? { revokePending: true } : {}) };
+      return r ? { ...base, connected: true, login: r.login, since: r.created_at, ...storedSummary(r.summary) } : { ...base, connected: false, ...(refused.has(x.name) ? { access: "refused" } : {}) };
+    }),
+  };
+}
+
+/**
+ * Begins the connection of the person `p` to `server`: {url}, where their browser goes next. The server this host runs has
+ * no page to show for it, so that connection is made at once and `url` is where the callback would end.
+ */
+async function begin(env, s, server, p) {
+  // The endpoints first: a server that cannot be connected keeps no state row.
+  let endpoints;
+  let clientId;
+  try {
+    endpoints = await discover(server);
+    clientId = await clientIdFor(server, endpoints, s.publicOrigin);
+  } catch (e) {
+    if (!(e instanceof ConnectFailure)) throw e;
+    audit(server.name, p.login, `refused:${e.code}`);
+    return fail(502, e.code, e.code === "unsupported" ? `${server.label} does not support connecting: it takes neither a client metadata document nor a registration, or no PKCE` : `${server.label}'s sign-in could not be discovered`);
+  }
+  const state = b64u(randomBytes(32));
+  const { verifier, challenge } = await pkcePair();
+  // The verifier is sealed like a row (under the key, for this person and
+  // service), so the state table holds nothing a copied volume can use.
+  // It also holds the issuer the authorization went to: the response's `iss` is held against it.
+  const sealed = await sealValue(s.key, p.login, server.name, { verifier, clientId, issuerId: endpoints.issuerId, issuerParameter: endpoints.issuerParameter });
+  await store(env, { op: "connect_state_put", hash: await sha256(state), login: p.login, github_id: p.github_id, name: server.name, verifier: sealed, ttl_ms: CONNECT_STATE_TTL_MS });
+  const page = authorizeUrlFor(server, endpoints, { publicOrigin: s.publicOrigin, clientId, state, challenge });
+  // The server this host runs has no page of its own to show for this: the person's tap in the app is the consent.
+  try {
+    const given = await consentHere(env, p, page, { agents: !server.api });
+    return json({ url: given ? (await callback(env, s, server, server.name, given, p)).headers.get("location") : page });
+  } catch (e) {
+    if (!(e instanceof ToolsFailure)) throw e;
+    console.error(JSON.stringify({ connect: server.name, login: p.login, outcome: "refused:failed", detail: e.message }));
+    return fail(502, "failed", `${server.label} did not answer as it should`);
+  }
+}
+
+const linking = new Map(); // login -> the link being made: two tabs opened together make one
+
+/** Connects the person and their agents to the tools server this host runs, where they are not. False: it could not be done. */
+function linkHosted(env, s, p) {
+  const link = async () => {
+    const held = new Set((await store(env, { op: "connect_list", login: p.login })).map((r) => r.name));
+    for (const server of s.servers.filter((x) => isHosted(env, x.url) && !held.has(x.name))) {
+      const made = await begin(env, s, server, p);
+      if (!made.ok || new URL((await made.json()).url).searchParams.get("connected") !== server.name) return false;
+    }
+    return true;
+  };
+  if (!linking.has(p.login)) linking.set(p.login, link().finally(() => linking.delete(p.login)));
+  return linking.get(p.login);
+}
+
 /** Handles /connect and /connect/:name[/start|/callback|/client.json]. A Response, or null when the path is not one. */
 export async function connectRoutes(env, request, url) {
   const path = url.pathname.replace(/\/+$/, "");
@@ -964,24 +1040,9 @@ export async function connectRoutes(env, request, url) {
   }
 
   if (name === null) {
-    if (m0 !== "GET") return fail(405, "method_not_allowed", "GET /connect lists your connections");
-    const rows = await store(env, { op: "connect_list", login: p.login });
-    const byName = new Map(rows.map((r) => [r.name, r]));
-    // A credential the service did not take back when it was disconnected or replaced is still
-    // valid there: said plainly (never the credential), with the connection or without one.
-    const pending = new Set((await store(env, { op: "revoke_list", login: p.login }).catch(() => [])).map((x) => x.name));
-    // A service that said this team has no access, in the last day: marked, so the app does not send the person there to fail again.
-    const refused = new Set((await store(env, { op: "connect_refusals", login: p.login }).catch(() => [])).map((r) => r.name));
-    return json({
-      servers: s.servers.map((x) => {
-        const r = byName.get(x.name);
-        // `service` is the display name people know it by, the same on both rows of one
-        // service; `purpose` says what the row is for: the pod's agents, or the app itself. `apps`: which apps
-        // those agents have there is chosen from here (src/tools-manage.js).
-        const base = { name: x.name, label: x.label, service: serviceLabel(x, s.servers), ...(serviceHost(x) ? { host: serviceHost(x) } : {}), purpose: x.api ? "app" : "agents", ...(!x.api && toolsSettings(env)?.origin === new URL(x.url).origin ? { apps: true } : {}), ...(pending.has(x.name) ? { revokePending: true } : {}) };
-        return r ? { ...base, connected: true, login: r.login, since: r.created_at, ...storedSummary(r.summary) } : { ...base, connected: false, ...(refused.has(x.name) ? { access: "refused" } : {}) };
-      }),
-    });
+    if (m0 !== "GET" && m0 !== "POST") return fail(405, "method_not_allowed", "GET /connect lists your connections, POST /connect makes the ones this host needs no word for");
+    if (m0 === "POST" && !(await linkHosted(env, s, p))) return fail(502, "connectors_unavailable", "the tools server of this host did not answer as it should");
+    return json(await connectionsOf(env, s, p));
   }
   if (!server) return fail(404, "unknown_server", `this server lists no service named ${name}`);
 
@@ -989,34 +1050,7 @@ export async function connectRoutes(env, request, url) {
     if (m0 !== "POST") return fail(405, "method_not_allowed", "a connection starts with POST");
     // The body is read and ignored: what the connection covers is chosen at the service.
     await readJson(request);
-    // The endpoints first: a server that cannot be connected keeps no state row.
-    let endpoints;
-    let clientId;
-    try {
-      endpoints = await discover(server);
-      clientId = await clientIdFor(server, endpoints, s.publicOrigin);
-    } catch (e) {
-      if (!(e instanceof ConnectFailure)) throw e;
-      audit(server.name, p.login, `refused:${e.code}`);
-      return fail(502, e.code, e.code === "unsupported" ? `${server.label} does not support connecting: it takes neither a client metadata document nor a registration, or no PKCE` : `${server.label}'s sign-in could not be discovered`);
-    }
-    const state = b64u(randomBytes(32));
-    const { verifier, challenge } = await pkcePair();
-    // The verifier is sealed like a row (under the key, for this person and
-    // service), so the state table holds nothing a copied volume can use.
-    // It also holds the issuer the authorization went to: the response's `iss` is held against it.
-    const sealed = await sealValue(s.key, p.login, server.name, { verifier, clientId, issuerId: endpoints.issuerId, issuerParameter: endpoints.issuerParameter });
-    await store(env, { op: "connect_state_put", hash: await sha256(state), login: p.login, github_id: p.github_id, name: server.name, verifier: sealed, ttl_ms: CONNECT_STATE_TTL_MS });
-    const page = authorizeUrlFor(server, endpoints, { publicOrigin: s.publicOrigin, clientId, state, challenge });
-    // The server this host runs has no page of its own to show for this: the person's tap in the app is the consent.
-    try {
-      const given = await consentHere(env, p, page, { agents: !server.api });
-      return json({ url: given ? (await callback(env, s, server, name, given, p)).headers.get("location") : page });
-    } catch (e) {
-      if (!(e instanceof ToolsFailure)) throw e;
-      console.error(JSON.stringify({ connect: server.name, login: p.login, outcome: "refused:failed", detail: e.message }));
-      return fail(502, "failed", `${server.label} did not answer as it should`);
-    }
+    return begin(env, s, server, p);
   }
 
   if (m0 === "DELETE") {

@@ -168,7 +168,7 @@ test('a double tap on Run is one request, and a retry after an answer that never
   await page.locator(id('run-error')).waitFor({ timeout: WAIT });
   assert.equal(seen.length, 1, 'the second tap of the double tap was not a request');
   assert.match(seen[0] ?? '', /^run-[a-z0-9]{8,}$/);
-  assert.match(await page.locator(id('run-error')).innerText(), /reach your board|Try again/i);
+  assert.match(await page.locator(id('run-error')).innerText(), /can’t reach HQ|Try again/i);
   assert.equal(await page.locator(id('run-field-url')).inputValue(), 'https://github.com/o/r/pull/9', 'the form is as it was');
   // Run again: the same run, so the same key.
   await page.locator(id('run-submit')).click();

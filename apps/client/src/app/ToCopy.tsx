@@ -3,7 +3,7 @@
 import { Check, Copy } from 'lucide-react';
 
 import { Button } from '@clankerlabs/common/ui';
-import { APPS } from '@/copy.ts';
+import { CONNECTORS } from '@/copy.ts';
 import { useCopy } from './hooks.ts';
 
 export function ToCopy({ title, value, testID }: { title: string; value: string; testID: string }) {
@@ -14,7 +14,7 @@ export function ToCopy({ title, value, testID }: { title: string; value: string;
       <code className="block break-all rounded-(--radius-control) bg-secondary p-2 font-mono text-xs select-all" data-testid={testID}>{value}</code>
       <Button type="button" variant="secondary" className="self-start" onClick={() => copy(value)}>
         {copied ? <Check /> : <Copy />}
-        {copied ? APPS.copied : APPS.copy}
+        {copied ? CONNECTORS.copied : CONNECTORS.copy}
       </Button>
     </div>
   );

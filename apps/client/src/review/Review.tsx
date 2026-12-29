@@ -300,19 +300,21 @@ export function ReviewPage() {
             ) : null}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <label className="flex items-center gap-2 text-xs text-muted-foreground">
-              <span className="label">{REVIEWS.revisionPick}</span>
-              <select
-                value={revision}
-                onChange={(e) => setPicked(Number(e.target.value))}
-                className="h-9 rounded-(--radius-control) border border-input bg-card px-2 font-mono text-xs text-foreground"
-                data-testid="review-revision"
-              >
-                {review.revisions.map((r) => (
-                  <option key={r.n} value={r.n}>{`${REVIEWS.revision(r.n)} · ${short(r.head)}`}</option>
-                ))}
-              </select>
-            </label>
+            {review.revisions.length > 1 ? (
+              <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                <span className="label">{REVIEWS.revisionPick}</span>
+                <select
+                  value={revision}
+                  onChange={(e) => setPicked(Number(e.target.value))}
+                  className="h-9 rounded-(--radius-control) border border-input bg-card px-2 font-mono text-xs text-foreground"
+                  data-testid="review-revision"
+                >
+                  {review.revisions.map((r) => (
+                    <option key={r.n} value={r.n}>{`${REVIEWS.revision(r.n)} · ${short(r.head)}`}</option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
             {person ? (
               shelve.map((s) => (
                 <Button key={s} size="sm" variant="ghost" className="ml-auto" disabled={busy} onClick={() => act(() => api.setReviewState(workspace, id, s), REVIEWS.decided[s])} data-testid={`review-decide-${s}`}>

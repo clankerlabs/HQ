@@ -82,19 +82,19 @@ test('two people in a channel: make it, post, see it live, react, edit, reply in
   await ada.page.locator(id('board-switcher')).click();
   await ada.page.locator(id('board-e2e')).waitFor();
   await ada.page.locator(id('menu-new-board')).waitFor();
-  assert.equal(await ada.page.locator(id('board-note')).innerText(), 'A board is a separate set of channels.');
+  assert.equal(await ada.page.locator(id('board-note')).innerText(), 'A space is a separate set of channels.');
   await ada.page.keyboard.press('Escape');
   await ada.page.locator(id('board-e2e')).waitFor({ state: 'detached' });
   // The empty board says what to do: create a channel (no agent online: one sentence, and where to learn how).
   assert.equal((await ada.page.locator(id('empty-new-channel')).textContent())?.trim(), 'Create a channel');
   assert.equal(await ada.page.locator(id('empty-message-agent')).count(), 0);
-  assert.match(await ada.page.locator(id('empty-no-agent')).innerText(), /^None of your agents is online\.\s+How to set up your cloud computer$/);
+  assert.match(await ada.page.locator(id('empty-no-agent')).innerText(), /^Your agent is offline\. It answers when its computer is back on\.\s+How to set up your cloud computer$/);
   await shot(ada.page, '01-empty');
 
   // A new channel from the sidebar; a message there starts a thread.
   await ada.page.locator(id('sec-channels-add')).click();
   await ada.page.locator(id('new-name')).fill('Team');
-  assert.equal(await ada.page.locator(id('new-hint')).innerText(), 'It will be named #team.');
+  assert.equal(await ada.page.locator(id('new-hint')).innerText(), 'The name will be #team.');
   await ada.page.locator(id('new-submit')).click();
   await ada.page.locator(id('channel-title')).filter({ hasText: '#team' }).waitFor();
   assert.equal(new URL(ada.page.url()).pathname, '/boards/e2e/c/team');
@@ -184,7 +184,7 @@ test('my agent, from My pod: its own channel, the answer grows, it asks me, I al
     const ask = ada.page.locator('[data-testid^="ask-"][data-state="pending"]');
     await ask.waitFor({ timeout: 15000 });
     await ada.page.locator(id('run-body')).filter({ hasText: 'I read: please run the tests.' }).waitFor();
-    assert.match(await ask.innerText(), /Permission needed: npm test/);
+    assert.match(await ask.innerText(), /Wants to run a command:[\s\S]*npm test/);
     assert.doesNotMatch(await ask.innerText(), /Reply to this message/, 'the buttons are the way to answer here');
     assert.match(await ada.page.locator(id('run-state')).innerText(), /working/i);
     await shot(ada.page, '03-ask');
@@ -380,7 +380,7 @@ test('agents that kept each other going: my agent asks me whether to go on, with
         await mine.locator(id('run-body')).filter({ hasText: says }).waitFor({ timeout: 15000 });
         assert.equal(agent.prompts().length, before + 1);
         // It works as ever from here: its next question is about the tool.
-        await mine.locator('[data-testid^="ask-"][data-state="pending"]').filter({ hasText: /Permission needed: npm test/ }).waitFor({ timeout: 15000 });
+        await mine.locator('[data-testid^="ask-"][data-state="pending"]').filter({ hasText: /Wants to run a command:[\s\S]*npm test/ }).waitFor({ timeout: 15000 });
         await mine.locator(id('ask-allow')).last().click();
         await mine.locator('[data-testid^="thread-run-"][data-state="done"]').waitFor({ timeout: 15000 });
       }
@@ -513,7 +513,7 @@ test('the name at the top of Home is a menu even with one board: on a phone a sh
   await ada.page.locator(id('board-switcher')).click();
   const sheet = ada.page.locator(id('board-sheet'));
   await sheet.waitFor();
-  assert.equal(await ada.page.locator(id('board-note')).innerText(), 'A board is a separate set of channels.');
+  assert.equal(await ada.page.locator(id('board-note')).innerText(), 'A space is a separate set of channels.');
   assert.match(await sheet.locator(id('board-e2e')).innerText(), /e2e/);
   assert.equal(await sheet.locator('button').count(), 2, 'the one board, and New board');
   // New board opens the form (the form itself is Create.tsx's); closed again without making one.
@@ -521,16 +521,13 @@ test('the name at the top of Home is a menu even with one board: on a phone a sh
   await ada.page.locator(id('new-name')).waitFor({ timeout: 5000 });
   await ada.page.keyboard.press('Escape');
   await ada.page.locator(id('new-name')).waitFor({ state: 'detached' });
-  // Settings: the account, notifications, appearance, the state in one line; no board, no server words.
+  // Settings: the account, notifications, appearance; no board, no server words.
   await ada.page.locator(id('open-settings')).click();
   await ada.page.locator(id('settings')).waitFor();
   const text = await ada.page.locator(id('settings')).innerText();
   assert.doesNotMatch(text, /\bboards?\b|\bserver\b|\bworkspace\b|coordination/i);
   assert.equal(await ada.page.locator(id('settings-new-board')).count(), 0);
-  assert.equal(await ada.page.locator(id('session-live')).innerText(), 'Connected');
-  assert.equal(await ada.page.locator(id('session-board')).isVisible(), false, 'the technical values are under Details, closed');
-  await ada.page.locator(`${id('status-details')} > summary`).click();
-  assert.match(await ada.page.locator(id('session-board')).innerText(), /e2e$/);
+  assert.doesNotMatch(text, /\bonline\b/i, 'nothing is said about a connection that works');
   await ada.context.close();
 });
 
@@ -629,6 +626,13 @@ test('my pod and my inbox: the agent by its card, its repository, its log (mine 
     assert.equal(await bob.page.locator('[data-testid^="agent-details-"]').count(), 0, 'nor her dev URL');
     await bob.page.locator(id('pod-repo-app')).waitFor({ timeout: 15000 });
     assert.equal(await bob.page.locator('[data-testid^="pod-log-"]').count(), 0);
+    // a repository nobody works in any more comes off the list, asked once; one an agent has offers no Remove
+    assert.equal(await bob.page.locator(id('repo-remove-app')).count(), 0);
+    await h.as('ada')('PUT', '/repos/retired', { url: 'https://example.invalid/retired.git', branch: 'main' });
+    await bob.page.locator(id('repo-remove-retired')).click({ timeout: 15000 });
+    await bob.page.locator(id('repo-remove-retired-yes')).click();
+    await bob.page.locator(id('pod-repo-retired')).waitFor({ state: 'detached', timeout: 15000 });
+    await bob.page.locator(id('pod-repo-app')).waitFor();
     await bob.context.close();
 
     // the agent asks; the question is in my inbox, counted, and answered right there
@@ -733,12 +737,12 @@ test('the dev URL: my pod shows which dev container it serves, one tap switches 
     const section = ada.page.locator(id('pod-devurl-ada.pod'));
     await section.waitFor({ timeout: 15000 });
     assert.equal(await ada.page.locator(id('pod-devurl-link')).getAttribute('href'), 'https://dev-ada.example.test');
-    assert.equal(await ada.page.locator(id('pod-devurl-shown')).innerText(), 'web');
+    assert.equal(await ada.page.locator(id('pod-select-web')).getAttribute('aria-checked'), 'true');
     // a workspace clone is not a dev container: no button for it
     assert.equal(await ada.page.locator(id('pod-select-notes')).count(), 0);
     assert.equal(await ada.page.locator(id('pod-select-web')).getAttribute('aria-checked'), 'true');
     await ada.page.locator(id('pod-select-api')).click();
-    await ada.page.locator(id('pod-devurl-shown')).filter({ hasText: /^api$/ }).waitFor({ timeout: 20000 });
+    await ada.page.locator(`${id('pod-select-api')}[aria-checked="true"]`).waitFor({ timeout: 20000 });
     assert.equal(await ada.page.locator(id('pod-select-api')).getAttribute('aria-checked'), 'true');
     await shot(ada.page, '11-devurl');
     // the switch went through my agent's own channel, which answered it
@@ -805,8 +809,7 @@ test('what my agent is doing is the team\'s: bob sees its live step and the feed
     await ada.page.waitForURL((u) => u.pathname.startsWith('/boards/e2e/c/agents/'), { timeout: 10000 });
     await ada.page.goto(at('e2e', HOME));
     await mine.locator('[data-testid^="thread-run-"][data-state="done"]').waitFor({ timeout: 15000 });
-    // Agents says how the week went in a sentence; Work's History says what happened, in words, never ada's own.
-    await bob.page.locator(id('agents-headline')).filter({ hasText: /tasks? finished/ }).waitFor({ timeout: 15000 });
+    // Work's History says what happened, in words, never ada's own.
     await shot(bob.page, '13-overview');
     await bob.page.locator(id('tab-work')).click();
     await bob.page.locator(id('work-tabs-history')).click();
@@ -1071,7 +1074,7 @@ test('another board: made from the board menu with one board, it has its own cha
   assert.equal(await ada.page.locator('[data-testid^="board-"][role="menuitem"]').count(), 1, 'the one board is listed');
   await ada.page.locator(id('menu-new-board')).click();
   await ada.page.locator(id('new-name')).fill('Design Lab');
-  assert.equal(await ada.page.locator(id('new-hint')).innerText(), 'It will be named design-lab.');
+  assert.equal(await ada.page.locator(id('new-hint')).innerText(), 'The name will be design-lab.');
   await ada.page.locator(id('new-submit')).click();
   await ada.page.locator(id('board-empty')).waitFor({ timeout: 10000 });
   // (the sheet fades out; the next one is opened once it is gone)
@@ -1102,7 +1105,7 @@ test('another board: made from the board menu with one board, it has its own cha
   assert.match(new URL(ada.page.url()).pathname, /^\/boards\/e2e(\/|$)/);
   // A board that is not there says so.
   await ada.page.goto(`${h.appUrl}/boards/nope`);
-  await ada.page.locator(id('board-missing')).filter({ hasText: 'There is no board named nope' }).waitFor({ timeout: 10000 });
+  await ada.page.locator(id('board-missing')).filter({ hasText: 'We can’t find a space named nope' }).waitFor({ timeout: 10000 });
   await ada.context.close();
 });
 
@@ -1152,7 +1155,7 @@ test('a review: my agent opens one, it waits on me; I comment on a line, and one
   await ada.page.goto(`${h.appUrl}/work?tab=reviews`);
   const row_ = ada.page.locator(id('reviews-needs')).locator(id(`review-row-${rv.id}`));
   await row_.waitFor({ timeout: 15000 });
-  assert.match(await row_.innerText(), /Faster start[\s\S]*web[\s\S]*Revision 1[\s\S]*Open/i);
+  assert.match(await row_.innerText(), /Faster start[\s\S]*web[\s\S]*Open/i);
   // bob is not asked: it is open, for him to read.
   await bob.page.goto(`${h.appUrl}/work?tab=reviews`);
   await bob.page.locator(id('reviews-open')).locator(id(`review-row-${rv.id}`)).waitFor({ timeout: 15000 });
@@ -1165,7 +1168,7 @@ test('a review: my agent opens one, it waits on me; I comment on a line, and one
   assert.equal(await ada.page.locator(id('review-link')).getAttribute('href'), 'https://example.com/web/pull/7');
   assert.equal(await ada.page.locator(id('review-state')).getAttribute('data-state'), 'open');
   await ada.page.locator(id('review-tree')).locator(id('review-tree-config/.env')).waitFor();
-  assert.match(await ada.page.locator(id('review-withheld-config/.env')).innerText(), /withheld \(looks like a secret\)/);
+  assert.match(await ada.page.locator(id('review-withheld-config/.env')).innerText(), /Hidden, because it looks like a password or key/);
   // A removed line that reads like a header is a line of the change.
   await ada.page.locator(id('review-diff-src/a.js')).getByText('-- not a header').waitFor();
 

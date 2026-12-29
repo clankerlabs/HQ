@@ -63,6 +63,10 @@ inputs:
   tag:
     description: "The release tag to publish (`v1.2.3`). It must exist in the checkout, which must be at it."
     required: true
+  checked-tree:
+    description: "The git tree id of a copy that already passed every check it carries (`hq replicator check --write-tree`), or empty. The copy's own checks are left out only when this run's export is that very tree; the leak gate always runs."
+    required: false
+    default: ""
   dry-run:
     description: "`true` exports and checks the copy and shows the commit a publish would make, and pushes nothing."
     required: false
@@ -359,12 +363,14 @@ runs:
         VALUES: ${{ inputs.values }}
         MANIFEST: ${{ inputs.manifest }}
         WORK: ${{ steps.resolve.outputs.work }}
+        CHECKED_TREE: ${{ inputs.checked-tree }}
       run: |
         set -euo pipefail
         mapfile -t literals < <(printf '%s' "$VALUES" | jq -r '.[]')
         allow=()
         for v in "${literals[@]}"; do allow+=(--allow-value "$v"); done
         node "$ENGINE/packages/orchestrator/replicator/check.mjs" "$WORK/copy" --source . --manifest "$MANIFEST" --run \
+          ${CHECKED_TREE:+--checked-tree "$CHECKED_TREE"} \
           --target-owner "$OWNER" "${allow[@]}"
 
     - name: Write the release notes

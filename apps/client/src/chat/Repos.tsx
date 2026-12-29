@@ -6,6 +6,7 @@ import type { ComponentProps } from 'react';
 import { GitBranch } from 'lucide-react';
 
 import { Badge } from '@clankerlabs/common/ui';
+import { Confirmed } from '@/app/Confirmed.tsx';
 import * as store from '@/chat-store.ts';
 import { DETAILS } from '@/copy.ts';
 import type { RepoView } from '@/view.ts';
@@ -18,9 +19,11 @@ const STATUS_TONE: Readonly<Record<string, BadgeTone>> = { synced: 'success', ah
 interface Props {
   r: RepoView;
   testID?: string;
+  /** Takes it off the list, and throws when it did not take. */
+  onRemove: (name: string) => Promise<unknown>;
 }
 
-export function RepoStatus({ r, testID }: Props) {
+export function RepoStatus({ r, testID, onRemove }: Props) {
   const { state } = useChat();
   return (
     <div className="flex flex-col gap-1.5 border-b border-border pb-3 last:border-b-0 last:pb-0" data-testid={testID}>
@@ -39,7 +42,11 @@ export function RepoStatus({ r, testID }: Props) {
           </div>
         ))
       ) : (
-        <span className="pl-6 text-xs text-muted-foreground">{DETAILS.repoNoAgent}</span>
+        <div className="flex flex-col gap-2 pl-6">
+          <span className="text-xs text-muted-foreground">{DETAILS.repoNoAgent}</span>
+          {/* Only where nobody works in it: an agent that has the repository reports on it. */}
+          <Confirmed label={DETAILS.repoRemove} body={DETAILS.repoRemoveBody(r.name)} testID={`repo-remove-${r.name}`} variant="ghost" onConfirm={() => onRemove(r.name)} />
+        </div>
       )}
     </div>
   );

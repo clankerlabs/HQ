@@ -201,7 +201,7 @@ test('New channel is a full-screen page: the field, its hint and Create stay in 
   await page.locator(id('new-name')).waitFor();
   await MODES.ios.up(page);
   await page.locator(id('new-name')).fill('Runs');
-  assert.equal(await page.locator(id('new-hint')).innerText(), 'It will be named #runs.');
+  assert.equal(await page.locator(id('new-hint')).innerText(), 'The name will be #runs.');
   await tall(page.locator(id('new-submit')), 'Create');
   await tall(page.locator(id('sheet-cancel')), 'Cancel');
   await page.locator(id('new-submit')).tap();
@@ -224,7 +224,7 @@ test('New board is a full-screen page too, and makes the board', async () => {
   await open();
   await MODES.ios.up(page);
   await page.locator(id('new-name')).fill('Design Lab');
-  assert.equal(await page.locator(id('new-hint')).innerText(), 'It will be named design-lab.');
+  assert.equal(await page.locator(id('new-hint')).innerText(), 'The name will be design-lab.');
   await page.locator(id('new-submit')).tap();
   await page.waitForURL((u) => u.pathname === '/boards/design-lab', { timeout: WAIT });
   await page.locator(id('board-name')).filter({ hasText: /design-lab/i }).waitFor({ timeout: WAIT });
@@ -292,7 +292,7 @@ test('on a phone: a long press opens the message actions, the + opens what a mes
   await page.locator(id('composer-plus')).tap();
   await page.locator(id('composer-plus-sheet')).waitFor({ timeout: WAIT });
   await shot(page, 'plus-sheet');
-  assert.deepEqual(await page.locator('[data-testid^="composer-plus-"]:not([data-testid$="-sheet"])').evaluateAll((els) => els.map((e) => (e.textContent || '').trim())), ['Photo or file', 'Voice note', 'Run a workflow']);
+  assert.deepEqual(await page.locator('[data-testid^="composer-plus-"]:not([data-testid$="-sheet"])').evaluateAll((els) => els.map((e) => (e.textContent || '').trim())), ['Photo or file', 'Voice note', 'Start an automation']);
   const chooser = page.waitForEvent('filechooser');
   await page.locator(id('composer-plus-file')).tap();
   await (await chooser).setFiles([{ name: 'plan.txt', mimeType: 'text/plain', buffer: Buffer.from('the plan') }]);

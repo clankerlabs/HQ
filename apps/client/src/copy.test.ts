@@ -1,5 +1,5 @@
-// src/copy.test.ts -- the words the app shows are the seven the people on the
-// board use (channel, thread, reply, agent, inbox, board, connection), and none
+// src/copy.test.ts -- the words the app shows are the ones a person
+// already has (channel, thread, reply, agent, inbox, connector, space, automation, project, preview, version), and none
 // of the words that name how it is built. This reads EVERY string of copy.ts
 // (a function is called with sample arguments) and fails on a banned word, an
 // overlong sentence or a dash used as punctuation, outside a short allow-list.
@@ -57,7 +57,9 @@ const TECHNICAL: ReadonlyArray<readonly [string, RegExp]> = [
 const ABBREVIATIONS = /\b(URL|PR|CI|OAuth|SSO|CLI|UI|e\.g\.|i\.e\.|etc\.)/;
 
 // Where a banned word is allowed outside DETAILS, and why. A key is the string's path in copy.ts.
-const ALLOWED: Record<string, { words: string[]; why: string }> = {};
+const ALLOWED: Record<string, { words: string[]; why: string }> = {
+  'CONNECTORS.projectsPick': { words: ['repository'], why: 'it quotes the button a person has to find on GitHub’s own page' },
+};
 
 // A sentence this long is two; a primary string this long is a paragraph.
 const MAX_WORDS = 25;
@@ -131,6 +133,47 @@ test('no string names how the app is built (workspace, server, coordination, fle
   assert.deepEqual(found, []);
 });
 
+// LIST C: names a thing had before it got the one a person already knows (Connector, Space, Automation, Project,
+// Preview, What your agent did, Version). Refused everywhere, Details included.
+const OLD_NAMES: ReadonlyArray<readonly [string, RegExp]> = [
+  ['integration', /\bintegrations?\b/i],
+  ['team apps', /\bteam.s? apps?\b/i],
+  ['board', /\bboards?\b/i],
+  ['workflow', /\bworkflows?\b/i],
+  ['agent log', /\b(agent|event) logs?\b/i],
+  ['revision', /\brevisions?\b/i],
+];
+
+test('one name for each thing: a name that was retired is not said again, not even under Details', () => {
+  const found = [];
+  for (const [path, text] of [...all, ...details]) for (const [word, re] of OLD_NAMES) if (re.test(text)) found.push(`${path}: "${word}" in "${text}"`);
+  assert.deepEqual(found, []);
+});
+
+test('a sentence names what it is about: none sends a person "there", and none begins with "It"', () => {
+  const found = [];
+  for (const [path, text] of all) {
+    for (const sentence of text.split(/(?<=[.!?])\s+/).slice(0, 1)) if (/^It\b/.test(sentence)) found.push(`${path}: "${text}"`);
+    if (/\bthere\b(?!’s| (is|are|was|were)\b)/i.test(text)) found.push(`${path}: "${text}"`);
+  }
+  assert.deepEqual(found, []);
+});
+
+// What an error asks for: one thing a person can do about it.
+const NEXT = /(^|[.,] |then )(Try|Check|Ask|Press|Open|Choose|Connect|Go back|Look|Sign in|Start|Use|Send|Remove|Keep|Request|Write)\b|try again|nothing left to do|Settings, under/i;
+
+test('an error says what happened and one thing to do about it', () => {
+  const found = [];
+  let read = 0;
+  for (const [path, text] of all) {
+    if (!/^(ERRORS\.(?!byCode)|\w+\.(errors|signOutErrors)\.|\w+\.errorOther$)/.test(path)) continue;
+    read += 1;
+    if (!NEXT.test(text)) found.push(`${path}: "${text}"`);
+  }
+  assert.ok(read > 60, `only ${read} errors were read`);
+  assert.deepEqual(found, []);
+});
+
 test('no label, button, empty state or error says a developer word (repository, branch, commit, push, pod, dev URL, token, API, host, HTTP codes...): those live under Details', () => {
   const found = [];
   for (const [path, text] of all) {
@@ -141,7 +184,7 @@ test('no label, button, empty state or error says a developer word (repository, 
 
 test('the technical words are where they belong: the strings under Details do use them (or the group is not needed)', () => {
   const said = details.filter(([, text]) => TECHNICAL.some(([, re]) => re.test(text)));
-  assert.ok(said.length >= 4, 'DETAILS holds the developer words: repositories, the dev URL, the log');
+  assert.ok(said.length >= 1, 'DETAILS says how a project’s code stands: its branch, and that it needs merging');
 });
 
 test('every allow-list entry still excuses something', () => {

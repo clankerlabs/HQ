@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { agentName, attentionLine, bars, compact, headline, numbers, recentLine, tzOffset, type AttentionEntry, type AttentionLine, type Figure, type Overview } from './overview.ts';
+import { agentName, attentionLine, bars, compact, numbers, recentLine, tzOffset, type AttentionEntry, type AttentionLine, type Figure, type Overview } from './overview.ts';
 import { duration, plural } from './view.ts';
 
 /** One thing that needs a look; what it says does not matter to the headline. */
@@ -39,14 +39,6 @@ test("whose agent: 'Your' for the reader, the owner's name for anyone else", () 
   const name = () => 'Claude Code';
   assert.equal(agentName('bob.pod', { name, me: 'bob' }), 'Your Claude Code');
   assert.equal(agentName('ada.pod', { name, me: 'bob' }), "ada's Claude Code");
-});
-
-test('the headline says how it went, and nothing about what needs you (the Inbox does)', () => {
-  assert.equal(headline(o()), '10 of 12 tasks finished.');
-  assert.equal(headline(o({ totals: { runs: 3, done: 3 } })), 'All 3 tasks finished.');
-  assert.equal(headline(o({ totals: { runs: 1, done: 1 } })), '1 task finished.');
-  assert.equal(headline(o({ totals: { runs: 0 } })), 'No agent work in this period yet.');
-  assert.equal(headline(null), 'No agent work in this period yet.');
 });
 
 test('the figures say only what the data backs: tokens appear only when a run reported them', () => {

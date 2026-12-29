@@ -62,7 +62,7 @@ function Header({ channel, onBack }: { channel: string; onBack: (() => void) | n
           <span className="truncate text-[15px] font-semibold" data-testid="channel-title">{store.titleOf(state, channel)}</span>
           {line ? <span className="truncate text-xs text-muted-foreground" data-testid={agent ? 'channel-status' : undefined}>{line}</span> : null}
           {mine && store.agentAuth(state, agent) === 'needed' ? (
-            <span className="truncate text-xs text-warning" data-testid="channel-signin">{CHAT.signInHint}</span>
+            <span className="text-xs text-warning" data-testid="channel-signin">{CHAT.signInHint}</span>
           ) : null}
         </span>
       </div>
@@ -238,7 +238,7 @@ export function Channel({ channel, thread }: { channel: string; thread?: string 
             )}
             <span className="label text-sm">{title}</span>
             <p className="max-w-sm text-sm text-muted-foreground">{agent ? CHAT.agentChannelStart(store.nameOf(state, agent)) : CHAT.emptyChannel(title)}</p>
-            <p className="max-w-sm text-xs text-muted-foreground">{agent ? CHAT.agentChannelHint : CHAT.emptyHint}</p>
+            {empty ? <p className="max-w-sm text-xs text-muted-foreground">{agent ? CHAT.agentChannelHint : CHAT.emptyHint}</p> : null}
           </div>
         }
       >
@@ -257,7 +257,7 @@ export function Channel({ channel, thread }: { channel: string; thread?: string 
 
   const pane = thread ? (
     <>
-      <PaneHeader title={CHAT.thread} icon={<MessageSquareReply className="size-4" />} onClose={close} narrow={narrow} />
+      <PaneHeader title={store.titleOf(state, channel)} icon={<MessageSquareReply className="size-4" />} onClose={close} narrow={narrow} />
       <ThreadPane channel={channel} id={thread} />
     </>
   ) : null;

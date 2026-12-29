@@ -71,7 +71,7 @@ test('tasks: ada adds one, bob sees it at once and takes it, ada sees who has it
   await a.page.locator(id('new-task-text')).fill('Write the release notes');
   await a.page.locator(id('new-task-submit')).click();
   await taskRow(a.page, 'Write the release notes').waitFor();
-  assert.equal(await taskRow(a.page, 'Write the release notes').locator('[data-testid^="task-state-"]').innerText(), 'READY');
+  assert.equal(await taskRow(a.page, 'Write the release notes').locator('[data-testid^="task-state-"]').innerText(), 'NOT STARTED');
 
   // bob did nothing and has it: the board's feed brought it.
   const brow = taskRow(b.page, 'Write the release notes');
@@ -80,7 +80,7 @@ test('tasks: ada adds one, bob sees it at once and takes it, ada sees who has it
 
   // bob takes it; ada sees "Taken by bob" without touching anything, and no Take button.
   await brow.locator('[data-testid^="task-take-"]').click();
-  await until(async () => /Taken by bob/.test(await taskRow(a.page, 'Write the release notes').innerText()), 'ada to see the task taken');
+  await until(async () => /Being done by bob/.test(await taskRow(a.page, 'Write the release notes').innerText()), 'ada to see the task taken');
   assert.equal(await taskRow(a.page, 'Write the release notes').locator('[data-testid^="task-take-"]').count(), 0);
   assert.match(await brow.innerText(), /Yours for/);
 
@@ -118,7 +118,7 @@ test('tasks: one that someone else took first says so, and offers nothing', asyn
   await row.waitFor();
   // ada takes it from the API while bob's page still offers Take.
   assert.equal((await ada()('POST', `/tasks/${made.data.task.id}/claim`, { lease: 600 })).status, 200);
-  await until(async () => /Taken by ada/.test(await row.innerText()), 'bob to see ada has it');
+  await until(async () => /Being done by ada/.test(await row.innerText()), 'bob to see ada has it');
   assert.equal(await row.locator('[data-testid^="task-take-"]').count(), 0);
   await b.context.close();
 });

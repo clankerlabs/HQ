@@ -75,6 +75,8 @@ state:
 %%?gateway%%gateway:
 %%?gateway%%  host: %%gatewayHost%%
 %%?gateway%%  imageTag: %%gatewayTag%%
+%%?managers%%  # Who may connect apps for the team, and change who may do what on the board.
+%%?managers%%  defaultManagers: [%%managers%%]
 %%?gateway%%  app:
 %%?gateway%%%%?noTailnet%%    # The web app people sign in through, served by this host (app.localhost).
 %%?tailnet%%    # The web app people sign in through, served by this host on the tailnet device's port 8443.

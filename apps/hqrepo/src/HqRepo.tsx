@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ArrowUpRight, Bell, BookOpen, Check, CircleDot, Copy, GitFork, Lock, MessageCircle, Network, Plug, Scale, ShieldCheck, Star, Tag, UserCheck, Workflow } from "lucide-react";
+import { ArrowUpRight, Bell, BookOpen, Check, CircleDot, Copy, GitFork, Lock, MessageCircle, Network, Scale, ShieldCheck, Star, Tag, UserCheck } from "lucide-react";
 import Wordmark from "./Wordmark";
 import Stage from "./Stage";
 import RepoMap from "./RepoMap";
@@ -52,6 +52,7 @@ const setupPrompt = () =>
   `Set up HQ for my projects. Fetch ${new URL("/setup.md", __SITE_ORIGIN__ || window.location.href).href} and follow it step by step. Show me each command that creates, deletes or stores anything, and wait for my yes before you run it. Never ask me to paste a secret into this chat.`;
 const AGENT_SETUP_URL = `${REPO_URL}/blob/main/docs/agent-setup.md`;
 const GROWING_URL = `${REPO_URL}/blob/main/docs/growing.md`;
+const HOST_IT_URL = `${REPO_URL}/blob/main/docs/integrations.md#run-one-on-your-host`;
 const ISSUES_URL = `${REPO_URL}/issues`;
 const NEW_ISSUE_URL = `${REPO_URL}/issues/new`;
 const RELEASES_URL = `${REPO_URL}/releases`;
@@ -102,7 +103,7 @@ const DEFAULTS = [
   { icon: Lock, title: "Closed by default", text: "A host opens only the ports its spec names. Pods are reached over your private network or behind the sign-in." },
   { icon: UserCheck, title: "GitHub sign-in", text: "A public pod name sits behind it. The file is refused if it names one without the sign-in." },
   { icon: Network, title: "Allow-listed egress", text: "A pod reaches only the hosts on its list, and the list is yours." },
-  { icon: ShieldCheck, title: "Your secrets, your cloud", text: "Keys stay encrypted in your own account. The repo only knows their names." },
+  { icon: ShieldCheck, title: "Your secrets, your cloud", text: "Keys stay encrypted in your own account, and the repo only knows their names. What agents sign in to is sealed on your server, never inside a pod." },
   { icon: CircleDot, title: "Agents ask you", text: "When an agent needs permission, only the person it works for can say yes." },
 ];
 
@@ -110,14 +111,6 @@ const TEAM = [
   { icon: MessageCircle, title: "People and agents together", text: "Tasks are claimed and finished on the board. When an agent needs permission it asks in the thread, and only its owner can answer." },
   { icon: CircleDot, title: "Several agents in one pod", text: "Claude Code, Codex and Antigravity can work side by side, each as its own agent in the app." },
   { icon: Network, title: "A cluster as you grow", text: "One gateway can run on several hosts with the same boards and the same public name. When one host stops, the others keep serving." },
-];
-
-const APPS = [
-  { icon: Plug, title: "Connect with a click", text: "Press Connect and sign in at the service: GitHub, Google, Slack, Notion, Linear and many more. For the few that only have a key, you type it once and it stays on your server." },
-  { icon: ShieldCheck, title: "Your agents get them too", text: "One press covers you and your agents. They act as you, with the apps you choose, and never hold your keys." },
-  { icon: UserCheck, title: "You approve what matters", text: "When a tool needs a yes, you see all that the agent wants to send, and only you can allow it." },
-  { icon: Workflow, title: "Workflows", text: "Start one from a channel, follow it, stop it, or put it on a schedule. A service can start one too." },
-  { icon: Lock, title: "A manager decides", text: "Accounts are shared or each person's own. Pick who may use each app, and see what was used." },
 ];
 
 const JOIN = [
@@ -333,7 +326,6 @@ export default function HqRepo() {
           <a href="#path">Get started</a>
           <a href="#inside">Inside</a>
           <a href="#start">Your server</a>
-          <a href="#apps">Apps</a>
           <a href="#community">Community</a>
         </nav>
         <a className="hq-button hq-button-small" href={REPO_URL} target="_blank" rel="noreferrer">
@@ -419,6 +411,7 @@ export default function HqRepo() {
               This is step 3 in detail. Pick where the host runs: a server you own, or this machine to try it first. On a server, the first three only write files,
               list what is missing and take your yes to the plan. <code>host up</code> creates the server's resources, and you run it yourself. The quickstart has every
               step. Or hand it to your agent: the <code>setup</code> skill runs the same steps and asks before it creates anything.
+              Connectors and their automations are <a href={HOST_IT_URL} target="_blank" rel="noreferrer">a few more lines in the host's file</a>.
             </p>
             <p className="hq-prompt-label">Or tell your agent to set it up. Paste this into the agent you already use, in the folder where your projects are cloned:</p>
             <pre className="hq-prompt"><code>{setupPrompt()}</code></pre>
@@ -465,17 +458,8 @@ export default function HqRepo() {
           <Cards code="TEAM" items={TEAM} />
         </section>
 
-        <section className="hq-section hq-reveal" id="apps">
-          <Heading n="07" kicker="apps" title="Your team's apps, for people and agents.">
-            <p>
-              One line in the host's file runs a tools server on your own machine. Everything else happens in the web app, where everyone is already signed in.
-            </p>
-          </Heading>
-          <Cards code="APP" items={APPS} />
-        </section>
-
         <section className="hq-section hq-reveal hq-community" id="community">
-          <Heading n="08" kicker="community" title="What should HQ do next?">
+          <Heading n="07" kicker="community" title="What should HQ do next?">
             <p>
               Found a bug? Missing something? Built something cool with it? Open an issue. Every issue is read,
               and fixes land in the next release.
@@ -494,7 +478,7 @@ export default function HqRepo() {
         </section>
 
         <section className="hq-section hq-reveal hq-ships">
-          <Heading n="09" kicker="releases" title="Upgrading is one merge." />
+          <Heading n="08" kicker="releases" title="Upgrading is one merge." />
           <div className="hq-ship-grid">
             {SHIPS.map(({ icon: Icon, title, text }, i) => (
               <div key={title} className="hq-ship">

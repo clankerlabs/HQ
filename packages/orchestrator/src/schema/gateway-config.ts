@@ -1176,6 +1176,7 @@ export function gatewayToolsProblems(spec: {
         remote?: boolean | undefined;
         cluster?: unknown;
         tools?: { host: string } | undefined;
+        defaultManagers?: readonly string[] | undefined;
       }
     | undefined;
 }): string[] {
@@ -1183,6 +1184,10 @@ export function gatewayToolsProblems(spec: {
   if (!g?.tools) return [];
   const { host } = g.tools;
   const out: string[] = [];
+  if (!g.defaultManagers?.length)
+    out.push(
+      "`gateway.tools` needs somebody who may add apps: name their GitHub logins, for example `gateway.defaultManagers: [your-login]`",
+    );
   if (g.remote || g.cluster !== undefined)
     out.push(
       `\`gateway.tools\` runs beside the one gateway that signs its people in: drop \`gateway.${g.remote ? "remote" : "cluster"}\`, or run the tools server on a host of its own and list it in the fleet file's \`integrations\``,

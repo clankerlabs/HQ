@@ -44,6 +44,11 @@ on:
         required: false
         type: string
         default: ""
+      checked_tree:
+        description: "The git tree id of the copy, from a run that held it to all of its own checks: they are not repeated for that very tree. Empty: they run."
+        required: false
+        type: string
+        default: ""
 
 # The key is in the title, and the title is how a caller that dispatched this run finds it again.
 run-name: replicas ${{ inputs.tag || github.ref_name }} ${{ inputs.run_key }}

@@ -234,8 +234,8 @@ test('no access to the board after the feed was live: a panel in words with a wa
   const panel = ada.page.locator(id('feed-fatal'));
   await panel.waitFor({ timeout: 30000 });
   const text = await panel.innerText();
-  assert.match(text, /no access to this board/i);
-  assert.match(text, /don't have access/i);
+  assert.match(text, /cannot open this space/i);
+  assert.match(text, /don.t have access/i);
   assert.ok(!/403|forbidden|HTTP/i.test(text), 'a sentence, never a code');
   assert.equal(await ada.page.locator(id('offline')).count(), 0);
   h.faults.feed = null;

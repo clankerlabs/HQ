@@ -281,6 +281,8 @@ export interface Integration {
   canManage: boolean;
   /** Its apps are managed here too (the pages under `/manage`); otherwise at the integration. */
   manages: boolean;
+  /** The logins who may connect apps for the team, of the tools server beside the gateway. */
+  managers?: string[];
   apps: IntegrationApp[];
 }
 
@@ -404,6 +406,8 @@ export interface SignInSetup {
   clientId: string;
   /** How much of making it the service does itself; without it, it is all done by hand (src/app/TeamApp.tsx). */
   making?: { by: 'button'; owners: string[] } | { by: 'file' | 'form'; page: string };
+  /** It is made, and still to be given what it may work with: where, and the team's own projects by name. */
+  install?: { page: string; projects: string[] };
 }
 
 /** One way to connect an account: something to type in, or the service's own sign-in. */
@@ -416,13 +420,17 @@ export interface AccountConnection {
   id: string;
   status: 'pending' | 'completed' | 'expired';
   app: string;
+  /** What it is for: enough to start it again. */
+  target?: { app: string; requirement: string };
+  /** Whose account it is, once it is connected. */
+  account?: string;
   methods?: AccountMethod[];
   url?: string;
 }
 
-/** The end of a sign-in at a service: the connection it was for, and whether it took. */
+/** The end of a sign-in at a service: the connection it was for, and how it ended. */
 interface SignInReturn {
-  connected: boolean;
+  ended: 'connected' | 'cancelled' | 'failed';
   integration: string | null;
   connection: string;
 }
@@ -729,6 +737,8 @@ function createApi({ fetch: f }: { fetch?: FetchLike } = {}) {
 
     state: (ws: string) => get<WorkspaceState>(w(ws)),
     events: (ws: string, since?: number, waitMs?: number, signal?: AbortSignal) => get<{ events?: WorkspaceEvent[] }>(w(ws, `/events?since=${Number(since) || 0}&wait=${Number(waitMs) || 0}`), { signal, timeoutMs: (Number(waitMs) || 0) + POLL_SLACK_MS }),
+    // Takes a repository off the workspace's list (its code is not touched): a person who manages the board, else 403.
+    repoRemove: (ws: string, name: string) => del(w(ws, `/repos/${enc(name)}`)),
     // An agent's own log, for its owner only, `after` the last line already read.
     agentLog: (ws: string, agent: string, after = 0) => get<{ lines?: AgentLogLine[] }>(w(ws, `/agents/${enc(agent)}/log?after=${Number(after) || 0}`)),
     // Incoming hooks (gateway's src/hooks.js): an app that posts into one channel of the workspace's own
@@ -777,6 +787,9 @@ function createApi({ fetch: f }: { fetch?: FetchLike } = {}) {
     // comes back to `/settings?connected=<name>` or `?connect_error=<code>`.
     // The rows are read by src/connect.ts `rowsOf`, which keeps what it knows and drops the rest.
     connections: () => get<unknown>('/connect'),
+    // The same rows, once the person and their agents are linked to the team's connectors (the tools server this
+    // gateway's host runs). It asks nobody anything, so the app does it when it opens.
+    link: () => post<unknown>('/connect'),
     disconnect: (name: string) => del(`/connect/${enc(name)}`),
 
     // An integration, with the person's own connection to it (gateway's src/integrations.js). Everything is
@@ -794,7 +807,8 @@ function createApi({ fetch: f }: { fetch?: FetchLike } = {}) {
     saveSignIn: (name: string, id: string, method: string, clientId: string, clientSecret: string) => post<AccountConnection>(i(name, `/connections/${enc(id)}/client`), { method, clientId, clientSecret }),
     // The team's app made by the service itself (gateway's src/team-apps.js): what the browser takes there, and what it came back with.
     makeApp: (name: string, id: string, method: string, owner: string) => post<{ to: string; manifest: unknown }>(i(name, `/connections/${enc(id)}/app`), { method, owner }),
-    appMade: (name: string, id: string, code: string, state: string) => post<{ install: string }>(i(name, `/connections/${enc(id)}/app/made`), { code, state }),
+    appMade: (name: string, id: string, code: string, state: string) => post<null>(i(name, `/connections/${enc(id)}/app/made`), { code, state }),
+    appInstalled: (name: string, id: string) => post<null>(i(name, `/connections/${enc(id)}/app/installed`)),
     // The tools server the gateway's host runs (gateway's src/tools-person.js): a service sent the browser back with
     // `query`, and an agent waits for me. `search` is the link's own query.
     signInReturned: (query: string) => post<SignInReturn>('/tools/callback', { query }),

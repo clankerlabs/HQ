@@ -249,12 +249,12 @@ test("a person who lost their access is removed there, kept trying while the ser
   const [octoMail, hubotMail] = [await mail(octo), await mail(hubot)];
   double.state.members = new Set([octoMail, hubotMail]);
   await srv.stop();
-  const start = (usersList) =>
+  const start = (usersList, { managers = "octocat", every = "300" } = {}) =>
     testServer({
       dataDir: srv.dataDir,
-      github: { GATEWAY_GITHUB_API: gh.url, GATEWAY_GITHUB_URL: gh.url, GATEWAY_GITHUB_USERS: usersList, GATEWAY_DEFAULT_MANAGERS: "octocat", GATEWAY_PUBLIC_ORIGIN: PUBLIC, GATEWAY_APP_ORIGIN: APP, ...settings(double.address) },
+      github: { GATEWAY_GITHUB_API: gh.url, GATEWAY_GITHUB_URL: gh.url, GATEWAY_GITHUB_USERS: usersList, GATEWAY_DEFAULT_MANAGERS: managers, GATEWAY_PUBLIC_ORIGIN: PUBLIC, GATEWAY_APP_ORIGIN: APP, ...settings(double.address) },
       secrets: { GATEWAY_BROKER_SECRET: BROKER, GATEWAY_TOOLS_SECRET: SECRET },
-      tunables: { GATEWAY_TOOLS_CHECK_MS: "300" },
+      tunables: { GATEWAY_TOOLS_CHECK_MS: every },
     });
   // With the short interval everyone is asked about soon after they next go in.
   srv = await start("octocat,hubot");
@@ -281,7 +281,13 @@ test("a person who lost their access is removed there, kept trying while the ser
   await srv.stop();
   srv = await start("octocat,hubot");
   hubot = await signIn("ghp_hubot");
-  assert.equal((await claimsFor(hubot)).sub, "1002-2", "a new seat: nothing of the old member is theirs");
+  const again = await claimsFor(hubot);
+  assert.equal(again.sub, "1002-2", "a new seat: nothing of the old member is theirs");
+  // Named a manager later: one as soon as the gateway has started with the new list, with nothing to connect again.
+  double.state.members.add(again.email);
+  await srv.stop();
+  srv = await start("octocat,hubot", { managers: "octocat,hubot", every: "3600000" });
+  await waitFor(() => double.state.admins.has(again.email));
 });
 
 test("a host without a tools server has none of these routes", async () => {

@@ -1128,7 +1128,7 @@
                   }
                 },
                 "defaultManagers": {
-                  "description": "The logins who manage the gateway's default board. A default board made from now on lets every signed-in person read, post, react and label, and only these logins add, change or revoke its grants (an agent's token never does). With none listed nobody manages it: its grants stay as they were made, so list yourself.",
+                  "description": "The logins who manage the gateway: they connect the team's apps (`tools`, which needs one named) and hold its default board. A default board made from now on lets every signed-in person read, post, react and label, and only these logins add, change or revoke its grants (an agent's token never does). With none listed nobody manages it: its grants stay as they were made, so list yourself.",
                   "minItems": 1,
                   "maxItems": 50,
                   "type": "array",
@@ -1271,7 +1271,7 @@
                       "description": "The hostname the tools server answers, under one of `dns.zones`. For example `tools.example.com`."
                     },
                     "label": {
-                      "default": "Team apps",
+                      "default": "Connectors",
                       "description": "What the web app calls it.",
                       "type": "string",
                       "minLength": 1,
@@ -2800,7 +2800,7 @@
                     }
                   },
                   "defaultManagers": {
-                    "description": "The logins who manage the gateway's default board. A default board made from now on lets every signed-in person read, post, react and label, and only these logins add, change or revoke its grants (an agent's token never does). With none listed nobody manages it: its grants stay as they were made, so list yourself.",
+                    "description": "The logins who manage the gateway: they connect the team's apps (`tools`, which needs one named) and hold its default board. A default board made from now on lets every signed-in person read, post, react and label, and only these logins add, change or revoke its grants (an agent's token never does). With none listed nobody manages it: its grants stay as they were made, so list yourself.",
                     "minItems": 1,
                     "maxItems": 50,
                     "type": "array",
@@ -2943,7 +2943,7 @@
                         "description": "The hostname the tools server answers, under one of `dns.zones`. For example `tools.example.com`."
                       },
                       "label": {
-                        "default": "Team apps",
+                        "default": "Connectors",
                         "description": "What the web app calls it.",
                         "type": "string",
                         "minLength": 1,

@@ -56,6 +56,23 @@ export const MADE = {
 /** What an agent asks, as gateway answers it. */
 export const ASK = { status: 'pending', approval: true, app: 'Mail', tool: 'send', input: { to: 'ana@example.com', text: 'The report is ready.' }, fields: [], remember: ['session'] };
 
+/** The rows of the tools server beside the gateway, which the harness does not run: the person's agents, and the person. */
+export const HOSTED_ROWS = {
+  servers: [
+    { name: 'team-tools', label: 'Connectors', service: 'Connectors', purpose: 'agents', hosted: true, connected: true },
+    { name: NAME, label: 'Connectors', service: 'Connectors', purpose: 'app', hosted: true, connected: true },
+  ],
+};
+/** What the app reads of the team's own connectors: who may add one, and what is there. */
+export const hostedApps = (managers: string[], canManage: boolean, apps: unknown[] = []) => ({ organization: { id: 'org_1', name: 'Acme' }, canManage, manages: true, managers, apps });
+/** One connector as gateway answers it: `account` is whose it uses, null while it needs one. */
+export const connector = (name: string, account: string | null, shared = false) => ({
+  id: `app_${name.toLowerCase()}`,
+  name,
+  accounts: account ? [{ id: `acc_${name.toLowerCase()}`, label: account }] : [],
+  needs: [{ requirement: 'account', name, shared, connected: account !== null }],
+});
+
 /** The runs asked for so far, with what each was started with. */
 export const started = (it: FakeIntegration): Call[] => it.calls.filter((c) => c.method === 'POST' && c.path.endsWith('/workflow-runs'));
 

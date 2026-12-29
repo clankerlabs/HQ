@@ -352,9 +352,9 @@ at a time, and either way the rules above hold.
 
 ```sh
 pnpm hq init host --profile docker
-pnpm hq init host --profile ssh --id <host id> --zone <zone> --address <address> --email <email> --gateway
-pnpm hq init host --profile aws --id <host id> --zone <zone> --region <region> --hosted-zone <zone id> --email <email> --gateway
-pnpm hq init host --profile hetzner --id <host id> --zone <zone> --account <edge account id> --gateway
+pnpm hq init host --profile ssh --id <host id> --zone <zone> --address <address> --email <email> --gateway --managers <login>
+pnpm hq init host --profile aws --id <host id> --zone <zone> --region <region> --hosted-zone <zone id> --email <email> --gateway --managers <login>
+pnpm hq init host --profile hetzner --id <host id> --zone <zone> --account <edge account id> --gateway --managers <login>
 ```
 
 Run the one that matches the choice in step 3. `--gateway` adds the sign-in service every public name

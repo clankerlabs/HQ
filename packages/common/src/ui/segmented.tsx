@@ -69,7 +69,7 @@ export function Segmented<V extends string = string>({
             className={cn(
               "flex items-center justify-center gap-1.5 truncate border-r border-border label py-2.5 transition-colors last:border-r-0 disabled:opacity-50",
               // Four across a phone: the words need the room the padding takes.
-              grid && options.length > 3 ? "px-1.5" : "px-3",
+              grid && options.length > 3 ? "px-1 tracking-tight" : "px-3",
               Icon && "flex-col",
               on
                 ? "bg-primary text-primary-foreground"

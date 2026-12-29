@@ -193,7 +193,16 @@ test("the path: four steps in order, each with what it gives, what it needs and 
   assert.match(page, /curl -fsSL \$\{new URL\("\/install\.sh", __SITE_ORIGIN__ \|\| window\.location\.href\)\.href\} \| sh/, "the installer is this site's own");
   assert.match(page, /Start alone, with one repository\./);
   // The sections are numbered in order.
-  assert.deepEqual([...page.matchAll(/<Heading n="(\d+)"/g)].map(m => Number(m[1])), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  assert.deepEqual([...page.matchAll(/<Heading n="(\d+)"/g)].map(m => Number(m[1])), [1, 2, 3, 4, 5, 6, 7, 8]);
+});
+
+test("connectors have no section here: example.com presents them, and this page says only where they run", async () => {
+  // docs/site-standard.md: the two sites do not repeat each other, and no section of this page repeats another.
+  assert.doesNotMatch(page, /kicker="(?:connectors|automations|apps|self-hosted)"/);
+  assert.match(page, /Connectors and their automations are <a href=\{HOST_IT_URL\}[^>]*>a few more lines in the host's file<\/a>/);
+  assert.match(page, /What agents sign in to is sealed on your server, never inside a pod\./);
+  assert.match(html.match(/<meta name="description" content="([^"]+)"/)[1], /connectors, automations/);
+  assert.doesNotMatch(await visibleCopy(), /\b(?:Slack|Notion|Linear|team apps?)\b/i, "the list of tools is example.com's");
 });
 
 test("telling your agent to set it up is a feature of HQ, named on this page", async () => {

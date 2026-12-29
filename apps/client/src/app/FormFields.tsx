@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 
 import type { FormField } from '@/api.ts';
 import { Input, Label } from '@clankerlabs/common/ui';
-import { APPS } from '@/copy.ts';
+import { CONNECTORS } from '@/copy.ts';
 import { toggled, type FormValue, type FormValues } from '@/form-fields.ts';
 
 /** A box to tick. The words are part of what a finger hits: the box alone is too small. */
@@ -54,7 +54,7 @@ function Field({ field, value, onChange }: { field: FormField; value: FormValue;
       {hint}
       {field.kind === 'choice' ? (
         <Select id={id} value={text} onChange={onChange}>
-          <option value="">{APPS.choose}</option>
+          <option value="">{CONNECTORS.choose}</option>
           {(field.options ?? []).map((o, i) => <option key={i} value={i}>{o.label}</option>)}
         </Select>
       ) : (

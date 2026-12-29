@@ -22,11 +22,11 @@ import type { Browser, BrowserContext, Locator, Page } from 'playwright';
 
 import { CLIENT, launchBrowser, startHarness } from './harness.ts';
 import type { Harness } from './harness.ts';
-import { ASK, KEYS, MADE, NAME, WAYS, declared, pick, startFakeIntegration } from './integration.ts';
+import { ASK, HOSTED_ROWS, KEYS, MADE, NAME, WAYS, connector, declared, hostedApps, pick, startFakeIntegration } from './integration.ts';
 import { refuse, servers, startIssuer } from './issuer.ts';
 import { auditPhone } from './phone-audit.ts';
 
-// SCREENS_SIZE=375x667 takes the set on another phone.
+// SCREENS_SIZE=375x667 takes the set on another phone; SCREENS_ONLY=connectors one phase of it (`phases` below).
 const [WIDTH, HEIGHT] = (process.env.SCREENS_SIZE || '390x844').split('x').map(Number) as [number, number];
 const PHONE = { viewport: { width: WIDTH, height: HEIGHT }, deviceScaleFactor: 2, hasTouch: true, isMobile: true };
 const KEYBOARD = { width: WIDTH, height: HEIGHT - 424 }; // the visible height with the keyboard up
@@ -63,7 +63,9 @@ const ORDER = [
   'work-reviews', 'review-page', 'review-finish', 'work-tasks', 'work-history', 'inbox-review',
   'f12-search-results',
   'f13-notify-offer',
-  'settings', 'settings-details',
+  'settings',
+  'connectors-first', 'connectors-find', 'connect-1-set-up', 'connect-2-projects', 'connect-2-requested', 'connect-3-sign-in', 'connect-cancelled', 'connect-failed', 'connect-expired', 'connect-done', 'connect-ask-manager',
+  'connectors-managed', 'connectors-agents', 'connectors-teammate', 'connectors-no-manager', 'connectors-unavailable',
 ];
 const done: string[] = [];
 const skipped: string[] = [];
@@ -172,11 +174,6 @@ async function connected(browser: Browser) {
       await page.goto(`${h.appUrl}/settings`);
       await page.locator(id('settings')).waitFor({ timeout: 10000 });
     });
-    await shot(page, 'settings-details', async () => {
-      await page.locator(`${id('status-details')} > summary`).tap();
-      await page.locator(id('session-board')).waitFor();
-      await page.locator(id('status-details')).evaluate((el) => el.scrollIntoView({ block: 'end' }));
-    });
     await shot(page, 'f10-signed-out', async () => {
       await page.goto(`${h.appUrl}/settings`);
       await page.locator(id('sign-out')).tap();
@@ -188,6 +185,83 @@ async function connected(browser: Browser) {
     refuse.code = null;
     await h.stop();
     await issuer.close();
+  }
+}
+
+// ---- the team's own connectors: the list, and connecting GitHub, in every state of them -------
+
+async function connectors(browser: Browser) {
+  // The harness runs no tools server: what gateway says of one is given here, as connectors.e2e.ts does.
+  const h = await startHarness({ gateway: { users: { ghp_ada: { login: 'ada', id: 1001 } } } });
+  try {
+    const { context, page } = await phone(browser, h, 'ada');
+    const at = `${h.appUrl}/account/${NAME}/con_1`;
+    let list = hostedApps(['ada'], true);
+    let read = 200;
+    let held: unknown = { limited: false, apps: [], others: [] };
+    const base = { id: 'con_1', app: 'GitHub', target: { app: 'app_github', requirement: 'account' } };
+    const sign = (setup: object | null, ready = false) => ({
+      ...base,
+      status: 'pending',
+      methods: [{ id: 'oauth', kind: 'sign-in', label: 'GitHub', ready, ...(setup ? { setup: { redirectUri: 'https://hq.example/back', guide: '', clientId: '', making: { by: 'button', owners: ['acme'] }, ...setup } } : {}) }],
+    });
+    let connection: unknown = sign({});
+    let ended = 'cancelled';
+    await context.route('**/connect', (route) => route.fulfill({ json: HOSTED_ROWS }));
+    await context.route(`**/integrations/${NAME}**`, (route) => {
+      const url = route.request().url();
+      if (url.includes('/catalog')) return route.fulfill({ json: { entries: [{ id: 'linear', name: 'Linear', description: 'Issues and projects', way: 'sign-in' }, { id: 'notion', name: 'Notion', description: 'Pages and databases', way: 'sign-in' }] } });
+      if (url.includes('/connections/')) return route.fulfill({ json: connection });
+      return route.fulfill(read === 200 ? { json: list } : { status: read, json: { error: 'x', code: 'upstream_unavailable' } });
+    });
+    await context.route('**/tools/agents', (route) => route.fulfill({ json: held }));
+    await context.route('**/tools/callback', (route) => route.fulfill({ json: { ended, integration: NAME, connection: 'con_1' } }));
+    const settings = async (t: string) => {
+      await page.goto(`${h.appUrl}/settings`);
+      await page.locator(id(t)).first().waitFor({ timeout: 30000 });
+      await page.locator(id('integrations')).evaluate((el) => el.scrollIntoView({ block: 'start' }));
+    };
+    const step = async (name: string, address = at) => {
+      await page.goto(address);
+      await page.locator(`${id('account-step')}[data-step="${name}"]`).waitFor({ timeout: 30000 });
+    };
+    await shot(page, 'connectors-first', () => settings('starter-github'));
+    await shot(page, 'connectors-find', async () => {
+      await page.locator(id(`connectors-all-${NAME}`)).tap();
+      await page.locator(id('app-pick-linear')).waitFor({ timeout: 30000 });
+    });
+    await shot(page, 'connect-1-set-up', () => step('setup'));
+    connection = sign({ clientId: 'c', install: { page: `${h.githubUrl}/i`, projects: ['acme/web', 'acme/api'] } }, true);
+    await shot(page, 'connect-2-projects', () => step('projects'));
+    await shot(page, 'connect-2-requested', () => step('projects', `${h.appUrl}/account/installed?state=${NAME}/con_1&setup_action=request`));
+    connection = sign(null, true);
+    await shot(page, 'connect-3-sign-in', () => step('sign-in'));
+    await shot(page, 'connect-cancelled', () => step('sign-in', `${h.appUrl}/account/return?error=access_denied&state=s`));
+    ended = 'failed';
+    await shot(page, 'connect-failed', () => step('sign-in', `${h.appUrl}/account/return?error=server_error&state=s`));
+    connection = { ...base, status: 'expired' };
+    await shot(page, 'connect-expired', () => step('expired'));
+    connection = { ...base, status: 'completed', account: '@ada' };
+    await shot(page, 'connect-done', () => step('connected'));
+    list = hostedApps(['bob'], false, [connector('GitHub', null)]);
+    connection = sign(null);
+    await shot(page, 'connect-ask-manager', () => step('ask'));
+    list = hostedApps(['ada'], true, [connector('GitHub', '@ada'), connector('Google', 'ada@acme.example'), connector('Slack', null, true)]);
+    held = { limited: true, apps: [{ id: 'a', name: 'GitHub', on: true, ready: true }, { id: 'b', name: 'Google', on: false, ready: true }, { id: 'c', name: 'Slack', on: false, ready: false }], others: [] };
+    await shot(page, 'connectors-managed', () => settings('agents-may-now'));
+    await shot(page, 'connectors-agents', async () => {
+      await page.locator(id('agents-may-change')).tap();
+      await page.locator(id('agents-save')).scrollIntoViewIfNeeded();
+    });
+    list = hostedApps(['bob'], false, [connector('GitHub', null), connector('Google', 'ada@acme.example'), connector('Slack', null, true)]);
+    await shot(page, 'connectors-teammate', () => settings('connector-connect-app_github'));
+    list = hostedApps([], false);
+    await shot(page, 'connectors-no-manager', () => settings(`connectors-managers-${NAME}`));
+    read = 502;
+    await shot(page, 'connectors-unavailable', () => settings('connectors-unshown'));
+    await context.close();
+  } finally {
+    await h.stop();
   }
 }
 
@@ -234,11 +308,11 @@ async function runWorkflow(browser: Browser) {
     });
     await shot(page, 'f07-apps', async () => {
       await page.goto(`${h.appUrl}/settings`);
-      await page.locator(id('account-acc_github')).waitFor({ timeout: 30000 });
+      await page.locator(id(`connectors-all-${NAME}`)).waitFor({ timeout: 30000 });
       await page.locator(id('integrations')).evaluate((el) => el.scrollIntoView({ block: 'start' }));
     });
     await shot(page, 'f07-app-search', async () => {
-      await page.locator(id(`apps-add-${NAME}`)).tap();
+      await page.locator(id(`connectors-all-${NAME}`)).tap();
       await page.locator(id('app-pick-notion_db')).waitFor({ timeout: 30000 });
     });
     await shot(page, 'f07-app-connect', async () => {
@@ -254,7 +328,7 @@ async function runWorkflow(browser: Browser) {
       await shot(page, name, async () => {
         svc.state.auth = { notion_db: auth };
         await page.goto(`${h.appUrl}/settings`);
-        await page.locator(id(`apps-add-${NAME}`)).tap();
+        await page.locator(id(`connectors-all-${NAME}`)).tap();
         await page.locator(id('app-pick-notion_db')).tap();
         await page.locator(id(shows)).waitFor({ timeout: 30000 });
       });
@@ -467,8 +541,9 @@ async function board(browser: Browser) {
 
 const browser = await launchBrowser(chromium, ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream']);
 try {
-  const phases: [string, (browser: Browser) => Promise<void>][] = [['connected', connected], ['run workflow', runWorkflow], ['agent sign-in', agentSignIn], ['board', board]];
+  const phases: [string, (browser: Browser) => Promise<void>][] = [['connectors', connectors], ['connected', connected], ['run workflow', runWorkflow], ['agent sign-in', agentSignIn], ['board', board]];
   for (const [name, run] of phases) {
+    if (process.env.SCREENS_ONLY && process.env.SCREENS_ONLY !== name) continue;
     try {
       log(`${name}: start`);
       await run(browser);

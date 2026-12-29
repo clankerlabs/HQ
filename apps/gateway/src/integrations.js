@@ -3,8 +3,10 @@
 // call below is on that page, so an integration is anything that answers it, and no name of one is
 // written here.
 //
-//   GET    /integrations/:name                     {organization, canManage, manages, apps: [App]}: `manages` when its
-//                                                  apps are managed from here too (src/integrations-manage.js)
+//   GET    /integrations/:name                     {organization, canManage, manages, managers?, apps: [App]}: `manages` when
+//                                                  its apps are managed from here too (src/integrations-manage.js);
+//                                                  `managers`, the logins who may add apps, of the tools server beside
+//                                                  this gateway
 //   GET    /integrations/:name/catalog[?search=]   {entries: [{id, name, description, way?, url?}]}: what can be added.
 //                                                  `way` is how its account is connected: sign-in, token, either or none;
 //                                                  one with a `url` is added as the server at that address
@@ -29,12 +31,13 @@
 //
 // App  {id, name, accounts: [{id, label}], needs: [{requirement, name, shared, connected}]}: `shared` is an
 //      account everyone there uses, otherwise it is the person's own.
-// Connection {id, status, app} with status pending, completed or expired; a pending one has `methods` ([Method]), or
-//      `url` when the integration names no method: its own page, where the person finishes.
+// Connection {id, status, app, target?: {app, requirement}} with status pending, completed or expired; a pending one has
+//      `methods` ([Method]), or `url` when the integration names no method: its own page, where the person finishes. A
+//      completed one has `account`, whose it is.
 // Method {id, kind: "fields", label, fields: [Field]}: what to type in (src/fields.js), or
-//      {id, kind: "sign-in", label, ready, setup?: {redirectUri, guide, clientId, making?}}: `ready` false until the team's
+//      {id, kind: "sign-in", label, ready, setup?: {redirectUri, guide, clientId, making?, install?}}: `ready` false until the team's
 //      OAuth app is saved; `setup` is there for a manager, where the service needs one; `making`: how much of it the service
-//      does itself (`makingOf`, src/team-apps.js).
+//      does itself (`makingOf`, src/team-apps.js); `install`: it is made and has no projects yet (`pendingInstall` there).
 // Run  {id, app, workflow, status, createdAt, error?}; status is one of RUN_STATUSES.
 // `unread` names the apps that did not answer, so a list is never quietly shorter than it is.
 //
@@ -64,7 +67,8 @@ import { integrationConnection } from "./connect.js";
 import { clean, fieldsOf, isObject } from "./fields.js";
 import { CHANGE, ID_RE, NAME_MAX, READ, RUN, Upstream, ask, audit, connectHint, enc, fail, idOf, json, listOf, need, noContent, seg } from "./integration-call.js";
 import { MANAGE_ROUTES, SIGN_IN_SERVERS, addServer, shareWithEveryone, wayOf } from "./integrations-manage.js";
-import { beginApp, makingOf, takeApp } from "./team-apps.js";
+import { beginApp, installed, makingOf, pendingInstall, takeApp } from "./team-apps.js";
+import { isHosted, managersOf } from "./tools.js";
 
 export const RUN_LIMIT = 10;
 const RUN_WINDOW_MS = 10 * 60 * 1000;
@@ -349,18 +353,25 @@ async function methodOf(conn, org, body, [id, auth]) {
   if (automatic || !org.canManage) return way;
   const redirectUri = need(conn, pageOf(conn, body.redirectUri));
   const making = makingOf(conn, { issuer, auth, redirectUri });
-  return { ...way, setup: { redirectUri, guide, clientId: clean(client?.clientId, 200), ...(making ? { making } : {}) } };
+  const install = making?.by === "button" ? await pendingInstall(conn, client?.clientId) : null;
+  return { ...way, setup: { redirectUri, guide, clientId: clean(client?.clientId, 200), ...(making ? { making } : {}), ...(install ? { install } : {}) } };
 }
 
 /** A connection as the app shows it: how the account can be given here, or the page of the integration's for it. */
 async function formOf(conn, org, body) {
-  const at = connectionOf(conn, body);
-  const app = clean(body.target?.name, NAME_MAX);
-  if (at.status !== "pending") return { ...at, app };
+  const { target } = body;
+  const at = {
+    ...connectionOf(conn, body),
+    app: clean(target?.name, NAME_MAX),
+    // What it is for, so that it can be started again.
+    ...(idOf(target?.app) && idOf(target.requirement) ? { target: { app: target.app, requirement: target.requirement } } : {}),
+  };
+  if (at.status === "completed") return { ...at, account: clean(body.state.account?.label, NAME_MAX) };
+  if (at.status === "expired") return at;
   const auth = body.provider?.definition?.auth;
   const ways = isObject(auth) ? Object.entries(auth) : [];
-  if (!ways.length) return { ...at, app, url: need(conn, pageOf(conn, body.url)) };
-  return { ...at, app, methods: await Promise.all(ways.map((m) => methodOf(conn, org, body, m))) };
+  if (!ways.length) return { ...at, url: need(conn, pageOf(conn, body.url)) };
+  return { ...at, methods: await Promise.all(ways.map((m) => methodOf(conn, org, body, m))) };
 }
 
 const readConnection = (conn, org, id) => ask(conn, "GET", `${org.at}/connections/${seg(id)}`, READ);
@@ -425,9 +436,16 @@ const makeClient = async (conn, org, [id], { body }) => {
 
 const clientMade = async (conn, org, [id], { body }) => {
   const connection = await readConnection(conn, org, id);
-  const { method, clientId, clientSecret, install } = await takeApp(conn, { connection: id, code: body.code, state: body.state });
+  const { method, clientId, clientSecret } = await takeApp(conn, { connection: id, code: body.code, state: body.state });
   await keepClient(conn, org, connection, method, { clientId, clientSecret });
-  return json({ install });
+  return noContent();
+};
+
+const clientInstalled = async (conn, org, [id]) => {
+  const form = await formOf(conn, org, await readConnection(conn, org, id));
+  const setup = form.methods?.find((m) => m.setup?.install)?.setup;
+  if (setup) await installed(conn, setup.clientId);
+  return noContent();
 };
 
 const connectAccount = async (conn, org, [app, requirement], { login }) => {
@@ -442,7 +460,7 @@ const connectAccount = async (conn, org, [app, requirement], { login }) => {
 
 /** `method path` under `/integrations/:name`, and what answers it. */
 const ROUTES = [
-  ["GET", /^$/, async (conn, org) => json({ organization: { id: org.id, name: org.name }, canManage: org.canManage, manages: conn.manages, apps: await appsOf(conn, org) })],
+  ["GET", /^$/, async (conn, org) => json({ organization: { id: org.id, name: org.name }, canManage: org.canManage, manages: conn.manages, ...(isHosted(conn.env, conn.server.url) ? { managers: managersOf(conn.env) } : {}), apps: await appsOf(conn, org) })],
   ["GET", /^\/catalog$/, catalog],
   ["POST", /^\/apps$/, install],
   ["POST", /^\/apps\/([^/]+)\/accounts\/([^/]+)$/, connectAccount],
@@ -461,6 +479,7 @@ const ROUTES = [
   ["POST", /^\/connections\/([^/]+)\/client$/, saveClient],
   ["POST", /^\/connections\/([^/]+)\/app$/, makeClient],
   ["POST", /^\/connections\/([^/]+)\/app\/made$/, clientMade],
+  ["POST", /^\/connections\/([^/]+)\/app\/installed$/, clientInstalled],
   [
     "DELETE",
     /^\/accounts\/([^/]+)$/,
@@ -594,7 +613,8 @@ export async function startRun(env, request, { name, principal, board, appOrigin
     audit(name, login, "started", { workflow: b.workflow, run: run.id });
 
     // The run is already started: a failure to post is reported beside it, never instead of it.
-    const what = `Started ${messageName(b.workflow, "a workflow")} on ${messageName(conn.server.label, name)}`;
+    const where = isHosted(env, conn.server.url) ? "" : ` on ${messageName(conn.server.label, name)}`;
+    const what = `Started ${messageName(b.workflow, "an automation")}${where}`;
     const text = appOrigin ? `${what}: [see its progress](${appOrigin}/work?tab=workflows)` : what;
     const id = `run-${run.id}`.slice(0, 128);
     const sent = await announceRun(board, b.threadId ? { re: b.threadId, text, id } : { channel: b.channel, text, id });

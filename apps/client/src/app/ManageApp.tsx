@@ -8,12 +8,17 @@ import { ChevronRight } from 'lucide-react';
 
 import { Badge, Button, Label, Segmented, Switch } from '@clankerlabs/common/ui';
 import type { Audience, ManagedApp, Schedule, Webhook } from '@/api.ts';
-import { APPS, MANAGE } from '@/copy.ts';
+import { lineOf } from '@/connectors.ts';
+import { CONNECTORS, MANAGE } from '@/copy.ts';
 import { toggled } from '@/form-fields.ts';
 import { timingOf, webhookState, wordsOf } from '@/manage.ts';
 import { managePath } from '@/places.ts';
 import { ago, until } from '@/view.ts';
+import { AccountsOf } from './AccountsOf.tsx';
 import { useApp } from './AppContext.tsx';
+import { AskManager } from './AskManager.tsx';
+import { useConnect } from './connecting-store.ts';
+import { Unshown } from './Connectors.tsx';
 import { Confirmed, Problem } from './Confirmed.tsx';
 import { CheckRow, FormFields } from './FormFields.tsx';
 import { useNow } from './hooks.ts';
@@ -29,6 +34,35 @@ interface Part {
   integration: string;
   app: ManagedApp;
   onChanged: (app: ManagedApp) => void;
+}
+
+/** Whose account it uses, and connecting one: the same as on its line in Settings. Nothing where it needs none. */
+function Account({ integration, app: id }: { integration: string; app: string }) {
+  const { api } = useApp();
+  const read = useRead(() => api.integration(integration), [api, integration]);
+  const connecting = useConnect(integration);
+  const at = read.data;
+  const app = at?.apps.find((a) => a.id === id);
+  if (at === null) return read.error ? <Section title={CONNECTORS.account}><Unshown again={read.again} /></Section> : null;
+  if (!app?.needs.length) return null;
+  const line = lineOf(app, at.canManage);
+  return (
+    <Section title={CONNECTORS.account} testID="manage-account">
+      {line.is === 'connect' ? (
+        <>
+          <p className="text-sm text-body">{CONNECTORS.waits}</p>
+          <Problem text={connecting.error} testID="manage-connect-problem" />
+          <Button className="self-start" disabled={connecting.busy} onClick={() => connecting.connect(id, line.need.requirement)} data-testid="manage-connect">{connecting.busy ? CONNECTORS.opening : CONNECTORS.connect}</Button>
+        </>
+      ) : line.is === 'ask' ? (
+        <>
+          <p className="text-sm text-body">{CONNECTORS.notSetUp(app.name)}</p>
+          <AskManager managers={at.managers ?? []} app={app.name} />
+        </>
+      ) : null}
+      <AccountsOf name={integration} app={app} canManage={at.canManage} onChanged={read.again} />
+    </Section>
+  );
 }
 
 function WhoMayUse({ integration, app, onChanged }: Part) {
@@ -176,7 +210,7 @@ export function ManageApp({ integration, app: id }: { integration: string; app: 
   const app = changed ?? read.data;
   if (app === null)
     return (
-      <Screen title={APPS.title} back="/settings" deep testID="manage-app">
+      <Screen title={CONNECTORS.accountTitle} back="/settings" deep testID="manage-app">
         <Unread read={read} testID="manage-app-read" />
       </Screen>
     );
@@ -184,6 +218,7 @@ export function ManageApp({ integration, app: id }: { integration: string; app: 
   return (
     <Screen title={app.name} back="/settings" deep testID="manage-app">
       <Page narrow>
+        <Account integration={integration} app={app.id} />
         {app.canManage ? <WhoMayUse key={app.access.revision} {...part} /> : null}
         {app.schedules.length ? (
           <Section title={MANAGE.schedules} testID="manage-schedules">
@@ -208,8 +243,8 @@ export function ManageApp({ integration, app: id }: { integration: string; app: 
         {app.canManage ? (
           <Confirmed
             variant="outline"
-            label={APPS.removeApp}
-            body={APPS.removeAppBody(app.name)}
+            label={CONNECTORS.remove}
+            body={CONNECTORS.removeBody(app.name)}
             testID="manage-remove"
             onConfirm={async () => {
               await api.removeApp(integration, app.id);

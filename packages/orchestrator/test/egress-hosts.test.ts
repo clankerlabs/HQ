@@ -168,7 +168,7 @@ describe("egress hosts", () => {
         gateway: {
           host: "gateway.acme.example",
           imageTag: "v2.0.0",
-          ...(tools ? { tools } : {}),
+          ...(tools ? { tools, defaultManagers: ["alice"] } : {}),
         },
       } as Parameters<typeof freshSpec>[0]);
     const offered = Object.keys(readImageSources(REPO_ROOT).runtime.tools);

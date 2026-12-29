@@ -31,6 +31,7 @@ import { askWords, signInWords } from '@/ask-text.ts';
 import { CHAT } from '@/copy.ts';
 import { useNow } from '@/app/hooks.ts';
 import { useSubmit } from '@/app/useSubmit.ts';
+import { ConnectAsk } from './ConnectAsk.tsx';
 import { opened, useChat } from './ChatProvider.tsx';
 import { Markdown } from './Markdown.tsx';
 import { NameOf, Who } from './Identity.tsx';
@@ -221,6 +222,7 @@ export function Run({ m }: { m: Message }) {
       ) : null}
       {run.state === 'stale' ? <p className="text-sm text-muted-foreground" data-testid="run-stale">{CHAT.runStale(name)}</p> : null}
       {run.asks.map((a) => (a.known ? <AskCard key={a.id} ask={a} /> : <Strange key={a.id} text={a.message.text} />))}
+      {run.mine && !run.running && !run.stopping ? <ConnectAsk m={m} agent={name} text={run.text} /> : null}
       <div className="flex flex-wrap items-center gap-2">
         <Badge variant={STATE_BADGE[run.state] || 'secondary'} data-testid="run-state" className={cn((run.running || run.stopping) && 'animate-pulse')}>
           {CHAT.runState[run.state] || run.state}

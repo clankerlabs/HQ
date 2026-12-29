@@ -1652,7 +1652,7 @@ const GatewayTools = z
       .min(1)
       .max(60)
       .regex(/^[^\n\r']+$/, "is one line with no single quote")
-      .default("Team apps")
+      .default("Connectors")
       .describe("What the web app calls it."),
     image: ImageRef.default(TOOLS_IMAGE).describe(
       "The image it runs, with its digest. The default is the release this engine was tried with, so it moves with the engine; name another only to run a mirror of it.",
@@ -1763,7 +1763,7 @@ const Gateway = z
       .max(50)
       .optional()
       .describe(
-        "The logins who manage the gateway's default board. A default board made from now on lets every signed-in person read, post, react and label, and only these logins add, change or revoke its grants (an agent's token never does). With none listed nobody manages it: its grants stay as they were made, so list yourself.",
+        "The logins who manage the gateway: they connect the team's apps (`tools`, which needs one named) and hold its default board. A default board made from now on lets every signed-in person read, post, react and label, and only these logins add, change or revoke its grants (an agent's token never does). With none listed nobody manages it: its grants stay as they were made, so list yourself.",
       ),
     narrowDefaultBoard: z
       .boolean()

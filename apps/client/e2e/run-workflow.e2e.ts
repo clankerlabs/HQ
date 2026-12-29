@@ -80,19 +80,19 @@ test('Run on the service: Connect first, then the list, the input, the run, and 
   await page.locator(id('channel-title')).filter({ hasText: '#runs' }).waitFor({ timeout: WAIT });
 
   // The action is there (the server offers the integration); not connected,
-  // the sheet sends the person to Settings, under Integrations, where the one card
+  // the sheet sends the person to Settings, under Apps, where the one card
   // is, and nothing has been asked of the service's API.
   const action = page.locator(id('composer-run-workflow'));
   await action.waitFor({ timeout: WAIT });
-  assert.equal(await action.getAttribute('aria-label'), `Run on ${LABEL}…`);
+  assert.equal(await action.getAttribute('aria-label'), 'Start an automation…');
   await action.click();
   await page.locator(id('run-connect')).waitFor({ timeout: WAIT });
   const link = page.locator(id('run-connect-link'));
   assert.equal(await link.getAttribute('href'), '/settings');
-  assert.match(await page.locator(id('run-connect')).innerText(), /under Integrations/);
+  assert.match(await page.locator(id('run-connect')).innerText(), /Connect one in Settings/);
   assert.equal(svc.calls.length, 0);
 
-  // The link opens Settings and its Integrations card; Connect there goes out to the
+  // The link opens Settings and its Apps section; Connect there goes out to the
   // consent page, back to gateway's callback, back to Settings.
   await link.click();
   await page.waitForURL((u) => u.pathname === '/settings', { timeout: WAIT });
@@ -115,7 +115,7 @@ test('Run on the service: Connect first, then the list, the input, the run, and 
   await page.locator(id('run-field-deep')).waitFor();
   // A required field left empty stops the run here, before the service is asked.
   await page.locator(id('run-submit')).click();
-  assert.equal(await page.locator(id('run-error')).innerText(), 'url is required.');
+  assert.equal(await page.locator(id('run-error')).innerText(), 'Fill in url.');
   await page.locator(id('run-field-url')).fill('https://github.com/o/r/pull/7');
   await page.locator(id('run-field-deep')).check();
   await page.locator(id('run-submit')).click();
@@ -200,9 +200,9 @@ test('an account is connected in the app itself when the integration says how: a
   const page = await context.newPage();
   await page.goto(`${h.appUrl}/settings`);
   const begin = async () => {
-    await page.locator(id(`apps-add-${NAME}`)).click();
+    await page.locator(id(`connectors-all-${NAME}`)).click();
     await page.locator(id('app-pick-notion_db')).click();
-    await page.locator(id('account-form')).waitFor({ timeout: WAIT });
+    await page.locator(id('account-step')).waitFor({ timeout: WAIT });
   };
   // The sign-in: set up once, then the service's own page, which this address follows to the end.
   await begin();
@@ -229,10 +229,10 @@ test('an account is connected in the app itself when the integration says how: a
   await page.locator(id('account-save')).click();
   await page.locator(id('account-connected')).waitFor({ timeout: WAIT });
   assert.equal(submits(), 1);
-  await page.locator(id('account-done')).click();
-  await page.locator(id('app-remove-app_connector.notion_db')).click();
-  await page.locator(id('app-remove-app_connector.notion_db-yes')).click();
-  await page.locator(id('app-app_connector.notion_db')).waitFor({ state: 'detached', timeout: WAIT });
+  await page.locator(id('account-leave')).click();
+  await page.locator(id('connector-remove-app_connector.notion_db')).click();
+  await page.locator(id('connector-remove-app_connector.notion_db-yes')).click();
+  await page.locator(id('connector-app_connector.notion_db')).waitFor({ state: 'detached', timeout: WAIT });
   svc.state.auth = {};
   await context.close();
 });
@@ -244,9 +244,9 @@ test('the team\'s app at a service is made with nothing typed in: GitHub makes i
   const begin = async (auth: unknown) => {
     svc.state.auth = { notion_db: auth };
     await page.goto(`${h.appUrl}/settings`);
-    await page.locator(id(`apps-add-${NAME}`)).click();
+    await page.locator(id(`connectors-all-${NAME}`)).click();
     await page.locator(id('app-pick-notion_db')).click();
-    await page.locator(id('account-form')).waitFor({ timeout: WAIT });
+    await page.locator(id('account-step')).waitFor({ timeout: WAIT });
   };
 
   // GitHub, stood in for: what gateway does with its answer is its own suite's (test/integrations.test.mjs).
@@ -260,7 +260,7 @@ test('the team\'s app at a service is made with nothing typed in: GitHub makes i
   const taken: unknown[] = [];
   await context.route('**/app/made', async (route) => {
     taken.push(route.request().postDataJSON());
-    await route.fulfill({ json: { install: `${h.appUrl}/account/installed?state=${encodeURIComponent(at.replace('/account/', ''))}` } });
+    await route.fulfill({ status: 204 });
   });
   await page.locator(id('app-make')).click();
   await page.waitForURL((u) => u.origin === h.githubUrl, { timeout: WAIT });
@@ -269,7 +269,7 @@ test('the team\'s app at a service is made with nothing typed in: GitHub makes i
   at = new URL(back).pathname.replace(/\/app$/, '');
   assert.match(at, new RegExp(`^/account/${NAME}/[^/]+$`));
   await page.goto(`${h.appUrl}${new URL(back).pathname}?code=c-1&state=${state}`);
-  await page.locator(id('account-form')).waitFor({ timeout: WAIT });
+  await page.locator(id('account-step')).waitFor({ timeout: WAIT });
   assert.equal(new URL(page.url()).pathname, at, 'back at the account it was for');
   assert.deepEqual(taken, [{ code: 'c-1', state }], 'the answer is taken once');
 
@@ -302,7 +302,8 @@ test('what an agent asks, at the address it gives: all of the call is shown, one
   await open();
   await page.getByText('Let your agent use Mail?').waitFor({ timeout: WAIT });
   assert.equal(await page.locator(id('approve-tool')).innerText(), 'send');
-  assert.deepEqual(JSON.parse(await page.locator(id('approve-input')).innerText()), ASK.input);
+  const shown = await page.locator(id('approve-input')).innerText();
+  for (const [name, value] of Object.entries(ASK.input)) assert.ok(shown.includes(name) && shown.includes(String(value)), `${name} is shown, with all it holds`);
   await page.locator(id('approve-yes')).click();
   await page.locator(id('approve-said')).filter({ hasText: /allowed/i }).waitFor({ timeout: WAIT });
   await open();
@@ -318,7 +319,7 @@ test('Settings, the apps: one is found and connected at its own page, then disco
   const page = await context.newPage();
   await page.goto(`${h.appUrl}/settings`);
   await page.locator(id('account-acc_github')).waitFor({ timeout: WAIT });
-  await page.locator(id(`apps-add-${NAME}`)).click();
+  await page.locator(id(`connectors-all-${NAME}`)).click();
   await page.locator(id('app-search')).fill('noti');
   await page.locator(id('app-pick-github')).waitFor({ state: 'detached', timeout: WAIT });
   await page.locator(id('app-pick-notion_db')).click();
@@ -329,7 +330,7 @@ test('Settings, the apps: one is found and connected at its own page, then disco
   await other.getByText('Connected.').waitFor({ timeout: WAIT });
   await other.close();
   await page.locator(id('account-connected')).waitFor({ timeout: WAIT });
-  await page.locator(id('account-done')).click();
+  await page.locator(id('account-leave')).click();
   await page.locator(id('account-acc_notion_db')).waitFor({ timeout: WAIT });
 
   // Disconnected: asked first, then gone.
@@ -341,8 +342,8 @@ test('Settings, the apps: one is found and connected at its own page, then disco
   // Someone who may not change the team's accounts there sees them, and who can.
   svc.state.role = 'member';
   await page.reload();
-  await page.locator(id(`apps-managers-${NAME}`)).waitFor({ timeout: WAIT });
-  assert.equal(await page.locator(id(`apps-add-${NAME}`)).count(), 0);
+  await page.locator(id(`connectors-managers-${NAME}`)).waitFor({ timeout: WAIT });
+  assert.equal(await page.locator(id(`connectors-all-${NAME}`)).count(), 0);
   assert.equal(await page.locator(id('account-remove-acc_github')).count(), 0);
   svc.state.role = 'owner';
   await context.close();

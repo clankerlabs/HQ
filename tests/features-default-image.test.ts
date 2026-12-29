@@ -28,12 +28,9 @@ const read = (rel: string): string =>
   fs.readFileSync(path.join(ROOT, rel), "utf8");
 const FEATURES = featureNames(ROOT);
 const DOCKERFILE = read("images/base/Dockerfile");
-const SLIM = DOCKERFILE.slice(
-  0,
-  DOCKERFILE.indexOf("FROM slim AS factory-base"),
-);
+const SLIM = DOCKERFILE.slice(0, DOCKERFILE.indexOf("FROM os AS factory-base"));
 const DEFAULT_STAGE = DOCKERFILE.slice(
-  DOCKERFILE.indexOf("FROM slim AS factory-base"),
+  DOCKERFILE.indexOf("FROM os AS factory-base"),
 );
 const manifest = (name: string) =>
   JSON.parse(read(`images/features/src/${name}/devcontainer-feature.json`)) as {
@@ -182,12 +179,41 @@ describe("the default image (the last stage of images/base/Dockerfile)", () => {
     expect(set.filter((k) => !wanted.has(k))).toEqual([]);
   });
 
-  it("is built from the slim stage, which is the first and has a name", () => {
+  it("is built from the distro stage the slim base is built from, and the engine's own files are laid over both last", () => {
     expect(DOCKERFILE).toMatch(
-      /^FROM \$\{BASE_REGISTRY\}\/node:22-bookworm-slim@sha256:[0-9a-f]{64} AS slim$/m,
+      /^FROM \$\{BASE_REGISTRY\}\/node:22-bookworm-slim@sha256:[0-9a-f]{64} AS os$/m,
     );
-    expect(DOCKERFILE).toMatch(/^FROM slim AS factory-base$/m);
-    expect(DOCKERFILE.match(/^FROM /gm)?.length).toBe(3); // egress, slim, factory-base
+    expect(DOCKERFILE).toMatch(/^FROM os AS factory-base$/m);
+    expect(DOCKERFILE.match(/^FROM /gm)?.length).toBe(5); // egress, os, engine, slim, factory-base
+    expect(DOCKERFILE).toMatch(
+      /^FROM os AS slim\nCOPY --from=engine \/out\/ \/$/m,
+    );
+    // A release changes the engine's files and no Feature: before the Features they would make every
+    // build install all of them again, and every host pull them again.
+    expect(
+      DEFAULT_STAGE.match(/^COPY --from=engine \/out\/ \/$/gm),
+    ).toHaveLength(1);
+    expect(DEFAULT_STAGE.indexOf("COPY --from=engine")).toBeGreaterThan(
+      DEFAULT_STAGE.lastIndexOf("install-feature.sh"),
+    );
+    // The one file a Feature's install reads is in the distro stage, and no other file of this tree is.
+    const os = DOCKERFILE.slice(0, DOCKERFILE.indexOf("FROM os AS engine"));
+    expect(
+      [...os.matchAll(/^COPY (?!--from)(?:--\S+ )*(\S+)/gm)].map((m) => m[1]),
+    ).toEqual(["images/lib/preview-filter.js"]);
+  });
+
+  it("lays no closed folder over the image's own: every folder of /out is made before a COPY --chmod could", () => {
+    const engine = DOCKERFILE.slice(
+      DOCKERFILE.indexOf("FROM os AS engine"),
+      DOCKERFILE.indexOf("FROM os AS slim"),
+    );
+    const made = /^RUN mkdir -p (.+)$/m.exec(engine)![1]!.split(" ");
+    expect(engine.indexOf("RUN mkdir -p")).toBeLessThan(
+      engine.indexOf("\nCOPY "),
+    );
+    for (const m of engine.matchAll(/^COPY --chmod=\S+ \S+\s+(\/out\/\S+)$/gm))
+      expect(made).toContain(path.posix.dirname(m[1]!));
   });
 });
 
@@ -195,7 +221,7 @@ describe("the machine's CA reaches every stage that downloads", () => {
   it("names the build argument again in the default stage, because an ARG does not carry into a later stage", () => {
     expect(SLIM).toMatch(/^ARG NODE_EXTRA_CA_CERTS$/m);
     expect(DEFAULT_STAGE).toMatch(
-      /^FROM slim AS factory-base\n(?:.*\n)*?ARG NODE_EXTRA_CA_CERTS$/m,
+      /^FROM os AS factory-base\n(?:.*\n)*?ARG NODE_EXTRA_CA_CERTS$/m,
     );
     // And before the first Feature runs, or its download would not trust the CA.
     expect(DEFAULT_STAGE.indexOf("ARG NODE_EXTRA_CA_CERTS")).toBeLessThan(

@@ -22,6 +22,33 @@ hq ci audit --repo <owner/name> --workflow ci.yml --runs 150
 3. Nothing is checked less: a faster tool replaces a slower one only where it
    catches the same defects, shown on seeded violations.
 
+## What runs, and when
+
+Agents push often and in small steps, so the rule is that a check runs when something it reads changed, and once.
+This is how the engine's own repository does it:
+
+- **Nothing runs on a push.** Its deploy runs every two hours, once for all the pushes of that time, and ends in
+  its first job when there is nothing to release.
+- **A job runs when a file it reads changed**, or its own text in `ci.yml`. One script holds the list of files for
+  every job, with a test, and runs the job whenever it cannot tell.
+- **What passed is not paid for again.** After a red run each job is compared with the last commit it passed on,
+  not with the last release, so a fix runs the red job and the jobs the fix touches.
+- **The small smokes come first.** The large jobs start when they have passed.
+- **To run everything**, dispatch `ci.yml` on `main`. On a branch it runs what the branch changes.
+
+## Measured 2026-12-28
+
+Every run of 25 to 28 December, each job rounded up to a minute as GitHub bills it: 2,610 minutes, 1,658 of them
+`Deploy` and 535 `Release`.
+
+- **Red runs**: a fix ran every job of the red run again. On 28 December a smoke of one minute failed in a run of
+  108 minutes whose other jobs had all passed.
+- **A release ran the copy's own checks twice** (about 17 minutes each) while a third job waited for the second.
+- **The base image was built from its Features up each time** (10 to 14 minutes), because the engine's own files came
+  before the Features in the Dockerfile.
+- **A test of `host down` waited 7 minutes** for an address that answers nothing. `ssh` now gives up on a connection
+  after 20 seconds, so the command itself is that much quicker on a host that is gone.
+
 ## Measured 2026-12-09
 
 Read from the completed runs of a fleet's repositories (job and step times, in seconds).

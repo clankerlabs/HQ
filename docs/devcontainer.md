@@ -141,7 +141,9 @@ one folder each under `images/features/src` (`devcontainer-feature.json` and `in
 downloads it makes pinned in its own `sources.json`), published from this repository as OCI artifacts
 (`ghcr.io/<owner>/features/<name>`). The base image itself is slim: the distro, Node and pnpm, git, sshd,
 tmux, the developer user and the engine's own scripts, and no tool a developer chooses. The default
-image, `factory-base`, is that base plus every Feature below, one layer each.
+image, `factory-base`, is the same distro plus every Feature below, one layer each, with the engine's own scripts as the last
+layer: a new release changes that small layer, so a build with a cache installs no Feature again and a host pulls
+only what changed.
 
 | Feature           | What it installs                                                                                                 | Turns on      |
 | ----------------- | ---------------------------------------------------------------------------------------------------------------- | ------------- |

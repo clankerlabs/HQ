@@ -56,9 +56,8 @@ function ReviewRow({ r, now }: { r: ReviewSummary; now: number }) {
             <span className="flex items-center gap-1">
               {agent ? <Bot className="size-3.5" /> : <User className="size-3.5" />}
               {agent ? store.nameOf(state, by) : by}
-              <span className="text-dim">{`(${agent ? REVIEWS.agent : REVIEWS.person})`}</span>
             </span>
-            <span>{REVIEWS.revision(r.revision)}</span>
+            {r.revision > 1 ? <span>{REVIEWS.revision(r.revision)}</span> : null}
             <StateBadge state={r.state} />
             {r.unresolved ? (
               <span className="flex items-center gap-1 text-warning" data-testid="review-row-open-comments">

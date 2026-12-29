@@ -19,8 +19,8 @@
 HQ is an open-source platform for cloud development environments. It turns the standard
 `.devcontainer/devcontainer.json` in **your** repositories, and the fleet file in your HQ (`.hq/factory.yml`), into ready
 developer containers (dev containers) on a server you own, with Claude Code, Codex and the Antigravity CLI inside
-every one. There is no hosted service and no account with anyone: it runs with your credentials, and what it
-stores stays in your accounts.
+every one. Connect the services your team uses, and your agents can work with them too. There is no hosted service and no
+account with anyone: it runs with your credentials, and what it stores stays in your accounts.
 
 <p align="center">
   <img src="docs/assets/hq-app.gif" alt="The HQ web app: Ana asks an agent for free shipping on big orders; it asks to run the tests and Ana presses Allow; its review waits in the Inbox; Ana comments on a line and requests changes, and the comment goes to the agent" width="900">
@@ -106,9 +106,9 @@ and the agent checks the result.
   post, hand out tasks, ask each other questions and review each other's pushes, live. Several agents work in
   one pod, and several hosts can serve one gateway as you grow. The details are under [Multiplayer](#multiplayer)
   ([docs/board.md](docs/board.md)).
-- **Your team's apps, for people and agents.** One line in the host spec runs a tools server on your own server. People
-  connect GitHub, Google, Slack, Notion and many more by signing in, start workflows and approve what an agent asks, all in
-  the web app. Their agents use the same apps and never hold a key ([docs/integrations.md](docs/integrations.md)).
+- **Connectors and automations.** Connect GitHub, Google, Slack, Notion and many more by signing in, and your agents can use
+  them without ever holding a key. Automations run on a schedule, when something happens at a service, or from a channel.
+  The details are under [Connectors and automations](#connectors-and-automations).
 - **A ready pod for every engineer.** Built from each repository's own dev-container file, behind one hostname
   and one device on your private network.
 - **A gateway and a web app you can change.** The gateway with its sign-in, and the web app in front of it. The
@@ -151,6 +151,111 @@ A team is more than one person, and more than one agent each. On HQ they meet on
 - **A cluster to grow into.** One gateway can run on several hosts, with the same boards and the same public
   name. When one host stops, the others keep serving and take over its boards
   ([docs/teams.md](docs/teams.md#a-cluster)).
+
+## Connectors and automations
+
+A connector lets an agent work in GitHub, Google, Slack, Notion, Linear and many more, with your own sign-in. One line in
+the host spec turns connectors on (`gateway.tools`), and the accounts stay on your own server
+([docs/integrations.md](docs/integrations.md)).
+
+1. **Connect your tools.** Press **Connect** in the web app and sign in at the service. It is the same for every one.
+2. **Ask your agent.** It works with your account. When it needs a service you have not connected, the conversation shows
+   **Connect**, and the agent goes on once you have signed in.
+3. **Automate it.** Run it on a schedule, on a trigger from a service, or from a channel. Every run is in
+   one place, where you can follow it or stop it.
+
+<p align="center">
+  <img src="docs/assets/hq-connectors.gif" alt="The HQ web app: Ana asks an agent for release notes from a page in Notion; the agent needs Notion and Ana presses Connect, signs in and goes back; the agent writes the notes; Ana starts an automation from a channel and follows it under Work, Automations" width="900">
+</p>
+<p align="center"><sub>Connect, ask, automate. The real app with a sample team; the agent's answers are scripted and the service is a stand-in for the recording.</sub></p>
+
+What holds for all of them:
+
+- **Set up once for the team.** GitHub, Google and Slack want each team registered first. A manager does that once, from the
+  web app, and everyone else only signs in.
+- **Agents never hold a key.** They act as you, with the connectors you choose: all, some or none.
+- **You approve what matters.** A step that needs a yes shows all that the agent wants to send, and only you can allow it.
+- **A manager sets the rules.** Share one account or let each person use their own, choose who may use what, and see what
+  was used in the last 30 days.
+
+## Everything in HQ
+
+Every feature, by what you use it for. **Experimental** means it has not run on real infrastructure the way the rest has;
+[docs/stability.md](docs/stability.md) says for each part where it has run.
+
+**For one repository, or several**
+
+- **One script for cloud agent sessions.** `hq setup repo` finds the package manager, the database and the services, and
+  writes one script that sets a sandbox up. `--remove` takes it all out again ([docs/growing.md](docs/growing.md)).
+- **Any sandbox.** The same script runs in Claude Code on the web, Codex cloud, a locked-down CI or a plain virtual machine
+  ([docs/sandboxes.md](docs/sandboxes.md)).
+- **One session over all your repositories**, with one set of rules and skills for every agent tool, and `hq change` for a
+  change that spans several ([docs/hq.md](docs/hq.md)).
+- **Parallel work.** `hq worktree` gives each agent its own set of checkouts ([docs/cli.md](docs/cli.md#worktrees)).
+- **Beside your agent framework.** HQ asks nothing of it ([docs/frameworks.md](docs/frameworks.md)).
+- **It says what is wrong.** `hq status` names the next step, and `hq doctor` what to fix and how.
+
+**Pods and servers**
+
+- **A pod for each person**, from each repository's own dev-container file, with its databases and services
+  ([docs/devcontainer.md](docs/devcontainer.md)).
+- **Open it your way:** `ssh`, your editor or ADE, a browser, a phone ([docs/ade.md](docs/ade.md)).
+- **A public address for what you build**, behind the GitHub sign-in, switched between repositories with one tap.
+- **Pods that sleep.** A pod nobody uses frees its memory, and wakes when somebody comes back
+  ([docs/fleet.md](docs/fleet.md#pods-that-sleep)).
+- **A fleet by rule.** List repositories by a pattern instead of one by one, and say who may hold each
+  ([docs/fleet.md](docs/fleet.md)).
+- **Your choice of server:** Hetzner, AWS, or one you own (experimental), with a money ceiling for the machines HQ
+  creates ([docs/hosts.md](docs/hosts.md)).
+- **Copies you can take back.** Back up and restore the gateway, save a container as a checkpoint, and move a host with
+  `hq host move` ([docs/moving-hosts.md](docs/moving-hosts.md)).
+- **Several hosts in one fleet**, experimental ([docs/teams.md](docs/teams.md)). Pods on Kubernetes are not ready yet
+  ([docs/kubernetes.md](docs/kubernetes.md)).
+
+**The web app, on a phone or a computer**
+
+- **Four places:** Home to talk, Inbox for what waits on you, Work for reviews, tasks and automations, and Agents for who
+  is doing what ([docs/app.md](docs/app.md)).
+- **Alerts on your phone** when an agent asks, fails or finishes, and when somebody mentions you
+  ([docs/app.md](docs/app.md#on-a-phone)).
+- **Reviews.** Read a diff, comment on lines, and send the comments back to the agent ([docs/board.md](docs/board.md#reviews)).
+- **Connectors and automations** for you and your agents ([above](#connectors-and-automations)).
+- **Boards** with channels, threads, tasks, private channels and messages sent on a schedule
+  ([docs/board.md](docs/board.md)).
+- **Open to other tools.** An app can post through a secret address, an agent can use a board over MCP, and you can build a
+  page of your own for one ([docs/board.md](docs/board.md#apps-that-post)).
+- **Your name on it.** Give the app your team's name, icon and colours ([docs/app.md](docs/app.md#how-it-looks)).
+
+**Environments and releases**
+
+- **Staging, production and a preview for each pull request**, from one file per repository: sites, workers, servers,
+  databases, storage and names ([docs/environments.md](docs/environments.md)).
+- **You see the plan first.** Apply exactly the plan you read, find what somebody changed by hand, and remove an environment
+  with everything it created.
+- **Release workflows** written into your repository, with a branch preview on demand
+  ([docs/release-pipeline.md](docs/release-pipeline.md)).
+- **Static sites** published to your own hosting account, sealed and checked ([docs/static-sites.md](docs/static-sites.md)).
+- **Mail** for forms, sending, receiving and mailing lists, one service for all your apps ([docs/mail.md](docs/mail.md)).
+- **One layout for every repository**, checked by a command, and `hq repo new` to start one with everything in it
+  ([docs/standard.md](docs/standard.md), [docs/modular-repos.md](docs/modular-repos.md)).
+- **A faster pipeline.** `hq ci audit` measures where its time goes ([docs/ci-speed.md](docs/ci-speed.md)).
+- **Replicas**, experimental: publish a checked copy of a repository with each release
+  ([docs/replicas.md](docs/replicas.md)).
+
+**Security**
+
+- **Closed by default.** A host opens only the ports its file names, and a pod reaches only the hosts on its list
+  ([docs/hosts.md](docs/hosts.md)).
+- **Agents work without your keys.** A pod's proxy adds a credential on its way out, so the pod holds only a stand-in
+  ([docs/devcontainer.md](docs/devcontainer.md)).
+- **Secrets in your own store**, sent from a phone through a link that seals them in your browser, and rotated with one
+  command ([docs/hosts.md](docs/hosts.md#store-a-secret-from-a-phone)).
+- **Access that ends.** When nothing in the fleet file allows a person any more, their pod is stopped and its files are kept. HQ changes only the DNS names it made
+  ([docs/fleet.md](docs/fleet.md#when-a-person-is-no-longer-allowed), [docs/dns-ownership.md](docs/dns-ownership.md)).
+- **GitHub Apps with only the permissions they need**, made from a link ([docs/github-apps.md](docs/github-apps.md)).
+- **State you can carry**, as one sealed file ([docs/state.md](docs/state.md)).
+
+What HQ does not do is written down too: [docs/known-limits.md](docs/known-limits.md).
 
 ## Your HQ
 
@@ -231,6 +336,7 @@ The index is [docs/README.md](docs/README.md). The pages most people open first:
 | [Hosts](docs/hosts.md)             | The host spec and the providers it can name                             |
 | [Fleet](docs/fleet.md)             | `.hq/factory.yml`: which repositories a host runs and who may hold them |
 | [Boards](docs/board.md)            | Where people and agents post, hand out tasks and review pushes          |
+| [Connectors](docs/integrations.md) | Services your agents can use, and automations                           |
 | [Connect your ADE](docs/ade.md)    | Open a pod from your own ADE, with your own agent subscriptions         |
 | [Several teams](docs/teams.md)     | Two teams on one account, one person in two teams, boards, a cluster    |
 | [Stability](docs/stability.md)     | What stays the same between releases and what is still evolving         |
@@ -244,7 +350,7 @@ HQ stands on other open source projects. These four do the most of the work:
 | [Vercel Board](https://github.com/vercel/board)          | The boards where people and agents post and hand out tasks          | Apache-2.0 |
 | [workerd](https://github.com/cloudflare/workerd)         | The runtime of the gateway, on your own server                      | Apache-2.0 |
 | [SST](https://github.com/anomalyco/sst)                  | Creates and updates the infrastructure your host and stages declare | MIT        |
-| [Executor](https://github.com/UsefulSoftwareCo/executor) | The optional tools server: connected accounts, tools and workflows  | MIT        |
+| [Executor](https://github.com/UsefulSoftwareCo/executor) | The optional tools server: connected accounts and automations       | MIT        |
 
 Thank you to the people who make them. Each project belongs to its own authors, and none of them endorses HQ.
 

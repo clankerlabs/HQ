@@ -78,7 +78,7 @@ import { webSession } from "./web-session.machine.js";
 import { connection } from "./connection.machine.js";
 import { step } from "../lib/machine-kit.mjs";
 import { PUSH_SCHEMA, pushStoreOp } from "./push.js";
-import { TOOLS_SCHEMA, toolsCheck, toolsEnter, toolsNextCheck } from "./tools.js";
+import { TOOLS_SCHEMA, toolsCheck, toolsEnter, toolsNextCheck, toolsStarted } from "./tools.js";
 import { PEERS_SCHEMA, peerNextSweep, peerStoreOp, peerSweep } from "../lib/peers/store.mjs";
 // Re-exported for the modules that read them from here.
 ;
@@ -621,6 +621,7 @@ export class Auth {
       migratePeople(this.sql);
       migrateGuests(this.sql);
       migrateRateHits(this.sql);
+      toolsStarted(this.env, (...q) => this.rows(...q));
       // A restart with a revoke still owed (or a token about to expire) arms the alarm again.
       await this.armSweep();
     });
@@ -1145,6 +1146,11 @@ export class Auth {
       this.rows("INSERT INTO connect_states (hash, login, github_id, name, verifier, expires_at) VALUES (?, ?, ?, ?, ?, ?)", a.hash, a.login, a.github_id, a.name, a.verifier, expires_at);
       if ((await this.state.storage.getAlarm()) == null) await this.state.storage.setAlarm(expires_at + 1000);
       return Response.json({ expires_at });
+    }
+    // One that stays where it is: what a person has still to do, not something that is good once.
+    if (op === "connect_state_read") {
+      const [row] = this.rows("SELECT verifier FROM connect_states WHERE hash = ? AND name = ? AND expires_at > ?", String(a.hash ?? ""), a.name, now);
+      return Response.json(row ?? null);
     }
     if (op === "connect_state_take") {
       const [row] = this.rows("DELETE FROM connect_states WHERE hash = ? RETURNING login, github_id, name, verifier, expires_at", String(a.hash ?? ""));

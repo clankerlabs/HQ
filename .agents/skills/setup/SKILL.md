@@ -99,14 +99,14 @@ Claude app on a phone. Then:
 2. Write the host file (flags: `pnpm hq init host --help`); for `docker`, follow the section above.
 
    ```sh
-   pnpm hq init host --profile ssh --id <host id> --zone <zone> --address <ip> --email <contact> --gateway
-   pnpm hq init host --profile aws --id <host id> --zone <zone> --region <region> --hosted-zone <zone id> --email <contact> --gateway
-   pnpm hq init host --profile hetzner --id <host id> --zone <zone> --account <account id> --gateway
+   pnpm hq init host --profile ssh --id <host id> --zone <zone> --address <ip> --email <contact> --gateway --managers <login>
+   pnpm hq init host --profile aws --id <host id> --zone <zone> --region <region> --hosted-zone <zone id> --email <contact> --gateway --managers <login>
+   pnpm hq init host --profile hetzner --id <host id> --zone <zone> --account <account id> --gateway --managers <login>
    ```
 
-   Then do what the command prints (`pnpm --silent hq profiles --json` lists every profile) and check that this
-   machine and the accounts can carry it: `pnpm hq doctor --host <host id>` (exit `1` while a required
-   line fails). For each `missing` or `failed` line say what it says, with its fix; never guess a cause.
+   `--managers`: the login of whoever sets up the team's connectors; ask, never guess. Do what it prints (`pnpm --silent hq
+profiles --json` lists every profile) and check this machine and the accounts: `pnpm hq doctor --host <host id>` (exit
+   `1` while a required line fails). Say each `missing` or `failed` line with its fix; never guess a cause.
 
 3. Ask the engine what is missing (exit `1` while a required credential is not stored; run it
    again after each group). It is the checklist for steps 4 and 5.

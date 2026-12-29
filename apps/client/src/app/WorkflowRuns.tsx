@@ -111,7 +111,7 @@ export function WorkflowRuns() {
         row.connected ? (
           <Runs key={row.name} row={row} titled={rows.length > 1} />
         ) : (
-          <StatePanel key={row.name} title={RUNS.notConnected(row.label)} testID={`runs-connect-${row.name}`} actions={[{ label: RUNS.connect, onPress: () => navigate('/settings') }]} />
+          <StatePanel key={row.name} title={RUNS.notConnected(row.hosted ? null : row.label)} testID={`runs-connect-${row.name}`} actions={[{ label: RUNS.connect, onPress: () => navigate('/settings') }]} />
         ),
       )}
     </div>

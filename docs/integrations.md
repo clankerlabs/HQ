@@ -1,7 +1,9 @@
-# Integrations
+# Connectors
 
-An integration is an outside system your team uses from HQ, each person with their own account there. Its apps, the
-accounts connected to them, its workflows and their runs appear in the web app, and no pod receives its credential.
+A connector lets your team and its agents use a service such as GitHub, Google or Slack, each person with their own account. The
+connectors, their accounts and their automations are in the web app, and no pod receives a credential.
+
+They come from an **integration**: a system that holds the accounts and does the work.
 
 There are two ways to have one: [run a tools server on your host](#run-one-on-your-host), which is one line in the host
 spec, or [list a system that runs somewhere else](#add-one-that-runs-elsewhere).
@@ -9,23 +11,25 @@ spec, or [list a system that runs somewhere else](#add-one-that-runs-elsewhere).
 HQ names no system in its code. An integration is described by one address, and anything that answers the calls on this page
 works.
 
-| Word         | What it is                                                                                  |
-| ------------ | ------------------------------------------------------------------------------------------- |
-| **App**      | Something the integration works with, such as GitHub or Notion                              |
-| **Account**  | The sign-in an app uses: shared by everyone in your organization there, or one person's own |
-| **Workflow** | Something the integration can run                                                           |
-| **Run**      | One start of a workflow                                                                     |
+| Word           | What it is                                                                                       |
+| -------------- | ------------------------------------------------------------------------------------------------ |
+| **Connector**  | A service the integration works with, such as GitHub or Notion. Its API calls it an app          |
+| **Account**    | The sign-in a connector uses: shared by everyone in your organization there, or one person's own |
+| **Automation** | Something a connector can run. The API calls it a workflow                                       |
+| **Run**        | One start of an automation                                                                       |
+| **Manager**    | Somebody who may set up connectors for the team                                                  |
 
 ## Run one on your host
 
 HQ can run a tools server beside the gateway. It holds the accounts your team
-connects (GitHub, Notion, Linear and many more), the tools made from them and their workflows. Everything it stores
+connects (GitHub, Notion, Linear and many more), the tools made from them and their automations. Everything it stores
 stays on your server. Add this to the `gateway:` block of the host spec:
 
 ```yaml
 gateway:
   tools:
     host: tools.example.com
+  defaultManagers: [your-login] # who may set up connectors for the team
 ```
 
 Then bring the host up:
@@ -35,16 +39,18 @@ hq host up --host <id>
 ```
 
 That is the whole setup. The engine makes the secrets it needs, starts it, writes its public name, creates its
-administrator, makes HQ its sign-in, lists it in the web app as **Team apps** (`tools.label` changes that) and gives it to
+administrator, makes HQ its sign-in, lists its connectors in the web app and gives it to
 [your agents](#your-agents). There is nothing to add to the fleet file or to a dev-container file. The secrets are written
 to your secret store, so the engine must be able to write there; a store that only reads refuses with the name it lacks.
 
-- **Nobody makes a second account.** A person signs in through HQ. The logins in `gateway.defaultManagers` manage it:
-  they add apps and connect the accounts everyone shares. Everyone else uses those and connects their own.
+- **Nobody makes a second account.** A person signs in through HQ. The GitHub logins in `gateway.defaultManagers` manage it:
+  they set up connectors and connect the accounts everyone shares. Everyone else uses those and connects their own. `hq setup host`
+  writes the login you run it for there, and a host with `gateway.tools` and nobody named is refused before anything
+  changes. One more manager is one more name in that list, and the next `hq host up` makes them one.
 - **A person who loses access to HQ loses it there too**, within about an hour, with the accounts they had connected. A
   shared account stops when the person who connected it leaves, so connect it with a team login where the service has one.
 - **Everything is in HQ's web app.** Nobody needs the server's own pages: accounts, approvals and
-  [managing the apps](#manage-the-apps) are all in HQ.
+  [managing the connectors](#manage-the-connectors) are all in HQ.
 - **People sign in; few services ask for a key.** See [signing in](#signing-in-or-a-key).
 
 What it needs:
@@ -84,13 +90,13 @@ integrations:
     scopes: ["offline_access"]
 ```
 
-| Key      | Required | Meaning                                                                                                                                                                                            |
-| -------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`   | yes      | Its id: lowercase letters, digits and `-`, 32 at most, each one once. Changing it asks everyone to connect again                                                                                   |
-| `label`  | yes      | What the app calls it                                                                                                                                                                              |
-| `api`    | yes      | Where its API answers, `https`, without a `/` at the end. The only address a person's token is sent to                                                                                             |
-| `manage` | no       | `true`: its apps are [managed](#manage-the-apps) from HQ too. The tools server of your host always is, without saying so. Write it only for a system that takes [those calls](#calls-for-managing) |
-| `scopes` | no       | What a person is asked to allow. None by default. Without `offline_access`, or what the system uses for it, a person connects again when a token ends                                              |
+| Key      | Required | Meaning                                                                                                                                                                                                        |
+| -------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`   | yes      | Its id: lowercase letters, digits and `-`, 32 at most, each one once. Changing it asks everyone to connect again                                                                                               |
+| `label`  | yes      | What the app calls it                                                                                                                                                                                          |
+| `api`    | yes      | Where its API answers, `https`, without a `/` at the end. The only address a person's token is sent to                                                                                                         |
+| `manage` | no       | `true`: its connectors are [managed](#manage-the-connectors) from HQ too. The tools server of your host always is, without saying so. Write it only for a system that takes [those calls](#calls-for-managing) |
+| `scopes` | no       | What a person is asked to allow. None by default. Without `offline_access`, or what the system uses for it, a person connects again when a token ends                                                          |
 
 The gateway image (`gateway.imageTag` of the host spec) must be v3.11.0 or newer. An older one reads the entry as a
 server for your agents, and would give their pods the connection.
@@ -102,31 +108,34 @@ changes at the other system.
 
 ## Use it
 
-| You want to                 | Go                                                                                            |
-| --------------------------- | --------------------------------------------------------------------------------------------- |
-| Connect your account        | Settings, **Integrations**, **Connect**                                                       |
-| Add an app                  | Settings, **Integrations**, **Add an app**, find it, then connect its account                 |
-| Connect an app's account    | **Connect** beside the app: sign in to the service, or enter what it asks for                 |
-| Disconnect an app's account | **Disconnect** beside the account                                                             |
-| Remove an app               | **Remove app** on its page, with the accounts only it used                                    |
-| Answer an agent             | Open the link the agent gives: it shows what the agent wants to do, and you allow it or not   |
-| Start a workflow            | A channel or a thread: **+** beside the message box on a phone, the play button on a computer |
-| See the runs, or stop one   | Work, **Workflows**                                                                           |
-| Stop using it from here     | Settings, **Integrations**, **Manage**, **Disconnect**                                        |
+Every connector is used the same way: **Connect**, sign in at the service, and you are back in HQ.
 
-A started workflow is announced in the channel or thread it was started from, as a message of yours with a link to
+| You want to                        | Go                                                                                            |
+| ---------------------------------- | --------------------------------------------------------------------------------------------- |
+| Connect a tool or service          | Settings, **Connectors**, **Connect** beside it                                               |
+| Find one that is not in the list   | **See all connectors**, choose it, then sign in                                               |
+| Use one that is not set up yet     | **Ask** beside it: a manager gets your message in their Inbox                                 |
+| Give an agent the account it needs | **Connect** under its answer in the conversation. When you are back, the agent goes on        |
+| Disconnect an account              | Open the connector, **Disconnect** beside the account                                         |
+| Remove a connector                 | Open it, **Remove**, with the accounts only it used                                           |
+| Answer an agent                    | Open the link the agent gives: it shows what the agent wants to do, and you allow it or not   |
+| Start an automation                | A channel or a thread: **+** beside the message box on a phone, the play button on a computer |
+| See the runs, or stop one          | Work, **Automations**                                                                         |
+
+A started automation is announced in the channel or thread it was started from, as a message of yours with a link to
 Work. A person can start ten runs in ten minutes. Only a person starts one: an agent cannot.
 
 A shared account is used by everyone in the organization there, so only a manager (an owner or admin there) can add or
-remove an app, or connect and disconnect a shared account. Everyone else sees what is connected.
+remove a connector, or connect and disconnect a shared account. Everyone else sees what is connected.
 
-Signing in to a service happens on that service's page, which then brings you back. An integration that runs elsewhere
-may have a page of its own for connecting an account; it opens in a new tab.
+With the tools server of your host there is nothing else to press: HQ links each person to it when they open the app. An
+integration that runs elsewhere has a **Connect** of its own first, because its people sign in there. It may also have a page of its own for
+connecting an account, which opens in a new tab.
 
 ### Signing in, or a key
 
 Where a service lets people sign in, that is what the app offers, and a key (a token you copy from the service) stands behind **Use a key
-instead** when it takes one too. **Add an app** says of each which it is.
+instead** when it takes one too. The list of all connectors says of each which it is.
 
 - **Notion, Linear and many more** need nothing set up: you sign in, and that is all.
 - **GitHub, Google and Slack** let people sign in only through an app that the team has there. A manager makes it once, from
@@ -134,42 +143,41 @@ instead** when it takes one too. **Add an app** says of each which it is.
 
   | Service | What the manager does                                                                                                                                              |
   | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-  | GitHub  | Presses **Make it at GitHub**, says yes there and chooses the repositories it may use. Nothing is copied                                                           |
+  | GitHub  | Presses **Continue**. GitHub asks three things in a row: to create it, to pick projects, and to sign in. Nothing is copied                                         |
   | Google  | Makes a web app on the page HQ opens, with the address HQ shows, then chooses the file Google offers at the end. Google has no way for another program to make one |
   | Slack   | Makes the app from a form HQ has filled in, then copies its client ID and secret back. Slack hands them over in no other way                                       |
 
   A team that already has an app there presses **I already have one** and enters its client ID and secret.
 
-- **Some catalog apps ask for a key although the service has a sign-in** at a server of its own: Stripe and Vercel, for example. HQ
+- **Some connectors ask for a key although the service has a sign-in** at a server of its own: Stripe and Vercel, for example. HQ
   lists that server first, as **You sign in**.
 - **The rest have no sign-in for other software.** Their key is typed in once, is sealed on your server, and is never shown again or
   given to an agent.
 
-### Manage the apps
+### Manage the connectors
 
-For the tools server of your host, and for an integration with `manage: true`. It is behind the card in Settings, so that whoever only
-uses the apps never meets it.
+For the tools server of your host, and for an integration with `manage: true`. It is behind each connector's name in Settings, so that whoever only
+uses them never meets it.
 
-| You want to                                | Go                                                                                                    |
-| ------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
-| Choose who may use an app                  | The button beside the app: everyone, some groups, or only who added it. A new app is for everyone     |
-| Make a group of people                     | **Groups**, under the apps                                                                            |
-| Let your agents use only some of your apps | **Apps your agents may use**, on the same card (the tools server of your host)                        |
-| End another sign-in of yours there         | The same place, **Also signed in as you**                                                             |
-| Put an app on a schedule                   | The button beside the app, **On a schedule**. Yours alone, or for everyone when a manager turns it on |
-| Answer a scheduled run                     | The same place, **Answer**. It waits 15 minutes                                                       |
-| Have a service tell an app of something    | The button beside the app, **When something happens at a service**                                    |
-| See or change an app's code                | The button beside the app, **See the code**. What does not build is saved and not used                |
-| Add a tool server that is in no list       | **Add an app**, **Not listed? Add it by its address**. It must be one that people sign in to          |
-| See what was used                          | **Activity**, under the apps: 30 days, everyone's for a manager and your own otherwise                |
+| You want to                              | Go                                                                                                   |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Choose who may use one                   | Open it, **Who can use it**: everyone, some groups, or only who added it. A new one is for everyone  |
+| Make a group of people                   | **Groups**, under the list                                                                           |
+| Let your agents use only some connectors | **Your agents may use**, under the list: all, some or none (the tools server of your host)           |
+| End another sign-in of yours there       | The same place, **Also signed in as you**                                                            |
+| Put one on a schedule                    | Open it, **On a schedule**. Yours alone, or for everyone when a manager turns it on                  |
+| Answer a scheduled run                   | The same place, **Answer**. It waits 15 minutes                                                      |
+| Have a service tell it of something      | Open it, **When something happens at a service**                                                     |
+| See or change its code                   | Open it, **See the code**. What does not build is saved and not used                                 |
+| Add a tool server that is in no list     | **See all connectors**, **Not listed? Add it by its address**. It must be one that people sign in to |
+| See what was used                        | **What was used**, under the list: 30 days, everyone's for a manager and your own otherwise          |
 
-Schedules and webhooks show only when the app has some. Changing the agents from every app to some, or back, ends their
-connection first and asks you to approve it once more; a change within the list holds from their next call.
+Schedules and webhooks show only when the connector has some. A change to what your agents may use holds from their next call.
 
 ## What HQ keeps
 
-One thing: your connection, encrypted on the gateway. The apps, the accounts, the workflows and the state of every
-run are read from the integration each time they are shown. When some apps do not answer, the list names them.
+One thing: your connection, encrypted on the gateway. The connectors, the accounts, the automations and the state of every
+run are read from the integration each time they are shown. When some connectors do not answer, the list names them.
 
 Your token goes to `api` and nowhere else. It is never in a page, a log, an error or a pod.
 
@@ -249,9 +257,9 @@ Only an integration with `manage: true` must answer these. All are under `/organ
 
 ## Your agents
 
-**With the tools server of your host there is nothing to set up.** Every pod's agents have it as `team-tools`, and it does
-nothing until its person presses **Connect** on the card in Settings. That one press covers both: the app, and the
-person's agents, who may use every app the person can until the person [chooses fewer](#manage-the-apps). The agents act as
+**With the tools server of your host there is nothing to set up.** Every pod's agents have it as `team-tools`, linked to
+their person when that person first opens the web app. They may use every connector the person can, until the person
+[chooses fewer](#manage-the-connectors). The agents act as
 them and never hold the credential: the pod's proxy adds it. So a repository that turns the proxy off
 (`egress.proxy.enabled: false`) does not get it. A pod has it from its next provision.
 
@@ -267,7 +275,7 @@ a tool can run without asking.
 
 - Files that a run produces are not shown. Open them at the integration.
 - An app's own web page is not shown either.
-- HQ does not alert you when a scheduled run waits for your answer. It shows on the app's page.
-- Holding agents to some apps, and finishing a webhook that is made by hand at a service, work for the tools server of your host only.
+- HQ does not alert you when a scheduled run waits for your answer. It shows on the connector's page.
+- Holding agents to some connectors, and finishing a webhook that is made by hand at a service, work for the tools server of your host only.
 - Answering an agent in HQ's app works for the tools server of your host. One that runs elsewhere shows its own page for it.
 - A signed-in gateway is needed, because a connection belongs to a person.

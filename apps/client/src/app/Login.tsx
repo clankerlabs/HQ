@@ -39,7 +39,10 @@ export function Login() {
   const params = new URLSearchParams(useSearch());
   const next = safeNext(params.get('next'));
   const [redirecting, setRedirecting] = useState(false);
-  const error = reasonOf(params.get('error'));
+  const code = params.get('error');
+  const error = reasonOf(code);
+  // GitHub said who this is, and this team does not know them: the way on is another account, or being added.
+  const unknown = code === 'access_required' || code === 'no_repo_access';
   // The button waits until the server has said it can finish a redirect
   // sign-in (config is null until /auth/config answers).
   const pending = config === null;
@@ -58,7 +61,7 @@ export function Login() {
   const leave = (to: string) => globalThis.location.assign(to);
   const start = () => {
     setRedirecting(true);
-    leave(`/auth/github/start?next=${encodeURIComponent(next)}`);
+    leave(`/auth/github/start?next=${encodeURIComponent(next)}${unknown ? '&account=other' : ''}`);
   };
 
   return (
@@ -89,7 +92,7 @@ export function Login() {
               ) : null}
               <Button size="lg" data-testid="login-github" onClick={start} disabled={redirecting || pending || !ready}>
                 {redirecting || pending ? <LoaderCircle className="animate-spin" /> : <GithubMark />}
-                {redirecting ? LOGIN.redirecting : pending ? LOGIN.checking : error ? LOGIN.again : LOGIN.button}
+                {redirecting ? LOGIN.redirecting : pending ? LOGIN.checking : unknown ? LOGIN.another : error ? LOGIN.again : LOGIN.button}
               </Button>
             </div>
           )}

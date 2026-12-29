@@ -4,6 +4,7 @@ import * as path from "node:path";
 import * as yaml from "yaml";
 import { run, type Io } from "../src/cli.js";
 import { HOST_PROFILES, initHost, manualDnsRecords } from "../src/init-host.js";
+import { hostInitOptions } from "../src/init-verbs.js";
 import { edgeAccountFromEnv } from "../src/providers/edge-account.js";
 import { ENGINE_VERSION } from "../src/engine-range.js";
 import { hostProviderKeys } from "../src/providers/packages.js";
@@ -592,6 +593,23 @@ describe("init host --gateway", () => {
     // The reference host publishes the app elsewhere: no `serve: host` unasked.
     expect(tagged.r.spec!.gateway).toMatchObject({ imageTag: "v9.9.9" });
     expect(tagged.r.spec!.gateway!.app?.serve).not.toBe("host");
+  });
+
+  it("names who manages it, or says that somebody has to be named", () => {
+    const ssh = {
+      profile: "ssh",
+      address: "203.0.113.10",
+      email: "a@b.co",
+      gateway: true,
+    };
+    const named = make({ ...ssh, managers: ["alice", "bob"] }).r;
+    expect(named.spec!.gateway!.defaultManagers).toEqual(["alice", "bob"]);
+    expect(named.next.join("\n")).not.toContain("defaultManagers");
+    expect(make(ssh).r.next.join("\n")).toContain("defaultManagers");
+    const flags = (more: Record<string, unknown>) =>
+      hostInitOptions({ gateway: true, ...more } as never, "/hq", {}).managers;
+    expect(flags({ users: ["alice,bob"] })).toEqual(["alice"]);
+    expect(flags({ users: ["alice"], managers: ["carol"] })).toEqual(["carol"]);
   });
 
   it("leaves the file as it was without the flag, and refuses a tag without it or a bad one", () => {

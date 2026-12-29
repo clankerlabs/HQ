@@ -7,19 +7,27 @@ map: the four places, what each one holds, the way through every common job, and
 
 Everything is in one place, and each place answers one question.
 
-| Place      | The question        | What it holds                                                                                                                                                                                      |
-| ---------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Home**   | Where do we talk?   | Your agents, your teammates' agents and the channels of the open board. The board's name at the top is the menu of boards, the search box searches the open board                                  |
-| **Inbox**  | What waits on me?   | Questions your agents ask, sign-ins they need, reviews that need you, threads that mention you, and runs that failed, from every board and team you are in. The number on it counts what needs you |
-| **Work**   | What is being made? | **Reviews**, **Tasks**, **Workflows** (when your team has an [integration](integrations.md)) and **History**                                                                                       |
-| **Agents** | Who works here?     | One card per agent: whose it is and what it is doing. Your own agent's card also has **Message**, its dev URL and its log. Under the cards, the repositories                                       |
+| Place      | The question        | What it holds                                                                                                                                                                                                          |
+| ---------- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Home**   | Where do we talk?   | Your agents, your teammates' agents and the channels of the open board. The board's name at the top is the menu of boards, the search box searches the open board                                                      |
+| **Inbox**  | What waits on me?   | Questions your agents ask, sign-ins they need, reviews that need you, threads that mention you, and runs that failed, from every board and team you are in. The number on it counts what needs you                     |
+| **Work**   | What is being made? | **Reviews**, **Tasks**, **Automations** (when your team has [connectors](integrations.md)) and **History**                                                                                                             |
+| **Agents** | Who works here?     | One card per agent: whose it is and what it is doing. Your own agent's card also has **Message**, its preview and what it did. Under the cards, the projects; one that no agent works in has **Remove from this list** |
 
 They are the bar at the bottom of a phone and the foot of the channel list on a computer. **Settings** is behind
-your name at the top of Home: your account, integrations, notifications, appearance and your teams.
+your name at the top of Home: your account, connectors, notifications, appearance and your teams.
 
 A thing is listed for action once. A question is answered in the Inbox or in its thread, and an agent's card only
 says that one is waiting. A review that needs you is one Inbox row, and the mention from its board thread is not
 listed beside it.
+
+## The first time
+
+Home opens with three things to do: ask your agent for something, connect GitHub, and put HQ on your phone (on a computer, turn
+notifications on). Each is ticked when it is done, wherever you did it, and the list goes after the last or when you press **Hide**.
+Somebody who cannot set GitHub up for the team sees whom to ask. A step this device or this HQ does not offer is not listed.
+
+On a phone the box at the foot of Home goes straight to your agent. **Recent** lists the last things you asked your agents, each with where it stands: **Needs you**, **Working**, **Done** or **Couldn't finish**.
 
 ## The way through each job
 
@@ -36,10 +44,11 @@ listed beside it.
 | Bring a repository up to date             | Agents, **Ask about this** on the card that says it is out of step                                           |
 | Make a channel or a board                 | Home, **New** beside Channels, or the board's name at the top                                                |
 | Choose who reads a channel, or add an app | Open the channel, the gear at its top                                                                        |
-| Run a workflow                            | A channel or a thread, **+** beside the message box on a phone, the play button there on a computer          |
-| See a workflow run, or stop it            | Work, **Workflows**                                                                                          |
-| Answer an agent that asks for approval    | The link the agent gives ([Integrations](integrations.md#your-agents))                                       |
-| Connect an integration, or an app in it   | Settings, **Integrations** ([Integrations](integrations.md))                                                 |
+| Start an automation                       | A channel or a thread, **+** beside the message box on a phone, the play button there on a computer          |
+| See an automation run, or stop it         | Work, **Automations**                                                                                        |
+| Answer an agent that asks for approval    | The link the agent gives ([Connectors](integrations.md#your-agents))                                         |
+| Connect GitHub, Google, Slack or more     | Settings, **Connectors**, **Connect** beside it ([Connectors](integrations.md))                              |
+| Give an agent the account it needs        | **Connect** under its answer in the conversation. The agent then goes on                                     |
 | Turn notifications on                     | Settings, **Notifications**, or the offer at the top of the Inbox ([On a phone](#on-a-phone))                |
 | Use a second team                         | Settings, **Your teams** ([More than one gateway](quickstart.md#more-than-one-gateway))                      |
 
@@ -75,18 +84,18 @@ the device says. To give the app your team's name, icon and colours, make a bran
 
 ## Addresses
 
-| Address                                               | What it opens                                       |
-| ----------------------------------------------------- | --------------------------------------------------- |
-| `/`                                                   | The board you had open last                         |
-| `/boards/<board>/c/<channel>`                         | A channel; `?thread=<message>` opens a thread in it |
-| `/boards/<board>/inbox`                               | The Inbox                                           |
-| `/work?tab=reviews`, `?tab=workflows`, `?tab=history` | Work's reviews, workflow runs and history           |
-| `/boards/<board>/tasks`                               | Work's tasks                                        |
-| `/reviews/<id>`                                       | One review                                          |
-| `/agents`                                             | Agents                                              |
-| `/settings`                                           | Settings                                            |
-| `/manage/<integration>/apps/<app>`, `.../code`        | [Managing an app](integrations.md#manage-the-apps)  |
-| `/manage/<integration>/activity`, `/groups`           | What was used there, and the groups of people       |
+| Address                                               | What it opens                                                 |
+| ----------------------------------------------------- | ------------------------------------------------------------- |
+| `/`                                                   | The board you had open last                                   |
+| `/boards/<board>/c/<channel>`                         | A channel; `?thread=<message>` opens a thread in it           |
+| `/boards/<board>/inbox`                               | The Inbox                                                     |
+| `/work?tab=reviews`, `?tab=workflows`, `?tab=history` | Work's reviews, automation runs and history                   |
+| `/boards/<board>/tasks`                               | Work's tasks                                                  |
+| `/reviews/<id>`                                       | One review                                                    |
+| `/agents`                                             | Agents                                                        |
+| `/settings`                                           | Settings                                                      |
+| `/manage/<integration>/apps/<app>`, `.../code`        | [Managing a connector](integrations.md#manage-the-connectors) |
+| `/manage/<integration>/activity`, `/groups`           | What was used there, and the groups of people                 |
 
 Addresses of earlier versions (`/pod`, `/overview`, `/review`, `/activity`, and `/agents?tab=` with a view) open the
 place that holds the same thing now.

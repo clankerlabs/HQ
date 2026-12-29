@@ -1,4 +1,4 @@
-// apps/client/e2e/connect.e2e.ts -- the Integrations card of Settings
+// apps/client/e2e/connect.e2e.ts -- the Connectors section of Settings
 // in a real browser, against a real gateway and a FAKE ISSUER this test starts
 // (issuer.ts): ONE card for the service, whose one Connect runs both approvals
 // (the agents' key, then the app's own) in a row; stopping in the middle says
@@ -104,27 +104,27 @@ async function openAgents(page: Page, harness: Harness) {
 }
 const cards = (page: Page) => page.locator('[data-testid^="connect-card-"]');
 
-test('the service is ONE card in Settings under Integrations, named by its display name; one Connect runs both approvals; Manage turns each off on its own; Agents holds only a line', async () => {
+test('the service is ONE card in Settings under Connectors, named by its display name; one Connect runs both approvals; Manage turns each off on its own; Agents holds only a line', async () => {
   const ada = await signIn(h, 'ada');
   await ada.page.goto(you(h));
   await ada.page.locator(id('integrations')).waitFor({ timeout: WAIT });
   assert.equal(await cards(ada.page).count(), 1, 'two rows of one service, one card');
   assert.equal(await ada.page.locator(id(`connect-label-${POD}`)).innerText(), SERVICE, 'the display name, not the server id');
-  assert.equal(await ada.page.locator(id(`connect-status-${POD}`)).innerText(), 'Not connected');
+  assert.match(await ada.page.locator(id(`connect-status-${POD}`)).innerText(), /^not connected$/i);
   assert.equal(await ada.page.locator(id(`connect-line-${POD}`)).innerText(), 'Your agents can use it');
-  assert.equal(await ada.page.locator(id(`connect-line-${APP}`)).innerText(), 'You can use its apps and workflows here');
+  assert.equal(await ada.page.locator(id(`connect-line-${APP}`)).innerText(), 'You can use its automations here');
   // The title, then the status and the two lines.
   const text = await cards(ada.page).first().innerText();
-  assert.match(text, new RegExp(`^${SERVICE}\\s+NOT CONNECTED\\s+Not connected\\s+Your agents can use it\\s+You can use its apps and workflows here\\s+CONNECT`, 'i'));
+  assert.match(text, new RegExp(`^${SERVICE}\\s+NOT CONNECTED\\s+Your agents can use it\\s+You can use its automations here\\s+CONNECT`, 'i'));
   // No server id anywhere on the screen.
   assert.ok(!/service-app/.test(await ada.page.locator(id('integrations')).innerText()));
-  assert.equal(await ada.page.locator(`${id('integrations')} h2, ${id('integrations')} h3`).first().innerText().then((t) => t.trim().toLowerCase()), 'integrations', 'the section is headed Integrations');
+  assert.equal(await ada.page.locator(`${id('integrations')} h2, ${id('integrations')} h3`).first().innerText().then((t) => t.trim().toLowerCase()), 'connectors', 'the section is headed Connectors');
   // The Agents screen holds no card: one line, and a button that opens the card in Settings.
   await openAgents(ada.page, h);
   assert.equal(await ada.page.locator(id('integrations')).count(), 0);
   assert.equal(await cards(ada.page).count(), 0);
   assert.equal(await ada.page.locator(id('connections-need')).count(), 1);
-  assert.match((await ada.page.locator(id('connections-need')).innerText()).replace(/\s+/g, ' '), new RegExp(`^Your agents cannot use ${SERVICE} yet\\. Allow it in Settings, under Integrations\\. Open Settings$`, 'i'));
+  assert.match((await ada.page.locator(id('connections-need')).innerText()).replace(/\s+/g, ' '), new RegExp(`^Your agents cannot use ${SERVICE} yet\\. Allow it in Settings, under Connectors\\. Open Settings$`, 'i'));
   await ada.page.locator(id('connections-open')).click();
   await ada.page.waitForURL((u) => u.pathname === '/settings', { timeout: WAIT });
   await ada.page.locator(id('integrations')).waitFor({ timeout: WAIT });
@@ -137,7 +137,7 @@ test('the service is ONE card in Settings under Integrations, named by its displ
   assert.equal(await link.getAttribute('href'), `/connect/${POD}/start`);
   await link.click();
   await ada.page.locator(id('connect-hint')).waitFor({ timeout: WAIT });
-  assert.equal(await ada.page.locator(id('connect-hint')).innerText(), 'Your agents pick this up in a few seconds.');
+  assert.equal(await ada.page.locator(id('connect-hint')).innerText(), 'Done. Your agents can use it in a few seconds.');
   // the return query is taken off the URL
   await ada.page.waitForURL((u) => u.pathname === '/settings' && u.search === '', { timeout: WAIT });
   await ada.page.locator(id(`connect-status-${POD}`)).filter({ hasText: 'Connected as Ada at Acme' }).waitFor({ timeout: WAIT });
@@ -151,7 +151,7 @@ test('the service is ONE card in Settings under Integrations, named by its displ
   assert.equal(await manage.getAttribute('target'), '_blank');
   assert.equal(await manage.getAttribute('rel'), 'noreferrer');
   assert.equal(await ada.page.locator(id(`connect-note-${POD}`)).innerText(), 'Your agents use it from your cloud computer, and it never holds your key.');
-  assert.equal(await ada.page.locator(id(`connect-note-${APP}`)).innerText(), 'This app uses it for you, for its apps and workflows. Your cloud computer never gets it.');
+  assert.equal(await ada.page.locator(id(`connect-note-${APP}`)).innerText(), 'This app uses it for you, for its automations. Your cloud computer never gets it.');
 
   // The issuer saw TWO consents (one per approval, each with its own client
   // document and scopes), two code exchanges (PKCE) and ONE mint -- only the
@@ -194,7 +194,7 @@ test('the service is ONE card in Settings under Integrations, named by its displ
   await ada.page.locator('[role="dialog"]').waitFor({ state: 'detached' });
   await ada.page.locator(id(`disconnect-${APP}`)).click();
   await ada.page.locator(id('disconnect-confirm')).click();
-  await ada.page.locator(id(`connect-status-${POD}`)).filter({ hasText: 'Still to allow: using its apps and workflows here.' }).waitFor({ timeout: WAIT });
+  await ada.page.locator(id(`connect-status-${POD}`)).filter({ hasText: 'Still to allow: using its automations here.' }).waitFor({ timeout: WAIT });
   assert.equal(await ada.page.locator(id(`connect-line-${POD}`)).getAttribute('data-on'), 'yes', 'the agents\' connection is untouched');
   assert.equal(await ada.page.locator(id(`connect-line-${APP}`)).getAttribute('data-on'), 'no');
   assert.equal(issued.revoke.length, 0, 'the app\'s OAuth row has no key to revoke at the service');
@@ -219,7 +219,7 @@ test('the service is ONE card in Settings under Integrations, named by its displ
   await ada.page.locator(id('disconnect-confirm')).click();
   await ada.page.locator(id(`connect-status-${POD}`)).filter({ hasText: 'Still to allow: your agents using it.' }).waitFor({ timeout: WAIT });
   assert.deepEqual(issued.revoke, [{ authorization: 'Bearer <the minted key>' }], 'the minted key revoked itself at the issuer');
-  assert.match(await ada.page.locator(id('connect-hint')).innerText(), /^Shared workspace is disconnected for your agents\. Your agents pick this up in a few seconds\.$/);
+  assert.match(await ada.page.locator(id('connect-hint')).innerText(), /^Shared workspace is disconnected for your agents\.$/);
   // ...and the last one: not connected at all (the dialog has faded out first).
   await ada.page.locator('[role="dialog"]').waitFor({ state: 'detached' });
   await ada.page.locator(id(`disconnect-${APP}`)).click();
@@ -238,14 +238,14 @@ test('stopping after the first approval leaves it connected and says what is mis
   await ada.page.goto(`${h.appUrl}/connect/${POD}/start`);
   await ada.page.locator(id('connect-hint')).waitFor({ timeout: WAIT });
   await ada.page.waitForURL((u) => u.pathname === '/settings' && u.search === '', { timeout: WAIT });
-  await ada.page.locator(id(`connect-status-${POD}`)).filter({ hasText: 'Still to allow: using its apps and workflows here.' }).waitFor({ timeout: WAIT });
+  await ada.page.locator(id(`connect-status-${POD}`)).filter({ hasText: 'Still to allow: using its automations here.' }).waitFor({ timeout: WAIT });
   assert.equal((await ada.page.locator(id(`connect-${APP}`)).textContent())?.trim(), 'Finish connecting');
 
   // The consent page refusing: the code is worded where the card is. /settings?connect_error=
   // is where the worker sends the browser: Settings, and nowhere else.
   await ada.page.goto(`${h.appUrl}/settings?connect_error=denied`);
   await ada.page.locator(id('connect-error')).waitFor({ timeout: WAIT });
-  assert.equal(await ada.page.locator(id('connect-error')).innerText(), 'You did not allow it on the service.');
+  assert.equal(await ada.page.locator(id('connect-error')).innerText(), 'You said no at the service. Nothing was connected. Press Connect to try again.');
   assert.equal(new URL(ada.page.url()).pathname, '/settings');
   // ...and a return from a service goes the same way.
   await ada.page.goto(`${h.appUrl}/settings?connected=${POD}`);
@@ -303,11 +303,11 @@ test('a team whose repository declares no such connection sees no card and no em
   await openAgents(ada.page, none);
   assert.equal(await ada.page.locator(id('integrations')).count(), 0);
   assert.equal(await ada.page.locator(id('connections-notice')).count(), 0, 'no line either');
-  assert.doesNotMatch(await ada.page.locator(id('agents')).innerText(), /Integrations|Connected/);
+  assert.doesNotMatch(await ada.page.locator(id('agents')).innerText(), /Connected/);
   await ada.page.goto(you(none));
   await ada.page.locator(id('settings')).waitFor({ timeout: WAIT });
   assert.equal(await ada.page.locator(id('integrations')).count(), 0);
   assert.equal(await cards(ada.page).count(), 0);
-  assert.doesNotMatch(await ada.page.locator(id('settings')).innerText(), /Integrations/);
+  assert.doesNotMatch(await ada.page.locator(id('settings')).innerText(), /\bconnectors\b/i);
   await ada.context.close();
 });

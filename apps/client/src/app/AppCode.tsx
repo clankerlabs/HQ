@@ -5,7 +5,7 @@ import { useState } from 'react';
 
 import { Button, Label, Textarea } from '@clankerlabs/common/ui';
 import type { AppCode as Code } from '@/api.ts';
-import { APPS, CHAT, MANAGE } from '@/copy.ts';
+import { CONNECTORS, CHAT, MANAGE } from '@/copy.ts';
 import { managePath } from '@/places.ts';
 import { ago } from '@/view.ts';
 import { useApp } from './AppContext.tsx';
@@ -133,7 +133,7 @@ export function AppCode({ integration, app }: { integration: string; app: string
         <Unread read={read} />
       ) : (
         <Page>
-          {code.files.length ? <Editor integration={integration} app={app} code={code} onChanged={setChanged} /> : <p className="text-sm">{APPS.none}</p>}
+          {code.files.length ? <Editor integration={integration} app={app} code={code} onChanged={setChanged} /> : <p className="text-sm">{CONNECTORS.none}</p>}
           {code.versions.length > 1 ? <Versions integration={integration} app={app} code={code} onChanged={setChanged} /> : null}
         </Page>
       )}

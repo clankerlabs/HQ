@@ -17,7 +17,7 @@ async function marksOf(storage: S.ScopedStorage, board: string): Promise<S.Marks
 
 test('notifications, the board and its last channel are stored -- never the server, a token or a workspace', async () => {
   const st = memory({ 'clanker.token': 'cbt_left_over', 'clanker.server': 'https://elsewhere', 'clanker.workspace': 'typed-once', 'clanker.lastConversation': 'c1' });
-  assert.deepEqual(await S.load(st), { notifications: 'on', board: '', last: '', notifyAsked: '' });
+  assert.deepEqual(await S.load(st), { notifications: 'on', board: '', last: '', notifyAsked: '', firstSteps: '' });
   assert.equal(st.m.has('clanker.workspace'), false, 'a stored workspace override is forgotten: the server names it');
   assert.equal(st.m.has('clanker.lastConversation'), false, 'a conversation of the retired chat names nothing now');
   // What an earlier version or a caller may hand over besides the settings: only the settings are written.
@@ -56,7 +56,7 @@ test('what this browser remembers is per person: the next person on a shared bro
   await S.save(ada, { board: 'ops', last: '/boards/ops/c/team', notifications: 'off', notifyAsked: 'yes' });
   await S.saveSeen(ada, 'ops', { seen: { team: 3 }, since: 50, threads: { 12: 900 } });
   const bob = S.scoped(st, 'bob');
-  assert.deepEqual(await S.load(bob), { notifications: 'on', board: '', last: '', notifyAsked: '' }, 'bob starts from the defaults');
+  assert.deepEqual(await S.load(bob), { notifications: 'on', board: '', last: '', notifyAsked: '', firstSteps: '' }, 'bob starts from the defaults');
   assert.equal(await S.loadSeen(bob, 'ops'), null, 'bob has not looked at that board');
   // ada, back, finds her own; a login is not case sensitive.
   assert.equal((await S.load(S.scoped(st, 'ADA'))).board, 'ops');
@@ -74,7 +74,7 @@ test("what an earlier version stored with no person is nobody's: it is forgotten
     'clanker.seen.ops': JSON.stringify({ seen: { team: 9 }, since: 1, threads: {} }),
   });
   const ada = S.scoped(st, 'ada');
-  assert.deepEqual(await S.load(ada), { notifications: 'on', board: '', last: '', notifyAsked: '' });
+  assert.deepEqual(await S.load(ada), { notifications: 'on', board: '', last: '', notifyAsked: '', firstSteps: '' });
   assert.equal(await S.loadSeen(ada, 'ops'), null);
   for (const k of ['clanker.board', 'clanker.lastChannel', 'clanker.notifications', 'clanker.notifyAsked', 'clanker.seen.ops']) assert.equal(st.m.has(k), false, `${k} forgotten`);
 });
@@ -82,7 +82,7 @@ test("what an earlier version stored with no person is nobody's: it is forgotten
 test('before anyone is known nothing is read and nothing is kept', async () => {
   const st = memory({ 'clanker.u.ada.board': 'ops' });
   const nobody = S.scoped(st, null);
-  assert.deepEqual(await S.load(nobody), { notifications: 'on', board: '', last: '', notifyAsked: '' });
+  assert.deepEqual(await S.load(nobody), { notifications: 'on', board: '', last: '', notifyAsked: '', firstSteps: '' });
   await S.save(nobody, { board: 'leak' });
   await S.saveSeen(nobody, 'ops', { seen: {}, since: 1, threads: {} });
   assert.deepEqual([...st.m.keys()], ['clanker.u.ada.board'], 'untouched');

@@ -99,6 +99,9 @@ const SSH_BASE_ARGS = [
   "LogLevel=ERROR",
   "-o",
   "ServerAliveInterval=30",
+  // An address nothing answers on: without it each try waits for the kernel's own timeout, over two minutes.
+  "-o",
+  "ConnectTimeout=20",
   "-o",
   "BatchMode=yes",
 ];

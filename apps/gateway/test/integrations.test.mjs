@@ -180,10 +180,11 @@ test("adding an app: found in the catalog, added, its account begun at the page 
   assert.equal(begun.data.status, "pending");
   assert.equal(begun.data.url, `${fake.url}/finish/${begun.data.id}`);
   assert.deepEqual(since(n), ["GET /context", "GET /apps/app_connector.notion_db", "POST /apps/app_connector.notion_db/accounts/app/account/connections"], "a shared account is asked for as one");
+  const target = { app: app.data.id, requirement: "account" };
   const how = () => api("GET", at(`/connections/${begun.data.id}`), { token: token.octocat }).then((r) => r.data);
   assert.deepEqual(await how(), begun.data, "an integration that names no way of connecting has its own page for it");
   await fetch(begun.data.url);
-  assert.deepEqual(await how(), { id: begun.data.id, status: "completed", app: "Notion" });
+  assert.deepEqual(await how(), { id: begun.data.id, status: "completed", app: "Notion", target, account: "me at Notion" });
   assert.equal((await api("DELETE", at("/accounts/acc_notion_db"), { token: token.octocat })).status, 204);
   assert.ok(!(await api("GET", at(), { token: token.octocat })).data.apps.some((a) => a.name === "Notion"));
   // What is not there, or is not a thing's name, reaches nothing it could change.
@@ -216,13 +217,14 @@ test("an account is connected here when the integration says how: what to type i
     ],
   };
   const one = await begin();
-  assert.deepEqual(one, { id: one.id, status: "pending", app: "Notion", methods: [signInWay, keyWay] });
+  const target = { app: "app_connector.notion_db", requirement: "account" };
+  assert.deepEqual(one, { id: one.id, status: "pending", app: "Notion", target, methods: [signInWay, keyWay] });
 
   // Typed in. What the integration does not take is the person's to look at again, and nothing is saved.
   assert.equal((await go(one.id, "fields", { method: "key", fields: {} })).data.code, "invalid_input");
   for (const body of [{ method: "oauth", fields: {} }, { method: "constructor", fields: {} }, { method: "key" }]) assert.equal((await go(one.id, "fields", body)).data.code, "invalid_input", JSON.stringify(body));
   const typed = await go(one.id, "fields", { method: "key", fields: { token: "typed-secret", region: "eu" } });
-  assert.deepEqual(typed.data, { id: one.id, status: "completed", app: "Notion" });
+  assert.deepEqual(typed.data, { id: one.id, status: "completed", app: "Notion", target, account: "me at Notion" });
 
   // The sign-in: not before the team's OAuth app is there, which a manager saves, and changes, once for everyone.
   await api("DELETE", at("/accounts/acc_notion_db"), { token: token.octocat });
@@ -273,10 +275,14 @@ test("GitHub makes the team's app from a button: nobody types a thing, and only 
   assert.deepEqual([fake.state.clients, gh.state.appCodes.has("other")], [[], true]);
 
   const made = await finish({ code: "good", state });
-  assert.deepEqual(made.data, { install: `${gh.url}/apps/team-apps/installations/new?state=${encodeURIComponent(`tools/${id}`)}` });
+  assert.equal(made.status, 204);
   assert.deepEqual(fake.state.clients.map((c) => [c.clientId, c.clientSecret]), [["Iv1.made", "typed-secret-made"]]);
   assert.equal((await finish({ code: "good", state })).data.code, "app_over", "taken once");
-  assert.equal((await api("GET", at(`/connections/${id}`), { token: token.octocat })).data.methods[0].ready, true);
+  // The repositories are still to be chosen there, and that is remembered here until the manager comes back from it.
+  const step = async () => (await api("GET", at(`/connections/${id}`), { token: token.octocat })).data.methods[0];
+  assert.deepEqual([(await step()).ready, (await step()).setup.install], [true, { page: `${gh.url}/apps/team-apps/installations/new?state=${encodeURIComponent(`tools/${id}`)}`, projects: [] }]);
+  for (let i = 0; i < 2; i++) assert.equal((await api("POST", at(`/connections/${id}/app/installed`), { token: token.octocat })).status, 204);
+  assert.deepEqual([(await step()).ready, (await step()).setup.install], [true, undefined]);
   const late = new URL((await press({})).data.to).searchParams.get("state");
   assert.equal((await finish({ code: "gone", state: late })).data.code, "upstream_unavailable");
 

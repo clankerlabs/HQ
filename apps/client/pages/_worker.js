@@ -111,7 +111,7 @@
 //.
 //
 //   7. CONNECTED SERVICES. gateway's `/connect` (src/connect.js there) is
-//      the person's own: `GET /connect`, `DELETE /connect/:name` and
+//      the person's own: `GET /connect`, `POST /connect`, `DELETE /connect/:name` and
 //      `POST /connect/:name/start` are forwarded with the session's bearer
 //      exactly like `/w/*` (401 without a session; a write is this origin's
 //      own JSON; a start's body is replaced by `{}`). `GET
@@ -934,6 +934,12 @@ async function githubStart(request, url, gateways, env) {
     // not JSON: failed below
   }
   if (!/^https?:\/\//.test(to)) return loginFailure("failed", request, undefined, gw);
+  // Refused as one account: GitHub is to ask which one, or it brings the same one straight back.
+  if (url.searchParams.get("account") === "other") {
+    const ask = new URL(to);
+    ask.searchParams.set("prompt", "select_account");
+    to = ask.toString();
+  }
   const headers = new Headers({ location: to, "cache-control": "no-store" });
   for (const c of baSetCookies(upstream)) headers.append("set-cookie", c);
   headers.append("set-cookie", NONCE_COOKIE + "=" + nonce + "; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=600");
@@ -1177,7 +1183,7 @@ async function boardRoute(request, url, gw) {
   return relay(upstream);
 }
 
-// Job 7: the person's connected services. The three API calls are forwarded
+// Job 7: the person's connected services. The four API calls are forwarded
 // like /w/*; the link the app renders (`GET /connect/:name/start`) is this
 // worker's own navigation; the callback is gateway's origin and never this one.
 async function connectRoute(request, url, origin) {
@@ -1188,15 +1194,15 @@ async function connectRoute(request, url, origin) {
   const verb = m[2] || "";
   if (verb === "start" && request.method === "GET") return connectStart(request, url, origin, name);
   if (verb === "callback") return connectCallback(request, url, origin, name);
-  const forwarded = (!name && request.method === "GET") || (name && !verb && request.method === "DELETE") || (verb === "start" && request.method === "POST");
+  const forwarded = (!name && (request.method === "GET" || request.method === "POST")) || (name && !verb && request.method === "DELETE") || (verb === "start" && request.method === "POST");
   if (!forwarded) return jsonError(404, "not_found", "Not an app route: " + request.method + " " + url.pathname);
   const token = sessionToken(request);
   if (!token) return jsonError(401, "unauthorized", "No session. Sign in at " + LOGIN_PATH + ".");
   const refused = refuseForeignWrite(request, url);
   if (refused) return refused;
-  // A start carries nothing of the page's: what the connection covers is
+  // A write carries nothing of the page's: what the connection covers is
   // chosen at the service, so the body gateway sees is always empty.
-  const upstream = await forward(request, url, origin, token, verb === "start" ? "{}" : undefined);
+  const upstream = await forward(request, url, origin, token, request.method === "POST" ? "{}" : undefined);
   if (upstream.status === 401) {
     sessionCache.delete(token);
     return relay(upstream, { "set-cookie": CLEAR_SESSION });

@@ -1,4 +1,4 @@
-// src/connect.ts -- connections as Settings reads them (its Integrations
+// src/connect.ts -- connections as Settings reads them (its Apps
 // section): the rows gateway's `GET /connect` lists, grouped into ONE CARD PER SERVICE, the chain
 // that runs a card's approvals one after the other, and what the URL says when
 // the browser comes back from a service's consent page.  Plain TypeScript (no
@@ -43,8 +43,8 @@ export interface Row {
   account: Pair | null;
   workspaces: Pair[] | null;
   manageUrl: string | null;
-  /** The agents' own connection to the tools server: which apps they may use is chosen here. */
-  apps: boolean;
+  /** It is the tools server beside the gateway, whose apps are simply the team's own. */
+  hosted: boolean;
 }
 
 /** One card per service: its rows together, and what they add up to. */
@@ -64,6 +64,8 @@ export interface Card {
   /** The title is the service's own name, not a stand-in. */
   named: boolean;
   host: string | null;
+  /** It is the tools server beside the gateway: the screen shows its apps and never its name. */
+  hosted: boolean;
 }
 
 /** What the screen says after the consent page sent the browser back. */
@@ -138,7 +140,7 @@ function rowsOf(data: unknown): Row[] {
       account: on ? pairOf(s.account) : null,
       workspaces: workspaces && workspaces.every((p): p is Pair => p !== null) ? workspaces : null,
       manageUrl: on ? manageUrlOf(s.manageUrl) : null,
-      apps: s.purpose === 'agents' && s.apps === true,
+      hosted: s.hosted === true,
     });
   }
   return out;
@@ -172,7 +174,7 @@ function cardsOf(rows: readonly Row[]): Card[] {
     const key = row.service;
     let card = byKey.get(key);
     if (!card) {
-      card = { key, rows: [], connected: false, some: false, missing: [], lead: null, refused: false, title: '', named: false, host: null };
+      card = { key, rows: [], connected: false, some: false, missing: [], lead: null, refused: false, title: '', named: false, host: null, hosted: row.hosted };
       byKey.set(key, card);
       cards.push(card);
     }
@@ -320,7 +322,7 @@ function noticeAgreed(notice: Notice | null, rows: readonly Row[] | null | undef
   if (!row) return null;
   if (!row.connected) return { kind: 'error', code: 'failed', text: CONNECT.errors.failed };
   // A service only this app uses has no agents to wait for.
-  const card = cardsOf(rows).find((c) => c.rows.includes(row));
+  const card = cardsOf(rows).find((c) => c.rows.some((r: Row) => r.name === row.name));
   return card && !card.rows.some((r) => r.purpose === 'agents') ? { ...notice, text: CONNECT.appConnected } : notice;
 }
 
@@ -336,11 +338,14 @@ function startPath(name: string): string {
 // not in place. Nothing for a card whose agents' half is connected, and nothing
 // at all when the team declares no service.
 
-/** The services whose agents' approval is not given: [{ key, title, named }], in card order. */
+/** The services whose agents' approval is not given, in card order. The team's own connectors need none: the app links them. */
 function agentsNeedOf(rows: readonly Row[]): AgentsNeed[] {
   return cardsOf(rows)
-    .filter((c) => c.rows.some((r) => r.purpose === 'agents' && !r.connected))
+    .filter((c) => !c.hosted && c.rows.some((r) => r.purpose === 'agents' && !r.connected))
     .map((c) => ({ key: c.key, title: c.title, named: c.named }));
 }
 
-export { rowsOf, statusOf, coversOf, cardsOf, cardStatus, failureOf, refusalOf, agentsNeedOf, chainStart, chainNext, chainClear, sinceOf, noticeOf, noticeAgreed, startPath, CHAIN_KEY, CHAIN_MS };
+/** The integration that is this HQ's own connectors, by its name, in what `GET /connect` answered. */
+const ownAppOf = (answer: unknown): string | null => rowsOf(answer).find((r) => r.hosted && r.purpose === 'app')?.name ?? null;
+
+export { rowsOf, ownAppOf, statusOf, coversOf, cardsOf, cardStatus, failureOf, refusalOf, agentsNeedOf, chainStart, chainNext, chainClear, sinceOf, noticeOf, noticeAgreed, startPath, CHAIN_KEY, CHAIN_MS };

@@ -6,7 +6,7 @@ import { useState, type FormEvent } from 'react';
 import { Button, Input, Label } from '@clankerlabs/common/ui';
 import type { WebhookSetup } from '@/api.ts';
 import { Markdown } from '@/chat/Markdown.tsx';
-import { APPS, MANAGE } from '@/copy.ts';
+import { MANAGE } from '@/copy.ts';
 import { managePath } from '@/places.ts';
 import { useApp } from './AppContext.tsx';
 import { Problem } from './Confirmed.tsx';
@@ -84,7 +84,7 @@ export function WebhookPage({ integration, app, webhook }: { integration: string
           {setup.step === 'done' ? (
             <>
               <p className="text-sm" role="status" data-testid="webhook-said">{removing ? MANAGE.webhookGone : MANAGE.webhookSaid}</p>
-              <Button className="self-start" onClick={() => navigate(back)} data-testid="webhook-back">{APPS.finish}</Button>
+              <Button className="self-start" onClick={() => navigate(back)} data-testid="webhook-back">{MANAGE.webhookBack}</Button>
             </>
           ) : null}
         </Page>

@@ -63,7 +63,8 @@ hq host up --host dev --fleet .hq/factory.yml
 hq container provision --host dev --user you --repo .hq/factory.yml
 ```
 
-The first three only write files, list what is missing and take your yes. `host up` is what changes the server, and
+The first login of `--users` manages the server: that person sets up the team's connectors (`gateway.defaultManagers` in the host
+file; `--managers` names others). The first three commands only write files, list what is missing and take your yes. `host up` is what changes the server, and
 you run it yourself. Your HQ has to have [built its images](#build-your-images-first) before that, so push it to a
 GitHub repository of your own first: the first command reads that repository from `origin` and names its images in the
 host file. For a server the

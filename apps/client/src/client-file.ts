@@ -1,7 +1,7 @@
 // src/client-file.ts -- the file a service gives for the app a manager made there, read instead of typed (Google's
 // "Download JSON"). Plain TypeScript (client-file.test.ts); the button is in app/TeamApp.tsx.
 
-import { APPS } from './copy.ts';
+import { CONNECTORS } from './copy.ts';
 
 export type ClientFile = { clientId: string; clientSecret: string; error?: undefined } | { error: string };
 
@@ -16,12 +16,12 @@ export function clientOf(file: string, redirectUri: string): ClientFile {
   } catch {
     all = null;
   }
-  if (all && 'installed' in all) return { error: APPS.fileNotWeb };
+  if (all && 'installed' in all) return { error: CONNECTORS.fileNotWeb };
   const web = objectOf(all?.web);
   const clientId = text(web?.client_id);
   const clientSecret = text(web?.client_secret);
-  if (!clientId || !clientSecret) return { error: APPS.fileOther };
+  if (!clientId || !clientSecret) return { error: CONNECTORS.fileOther };
   // Said now: otherwise the first person who signs in finds out, at a page of the service's.
-  if (!Array.isArray(web?.redirect_uris) || !web.redirect_uris.includes(redirectUri)) return { error: APPS.fileNoAddress };
+  if (!Array.isArray(web?.redirect_uris) || !web.redirect_uris.includes(redirectUri)) return { error: CONNECTORS.fileNoAddress };
   return { clientId, clientSecret };
 }

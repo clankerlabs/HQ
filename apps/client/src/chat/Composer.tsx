@@ -75,6 +75,8 @@ interface Props {
   placeholder: string;
   autoFocus?: boolean;
   testID?: string;
+  /** After a message was sent from here: where it is shown is somewhere else. */
+  onSent?: () => void;
 }
 
 /** A file to upload for the chip of `key`. */
@@ -84,7 +86,7 @@ interface ChipUpload {
   blob: Blob;
 }
 
-export function Composer({ channel, re = null, placeholder, autoFocus, testID = 'composer' }: Props) {
+export function Composer({ channel, re = null, placeholder, autoFocus, testID = 'composer', onSent }: Props) {
   const { actions, me, board, agentsHere, state, compose, setCompose } = useChat();
   const { navigate, api, ensureSession } = useApp();
   const coarse = useMedia('(pointer: coarse)');
@@ -350,6 +352,7 @@ export function Composer({ channel, re = null, placeholder, autoFocus, testID = 
     clear();
     clearChips(key);
     opened(actions).send({ channel, re, text: body, files });
+    onSent?.();
     return undefined;
   };
 

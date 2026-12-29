@@ -1,54 +1,48 @@
-// src/app/AgentsApps.tsx -- which apps of the tools server a person's agents may use, on its card in Settings: every
-// app, or only some (gateway's src/tools-manage.js). Going from one to the other needs the agents' connection made
-// again, since the server ties a connection to what it was given for: it is ended first, so agents are never left
-// with more than was chosen, then the choice is saved, and the person approves the connection once more.
+// src/app/AgentsMay.tsx -- what a person's agents may use of the team's connectors: every one, some, or none (gateway's
+// src/tools-manage.js keeps it, and signing in never changes it). Going between every one and a list needs the agents'
+// link made again, since the server ties a link to what it was given for: it is ended first, so agents are never left
+// with more than was chosen, then the choice is saved, then the link is made. A step that fails leaves less, never more,
+// and the app makes a missing link by itself the next time it opens.
 
 import { useState } from 'react';
 
 import { Button, Segmented } from '@clankerlabs/common/ui';
-import type { AgentsApps as Held } from '@/api.ts';
+import type { AgentsApps } from '@/api.ts';
 import { ResponsiveSheet } from '@/components/ui/responsive-sheet.tsx';
-import { startPath } from '@/connect.ts';
-import { MANAGE } from '@/copy.ts';
+import { allowedOf, type Allowed } from '@/connectors.ts';
+import { CHAT, MANAGE } from '@/copy.ts';
 import { toggled } from '@/form-fields.ts';
 import { useApp } from './AppContext.tsx';
 import { Confirmed, Problem } from './Confirmed.tsx';
 import { CheckRow } from './FormFields.tsx';
-import { messageOf } from './hooks.ts';
 import { useRead } from './useRead.ts';
 import { useSubmit } from './useSubmit.ts';
 
-function Choose({ row, held, onDone }: { row: string; held: Held; onDone: () => void }) {
+const CHOICES: readonly Allowed[] = ['all', 'some', 'none'];
+
+function Choose({ row, held, onDone }: { row: string; held: AgentsApps; onDone: () => void }) {
   const { api } = useApp();
-  const [some, setSome] = useState(held.limited);
+  const [may, setMay] = useState(allowedOf(held));
   const [chosen, setChosen] = useState<readonly string[]>(held.limited ? held.apps.filter((a) => a.on).map((a) => a.id) : []);
   const [missing, setMissing] = useState(false);
   const saving = useSubmit();
-  const again = some !== held.limited;
-  const save = () => {
-    const none = some && !chosen.length;
-    setMissing(none);
-    if (none) return;
-    void saving.run(async () => {
-      if (again) await api.disconnect(row);
-      await api.holdAgents(some ? chosen : null);
-      if (again) globalThis.location.assign(startPath(row));
-      else onDone();
+  const limited = may !== 'all';
+  const save = async () => {
+    const nothing = may === 'some' && !chosen.length;
+    setMissing(nothing);
+    if (nothing) return;
+    const took = await saving.run(async () => {
+      if (limited !== held.limited) await api.disconnect(row);
+      await api.holdAgents(may === 'all' ? null : may === 'none' ? [] : chosen);
+      if (limited !== held.limited) await api.link();
     });
+    if (took) onDone();
   };
   return (
     <div className="flex flex-col gap-4" data-testid="agents-choose">
-      <Segmented
-        label={MANAGE.agents}
-        testID="agents"
-        value={some ? 'some' : 'every'}
-        onChange={(v) => setSome(v === 'some')}
-        options={[
-          { value: 'every', label: MANAGE.agentsEvery },
-          { value: 'some', label: MANAGE.agentsSome },
-        ]}
-      />
-      {some ? (
+      <Segmented grid label={MANAGE.agents} testID="agents" value={may} onChange={setMay} options={CHOICES.map((c) => ({ value: c, label: MANAGE.agentsMay[c] }))} />
+      <p className="text-sm text-body">{MANAGE.agentsBody[may]}</p>
+      {may === 'some' ? (
         <div className="flex flex-col">
           {held.apps.map((a) => (
             <div key={a.id} className="flex flex-col">
@@ -57,36 +51,41 @@ function Choose({ row, held, onDone }: { row: string; held: Held; onDone: () => 
             </div>
           ))}
         </div>
-      ) : (
-        <p className="text-sm text-body">{MANAGE.agentsEveryBody}</p>
-      )}
-      {again ? <p className="text-sm text-body" data-testid="agents-again">{MANAGE.agentsAgain}</p> : null}
+      ) : null}
       <Problem text={missing ? MANAGE.agentsPick : saving.error} testID="agents-problem" />
       <Button className="self-start" disabled={saving.busy} onClick={save} data-testid="agents-save">{saving.busy ? MANAGE.saving : MANAGE.save}</Button>
     </div>
   );
 }
 
-/** `row` is the agents' connection to the tools server, by the name its links carry. */
-export function AgentsApps({ row }: { row: string }) {
+/** `row` is the agents' link to the tools server, by the name its calls carry. */
+export function AgentsMay({ row }: { row: string }) {
   const { api } = useApp();
   const read = useRead(() => api.agentsApps(), [api, row]);
   const [open, setOpen] = useState(false);
   const held = read.data;
-  if (held === null) return read.error ? <Problem text={messageOf(read.error)} testID="agents-apps-problem" /> : null;
-  const on = held.apps.filter((a) => a.on).length;
+  if (held === null)
+    return read.error ? (
+      <div className="flex flex-col items-start gap-2 border-t border-border pt-4">
+        <Problem text={MANAGE.agentsUnread} testID="agents-may-problem" />
+        <Button variant="outline" size="sm" onClick={read.again}>{CHAT.tryAgain}</Button>
+      </div>
+    ) : null;
+  // Nothing to choose from until there is a connector.
+  if (!held.apps.length && !held.others.length) return null;
+  const may = allowedOf(held);
   const done = () => {
     setOpen(false);
     read.again();
   };
   return (
-    <div className="flex flex-col gap-3 rounded-(--radius-control) border border-border p-3" data-testid="agents-apps">
+    <div className="flex flex-col gap-3 border-t border-border pt-4" data-testid="agents-may">
       <div className="flex items-center gap-3">
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <h3 className="text-sm font-medium">{MANAGE.agents}</h3>
-          <span className="text-xs text-subtle-foreground" data-testid="agents-apps-now">{held.limited ? MANAGE.agentsCount(on) : MANAGE.agentsEvery}</span>
+          <span className="text-xs text-subtle-foreground" data-testid="agents-may-now">{may === 'some' ? MANAGE.agentsCount(held.apps.filter((a) => a.on).length, held.apps.length) : MANAGE.agentsNow[may]}</span>
         </div>
-        <Button variant="outline" size="sm" onClick={() => setOpen(true)} data-testid="agents-apps-change">{MANAGE.agentsChange}</Button>
+        <Button variant="outline" size="sm" onClick={() => setOpen(true)} data-testid="agents-may-change">{MANAGE.agentsChange}</Button>
       </div>
       {held.others.length ? (
         <div className="flex flex-col gap-2 border-t border-border pt-3" data-testid="agents-others">

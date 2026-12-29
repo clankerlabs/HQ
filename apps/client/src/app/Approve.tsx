@@ -18,10 +18,26 @@ import { useSubmit } from './useSubmit.ts';
 
 type Pending = Extract<Approval, { status: 'pending' }>;
 
+const written = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v, null, 2));
+
+/** All of `value`, and nothing left out: each of its parts on a line of its own under its name, or as written when it has none. */
 const Shown = ({ title, value, testID }: { title: string; value: unknown; testID: string }) => (
   <div className="flex flex-col gap-1.5">
     <span className="text-sm font-medium">{title}</span>
-    <pre className="max-h-[50vh] overflow-auto rounded-(--radius-control) bg-secondary p-3 font-mono text-xs whitespace-pre-wrap [overflow-wrap:anywhere]" data-testid={testID}>{typeof value === 'string' ? value : JSON.stringify(value, null, 2)}</pre>
+    <div className="max-h-[50vh] overflow-auto rounded-(--radius-control) bg-secondary p-3 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]" data-testid={testID}>
+      {typeof value === 'object' && value !== null && !Array.isArray(value) ? (
+        <dl className="flex flex-col gap-2">
+          {Object.entries(value).map(([name, v]) => (
+            <div key={name}>
+              <dt className="text-xs text-subtle-foreground">{name}</dt>
+              <dd>{written(v)}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        written(value)
+      )}
+    </div>
   </div>
 );
 

@@ -87,6 +87,8 @@ state:
 %%?gateway%%gateway:
 %%?gateway%%  host: api.%%zone%%
 %%?gateway%%  imageTag: %%gatewayTag%%
+%%?managers%%  # Who may connect apps for the team, and change who may do what on the board.
+%%?managers%%  defaultManagers: [%%managers%%]
 %%?gateway%%  app:
 %%?gateway%%    # The host serves the web app people sign in through, out of the same image.
 %%?gateway%%    serve: host

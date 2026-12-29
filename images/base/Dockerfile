@@ -4,7 +4,7 @@
 #   docker build -f images/base/Dockerfile -t factory-base:dev .
 #   docker build -f images/base/Dockerfile --target slim -t factory-base-slim:dev .
 #
-# TWO STAGES, and the first is the base:
+# TWO IMAGES, from one distro stage (`os`), with the engine's own files (`engine`) as the last layer of each:
 #
 #   slim          the distro, Node and pnpm, git, sshd, tmux, the developer user and the
 #                 engine's own scripts (the entrypoint, the pod commands, the coordinator and
@@ -12,7 +12,7 @@
 #                 Docker, no Tailscale, no database. A pod that asks for Claude Code only
 #                 builds `FROM` this and installs that Feature (`hq features build`). Under
 #                 300 MB compressed (tests/image-size.net.test.ts holds it).
-#   factory-base  the default image, the last stage: slim plus every Dev Container Feature of
+#   factory-base  the default image, the last stage: the same distro plus every Dev Container Feature of
 #                 images/features/src, each installed by its own install.sh (images/features/install-feature.sh
 #                 runs it the way the specification says), one layer each. The same scripts
 #                 build any subset of them onto slim, so one definition serves both.
@@ -44,7 +44,7 @@ ARG BASE_REGISTRY=docker.io/library
 # build without it (the image pipeline, a hand build) is the plain one.
 FROM scratch AS egress
 
-FROM ${BASE_REGISTRY}/node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS slim
+FROM ${BASE_REGISTRY}/node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS os
 
 # The machine's CA, FIRST: every download below trusts it. It joins the system store when
 # ca-certificates is installed (the package's own trigger reads /usr/local/share/ca-certificates);
@@ -155,6 +155,21 @@ RUN corepack enable pnpm \
     && corepack install --global "pnpm@${PNPM_VERSION}" \
     && pnpm --version | grep -qx "${PNPM_VERSION}"
 
+# The one engine file a Feature's install reads (preview-browser checks its patch with it), so it is here and
+# not with the engine's other files below.
+RUN mkdir -p /opt/factory
+COPY --chmod=0644 images/lib/preview-filter.js /opt/factory/preview-filter.js
+
+# ── the engine's own files ───────────────────────────────────────────────────────────────────────
+# Everything below comes from this repository and changes with almost every commit; the distro above and the
+# Features change rarely. So these files are gathered under /out here and laid over an image as its LAST
+# layer: a new release rebuilds that one small layer, a registry stores it once, and a host pulls it alone.
+# Before the Features (as they once were) they made every release install and ship all of them again.
+FROM os AS engine
+# Every folder first: a COPY with --chmod gives that mode to the folders it creates, and laying /out over an
+# image gives its folders' modes to the image's own (a 0644 /usr/local/lib locks the developer out of npm).
+RUN mkdir -p /out/opt/factory /out/usr/local/bin /out/usr/local/lib/factory
+
 # The coordinator CLI (coordination). The entrypoint writes the shared root's .mcp.json
 # (factory-gateway mcp) ONLY under `coordination:`.
 # It is built from `packages/coordinator/` in this same commit, so a pod's client and the
@@ -162,28 +177,28 @@ RUN corepack enable pnpm \
 # source tree. Only bin/, src/ and package.json (the version, the board pin and the
 # ES-module type): the client needs node and nothing from node_modules
 # (workerd is the server's alone, and a different program: apps/gateway/bin/gateway-server.mjs).
-COPY packages/coordinator/bin /opt/coordinator/bin
-COPY packages/coordinator/src /opt/coordinator/src
-COPY packages/coordinator/package.json /opt/coordinator/package.json
+COPY packages/coordinator/bin /out/opt/coordinator/bin
+COPY packages/coordinator/src /out/opt/coordinator/src
+COPY packages/coordinator/package.json /out/opt/coordinator/package.json
 # The shared root's one tool-server file (images/workspace, data): what the entrypoint
 # seeds /workspace with in a pod — the parameterised MCP file — and the list of
 # retired tools. The agent rules and skills are the HQ's, not the pod's.
-COPY images/workspace      /opt/factory/workspace
+COPY images/workspace      /out/opt/factory/workspace
 # `coordinator` (this repository's coordination CLI) goes on PATH by symlink rather than by a `PATH=` line in the env
 # file: the env file is also read by the app's dotenv loader, which would
 # take `PATH='...':$PATH` as a literal string. A binary on PATH is not an env
 # var, so `env | grep -c GATEWAY` stays 0 without `coordination:`.
-RUN chmod 755 /opt/coordinator/bin/coordinator.mjs \
-    && ln -s /opt/coordinator/bin/coordinator.mjs /usr/local/bin/coordinator
+RUN chmod 755 /out/opt/coordinator/bin/coordinator.mjs \
+    && ln -s /opt/coordinator/bin/coordinator.mjs /out/usr/local/bin/coordinator
 
 # `hq`, the one command (packages/hq): it routes each verb to the coordinator or the engine and
 # does nothing else. It finds the coordinator next to itself (/opt/hq/../coordinator); the pod
 # carries no engine, so an engine verb says so and exits 2. Plain JavaScript, no node_modules.
-COPY packages/hq/bin /opt/hq/bin
-COPY packages/hq/src /opt/hq/src
-COPY packages/hq/package.json /opt/hq/package.json
-RUN chmod 755 /opt/hq/bin/hq.mjs \
-    && ln -s /opt/hq/bin/hq.mjs /usr/local/bin/hq
+COPY packages/hq/bin /out/opt/hq/bin
+COPY packages/hq/src /out/opt/hq/src
+COPY packages/hq/package.json /out/opt/hq/package.json
+RUN chmod 755 /out/opt/hq/bin/hq.mjs \
+    && ln -s /opt/hq/bin/hq.mjs /out/usr/local/bin/hq
 
 # The generic entrypoint and the commands it installs on PATH. The three
 # pod commands: factory-pod-front and factory-pod-select run in
@@ -192,33 +207,36 @@ RUN chmod 755 /opt/hq/bin/hq.mjs \
 # tailnet with), factory-select in any member as the developer. The supervision pair:
 # factory-restart-window is the ONE restart primitive and
 # factory-watchdog the window factory-start opens beside `sync`.
-COPY --chmod=0755 images/bin/factory-authorized-keys /usr/local/bin/factory-authorized-keys
-COPY --chmod=0755 images/bin/factory-start           /usr/local/bin/factory-start
-COPY --chmod=0755 images/bin/factory-sync            /usr/local/bin/factory-sync
-COPY --chmod=0755 images/bin/factory-git-credential  /usr/local/bin/factory-git-credential
-COPY --chmod=0755 images/bin/factory-gateway       /usr/local/bin/factory-gateway
-COPY --chmod=0755 images/bin/factory-brokerd       /usr/local/bin/factory-brokerd
-COPY --chmod=0755 images/bin/factory-acp           /usr/local/bin/factory-acp
-COPY --chmod=0755 images/bin/factory-status-resend /usr/local/bin/factory-status-resend
-COPY --chmod=0755 images/bin/factory-gh            /usr/local/bin/factory-gh
-COPY --chmod=0755 images/bin/factory-auto-sync       /usr/local/bin/factory-auto-sync
-COPY --chmod=0755 images/bin/factory-restart-window  /usr/local/bin/factory-restart-window
-COPY --chmod=0755 images/bin/factory-watchdog        /usr/local/bin/factory-watchdog
-COPY --chmod=0755 images/bin/factory-pod-front       /usr/local/bin/factory-pod-front
-COPY --chmod=0755 images/bin/factory-pod-select      /usr/local/bin/factory-pod-select
-COPY --chmod=0755 images/bin/factory-pod-connections /usr/local/bin/factory-pod-connections
-COPY --chmod=0755 images/bin/factory-select          /usr/local/bin/factory-select
-COPY --chmod=0755 images/bin/factory-preview-mcp     /usr/local/bin/factory-preview-mcp
-COPY --chmod=0644 images/lib/preview-filter.js       /opt/factory/preview-filter.js
+COPY --chmod=0755 images/bin/factory-authorized-keys /out/usr/local/bin/factory-authorized-keys
+COPY --chmod=0755 images/bin/factory-start           /out/usr/local/bin/factory-start
+COPY --chmod=0755 images/bin/factory-sync            /out/usr/local/bin/factory-sync
+COPY --chmod=0755 images/bin/factory-git-credential  /out/usr/local/bin/factory-git-credential
+COPY --chmod=0755 images/bin/factory-gateway       /out/usr/local/bin/factory-gateway
+COPY --chmod=0755 images/bin/factory-brokerd       /out/usr/local/bin/factory-brokerd
+COPY --chmod=0755 images/bin/factory-acp           /out/usr/local/bin/factory-acp
+COPY --chmod=0755 images/bin/factory-status-resend /out/usr/local/bin/factory-status-resend
+COPY --chmod=0755 images/bin/factory-gh            /out/usr/local/bin/factory-gh
+COPY --chmod=0755 images/bin/factory-auto-sync       /out/usr/local/bin/factory-auto-sync
+COPY --chmod=0755 images/bin/factory-restart-window  /out/usr/local/bin/factory-restart-window
+COPY --chmod=0755 images/bin/factory-watchdog        /out/usr/local/bin/factory-watchdog
+COPY --chmod=0755 images/bin/factory-pod-front       /out/usr/local/bin/factory-pod-front
+COPY --chmod=0755 images/bin/factory-pod-select      /out/usr/local/bin/factory-pod-select
+COPY --chmod=0755 images/bin/factory-pod-connections /out/usr/local/bin/factory-pod-connections
+COPY --chmod=0755 images/bin/factory-select          /out/usr/local/bin/factory-select
+COPY --chmod=0755 images/bin/factory-preview-mcp     /out/usr/local/bin/factory-preview-mcp
 # The shell convention for state kept in files (state_read, state_move and
 # the two-phase intents): SOURCED by the pod scripts from this one path.
-COPY --chmod=0644 images/lib/state.sh                /usr/local/lib/factory/state.sh
-COPY --chmod=0755 images/entrypoint.sh               /opt/factory/entrypoint.sh
+COPY --chmod=0644 images/lib/state.sh                /out/usr/local/lib/factory/state.sh
+COPY --chmod=0755 images/entrypoint.sh               /out/opt/factory/entrypoint.sh
+
+# ── slim: the distro and the engine's own files ──────────────────────────────────────────────────
+FROM os AS slim
+COPY --from=engine /out/ /
 
 EXPOSE 22
 ENTRYPOINT ["/opt/factory/entrypoint.sh"]
 
-# ── the default image: slim plus every Feature ───────────────────────────────────────────────────
+# ── the default image: the distro plus every Feature ───────────────────────────────────────────────────
 # The last stage is what `docker build` makes without a --target, and what the HQ pipeline
 # publishes as factory-base. Each Feature of images/features/src is installed by its own install.sh through
 # images/features/install-feature.sh, one layer each, from the build's own context (a bind mount: the
@@ -227,10 +245,10 @@ ENTRYPOINT ["/opt/factory/entrypoint.sh"]
 # `doctor` too. A Feature's `containerEnv` is an ENV below it (tests/features-default-image.test.ts
 # holds both lists to the folder). The slim stage above is what a pod that asks for only some of
 # them builds from (`hq features build`).
-FROM slim AS factory-base
+FROM os AS factory-base
 LABEL org.opencontainers.image.description="factory-base: the generic developer-container image, with Claude Code, Codex and the Antigravity CLI"
 
-# A build argument does not carry into a later stage: the machine's CA (see `slim`) is named again,
+# A build argument does not carry into a later stage: the machine's CA (see `os`) is named again,
 # so the Features' downloads in this stage trust it as well (images/features/src/*/install.sh).
 ARG NODE_EXTRA_CA_CERTS
 
@@ -267,6 +285,11 @@ RUN --mount=type=bind,source=images/features,target=/tmp/factory-features \
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/factory/browsers
 RUN --mount=type=bind,source=images/features,target=/tmp/factory-features \
     /tmp/factory-features/install-feature.sh /tmp/factory-features/src/preview-browser
+
+# The engine's own files, after every Feature: see `engine` above.
+COPY --from=engine /out/ /
+EXPOSE 22
+ENTRYPOINT ["/opt/factory/entrypoint.sh"]
 
 # The engine commit the image was built from. The release sets the label itself; `hq host images`
 # passes the commit as this argument. Last of the default image, so a new commit rebuilds nothing but this label.

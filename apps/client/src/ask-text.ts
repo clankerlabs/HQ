@@ -7,6 +7,7 @@
 const HOW = /\n\nOnly [^\n]* can (?:answer|do this)\. [^\n]*$/;
 const CHOICES = /\n\n\d+\. [^\n]*(?:\n\d+\. [^\n]*){0,2}$/;
 const INPUT = /```json\n([\s\S]*?)\n```/;
+const NEEDED = /^\*\*Permission needed:\*\* *([^\n]*)/;
 const HAND_OVER = /\n\nOpen the page and approve\. It shows you a code: [^\n]*$/;
 
 /** The shell command of a question's input, when that input is a command and at most its description. */
@@ -29,7 +30,11 @@ export function askWords(text: string): string {
   const said = text.replace(HOW, '').replace(CHOICES, '');
   const command = commandOf(said);
   // Three backticks in a command would end the block early: such an input stays as written.
-  return command === null || command.includes('```') ? said : said.replace(INPUT, () => `\`\`\`sh\n${command}\n\`\`\``);
+  if (command === null || command.includes('```')) return said.replace(NEEDED, '**Wants to use:** $1');
+  // The command stands once: the title is left out where it says the same.
+  return said
+    .replace(NEEDED, (_, title: string) => (title.trim() === command.trim() ? '**Wants to run a command:**' : `**Wants to run a command:** ${title}`))
+    .replace(INPUT, () => `\`\`\`sh\n${command}\n\`\`\``);
 }
 
 /** What an agent wants to do, in plain text, for a row with Allow and Deny on it: the command, or the question's first line. */

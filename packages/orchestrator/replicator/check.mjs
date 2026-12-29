@@ -2,7 +2,8 @@
 // The gate an exported tree passes before anything is published.
 //
 //   hq replicator check <dir> [--source <repo>] [--manifest <file>] [--target-owner <account>] [--allow-value <literal>]...
-//                             [--run [--keep-going]] [--all] [--json <file>]
+//                             [--run [--keep-going] [--checked-tree <id>]] [--write-tree <file>]
+//                             [--all] [--json <file>]
 //
 // Reads every text file the copy carries (code, tests, fixtures, docs and examples) and refuses, each
 // finding naming its rule, the file and the line, and never the text it matched:
@@ -26,10 +27,14 @@
 // `--manifest` is the manifest of the replica it was exported for, a path in the source (default: replicas/hq.json).
 // `--run` then installs the copy's lockfiles and runs every check the copy has (`runSteps`: what its own
 // `pnpm run verify` runs for the folders it carries), which must pass on the copy alone. `--keep-going`
-// runs every step and reports each red one. Plain Node, no dependency.
+// runs every step and reports each red one. `--write-tree` writes the id of the copy's git tree (every path,
+// mode and byte) once all of it passed, and `--run --checked-tree <id>` leaves the copy's own checks out when
+// the copy is that very tree: a release that checked it once does not check it again. The leak gate always
+// runs. Plain Node, no dependency.
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { checkCopy, runCopy, scanNames, summarize } from "./lib/check.mjs";
+import { treeOf } from "./lib/tree.mjs";
 
 function parseArgs(argv) {
   const value = (flag) => {
@@ -56,7 +61,12 @@ function parseArgs(argv) {
     "--json",
     "--allow-value",
     "--manifest",
+    "--write-tree",
+    "--checked-tree",
   ]);
+  const checkedTree = value("--checked-tree") || undefined;
+  if (checkedTree && !/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(checkedTree))
+    throw new Error("--checked-tree needs the id of a git tree");
   const dir = argv.find(
     (a, i) => !a.startsWith("--") && !withValue.has(argv[i - 1]),
   );
@@ -70,6 +80,8 @@ function parseArgs(argv) {
     manifest: value("--manifest"),
     targetOwner,
     allowValues,
+    writeTree: value("--write-tree"),
+    checkedTree,
   };
 }
 
@@ -110,10 +122,12 @@ if (process.argv[2] === "--names") {
     manifest,
     targetOwner,
     allowValues,
+    writeTree,
+    checkedTree,
   } = parseArgs(process.argv.slice(2));
   if (!dir)
     throw new Error(
-      "usage: hq replicator check <dir> [--source <repo>] [--manifest <file>] [--target-owner <account>] [--allow-value <literal>]... [--run [--keep-going]] [--all] [--json <file>]",
+      "usage: hq replicator check <dir> [--source <repo>] [--manifest <file>] [--target-owner <account>] [--allow-value <literal>]... [--run [--keep-going] [--checked-tree <id>]] [--write-tree <file>] [--all] [--json <file>]",
     );
   const t0 = Date.now();
   const findings = checkCopy(dir, {
@@ -173,7 +187,13 @@ if (process.argv[2] === "--names") {
       ? `check: static gate passed with ${warnings.length} warning(s)`
       : "check: static gate passed",
   );
-  if (run) {
+  // Before the checks: they install packages into the folder.
+  const tree = writeTree || checkedTree ? treeOf(dir) : undefined;
+  if (run && checkedTree && tree === checkedTree) {
+    console.log(
+      `check: this very tree (${tree}) already passed its own checks`,
+    );
+  } else if (run) {
     const red = runCopy(dir, { keepGoing });
     if (red.length) {
       console.error(`check: the copy fails its own checks: ${red.join("; ")}`);
@@ -181,4 +201,5 @@ if (process.argv[2] === "--names") {
     }
     console.log("check: the copy passes its own checks");
   }
+  if (writeTree) writeFileSync(writeTree, `${tree}\n`);
 }

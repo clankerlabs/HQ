@@ -8,14 +8,15 @@ const asks = (title: string, input: unknown, list = '1. Allow\n2. Reject') =>
   `**Permission needed:** ${title}\n\n\`\`\`json\n${JSON.stringify(input, null, 2)}\n\`\`\`\n\n${list}\n\n${HOW}`;
 
 test('askWords: a command is shown as the command, without how to type an answer', () => {
-  assert.equal(askWords(asks('npm test', { command: 'cd web &&\nnpm test -- "a b"', description: 'Run it' })), '**Permission needed:** npm test\n\n```sh\ncd web &&\nnpm test -- "a b"\n```');
+  assert.equal(askWords(asks('npm test', { command: 'cd web &&\nnpm test -- "a b"', description: 'Run it' })), '**Wants to run a command:** npm test\n\n```sh\ncd web &&\nnpm test -- "a b"\n```');
 });
 
 test('askWords: an input that is more than a command stays whole', () => {
   const more = { command: 'npm test', timeout: 5 };
   assert.ok(askWords(asks('npm test', more)).includes(JSON.stringify(more, null, 2)));
   const cut = '**Permission needed:** x\n\n```json\n{ "command": "npm te…\n```';
-  assert.equal(askWords(cut), cut);
+  assert.equal(askWords(cut), cut.replace('Permission needed:', 'Wants to use:'));
+  assert.equal(askWords(asks('npm test', { command: 'npm test' })), '**Wants to run a command:**\n\n```sh\nnpm test\n```', 'said once');
   const ticks = asks('x', { command: 'echo "```"' });
   assert.ok(askWords(ticks).includes('```json'));
 });
@@ -24,7 +25,7 @@ test('askWords: a long list of answers stays, and so do a list and words that ar
   const four = '1. Allow\n2. Always\n3. Reject\n4. Reject and stop';
   assert.ok(askWords(asks('x', { a: 1 }, four)).includes('4. Reject and stop'));
   const inside = `**Permission needed:** x\n\n1. rm this\n\nOnly bob can answer. No.\n\nand more`;
-  assert.equal(askWords(inside), inside);
+  assert.equal(askWords(inside), inside.replace('Permission needed:', 'Wants to use:'));
 });
 
 test('askSubject: the command, or what the first line says', () => {

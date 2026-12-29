@@ -65,6 +65,7 @@
           values: %%replicaValues%%
           tag: ${{ inputs.tag || github.ref_name }}
           dry-run: ${{ inputs.dry_run || 'false' }}
+          checked-tree: ${{ inputs.checked_tree }}
           stage: %%stage%%
           config: .default-branch/orchestrator.config.ts
           state-token: ${{ secrets.%%stateSecret%% }}

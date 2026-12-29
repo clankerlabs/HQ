@@ -131,14 +131,6 @@ export function agentName(id: string, { name = (x) => x, me = null }: AgentNameO
   return `${owner === me ? 'Your' : `${owner}'s`} ${name(id)}`;
 }
 
-/** The one sentence at the top: how the period went. */
-export function headline(o: Pick<Overview, 'totals'> | null | undefined): string {
-  const t = o && o.totals;
-  if (!t || !t.runs) return 'No agent work in this period yet.';
-  if (t.done === t.runs) return t.runs === 1 ? '1 task finished.' : `All ${t.runs} tasks finished.`;
-  return `${t.done} of ${plural(t.runs, 'task')} finished.`;
-}
-
 /**
  * The figures, in the order a person reads them. Each says only what the data
  * can back: tokens appear only when a run reported them ("unknown" is never

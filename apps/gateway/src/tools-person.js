@@ -7,7 +7,7 @@
 //   GET  /tools/open/mcp/approve/:id?sessionId&grantId, GET /tools/open/org/:org/connections/:id
 //                                                    public: the two pages of the server that people are handed a
 //                                                    link to. Its route sends them here, and they go on to the app
-//   POST /tools/callback {query}                     {connected, integration, connection}
+//   POST /tools/callback {query}                     {ended: "connected" | "cancelled" | "failed", integration, connection}
 //   GET  /tools/approvals/:id?sessionId&grantId      {status: "pending", ...} | {status: "answered" | "unavailable"}
 //   POST /tools/approvals/:id?sessionId&grantId      {action, content?, remember?}: {status}
 //   GET, POST /tools/runs/:run                       the same, for a scheduled run that asks first
@@ -80,7 +80,8 @@ function answerTo(session, path, b) {
 
 /**
  * The service's answer, taken there for the person who came back with it: the server holds whose sign-in it was, so
- * someone else's link connects nothing. `connected` false: the service refused, and the same connection can be tried again.
+ * someone else's link connects nothing. `ended`: connected, cancelled (the person said no there) or failed. After the last
+ * two the same connection can be tried again.
  */
 async function finishSignIn({ session, s, body: { query }, integration }) {
   if (typeof query !== "string" || query.length > MAX_QUERY) return fail(400, "bad_callback", "`query` is what the service sent the browser back with");
@@ -89,8 +90,9 @@ async function finishSignIn({ session, s, body: { query }, integration }) {
   if (!of.ok || !ID_RE.test(of.data?.connection ?? "") || !ID_RE.test(of.data?.organizationSlug ?? "")) return fail(410, "sign_in_over", "that sign-in is over: start again");
   const { connection, organizationSlug } = of.data;
   const done = await session.call(`/api/organizations/${organizationSlug}/connections/${connection}/oauth/complete`, { body: { callbackUrl } });
-  console.log(JSON.stringify({ tools: "account", login: session.login, outcome: done.ok ? "connected" : `refused:${done.status}` }));
-  return json({ connected: done.ok, integration, connection });
+  const ended = done.ok ? "connected" : new URLSearchParams(query).get("error") === "access_denied" ? "cancelled" : "failed";
+  console.log(JSON.stringify({ tools: "account", login: session.login, outcome: done.ok || ended === "cancelled" ? ended : `refused:${done.status}` }));
+  return json({ ended, integration, connection });
 }
 
 // ---- the routes ---------------------------------------------------------------------------

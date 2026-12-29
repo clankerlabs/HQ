@@ -516,7 +516,8 @@ describe("fleet/read.ts", () => {
     };
     const gateway = {
       host: `gateway.${host.dns.zones[0]}`,
-      imageTag: "v3.12.0",
+      imageTag: "v3.13.0",
+      defaultManagers: ["alice"],
     };
     const tools = { host: `tools.${host.dns.zones[0]}` };
     const read = async (gateway: object) =>

@@ -219,7 +219,7 @@ test('the form is checked before anything is sent: a missing field is said, noth
   const r = await t.flow.submit();
   assert.equal(r.ok, false);
   assert.equal(t.log.runs.length, 0);
-  assert.match(t.flow.snapshot().error ?? '', /url is required/);
+  assert.match(t.flow.snapshot().error ?? '', /Fill in url/);
   assert.equal(t.flow.snapshot().state, 'ready');
 });
 

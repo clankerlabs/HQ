@@ -152,7 +152,7 @@ test('a refusal is a failure with a sentence for the person, and Retry keeps the
   const r = rig();
   r.board.refuse = 1;
   assert.equal(await r.outbox.send({ channel: 'team', text: 'x' }), null);
-  assert.deepEqual(r.state.pending.map((p: PendingPost) => [p.state, p.failed]), [['failed', "You don't have access to that. Ask whoever runs your team."]]);
+  assert.deepEqual(r.state.pending.map((p: PendingPost) => [p.state, p.failed]), [['failed', "You don’t have access to that. Ask a teammate who does."]]);
   assert.equal(r.board.posts, 0);
   const m = must(await r.outbox.retry('app-1'));
   assert.equal(m.id, 'app-1');

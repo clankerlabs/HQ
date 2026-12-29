@@ -75,7 +75,7 @@ describe("images/bin/factory-acp", () => {
       "utf8",
     );
     expect(dockerfile).toMatch(
-      /^COPY --chmod=0755 images\/bin\/factory-acp\s+\/usr\/local\/bin\/factory-acp\s*$/m,
+      /^COPY --chmod=0755 images\/bin\/factory-acp\s+\/out\/usr\/local\/bin\/factory-acp\s*$/m,
     );
     expect(fs.statSync(SCRIPT).mode & 0o111).not.toBe(0);
   });

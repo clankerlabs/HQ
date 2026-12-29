@@ -1138,7 +1138,7 @@ const ROUTES = [
   "GET    /tools/runs/:run             the same for a run of a schedule of mine that asks first, and POST answers it",
   "GET    /tools/agents                 the apps my agents may use there: {limited, apps: [{id, name, on, ready}], others: [{id, name, lastAt}]};  POST {apps: [id] | null} holds them to some, or to none in particular;  DELETE /tools/agents/:id ends another sign-in of mine",
   "GET    /tools/webhooks/:app/:id      what is left to do at a service for a webhook that is made by hand there; POST says it was done, DELETE turns it off, POST .../removed says it is gone there too",
-  "POST   /tools/callback              {query}: the end of a sign-in to an app's own service, {connected, app, integration, connection} (the browser arrives at GET /tools/callback and goes on to the app)",
+  "POST   /tools/callback              {query}: the end of a sign-in to an app's own service, {ended: connected | cancelled | failed, integration, connection} (the browser arrives at GET /tools/callback and goes on to the app)",
   "GET    /connect/:name/client.json    public: the OAuth client metadata document whose URL is this server's client id at the service",
   "GET    /connect/:name/callback?code=&state=&iss=   the service sends the browser back here; 302 on to the app's own /connect/:name/callback, which has the person's session (this hop reads and takes nothing)",
   "POST   /connect/:name/callback       {code, state, error?, iss?}  the app finishing a connection as the signed-in person: {location} = the app's /settings?connected= or ?connect_error=; a state some other person started is spent and refused (connect_error=state)",

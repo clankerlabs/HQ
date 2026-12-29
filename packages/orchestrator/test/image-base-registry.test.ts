@@ -92,7 +92,7 @@ describe("the Dockerfiles: one pinned base, from a registry the build names", ()
       // No FROM names an image any other way (a stage name is not an image).
       for (const line of text.split("\n").filter((l) => /^FROM /.test(l)))
         expect(line).toMatch(
-          /^(FROM scratch AS egress|FROM slim AS factory-base|FROM \$\{BASE_REGISTRY\}\/node:22-bookworm-slim@sha256:[0-9a-f]{64}( AS [a-z]+)?)$/,
+          /^(FROM scratch AS egress|FROM os AS (?:engine|slim|factory-base)|FROM \$\{BASE_REGISTRY\}\/node:22-bookworm-slim@sha256:[0-9a-f]{64}( AS [a-z]+)?)$/,
         );
     }
     expect(digests.size).toBe(1);

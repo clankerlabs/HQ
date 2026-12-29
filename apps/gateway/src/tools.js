@@ -64,6 +64,9 @@ export function toolsSettings(env) {
   };
 }
 
+/** Is `url` the tools server that runs beside this gateway? */
+export const isHosted = (env, url) => toolsSettings(env)?.origin === new URL(url).origin;
+
 const json = (data, status = 200, headers = {}) =>
   new Response(JSON.stringify(data) + "\n", { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers } });
 const fail = (status, code, detail) => json({ error: detail, code, detail }, status);
@@ -230,7 +233,9 @@ CREATE TABLE IF NOT EXISTS tools_people (
 const checkEvery = (env) => Number(env.GATEWAY_TOOLS_CHECK_MS) || 60 * 60_000;
 /** How long a person is given to arrive there with their ID token. */
 const SETTLE_MS = 15_000;
-const isManager = (env, login) => parseManagers(env.GATEWAY_DEFAULT_MANAGERS).logins.includes(login);
+/** The logins that manage this gateway, and so the tools server beside it. */
+export const managersOf = (env) => parseManagers(env.GATEWAY_DEFAULT_MANAGERS).logins;
+const isManager = (env, login) => managersOf(env).includes(login);
 /** After a removal the tools server did not take. */
 const retryAfter = (env) => Math.min(5 * 60_000, checkEvery(env));
 
@@ -246,6 +251,11 @@ export function toolsEnter(env, rows, a, now) {
     now + (isManager(env, a.login) ? Math.min(SETTLE_MS, checkEvery(env)) : checkEvery(env)),
   );
   return row;
+}
+
+/** This gateway started, and who manages it may have changed: a manager who is in there already is looked at now, not at the usual time. */
+export function toolsStarted(env, rows) {
+  for (const login of managersOf(env)) rows("UPDATE tools_people SET check_at = 0 WHERE inside = 1 AND login = ?", login);
 }
 
 /** When the Auth object's alarm must next look (null: nobody is in). */

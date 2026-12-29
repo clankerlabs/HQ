@@ -219,6 +219,14 @@ test('sign in to two gateways, post on each, read both: each gateway saw its own
   }
 });
 
+test('"Use another account" has GitHub ask which one; an ordinary sign-in does not', async () => {
+  const asked = async (path: string) => new URL(locationOf(await browser().send(path))).searchParams;
+  assert.equal((await asked('/auth/github/start?next=%2F&account=other')).get('prompt'), 'select_account');
+  const plain = await asked('/auth/github/start?next=%2F');
+  assert.equal(plain.get('prompt'), null);
+  assert.equal(plain.get('for'), A, 'the rest of the address is kept');
+});
+
 test('a token for A is never in a request to B, whatever the browser sends', async () => {
   const b = browser();
   await b.signIn(HOME);

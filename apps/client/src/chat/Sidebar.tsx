@@ -9,7 +9,7 @@
 // board, and what a board is.
 
 import { useState, type ReactNode } from 'react';
-import { useLocation } from 'wouter';
+import { useLocation, useSearch } from 'wouter';
 import { ChevronRight, Hash, Plus, Search, Settings } from 'lucide-react';
 
 import { Button } from '@clankerlabs/common/ui';
@@ -17,11 +17,13 @@ import { Input } from '@clankerlabs/common/ui';
 import { cn } from '@clankerlabs/common/ui';
 import * as store from '@/chat-store.ts';
 import { boardPath, parseBoardPath, plural } from '@/view.ts';
-import { APP_NAME, CHAT } from '@/copy.ts';
+import { APP_NAME, CHAT, SETTINGS } from '@/copy.ts';
 import { useApp } from '@/app/AppContext.tsx';
 import { TabBar } from '@/app/Tabs.tsx';
 import { BoardMenu } from './BoardMenu.tsx';
 import { FirstRun } from './FirstRun.tsx';
+import { FirstSteps } from './FirstSteps.tsx';
+import { AskBox, Recent } from './Home.tsx';
 import { useChat } from './ChatProvider.tsx';
 import { Dot, Who } from './Identity.tsx';
 
@@ -91,7 +93,7 @@ function Row({ testID, avatar, title, sub, unread = 0, hot = 0, active, muted, o
         <span className={cn('truncate text-[15px]', bold ? 'font-semibold text-foreground' : muted ? 'text-muted-foreground' : 'text-foreground', active && 'text-primary')}>{title}</span>
         {sub || hot > 0 || unread > 0 || extra ? (
           <span className="flex items-center gap-2">
-            <span className={cn('truncate text-[13px]', bold ? 'text-body' : 'text-muted-foreground')}>{sub}</span>
+            {sub ? <span className={cn('truncate text-[13px]', bold ? 'text-body' : 'text-muted-foreground')}>{sub}</span> : null}
             {extra}
             {hot > 0 ? <Count n={hot} hot testID={`${testID}-hot`} /> : unread > 0 ? <Count n={unread} testID={`${testID}-unread`} /> : null}
           </span>
@@ -106,8 +108,8 @@ function Glyph({ children }: { children?: ReactNode }) {
 }
 
 export function Sidebar({ full }: { full?: boolean }) {
-  const { navigate } = useApp();
-  const { state, sidebar: sb, me, board, agentsHere, live, setCreating } = useChat();
+  const { navigate, settings } = useApp();
+  const { state, sidebar: sb, board, agentsHere, live, setCreating } = useChat();
   const [browsing, setBrowsing] = useState(false);
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
@@ -119,10 +121,14 @@ export function Sidebar({ full }: { full?: boolean }) {
     if (board) navigate(boardPath(board, { page: 'search', q: query.trim() }));
   };
   const [path] = useLocation(); // re-renders on navigation, so the selected row follows
+  const thread = new URLSearchParams(useSearch()).get('thread');
   const at = parseBoardPath(path);
   const open = at && at.board === board ? at.channel : null;
   // A board with nothing on it: on a phone Home says what to do first (a wide screen says it where the channel would be).
   const firstRun = full && !q && !sb.channels.length && !sb.agentChannels.length;
+
+  // The first steps (FirstSteps.tsx) say how to get an agent: an empty list under them would only say it again.
+  const starting = !q && !!settings && !settings.firstSteps && !sb.myAgents.length && !sb.agentChannels.length;
 
   return (
     <div className={cn('flex h-full min-h-0 flex-col bg-sidebar', full ? 'w-full' : 'w-[320px] shrink-0 border-r')} data-testid="sidebar">
@@ -133,16 +139,18 @@ export function Sidebar({ full }: { full?: boolean }) {
           </button>
           <span className="ml-auto flex min-w-0 items-center">
             <BoardMenu />
+            <button type="button" onClick={() => navigate('/settings')} aria-label={CHAT.settings} title={CHAT.settings} aria-current={path === '/settings' ? 'page' : undefined} data-testid="open-settings" className={cn('-mr-3 flex size-11 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground', path === '/settings' && 'text-primary')}>
+              <Settings className="size-5" />
+            </button>
           </span>
         </div>
-        <div className="label flex items-center gap-2 text-muted-foreground">
-          <Dot status={live.live ? 'active' : 'away'} />
-          <span className="truncate" data-testid="sidebar-live">{live.live ? 'Live' : 'Connecting'}</span>
-          <button type="button" onClick={() => navigate('/settings')} aria-label={CHAT.settings} title={CHAT.settings} aria-current={path === '/settings' ? 'page' : undefined} data-testid="open-settings" className={cn('ml-auto -mr-2 flex min-h-11 min-w-0 items-center gap-2 px-2 normal-case tracking-normal hover:text-foreground', path === '/settings' && 'text-primary')}>
-            <span className="truncate">{me ? `@${me}` : CHAT.settings}</span>
-            <Settings className="size-4 shrink-0" />
-          </button>
-        </div>
+        {/* Said only when it is not so: a page that works needs no word for it. */}
+        {live.live ? null : (
+          <p className="label flex items-center gap-2 text-muted-foreground" role="status" data-testid="sidebar-offline">
+            <Dot status="away" />
+            {SETTINGS.statusOff}
+          </p>
+        )}
         <form
           className="relative"
           onSubmit={(e) => {
@@ -163,9 +171,11 @@ export function Sidebar({ full }: { full?: boolean }) {
             <span className="truncate">{CHAT.searchAll(query.trim())}</span>
           </button>
         ) : null}
+        {agentsHere && !q ? <FirstSteps /> : null}
+        {agentsHere && !q ? <Recent open={thread} /> : null}
 
         {/* The agents answer on the team's own board: only there are Your agents. */}
-        {agentsHere ? (
+        {agentsHere && !starting ? (
         <Section label={CHAT.myPod} testID="sec-pod">
           {sb.myAgents.length ? (
             sb.myAgents.filter((g) => match(g.id) || match(store.nameOf(state, g.id))).map((g) => {
@@ -235,8 +245,9 @@ export function Sidebar({ full }: { full?: boolean }) {
           ))}
           {!sb.channels.length && !q && !firstRun ? <p className="px-4 py-1 text-[13px] text-muted-foreground">{CHAT.noChannels}</p> : null}
         </Section>
-        {firstRun ? <FirstRun className="h-auto flex-none py-6" /> : null}
+        {firstRun ? <FirstRun beside className="h-auto flex-none py-6" /> : null}
       </nav>
+      {full && agentsHere && !q ? <AskBox /> : null}
       {full ? null : <TabBar />}
     </div>
   );

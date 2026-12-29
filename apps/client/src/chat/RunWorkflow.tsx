@@ -3,7 +3,7 @@
 // the team has an integration (GET /connect); with more than one, the sheet asks where first. The
 // sheet (a dialog on a wide screen, a drawer on a phone) then
 //   - sends a person who has not connected (or whose consent no longer allows
-//     running) to Settings, under Integrations, where its one card is, and
+//     running) to Settings, under Apps, where its one card is, and
 //   - otherwise lists their workflows, asks for the input the chosen one
 //     takes and runs it.  gateway starts it with MY connection and posts the
 //     "Started …" message on the board, as me, in this
@@ -92,8 +92,8 @@ function ConnectPrompt({ need, service, onClose }: { need: ConnectNeed; service:
   const reconnect = need === 'reconnect';
   return (
     <div className="flex flex-col gap-3" data-testid="run-connect">
-      <p className="text-sm font-medium">{reconnect ? RUN.reconnectTitle : RUN.connectTitle(service)}</p>
-      <p className="text-sm text-subtle-foreground">{reconnect ? RUN.reconnectBody : RUN.connectBody(service)}</p>
+      <p className="text-sm font-medium">{reconnect ? RUN.reconnectTitle : RUN.connectTitle}</p>
+      <p className="text-sm text-subtle-foreground">{reconnect ? RUN.reconnectBody : RUN.connectBody}</p>
       <Button asChild className="self-start">
         <a
           href="/settings"
@@ -261,7 +261,7 @@ export function RunSheet({ open, onOpenChange, channel, threadRoot, offered }: S
   const [where, setWhere] = useState(offered[0].name);
   const at = offered.find((r) => r.name === where) ?? offered[0];
   return (
-    <ResponsiveSheet form open={open} onOpenChange={onOpenChange} title={offered.length > 1 ? RUN.titleAny : RUN.title(at.label)} description={RUN.intro}>
+    <ResponsiveSheet form open={open} onOpenChange={onOpenChange} title={RUN.title} description={RUN.intro}>
       {offered.length > 1 ? (
         <div className="mb-4 flex flex-col gap-1.5">
           <Label htmlFor="run-where">{RUN.where}</Label>
@@ -283,7 +283,7 @@ export function RunWorkflow({ channel, threadRoot, testID = 'composer' }: { chan
   const offered = useOffered(api);
   const [open, setOpen] = useState(false);
   if (!offered) return null;
-  const label = offered.length > 1 ? RUN.actionAny : RUN.action(offered[0].label);
+  const label = RUN.action;
   const button = (
     <Button
       type="button"

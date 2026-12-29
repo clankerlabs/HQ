@@ -56,6 +56,8 @@ state:
 %%?gateway%%gateway:
 %%?gateway%%  host: gateway.localhost
 %%?gateway%%  imageTag: %%gatewayTag%%
+%%?managers%%  # Who may connect apps for the team, and change who may do what on the board.
+%%?managers%%  defaultManagers: [%%managers%%]
 %%?gateway%%  app:
 %%?gateway%%    # The web app people sign in through, served by this host (app.localhost).
 %%?gateway%%    serve: host

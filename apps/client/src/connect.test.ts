@@ -22,7 +22,7 @@ function failing(search: string): Extract<Notice, { kind: 'error' }> {
   return n;
 }
 /** A row the way the server lists it, with what a test leaves out filled in the way `rowsOf` does. */
-const make = (over: Partial<Row> & Pick<Row, 'name' | 'label' | 'connected'>): Row => ({ service: 'A', host: null, purpose: 'agents', access: null, login: null, since: null, account: null, workspaces: null, manageUrl: null, apps: false, ...over });
+const make = (over: Partial<Row> & Pick<Row, 'name' | 'label' | 'connected'>): Row => ({ service: 'A', host: null, purpose: 'agents', access: null, login: null, since: null, account: null, workspaces: null, manageUrl: null, hosted: false, ...over });
 // The sentences by the code a service came back with.
 const ERRORS_BY_CODE: Readonly<Record<string, string | undefined>> = CONNECT.errors;
 
@@ -35,8 +35,8 @@ const ACME = {
 test('the rows: label from the data (the name when it has none), a connected row keeps login, since, account, workspaces and the manage link; junk is dropped', () => {
   const rows = rowsOf({
     servers: [
-      { name: 'clanker', label: 'Workspace', service: 'Workspace', purpose: 'agents', connected: true, login: 'ada', since: '2026-11-06T10:00:00Z', ...ACME, apps: true },
-      { name: 'other', service: 'Other', purpose: 'app', connected: false, login: 'left-over', since: 123, ...ACME, apps: true },
+      { name: 'clanker', label: 'Workspace', service: 'Workspace', purpose: 'agents', connected: true, login: 'ada', since: '2026-11-06T10:00:00Z', ...ACME, hosted: true },
+      { name: 'other', service: 'Other', purpose: 'app', connected: false, login: 'left-over', since: 123, ...ACME, hosted: true },
       { name: '', label: 'nameless', service: 'x', purpose: 'app' },
       { name: 'of-nothing', purpose: 'app' },
       { name: 'for-nothing', service: 'x' },
@@ -46,8 +46,8 @@ test('the rows: label from the data (the name when it has none), a connected row
     ],
   });
   assert.deepEqual(rows, [
-    { name: 'clanker', label: 'Workspace', service: 'Workspace', host: null, purpose: 'agents', access: null, connected: true, login: 'ada', since: '2026-11-06T10:00:00Z', ...ACME, apps: true },
-    { name: 'other', label: 'other', service: 'Other', host: null, purpose: 'app', access: null, connected: false, login: null, since: null, account: null, workspaces: null, manageUrl: null, apps: false },
+    { name: 'clanker', label: 'Workspace', service: 'Workspace', host: null, purpose: 'agents', access: null, connected: true, login: 'ada', since: '2026-11-06T10:00:00Z', ...ACME, hosted: true },
+    { name: 'other', label: 'other', service: 'Other', host: null, purpose: 'app', access: null, connected: false, login: null, since: null, account: null, workspaces: null, manageUrl: null, hosted: true },
   ]);
   assert.deepEqual(rowsOf(null), [], 'no answer (a server without the feature) is no rows');
   assert.deepEqual(rowsOf({}), []);
@@ -96,7 +96,7 @@ test('what the URL says after the consent page: the hint says your agents pick i
   assert.equal(noticeOf(''), null);
   assert.equal(noticeOf('?x=1'), null);
   const ok = must(noticeOf('?connected=clanker'));
-  assert.deepEqual(ok, { kind: 'connected', name: 'clanker', text: 'Your agents pick this up in a few seconds.' });
+  assert.deepEqual(ok, { kind: 'connected', name: 'clanker', text: 'Done. Your agents can use it in a few seconds.' });
   assert.ok(!/provision/i.test(ok.text + Object.values(CONNECT.confirmBody).join(' ')), 'no pod verb to run');
   const denied = failing('?connect_error=denied');
   assert.equal(denied.code, 'denied');
@@ -115,7 +115,7 @@ test('what the URL says after the consent page: the hint says your agents pick i
   for (const code of ['discovery', 'unsupported']) assert.equal(failing(`?connect_error=${code}`).text, ERRORS_BY_CODE[code], `${code} is worded`);
   const odd = failing('?connect_error=issuer_5xx');
   assert.equal(odd.text, 'The connection did not complete. Try again.', 'an unknown code is one friendly line, never the code');
-  for (const text of [ok.text, denied.text, odd.text, ...Object.values(CONNECT.errors), CONNECT.intro, ...Object.values(CONNECT.confirmBody), CONNECT.manage, CONNECT.noCovers, ...Object.values(CONNECT.allow)]) {
+  for (const text of [ok.text, denied.text, odd.text, ...Object.values(CONNECT.errors), ...Object.values(CONNECT.confirmBody), CONNECT.manage, CONNECT.noCovers, ...Object.values(CONNECT.allow)]) {
     assert.ok(!/github|oauth|better.?auth/i.test(text), `plain words: ${text}`);
   }
 });
@@ -142,7 +142,7 @@ test('the rows of one service are ONE card: agents first, then the app; one stat
   assert.equal(svc.connected, false);
   assert.deepEqual(svc.missing.map((r) => r.name), ['service-app']);
   assert.equal(svc.lead?.name, 'service', 'the account is read from the agents row');
-  assert.equal(cardStatus(svc), 'Still to allow: using its apps and workflows here.', 'what is missing is said');
+  assert.equal(cardStatus(svc), 'Still to allow: using its automations here.', 'what is missing is said');
   assert.equal(cardStatus(plain), CONNECT.notConnected);
   assert.equal(plain.some, false);
   const both = nth(cardsOf(rowsOf({ servers: [nth(POD_KEY.servers, 0), { ...nth(POD_KEY.servers, 1), connected: true }] })), 0);
@@ -161,8 +161,8 @@ test('the Agents screen\'s line: one per service whose agents\' approval is not 
   assert.deepEqual(agentsNeedOf(rows).map((n) => [n.title, n.named]), [['Workspace', true]]);
   assert.deepEqual(agentsNeedOf(rowsOf({ servers: [{ name: 'a', label: 'a', service: 'a', purpose: 'agents', connected: false }] })).map((n) => [n.title, n.named]), [[CONNECT.unnamed, false]]);
   assert.deepEqual(agentsNeedOf([]), []);
-  assert.equal(CONNECT.agentsNeed('Workspace'), 'Your agents cannot use Workspace yet. Allow it in Settings, under Integrations.');
-  assert.equal(CONNECT.agentsNeed(null), 'Your agents cannot use it yet. Allow it in Settings, under Integrations.');
+  assert.equal(CONNECT.agentsNeed('Workspace'), 'Your agents cannot use Workspace yet. Allow it in Settings, under Connectors.');
+  assert.equal(CONNECT.agentsNeed(null), 'Your agents cannot use it yet. Allow it in Settings, under Connectors.');
 });
 
 // ---- the chain: one Connect, every approval ----------------------------------------
@@ -260,7 +260,7 @@ test('every card has a title that is a display name, never a server id; the note
     assert.ok(card.title && card.title.trim(), 'a title');
     assert.ok(!card.rows.some((r) => r.name === card.title), `"${card.title}" is a server id`);
   }
-  assert.equal(CONNECT.title, 'Integrations');
+  assert.equal(CONNECT.title, 'Connectors');
   assert.deepEqual(Object.keys(CONNECT.note), ['agents', 'app']);
   // The refusal is worded by the title, or plainly when the card has none.
   assert.equal(refusalOf(nth(cards, 0)), 'Your team does not have Acme Agents access yet. Request it from agents.example.');

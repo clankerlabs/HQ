@@ -28,12 +28,14 @@ export const setupUrl = () => (docsPage('quickstart'));
 
 interface Props {
   className?: string;
+  /** The list of agents stands above it and says that none is there. */
+  beside?: boolean;
 }
 
-export function FirstRun({ className }: Props) {
+export function FirstRun({ className, beside }: Props) {
   const { sidebar: sb, agentsHere, setCreating } = useChat();
   const agent = agentsHere && sb.myAgents.length ? sb.myAgents[0] : null;
-  const noAgent = agentsHere && !agent;
+  const noAgent = !beside && agentsHere && !agent;
   const link = setupUrl();
   return (
     <StatePanel

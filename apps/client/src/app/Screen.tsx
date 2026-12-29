@@ -98,15 +98,6 @@ export function Section({ title, children, testID }: { title: ReactNode; childre
   );
 }
 
-export function KeyValue({ k, v, tone, testID }: { k: ReactNode; v: ReactNode; tone?: string; testID?: string }) {
-  return (
-    <div className="flex items-baseline justify-between gap-4" data-testid={testID}>
-      <span className="label text-muted-foreground">{k}</span>
-      <span className={cn('truncate font-mono text-xs', tone)}>{v}</span>
-    </div>
-  );
-}
-
 /** What stands where a read's data would be, until there is some: loading, or why not with a way to try again. */
 export function Unread({ read, testID }: { read: ReadSnapshot<unknown> & { again: () => void }; testID?: string }) {
   if (read.state !== 'failed' && read.state !== 'missing') return <StatePanel busy title={CHAT.loading} testID={testID} />;

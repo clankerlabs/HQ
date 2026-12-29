@@ -121,6 +121,8 @@ export interface InitHostOptions {
   tailnet?: string | undefined;
   /** The gateway image's exact release tag. Default: the release this engine is. */
   gatewayTag?: string | undefined;
+  /** The logins that manage the gateway: they connect the team's apps and hold its board. */
+  managers?: readonly string[] | undefined;
   /** The registry namespace the host's images come from (`ghcr.io/acme`). Default: this replica's, with a next step to replace it. */
   imageNamespace?: string | undefined;
   /** The GitHub repository whose `images.yml` signs the images (`acme/hq`). Required with `imageNamespace`; default: this replica's. */
@@ -294,6 +296,8 @@ export function initHost(opts: InitHostOptions): InitHostResult {
     errors.push(
       `--tailnet \`${opts.tailnet}\` is not a tailnet's DNS name (\`tail1234.ts.net\`; the admin console's DNS page shows it)`,
     );
+  if (opts.managers?.length && !opts.gateway)
+    errors.push("--managers belongs to --gateway");
   if (opts.gatewayTag !== undefined && !opts.gateway)
     errors.push("--gateway-tag belongs to --gateway");
   if (
@@ -375,6 +379,7 @@ export function initHost(opts: InitHostOptions): InitHostResult {
       imageSigner: opts.imageSigner ?? REPLICA_IMAGE_SIGNER,
       privateImages: opts.privateImages ? "1" : undefined,
       gatewayTag: opts.gatewayTag ?? `v${ENGINE_VERSION}`,
+      managers: opts.managers?.length ? opts.managers.join(", ") : undefined,
       port:
         opts.port !== undefined && opts.port !== "80" ? opts.port : undefined,
       // A host that terminates its own TLS has no edge account to publish the
@@ -446,6 +451,10 @@ function nextSteps(
   if (spec.dns.provider === "manual")
     next.push(
       `create one wildcard record, \`*.${spec.dns.zones[0]}\`, pointing at the server (\`host up\` prints the exact record)`,
+    );
+  if (spec.gateway && !spec.gateway.defaultManagers)
+    next.push(
+      `name who may connect the team's apps: \`gateway.defaultManagers: [<GitHub login>]\` in hosts/${spec.id}.yml (\`--managers\` writes it)`,
     );
   next.push(
     `preview it: \`hq plan host ${spec.id}\` (nothing is changed)`,

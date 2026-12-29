@@ -1,15 +1,40 @@
-// src/app/AppInstalled.tsx -- the way back from GitHub once the team's app (TeamApp.tsx) was given its repositories.
+// src/app/AppInstalled.tsx -- the way back from GitHub once the team's app (TeamApp.tsx) was given its projects.
 
-import { useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearch } from 'wouter';
 
+import { StatePanel } from '@clankerlabs/common/ui';
+import { CONNECTORS } from '@/copy.ts';
 import { useApp } from './AppContext.tsx';
+import { accountPath, remember } from './connecting-store.ts';
+import { messageOf } from './hooks.ts';
 
-/** `/account/installed?state=<integration>/<connection>`: it has its repositories, and the person goes on to sign in. */
+/**
+ * `/account/installed?state=<integration>/<connection>&setup_action=...`: that is kept, and the person goes on to the next
+ * step. `setup_action=request`: they may not give it projects there, so an owner was asked, and the step stays open.
+ */
 export function AppInstalled() {
-  const { navigate } = useApp();
-  const at = /^([\w-]+)\/([\w.~-]+)$/.exec(new URLSearchParams(useSearch()).get('state') ?? '');
-  const to = at ? `/account/${at[1]}/${at[2]}` : '/settings';
-  useEffect(() => navigate(to, { replace: true }), [navigate, to]);
-  return null;
+  const { api, navigate } = useApp();
+  const q = new URLSearchParams(useSearch());
+  const [, integration = '', connection = ''] = /^([\w-]+)\/([\w.~-]+)$/.exec(q.get('state') ?? '') ?? [];
+  const requested = q.get('setup_action') === 'request';
+  const taken = useRef(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (taken.current) return;
+    taken.current = true;
+    if (!connection) return navigate('/settings', { replace: true });
+    const on = () => navigate(accountPath(integration, connection), { replace: true });
+    if (requested) {
+      remember(connection, { requested: true });
+      return on();
+    }
+    api.appInstalled(integration, connection).then(() => {
+      remember(connection, { go: 'sign-in', requested: false });
+      on();
+    }, (e: unknown) => setError(messageOf(e)));
+    return undefined;
+  }, [api, connection, integration, navigate, requested]);
+  if (error === null) return <StatePanel busy title={CONNECTORS.saving} testID="app-installed" />;
+  return <StatePanel tone="error" title={error} testID="app-installed-failed" actions={[{ label: CONNECTORS.goBack, onPress: () => navigate(accountPath(integration, connection), { replace: true }) }]} />;
 }

@@ -184,6 +184,7 @@ test('what stays on the workspace: its state and feed, agents, the numbers, and 
   await api.state('ws');
   await api.events('ws', 7, 25000);
   await api.agentLog('ws', 'ada.pod', 4);
+  await api.repoRemove('ws', 'old app');
   await api.overview('ws', { days: 30, tz: 120 });
   await api.activity('ws', 9, 50, 'head');
   await api.agentLogin('ws', 'ada', '17', 'code#1');
@@ -191,6 +192,7 @@ test('what stays on the workspace: its state and feed, agents, the numbers, and 
     ['GET', '/w/ws'],
     ['GET', '/w/ws/events?since=7&wait=25000'],
     ['GET', '/w/ws/agents/ada.pod/log?after=4'],
+    ['DELETE', '/w/ws/repos/old%20app'],
     ['GET', '/w/ws/overview?days=30&tz=120'],
     ['GET', '/w/ws/activity?limit=50&before=9&types=head'],
     ['POST', '/w/ws/agents/ada/login'],

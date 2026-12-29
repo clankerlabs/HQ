@@ -225,6 +225,11 @@ export function hostInitOptions(
     gateway: flags.gateway === true,
     tailnet: str("tailnet"),
     gatewayTag: str("gateway-tag"),
+    // `setup host` writes the fleet file too: the first person it is for manages it.
+    managers:
+      flags.gateway === true && flags.managers === undefined
+        ? commaList(flags.users).slice(0, 1)
+        : commaList(flags.managers),
     imageNamespace: own?.namespace ?? str("image-namespace"),
     imageSigner: own?.signer ?? str("image-signer"),
     privateImages: own !== undefined || flags["private-images"] === true,

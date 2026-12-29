@@ -1,8 +1,11 @@
 // The gate refuses each planted violation, naming its rule, and accepts a clean copy (break-then-fix).
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -360,5 +363,57 @@ test("--run refuses a copy that lacks a part it is meant to check", () => {
     assert.throws(() => runSteps(dir), /the copy has no apps\/hqrepo/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("--checked-tree leaves the copy's own checks out for that very tree and no other, never the gate", () => {
+  const dir = copy({ ".gitignore": "ignored\n", ignored: "still counted\n" });
+  const out = path.join(mkdtempSync(path.join(os.tmpdir(), "cn-tree-")), "id");
+  const cli = (...args: string[]) => {
+    const r = spawnSync(
+      process.execPath,
+      [
+        path.resolve(__dirname, "../../replicator/check.mjs"),
+        dir,
+        "--source",
+        SOURCE,
+        ...args,
+      ],
+      { encoding: "utf8" },
+    );
+    return { status: r.status, text: r.stdout + r.stderr };
+  };
+  try {
+    expect(cli("--write-tree", out).status).toBe(0);
+    const tree = readFileSync(out, "utf8").trim();
+    expect(tree).toMatch(/^[0-9a-f]{40}$/);
+
+    const same = cli("--run", "--checked-tree", tree);
+    expect(same).toMatchObject({ status: 0 });
+    expect(same.text).toContain("static gate passed");
+    expect(same.text).toContain("already passed its own checks");
+
+    // Any other tree is checked: this small copy has none of the parts the checks need, and that is an error.
+    for (const change of [
+      () => writeFileSync(path.join(dir, "ignored"), "changed\n"),
+      () => {
+        writeFileSync(path.join(dir, "ignored"), "still counted\n");
+        chmodSync(path.join(dir, "README.md"), 0o755);
+      },
+    ]) {
+      change();
+      const other = cli("--run", "--checked-tree", tree);
+      expect(other.status).not.toBe(0);
+      expect(other.text).toMatch(/the copy has no /);
+    }
+    chmodSync(path.join(dir, "README.md"), 0o644);
+    writeFileSync(path.join(dir, "leak.md"), "see initech/CoreKit\n");
+    expect(cli("--run", "--checked-tree", tree).text).toContain(
+      "nothing is published",
+    );
+    expect(cli("--run", "--checked-tree", "main").status).not.toBe(0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(path.dirname(out), { recursive: true, force: true });
   }
 });

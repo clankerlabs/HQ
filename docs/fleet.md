@@ -331,7 +331,7 @@ integrations:
     api: https://tools.example.com/api
 ```
 
-The keys, the API such a system answers and what people can do with it: [Integrations](integrations.md).
+The keys, the API such a system answers and what people can do with it: [Connectors](integrations.md).
 
 ### `agents`: which command a worker is
 

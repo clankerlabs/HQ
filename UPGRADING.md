@@ -27,6 +27,17 @@ the engine, the image sources, the actions) are the ones a release changes. Keep
 `.devcontainer/`, `orchestrator.config.ts`) out of the orchestrator's directories so a merge never
 has to touch them.
 
+## 3.13.0: one list of connectors, and somebody who manages it
+
+- **Settings has one list, Connectors.** What was called integrations, team apps and apps is one word, each with its own
+  **Connect**, and workflows are automations. HQ links people and their agents to the tools server of your host by itself, so nobody
+  presses anything for it. Accounts that are connected stay connected. `gateway.tools.label` is `Connectors` unless you set it.
+- **A host with `gateway.tools` names who may set up connectors.** Without a name nobody could add one, and nothing said so. Put your
+  GitHub login in the `gateway:` block of the host spec, `defaultManagers: [your-login]`, before `hq host up`: a spec with
+  the tools server and nobody named is refused before anything changes.
+- **`hq setup host` writes it for you**, from the first login of `--users`, or from `--managers`. More managers are more names
+  in the same list. Somebody added to it is a manager once the host is up again, with nothing to connect again.
+
 ## 3.12.0: removing an environment removes everything
 
 `hq infra remove` now deletes every resource an environment created, `production` included, and fails if one is left.

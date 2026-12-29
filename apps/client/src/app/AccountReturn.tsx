@@ -4,8 +4,9 @@ import { useEffect, useRef, useState } from 'react';
 import { useSearch } from 'wouter';
 
 import { StatePanel } from '@clankerlabs/common/ui';
-import { APPS } from '@/copy.ts';
+import { CONNECTORS } from '@/copy.ts';
 import { useApp } from './AppContext.tsx';
+import { accountPath } from './connecting-store.ts';
 import { messageOf } from './hooks.ts';
 
 /** `/account/return?<the service's answer>`: taken once, then the connection's own address says how it went. */
@@ -18,10 +19,10 @@ export function AccountReturn() {
     if (taken.current) return;
     taken.current = true; // the answer is good once
     api.signInReturned(query).then(
-      ({ connected, integration, connection }) => navigate(integration ? `/account/${integration}/${connection}${connected ? '' : '?again'}` : '/settings', { replace: true }),
+      ({ ended, integration, connection }) => navigate(integration ? `${accountPath(integration, connection)}${ended === 'connected' ? '' : `?ended=${ended}`}` : '/settings', { replace: true }),
       (e: unknown) => setError(messageOf(e)),
     );
   }, [api, navigate, query]);
-  if (error === null) return <StatePanel busy title={APPS.returning} testID="account-returning" />;
-  return <StatePanel tone="error" title={error} testID="account-return-failed" actions={[{ label: APPS.toSettings, onPress: () => navigate('/settings', { replace: true }) }]} />;
+  if (error === null) return <StatePanel busy title={CONNECTORS.returning} testID="account-returning" />;
+  return <StatePanel tone="error" title={error} testID="account-return-failed" actions={[{ label: CONNECTORS.toList, onPress: () => navigate('/settings', { replace: true }) }]} />;
 }

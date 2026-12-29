@@ -18,7 +18,7 @@
 // a script can read ever carries it.
 
 /** A remembered setting by name. */
-type SettingName = 'notifications' | 'board' | 'last' | 'notifyAsked';
+type SettingName = 'notifications' | 'board' | 'last' | 'notifyAsked' | 'firstSteps';
 
 /** What the app remembers: every setting is a string (empty when nothing is kept). */
 type Settings = Record<SettingName, string>;
@@ -45,13 +45,14 @@ export interface Marks {
   threads: Counts;
 }
 
-const SETTING_NAMES: readonly SettingName[] = ['notifications', 'board', 'last', 'notifyAsked'];
+const SETTING_NAMES: readonly SettingName[] = ['notifications', 'board', 'last', 'notifyAsked', 'firstSteps'];
 
 const KEYS: Readonly<Record<SettingName, string>> = {
   notifications: 'clanker.notifications',
   board: 'clanker.board',
   last: 'clanker.lastChannel',
   notifyAsked: 'clanker.notifyAsked',
+  firstSteps: 'clanker.firstSteps',
 };
 
 // What earlier versions stored and this one forgets (the conversation ids of the
@@ -71,6 +72,8 @@ const DEFAULTS: Readonly<Settings> = {
   last: '',
   // 'yes' once the Inbox has offered to turn notifications on: it offers it once.
   notifyAsked: '',
+  // 'done' once the first steps on Home were taken, or put away.
+  firstSteps: '',
 };
 
 /** A login as a key segment: lower case. Anything that is not a plain name (a login never is a path) is nobody. */

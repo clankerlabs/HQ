@@ -288,7 +288,7 @@ move yet is kept with an exemption and a reason.
 
 ```sh
 hq replicator export --rev <tag|commit> --tag <tag> --owner <login> [--owner-name <name>] --api-origin <https origin> [--value <key>=<literal>]... [--manifest <file>] --out <dir>
-hq replicator check <dir> [--source <repo>] [--target-owner <login>] [--allow-value <literal>]... [--manifest <file>] [--run [--keep-going]] [--all] [--json <file>]
+hq replicator check <dir> [--source <repo>] [--target-owner <login>] [--allow-value <literal>]... [--manifest <file>] [--run [--keep-going] [--checked-tree <id>]] [--write-tree <file>] [--all] [--json <file>]
 hq replicator notes --tag <tag> [--rev <commit>] [--owner <login>] [--allow-value <literal>]... [--manifest <file>] --out <file>
 hq replicator publish --dir <export> --tag <tag> --remote <url> [--mode push|branch] [--notes <file>] [--owner <login>] [--allow-value <literal>]... [--manifest <file>] [--dry-run]
 ```
@@ -320,6 +320,9 @@ and exit code.
   longer word, for this copy only. The same text in a copy checked without it, or with another
   target's values, is a finding. `--run` then installs the copy and runs the checks it carries;
   `--keep-going` runs every step and lists each one that fails, where the default stops at the first.
+  `--write-tree <file>` writes the id of the copy's git tree (every path, mode and byte) once everything asked
+  for has passed, and `--run --checked-tree <id>` leaves the copy's own checks out when the copy is that very
+  tree. The gate itself always runs.
   Warnings are summarised by rule, `--all` lists each with its line, and `--json <file>` writes every
   finding as `{ id, severity, path, line }`, never the text matched.
 - `notes` writes the release notes of a tag: the conventional commit subjects since the previous
@@ -721,6 +724,8 @@ second person who adds their own computer to the same HQ gives it a name of its 
 
 `--gateway` adds the `gateway:` block: the sign-in service the host runs, which every public name needs
 (`--gateway-tag <release tag>` names the exact tag of the gateway image your HQ built; the default is the release of the engine you run).
+`--managers <login,…>` (with `--gateway`) writes `defaultManagers`: who sets up the team's connectors. `hq setup host` takes the
+first login of `--users` when it is not given, and a host with `gateway.tools` needs one named.
 On `docker`, `--tailnet <tail1234.ts.net>` (with `--gateway`) writes `ingress: tailnet`: the gateway and the app are served to your tailnet over HTTPS by one device of their own ([`ingress`](hosts.md#ingress), experimental).
 On `docker`, `ssh` and `aws` it also turns on `app.serve: host`, so the host serves the web app people sign in
 through, out of the same image. The list it prints then replaces the sign-in secrets with two commands:

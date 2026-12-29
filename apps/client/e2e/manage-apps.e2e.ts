@@ -13,7 +13,7 @@ import type { Browser, BrowserContext, Page } from 'playwright';
 import type { AgentsApps } from '../src/api.ts';
 import { launchBrowser, startHarness } from './harness.ts';
 import type { Harness } from './harness.ts';
-import { NAME, declared, startFakeIntegration } from './integration.ts';
+import { NAME, declared, hostedApps, HOSTED_ROWS, startFakeIntegration } from './integration.ts';
 import type { FakeIntegration } from './integration.ts';
 
 const WAIT = 30000;
@@ -35,7 +35,7 @@ before(async () => {
   page.setDefaultTimeout(WAIT);
   await page.goto(`${h.appUrl}/settings`);
   await page.locator(id(`connect-${NAME}`)).click();
-  await page.locator(id(`apps-${NAME}`)).waitFor();
+  await page.locator(id(`connectors-${NAME}`)).waitFor();
 });
 after(async () => {
   await browser?.close();
@@ -48,9 +48,9 @@ const see = (t: string, hasText?: string | RegExp) => page.locator(id(t)).filter
 const gone = (t: string) => page.locator(id(t)).waitFor({ state: 'detached' });
 
 test('an app that is in no list is added by its address; one that takes only a key says so', async () => {
-  await tap(`apps-add-${NAME}`);
+  await tap(`connectors-all-${NAME}`);
   await see('app-pick-weather', /Asks for a key/);
-  await see('app-pick-github', /You sign in/);
+  await see('app-pick-github', /GitHub/);
   await tap('app-by-address');
   await page.locator(id('server-name')).fill('Payments');
   await page.locator(id('server-url')).fill('https://token-only.example/mcp');
@@ -58,11 +58,11 @@ test('an app that is in no list is added by its address; one that takes only a k
   await see('server-problem', /takes only a key/);
   await page.locator(id('server-url')).fill('https://mcp.pay.example/mcp');
   await tap('server-add');
-  await see('app-app_srv_1', 'Payments');
+  await see('connector-app_srv_1', 'Payments');
 });
 
 test('the page of an app: a manager keeps it to a group made there, a schedule is turned on and run, a webhook set', async () => {
-  await tap(`app-manage-${APP}`);
+  await tap(`connector-open-${APP}`);
   await see('manage-schedules', /Every day at 09:30/);
   await tap('who-groups');
   await tap('who-save');
@@ -115,14 +115,14 @@ test('code: what does not work is said and not used, and what does is; an earlie
 
 test('what was used, page by page; groups are made and removed', async () => {
   await page.goto(`${h.appUrl}/settings`);
-  await tap(`apps-activity-${NAME}`);
+  await tap(`connectors-activity-${NAME}`);
   await see('tool-call', /send/);
   await tap('tool-calls-older');
   await page.locator(id('tool-call')).nth(1).waitFor();
   await gone('tool-calls-older');
 
   await page.goto(`${h.appUrl}/settings`);
-  await tap(`apps-groups-${NAME}`);
+  await tap(`connectors-groups-${NAME}`);
   await tap('group-new');
   await page.locator(id('group-name')).fill('Sales');
   await page.locator(id('group-person-usr_ada')).check();
@@ -141,36 +141,4 @@ test('a member opens the same page with nothing of a manager’s on it', async (
   for (const t of ['manage-who', 'manage-code', 'manage-remove']) assert.equal(await page.locator(id(t)).count(), 0, t);
   assert.ok(await page.locator(id('schedule-syncEveryHour-on')).isDisabled());
   svc.state.role = 'owner';
-});
-
-test('which apps the agents have: going to only some ends their connection before the choice is saved, and starts it again after', async () => {
-  const held: AgentsApps = { limited: false, apps: [{ id: 'a', name: 'Mail', on: true, ready: true }, { id: 'b', name: 'Files', on: true, ready: false }], others: [] };
-  const did: string[] = [];
-  await page.route('**/connect', (route) => route.fulfill({ json: { servers: [{ name: 'team', label: 'Team', service: 'Team', purpose: 'agents', connected: true, apps: true }] } }));
-  await page.route('**/connect/team', (route) => {
-    did.push(route.request().method());
-    return route.fulfill({ status: 204 });
-  });
-  await page.route('**/connect/team/start', (route) => {
-    did.push('start');
-    return route.fulfill({ status: 302, headers: { location: `${h.appUrl}/settings?connected=team` } });
-  });
-  await page.route('**/tools/agents', (route) => {
-    const post = route.request().postData();
-    if (post) did.push(post);
-    return route.fulfill({ json: held });
-  });
-  await page.goto(`${h.appUrl}/settings`);
-  await see('agents-apps-now', 'Every app');
-  await tap('agents-apps-change');
-  await tap('agents-some');
-  await see('agents-again');
-  assert.ok(await page.locator(id('agents-app-b')).isDisabled(), 'an app without the person’s account cannot be given');
-  await tap('agents-save');
-  await see('agents-problem', /at least one app/);
-  assert.deepEqual(did, []);
-  await page.locator(id('agents-app-a')).check();
-  await tap('agents-save');
-  await see('connect-hint');
-  assert.deepEqual(did, ['DELETE', '{"apps":["a"]}', 'start']);
 });

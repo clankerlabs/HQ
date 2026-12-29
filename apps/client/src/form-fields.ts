@@ -5,7 +5,7 @@
 // A choice is held by its place in the list, since an option may be a number or a yes; `choices` by their places.
 
 import type { FormField } from './api.ts';
-import { APPS } from './copy.ts';
+import { CONNECTORS } from './copy.ts';
 
 export type FormValue = string | boolean | readonly string[];
 export type FormValues = Readonly<Record<string, FormValue>>;
@@ -39,12 +39,12 @@ export function contentOf(fields: readonly FormField[], values: FormValues): Con
       continue;
     }
     if (!v.trim()) {
-      if (field.required) return { error: APPS.needed(field.label) };
+      if (field.required) return { error: CONNECTORS.needed(field.label) };
       continue;
     }
     if (field.kind === 'number' || field.kind === 'integer') {
       const n = Number(v);
-      if (!Number.isFinite(n) || (field.kind === 'integer' && !Number.isInteger(n))) return { error: APPS.badNumber(field.label) };
+      if (!Number.isFinite(n) || (field.kind === 'integer' && !Number.isInteger(n))) return { error: CONNECTORS.badNumber(field.label) };
       content[field.name] = n;
     } else content[field.name] = field.kind === 'choice' ? pick(v) : v;
   }

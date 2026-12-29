@@ -166,7 +166,14 @@ describe("a repository that declares replicas", () => {
     expect(doc!.on.push).toEqual({ tags: ["v*"] });
     const inputs = doc!.on.workflow_dispatch.inputs;
     // `run_key` is no credential: the title of the run, which the workflow that dispatched it looks for
-    expect(Object.keys(inputs)).toEqual(["tag", "dry_run", "run_key"]);
+    expect(Object.keys(inputs)).toEqual([
+      "tag",
+      "dry_run",
+      "run_key",
+      "checked_tree",
+    ]);
+    // Nor is `checked_tree`: it is compared with the tree this run exports, and names nothing else.
+    expect(inputs.checked_tree).toMatchObject({ required: false, default: "" });
     expect(inputs.run_key).toMatchObject({ required: false, default: "" });
     expect(inputs.tag).toMatchObject({ required: true, type: "string" });
     expect(inputs.dry_run).toMatchObject({
@@ -183,6 +190,7 @@ describe("a repository that declares replicas", () => {
       "tag",
       "dry_run",
       "run_key",
+      "checked_tree",
     ]);
     expect(off.doc!.jobs.hq).toEqual(render([HQ]).doc!.jobs.hq);
     expect(Object.keys(render([HQ], { replicasOnTag: true }).doc!.on)).toEqual([
@@ -257,6 +265,7 @@ describe("a repository that declares replicas", () => {
         '{"pagesProject":"acme-docs","siteDomain":"docs.acme.org","stateAccountId":"1234567890abcdef1234567890abcdef"}',
       tag: "${{ inputs.tag || github.ref_name }}",
       "dry-run": "${{ inputs.dry_run || 'false' }}",
+      "checked-tree": "${{ inputs.checked_tree }}",
       stage: "staging",
       config: ".default-branch/orchestrator.config.ts",
       "state-token": "${{ secrets.REPLICATOR_STATE_TOKEN }}",

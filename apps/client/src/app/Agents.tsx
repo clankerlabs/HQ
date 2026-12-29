@@ -17,7 +17,7 @@ import type { AgentRow } from '@/chat-store.ts';
 import type { AgentLogLine, Message } from '@/api.ts';
 import { attentionDraft } from '@/ask.ts';
 import type { AskItem } from '@/inbox.ts';
-import { attentionLine, headline, tzOffset, type AttentionLine, type Overview } from '@/overview.ts';
+import { attentionLine, tzOffset, type AttentionLine, type Overview } from '@/overview.ts';
 import { nextRead, unread, type ReadSnapshot } from '@/read.machine.ts';
 import { ago, boardPath, reposOf } from '@/view.ts';
 import { idleSwitch, nextSwitch } from '@/dev-switch.machine.ts';
@@ -130,7 +130,6 @@ function DevUrl({ agent }: { agent: MineAgent }) {
     setSw((s) => nextSwitch(s, 'tick', { selected: pod.selected, now }));
   }, [pod.selected, now]);
   const going = sw.state === 'sending' || sw.state === 'waiting' ? sw.slug : null;
-  const shown = pod.members.find((m) => m.slug === pod.selected);
   const online = agent.state !== 'offline';
   const withdraw = (request: Message | null | undefined) => {
     if (request) withdrawAgent(request).catch(() => {});
@@ -166,10 +165,6 @@ function DevUrl({ agent }: { agent: MineAgent }) {
           </a>
         ) : null}
       </div>
-      <div className="flex items-baseline gap-2">
-        <span className="label text-muted-foreground">{DETAILS.devUrlShows}</span>
-        <span className="font-mono text-sm font-semibold" data-testid="pod-devurl-shown">{shown ? shown.name : pod.selected || '—'}</span>
-      </div>
       {pod.members.length > 1 ? (
         <Segmented
           grid
@@ -187,7 +182,7 @@ function DevUrl({ agent }: { agent: MineAgent }) {
           <Button size="sm" variant="ghost" data-testid="pod-switch-cancel" onClick={cancel}>{CHAT.cancel}</Button>
         </div>
       ) : null}
-      <p className="text-xs text-subtle-foreground">{online ? DETAILS.devUrlHint : `${DETAILS.devUrlHint} ${store.nameOf(state, agent.member)} is offline, so it cannot switch now.`}</p>
+      {pod.members.length > 1 ? <p className="text-xs text-subtle-foreground">{online ? DETAILS.devUrlHint : `${DETAILS.devUrlHint} ${store.nameOf(state, agent.member)} is offline, so it cannot switch now.`}</p> : null}
     </div>
   );
 }
@@ -247,7 +242,6 @@ interface AgentCardProps {
 function AgentCard({ g, mine, now, waiting, looks }: AgentCardProps) {
   const { state, me, board, defaultBoard } = useChat();
   const { navigate } = useApp();
-  const card = store.cardOf(state, g.member);
   return (
     <div className="flex flex-col gap-3 rounded-(--radius-panel) border border-border bg-card p-4" data-testid={`pod-agent-${g.member}`}>
       <div className="flex items-start gap-3">
@@ -255,11 +249,15 @@ function AgentCard({ g, mine, now, waiting, looks }: AgentCardProps) {
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-semibold">{store.nameOf(state, g.member)}</span>
-            <Badge variant={g.state === 'active' ? 'success' : g.state === 'working' ? 'warning' : 'secondary'}>{CHAT.agentStatus[g.state] || g.state}</Badge>
-            {mine && g.auth === 'needed' ? <Badge variant="warning">{CHAT.signInNeeded}</Badge> : null}
+            {/* One word for how it is: one that has to be signed in answers nobody, whatever its computer says. */}
+            {mine && g.auth === 'needed' ? (
+              <Badge variant="warning">{CHAT.signInNeeded}</Badge>
+            ) : (
+              <Badge variant={g.state === 'active' ? 'success' : g.state === 'working' ? 'warning' : 'secondary'}>{CHAT.agentStatus[g.state] || g.state}</Badge>
+            )}
           </div>
           <span className="meta text-muted-foreground">
-            {[store.whoseOf(g.member, me), store.harnessName(g.harness) !== store.nameOf(state, g.member) ? store.harnessName(g.harness) : null, card && card.version ? `v${card.version}` : null, g.last_seen ? ago(now, g.last_seen) : null].filter(Boolean).join(' · ')}
+            {[store.whoseOf(g.member, me), store.harnessName(g.harness) !== store.nameOf(state, g.member) ? store.harnessName(g.harness) : null, g.state === 'offline' && g.last_seen ? ago(now, g.last_seen) : null].filter(Boolean).join(' · ')}
           </span>
         </div>
         {mine && defaultBoard ? (
@@ -272,7 +270,6 @@ function AgentCard({ g, mine, now, waiting, looks }: AgentCardProps) {
           <span className="truncate">{g.task}</span>
         </div>
       ) : null}
-      {card && card.description ? <p className="text-xs text-subtle-foreground">{card.description}</p> : null}
       {waiting ? (
         <div className="flex items-center gap-3 border-l-2 border-l-primary bg-primary/5 p-3" data-testid={`agent-waiting-${g.member}`}>
           <span className="min-w-0 flex-1 text-sm font-medium">{AGENTS.waiting(waiting)}</span>
@@ -318,7 +315,6 @@ export function Agents() {
   return (
     <Screen title={AGENTS.title} back={null} testID="agents">
       <Page>
-        {overview && overview.totals && overview.totals.runs ? <p className="text-sm text-muted-foreground" data-testid="agents-headline">{headline(overview)}</p> : null}
         <div className="flex flex-col gap-3" data-testid="pod-agents">
           {team.length ? (
             team.map((g) => <AgentCard key={g.member} g={g} mine={mine(g.member)} now={now} waiting={asks.filter((i) => of(i.agent, g.member)).length} looks={looks.filter((a) => of(a.agent, g.member))} />)
@@ -335,11 +331,13 @@ export function Agents() {
         </div>
         {me ? <ConnectionsNotice /> : null}
         {elsewhere.map((a) => <Look key={a.key} a={a} />)}
-        <Folded title={DETAILS.repos} count={repos.length} testID="repos-details">
-          <div className="flex flex-col gap-4" data-testid="pod-repos">
-            {repos.length ? repos.map((r) => <RepoStatus key={r.name} r={r} testID={`pod-repo-${r.name}`} />) : <p className="text-sm text-muted-foreground">{DETAILS.noRepos}</p>}
-          </div>
-        </Folded>
+        {repos.length ? (
+          <Folded title={DETAILS.repos} count={repos.length} testID="repos-details">
+            <div className="flex flex-col gap-4" data-testid="pod-repos">
+              {repos.map((r) => <RepoStatus key={r.name} r={r} testID={`pod-repo-${r.name}`} onRemove={(name) => api.repoRemove(workspace, name)} />)}
+            </div>
+          </Folded>
+        ) : null}
       </Page>
     </Screen>
   );

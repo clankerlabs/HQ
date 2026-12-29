@@ -112,7 +112,7 @@ function WorkRoute() {
 
 function NotFound() {
   const { navigate } = useApp();
-  return <StatePanel testID="not-found" title="Not found" body="There is nothing at this address." actions={[{ label: CHAT.back, onPress: () => navigate('/', { replace: true }) }]} />;
+  return <StatePanel testID="not-found" title={CHAT.noPage} body={CHAT.noPageBody} actions={[{ label: CHAT.back, onPress: () => navigate('/', { replace: true }) }]} />;
 }
 
 type BoardPage = NonNullable<Parameters<typeof boardPath>[1]>['page'];
@@ -167,6 +167,18 @@ function BoardRoute() {
   return <NotFound />;
 }
 
+/**
+ * The team's connectors are the person's and their agents' from the moment they open the app: nobody turns them on.
+ * Where it does not work it is said in Settings, which tries it again.
+ */
+function useLinked() {
+  const { api, me, gateway } = useApp();
+  const login = gateway ? null : (me?.login ?? null);
+  useEffect(() => {
+    if (login) api.link().catch(() => {});
+  }, [api, login]);
+}
+
 function Shell({ login }: { login: boolean }) {
   useViewportHeight();
   useDocumentTitle();
@@ -175,6 +187,7 @@ function Shell({ login }: { login: boolean }) {
   const { ready, board, boards, creating, setCreating } = useChat();
   useManyBoards(!!boards && boards.length > 1);
   const narrow = useNarrow();
+  useLinked();
   if (login) return <Login />;
   if (!authReady) {
     return <StatePanel testID="auth-checking" busy title={LOGIN.checking} />;
@@ -248,7 +261,7 @@ function Root() {
     <GatewaysProvider enabled={!login}>
       <Switch>
         <Route path="/g/:gw" nest>
-          {(p) => (isGatewayId(p.gw) ? <Scope gateway={p.gw} /> : <StatePanel testID="not-found" title="Not found" body="There is nothing at this address." />)}
+          {(p) => (isGatewayId(p.gw) ? <Scope gateway={p.gw} /> : <StatePanel testID="not-found" title={CHAT.noPage} body={CHAT.noPageBody} />)}
         </Route>
         <Route>
           <Scope login={login} />

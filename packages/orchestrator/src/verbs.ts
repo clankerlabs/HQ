@@ -214,11 +214,12 @@ const R_EXPORT = `  replicator export --rev <tag|commit> --tag <tag> --owner <lo
                                                    the public copy of a release for one owner, built from the revision with git
                                                    (never the working tree): the manifest classifies every tracked file, an
                                                    identity of this repository becomes the owner's; prints the tree's hash`;
-const R_CHECK = `  replicator check <dir> [--source <repo>] [--target-owner <login>] [--allow-value <literal>]… [--manifest <file>] [--run [--keep-going]] [--all] [--json <file>]
+const R_CHECK = `  replicator check <dir> [--source <repo>] [--target-owner <login>] [--allow-value <literal>]… [--manifest <file>] [--run [--keep-going] [--checked-tree <id>]] [--write-tree <file>] [--all] [--json <file>]
                                                    the leak gate: refuses a copy that names this repository's own identities,
                                                    carries a credential, points at a path it lacks or leaves a file of this
                                                    deployment in; --allow-value lifts exactly one literal the target declares
-                                                   (a domain, a project), for this copy only; --run then runs the copy's own checks`;
+                                                   (a domain, a project), for this copy only; --run then runs the copy's own checks,
+                                                   unless --checked-tree is the id --write-tree wrote for this very tree`;
 const R_NOTES = `  replicator notes --tag <tag> [--rev <commit>] [--owner <login>] [--allow-value <literal>]… [--manifest <file>] --out <file>
                                                    the release notes of a tag: the conventional subjects since the previous release,
                                                    each checked, a subject that names an identity dropped`;
@@ -431,7 +432,7 @@ const INIT = `  init [--dir <repo>] [--name <app>] [--zone <dns zone>] [--profil
                                                    standard's files, its rendered pipelines pinned to --ref (default:
                                                    the release this engine checkout runs) and a
                                                    config declaring it; refuses to overwrite and lists what exists`;
-const INIT_HOST = `  init host --profile docker|kind [--id <id>, default local] [--port <loopback port>] [--state file|ephemeral] [--gateway [--tailnet <tail1234.ts.net>] [--gateway-tag <release tag>]]
+const INIT_HOST = `  init host --profile docker|kind [--id <id>, default local] [--port <loopback port>] [--state file|ephemeral] [--gateway [--tailnet <tail1234.ts.net>] [--gateway-tag <release tag>] [--managers <login,…>]]
             [--dir <HQ folder, default .hq>]
                                                    Docker on the machine hq runs on: no server, no zone, no key; names
                                                    under localhost, images built on this machine (experimental); the state is
@@ -442,17 +443,18 @@ const INIT_HOST = `  init host --profile docker|kind [--id <id>, default local] 
   init host --profile ssh|hetzner|aws --id <id> --zone <dns zone> [--dir <HQ folder, default .hq>] [--email <contact>]
             [--address <ip> --ssh-user <login> --state file|s3|r2] [--region <r> --hosted-zone <id> --instance-type <t>]
             [--account <id> --server-type <t> --location <l> --tag <tag>]
-            [--gateway [--gateway-tag <release tag>]] [--image-namespace <registry/namespace> --image-signer <owner/name@branch>] [--private-images]
+            [--gateway [--gateway-tag <release tag>] [--managers <login,…>]] [--image-namespace <registry/namespace> --image-signer <owner/name@branch>] [--private-images]
                                                    write hosts/<id>.yml for a server: one you already run (ssh, any
                                                    cloud), the reference host (hetzner) or one AWS account (aws); checked
                                                    against the schema, never overwrites, and lists the secrets still to store;
                                                    --gateway adds the sign-in service's block (people's sign-in, the pods' coordination)
+                                                   --managers names who connects the team's apps (setup host: the first of --users)
                                                    --image-namespace writes image.namespace: where your own image pipeline pushes (default: this HQ's GitHub owner, read from origin, with the signer and --private-images)
                                                    --image-signer writes image.signedBy: the repository and branch whose images.yml signs them (acme/hq@main) (required with --image-namespace)
                                                    --private-images adds image.pull: the images are private, so the host stores a registry read token
   init host --profile kubernetes --id <id> --context <kubeconfig context> --zone <dns zone> [--dir <HQ folder, default .hq>]
             [--allow-exec-plugins] [--load-balancer] [--tls-secret <name>] [--cert-issuer <name>]
-            [--state file|s3|r2] [--gateway [--gateway-tag <release tag>]] [--image-namespace <registry/namespace>] [--private-images]
+            [--state file|s3|r2] [--gateway [--gateway-tag <release tag>] [--managers <login,…>]] [--image-namespace <registry/namespace>] [--private-images]
                                                    a cluster you already have (any cloud, k3s on a server), reached with
                                                    your kubeconfig: nothing is created outside it (needs the kubernetes
                                                    runtime, refused until it is built); --load-balancer gives the front
@@ -581,6 +583,7 @@ const INIT_HOST_OPTIONS = {
   gateway: bool,
   tailnet: str,
   "gateway-tag": str,
+  managers: strs,
   "image-namespace": str,
   "image-signer": str,
   "private-images": bool,
@@ -1027,6 +1030,8 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
       manifest: str,
       run: bool,
       "keep-going": bool,
+      "checked-tree": str,
+      "write-tree": str,
       all: bool,
       json: str,
     },

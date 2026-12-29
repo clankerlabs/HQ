@@ -1,13 +1,11 @@
-// src/app/Connections.tsx -- the integrations your agents and this app use with your
-// own account, as ONE CARD PER SERVICE, in Settings under Integrations (it
-// is the person's own connection, and it enables both sides). It is shown only
-// where the gateway lists one (`integrations` of the fleet file, or an agents' server with a connection): a team with
-// none sees no card and no section. The Agents screen carries only
-// `ConnectionsNotice`: one line while the agents' approval is not given, with a
-// button to this section.
-//
+// src/app/Connections.tsx -- Connectors, in Settings: the team's own first, as one list (Connectors.tsx) with what the
+// person's agents may use of them (AgentsMay.tsx), then ONE CARD for each other service the team uses. The person is
+// linked to the team's own by the app itself, so nothing here asks them to turn anything on. The section is there only
+// where there is something to connect: a team with none sees no card and no section. The Agents screen carries only
+// `ConnectionsNotice`: one line while the agents' approval at another service is not given, with a button to this section.
+
 import { useEffect, useRef, useState } from 'react';
-import { Check, ExternalLink, Link2 } from 'lucide-react';
+import { Check, ExternalLink } from 'lucide-react';
 import { useSearch } from 'wouter';
 
 import { Badge } from '@clankerlabs/common/ui';
@@ -15,11 +13,12 @@ import { Button } from '@clankerlabs/common/ui';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@clankerlabs/common/ui';
 import { cn } from '@clankerlabs/common/ui';
 import { CHAT, CONNECT } from '@/copy.ts';
+import { ApiError } from '@/api.ts';
 import { type AgentsNeed, type Card, type Notice as Returned, type Row, agentsNeedOf, cardStatus, cardsOf, chainClear, chainNext, chainStart, coversOf, failureOf, noticeAgreed, noticeOf, refusalOf, rowsOf, startPath } from '@/connect.ts';
 import { connectionCard, readEvent } from '@/connection-card.machine.ts';
-import { AgentsApps } from './AgentsApps.tsx';
+import { AgentsMay } from './AgentsMay.tsx';
 import { useApp } from './AppContext.tsx';
-import { IntegrationApps } from './IntegrationApps.tsx';
+import { Connectors, Unshown } from './Connectors.tsx';
 import { useMachineMap } from './useMachine.ts';
 import { useRead } from './useRead.ts';
 import { Section } from './Screen.tsx';
@@ -56,7 +55,7 @@ const chainStorage = () => {
 // `?connect_error=<code>` (src/connect.ts words both). Under Manage, each is
 // turned off on its own (asked first, one DELETE, the rows read again) and a link
 // to change what the connection covers opens at the service in a new tab. While the app's own
-// is connected, the card holds its apps (IntegrationApps.tsx). Nothing listed: nothing shown.
+// is connected, the card holds its apps (Connectors.tsx). Nothing listed: nothing shown.
 interface ServiceCardProps {
   card: Card;
   state: CardState;
@@ -66,14 +65,48 @@ interface ServiceCardProps {
   onCheckAgain: () => void;
 }
 
+/** The link that starts every approval still missing, one after the other. */
+function StartLink({ missing, label, busy, onConnect, variant }: { missing: readonly Row[]; label: string; busy: boolean; onConnect: () => boolean; variant?: 'outline' }) {
+  const next = missing[0];
+  if (!next) return null;
+  return (
+    <Button asChild size={variant ? 'sm' : 'default'} variant={variant ?? 'default'} className={cn('self-start', busy && 'pointer-events-none opacity-60')}>
+      <a
+        href={startPath(next.name)}
+        data-testid={`connect-${next.name}`}
+        aria-disabled={busy ? 'true' : undefined}
+        onClick={(e) => {
+          // On its way already: a second press is not a second flow.
+          if (!onConnect()) {
+            e.preventDefault();
+            return;
+          }
+          const st = chainStorage();
+          if (st) chainStart(st, missing.map((r) => r.name));
+        }}
+      >
+        {busy ? CONNECT.opening : label}
+      </a>
+    </Button>
+  );
+}
+
+/** A card that could not be read: the person is told, and may try again. */
+function Unchecked({ head, onCheckAgain }: { head: string; onCheckAgain: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2" data-testid={`connect-unread-${head}`}>
+      <span className="text-sm text-muted-foreground">{CONNECT.readFailed}</span>
+      <Button variant="outline" size="sm" onClick={onCheckAgain} data-testid={`connect-check-${head}`}>{CONNECT.checkAgain}</Button>
+    </div>
+  );
+}
+
 function ServiceCard({ card, state, onConnect, onDisconnect, onCheckAgain }: ServiceCardProps) {
   const [managing, setManaging] = useState(false);
   const connecting = state === 'connecting';
   const disconnecting = state === 'disconnecting';
-  const next = card.refused ? null : card.missing[0] || null;
   const lead = card.lead;
   const own = card.refused ? undefined : card.rows.find((r) => r.purpose === 'app' && r.connected);
-  const agents = card.refused ? undefined : card.rows.find((r) => r.apps && r.connected);
   const covers = coversOf(lead);
   // The first row names the card's buttons and lines for the tests (a card always has one).
   const head = card.rows[0]?.name ?? '';
@@ -81,19 +114,14 @@ function ServiceCard({ card, state, onConnect, onDisconnect, onCheckAgain }: Ser
     <div className="flex flex-col gap-3 border-t border-border pt-4 first:border-t-0 first:pt-0" data-testid={`connect-card-${card.key}`}>
       <div className="flex items-center gap-2">
         <span className="min-w-0 flex-1 truncate text-sm font-medium" data-testid={`connect-label-${head}`}>{card.title}</span>
-        <Badge variant={card.connected && !card.refused ? 'success' : card.some ? 'warning' : 'secondary'}>{card.connected && !card.refused ? CONNECT.connected : card.some ? CONNECT.half : CONNECT.notConnected}</Badge>
+        <Badge variant={card.connected && !card.refused ? 'success' : card.some ? 'warning' : 'secondary'} data-testid={card.some && !card.refused ? undefined : `connect-status-${head}`}>{card.connected && !card.refused ? CONNECT.connected : card.some ? CONNECT.half : CONNECT.notConnected}</Badge>
       </div>
-      {state === 'error' ? (
-        <div className="flex flex-wrap items-center gap-2" data-testid={`connect-unread-${head}`}>
-          <span className="text-sm text-muted-foreground">{CONNECT.readFailed}</span>
-          <Button variant="outline" size="sm" onClick={onCheckAgain} data-testid={`connect-check-${head}`}>{CONNECT.checkAgain}</Button>
-        </div>
-      ) : null}
+      {state === 'error' ? <Unchecked head={head} onCheckAgain={onCheckAgain} /> : null}
       {card.refused ? (
         <p className="text-sm text-muted-foreground" data-testid={`connect-refused-${head}`}>{refusalOf(card)}</p>
-      ) : (
+      ) : card.some ? (
         <span className="font-meta text-[11px] break-words text-muted-foreground" data-testid={`connect-status-${head}`}>{cardStatus(card)}</span>
-      )}
+      ) : null}
       {card.refused ? null : (
       <ul className="flex flex-col gap-1.5">
         {card.rows.map((row) => (
@@ -105,30 +133,9 @@ function ServiceCard({ card, state, onConnect, onDisconnect, onCheckAgain }: Ser
       </ul>
       )}
       {covers && lead ? <span className="text-xs break-words text-subtle-foreground" data-testid={`connect-workspaces-${lead.name}`}>{covers}</span> : null}
-      {own ? <IntegrationApps name={own.name} service={card.title} /> : null}
-      {agents ? <AgentsApps row={agents.name} /> : null}
+      {own ? <Connectors name={own.name} /> : null}
       <div className="flex flex-wrap items-center gap-2">
-        {next ? (
-          <Button asChild size="sm" className={cn(connecting && 'pointer-events-none opacity-60')}>
-            <a
-              href={startPath(next.name)}
-              data-testid={`connect-${next.name}`}
-              aria-disabled={connecting || disconnecting ? 'true' : undefined}
-              onClick={(e) => {
-                // On its way already: a second press is not a second flow.
-                if (!onConnect()) {
-                  e.preventDefault();
-                  return;
-                }
-                const st = chainStorage();
-                if (st) chainStart(st, card.missing.map((r) => r.name));
-              }}
-            >
-              <Link2 />
-              {connecting ? CONNECT.opening : card.some ? CONNECT.finish : CONNECT.connect}
-            </a>
-          </Button>
-        ) : null}
+        {card.refused ? null : <StartLink missing={card.missing} label={card.some ? CONNECT.finish : CONNECT.connect} busy={connecting} onConnect={onConnect} />}
         {card.some ? (
           <Button variant="ghost" size="sm" aria-expanded={managing} onClick={() => setManaging((m) => !m)} data-testid={`connect-manage-toggle-${head}`}>
             {CONNECT.manage}
@@ -169,6 +176,7 @@ export function Connections() {
   const [returned, setReturned] = useState<Returned | null>(null); // what the consent page's return said, until a read agrees
   const [notice, setNotice] = useState<Notice | null>(null); // what this screen did
   const [confirm, setConfirm] = useState<Confirm | null>(null); // being disconnected
+  const [unread, setUnread] = useState(false); // the last read failed
   const [tick, setTick] = useState(0);
   // One machine per service's card: what the server says and what the person does.
   const [stateOf, send] = useMachineMap(connectionCard);
@@ -203,7 +211,7 @@ export function Connections() {
     if (!api) return undefined;
     let cancelled = false;
     api
-      .connections()
+      .link()
       .then((d) => {
         if (cancelled || deleting.current) return;
         const next = rowsOf(d);
@@ -218,16 +226,17 @@ export function Connections() {
           setNotice(row && !row.connected ? { kind: 'disconnected', text: done.text } : { kind: 'error', text: CONNECT.failed });
         }
         setRows(next);
+        setUnread(false);
       })
-      .catch(() => {
+      .catch((e: unknown) => {
         if (cancelled || deleting.current) return;
-        // What was known stays, with the card saying it could not be checked; nothing known: no cards.
+        // What was known stays, with the card saying it could not be checked.
         for (const card of cardsNow.current) send(card.key, 'read_failed');
         if (afterDisconnect.current) {
           afterDisconnect.current = null;
           setNotice({ kind: 'error', text: CONNECT.readFailed });
         }
-        setRows((old) => old || []);
+        setUnread(!(e instanceof ApiError && e.code === 'not_configured'));
       });
     return () => {
       cancelled = true;
@@ -250,7 +259,7 @@ export function Connections() {
     try {
       await api.disconnect(row.name);
       deleting.current = false;
-      afterDisconnect.current = { name: row.name, text: [CONNECT.disconnected(card.title, row.purpose), row.purpose === 'agents' ? CONNECT.applyHint : null].filter(Boolean).join(' ') };
+      afterDisconnect.current = { name: row.name, text: CONNECT.disconnected(card.title, row.purpose) };
       send(card.key, 'disconnect_done');
       setTick((n) => n + 1);
     } catch (e) {
@@ -264,12 +273,21 @@ export function Connections() {
   const back = noticeAgreed(returned, rows);
   const shown = notice || (back && back !== 'pending' ? back : null);
 
+  const again = () => setTick((n) => n + 1);
+  if (!rows && unread)
+    return (
+      <Section title={CONNECT.title} testID="integrations">
+        <Unshown again={again} />
+      </Section>
+    );
   // Nothing listed -- the team has none -- is no section at all.
-  if (!rows || !rows.length) return null;
+  if (!rows?.length) return null;
   const cards = cardsOf(rows);
+  const own = cards.find((c) => c.hosted);
+  const ownApp = own?.rows.find((r) => r.purpose === 'app' && r.connected);
+  const agents = own?.rows.find((r) => r.purpose === 'agents' && r.connected);
   return (
     <Section title={CONNECT.title} testID="integrations">
-      <p className="text-xs text-subtle-foreground">{CONNECT.intro}</p>
       {shown ? (
         <p
           className={cn('border-l-2 py-1 pl-3 font-mono text-xs', shown.kind === 'error' ? 'border-destructive text-destructive' : 'border-success text-success')}
@@ -279,16 +297,13 @@ export function Connections() {
           {shown.text}
         </p>
       ) : null}
-      {cards.map((card) => (
-        <ServiceCard
-          key={card.key}
-          card={card}
-          state={stateOf(card.key)}
-          onConnect={() => send(card.key, 'connect_press').ok}
-          onDisconnect={(c, row) => setConfirm({ card: c, row })}
-          onCheckAgain={() => setTick((n) => n + 1)}
-        />
-      ))}
+      {ownApp ? <Connectors name={ownApp.name} hosted /> : own ? <Unshown again={again} /> : null}
+      {agents ? <AgentsMay row={agents.name} /> : null}
+      {cards
+        .filter((c) => !c.hosted)
+        .map((card) => (
+          <ServiceCard key={card.key} card={card} state={stateOf(card.key)} onConnect={() => send(card.key, 'connect_press').ok} onDisconnect={(c, row) => setConfirm({ card: c, row })} onCheckAgain={again} />
+        ))}
       <Dialog open={!!confirm} onOpenChange={(o) => (o ? null : setConfirm(null))}>
         <DialogContent closeLabel={CHAT.close}>
           <DialogHeader>
@@ -309,10 +324,9 @@ export function Connections() {
   );
 }
 
-
 /**
  * The Agents screen's line: your agents cannot use a service yet, and where to
- * allow it (Settings, under Integrations). One per service whose agents' approval is
+ * allow it (Settings, under Connectors). One per service whose agents' approval is
  * not given; nothing once it is, and nothing when the team has none
  * or the read fails (the card in Settings says what is wrong).
  */

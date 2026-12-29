@@ -183,6 +183,10 @@ const POD_RUNS = `  pod runs [--run <id>] [--json]                   the runs re
 const POD_SLEEP = `  pod sleep|wake --host <id> --user <login> [--repo ${FLEET_FILE}] [--json]
                                                    put your pod to sleep now, or start one that sleeps; nothing is
                                                    removed either way, and only where the fleet sets sync.sleep`;
+const POD_STORAGE = `  pod storage remove <repository> --host <id> --user <login> [--confirm "remove <repository>"] [--repo ${FLEET_FILE}] [--json]
+                                                   delete the volumes a repository left in your pod when it was taken
+                                                   out of the fleet (its files and databases); without --confirm it
+                                                   lists them and changes nothing; refused for one still in the fleet`;
 const POD_KEEP = `  pod keep-awake --host <id> --user <login> [--for 4h] [--repo ${FLEET_FILE}] [--json]
                                                    your pod does not sleep until then (at most 7d); --for 0 ends it`;
 const F_SLEEP = `  fleet sleep --host <id> [--json]                 which pods sleep, when each was last in use and by what, when it
@@ -346,6 +350,9 @@ const SETUP_PLAN = `  setup plan --host <id> [--json]                  which cre
 const S_IMPORT = `  secrets import --host <id> --env-file <file> [--map <secret>=<VARIABLE>,…] [--dry-run] [--overwrite]
                                                    store every secret the host asks for that a private NAME=value file
                                                    holds (mode 600); prints names only; exit 1 if one is still missing`;
+const S_REMOVE = `  secrets remove <NAME> --host <id> [--developer <login>] [--confirm "remove <NAME>"]
+                                                   delete one stored secret for good; without --confirm it says what it
+                                                   would delete and changes nothing; refused while the host spec names it`;
 const S_LIST = `  secrets list --host <id> [--stale <days> [--strict]] [--json]
                                                    the names the provider holds (never a value); --stale: only the values
                                                    stored longer ago than that, with their ages, and the ones of unknown age
@@ -364,13 +371,17 @@ const STATE_MOVE = `  state move --host <id> --to file|ephemeral|r2 [--account <
                                                    copy the host's state from the backend its spec names to another, read
                                                    the secret names back from it, then rewrite the spec's state block; the
                                                    source is left in place`;
-const INFRA_DIFF = `  infra diff|deploy|remove --config <orchestrator.config.ts> --stage <stage> [--allow-destroy <name,…>] [--policy <${FLEET_FILE}>] [--import <name=id,…>] [--approve <digest>] [--env-out <file> [--env-format shell|docker]] [--outputs-out <file>]
+const INFRA_DIFF = `  infra diff|deploy --config <orchestrator.config.ts> --stage <stage> [--allow-destroy <name,…>] [--policy <${FLEET_FILE}>] [--import <name=id,…>] [--approve <digest>] [--env-out <file> [--env-format shell|docker]] [--outputs-out <file>]
                                                    a repository's own environments: diff prints the steps, any
                                                    policy violation and a plan digest (it never applies); deploy
                                                    applies only a diff that passes the policy, and with --approve
-                                                   (deploy only) only the plan that has that digest; remove tears
-                                                   the stage down; --policy adds the organisation's rules from a
-                                                   fleet file`;
+                                                   (deploy only) only the plan that has that digest; --policy adds
+                                                   the organisation's rules from a fleet file`;
+const INFRA_REMOVE = `  infra remove --config <orchestrator.config.ts> --stage <stage> [--confirm "remove <stage>"] [--with-secrets] [--policy <${FLEET_FILE}>]
+                                                   delete everything the stage created, its data included, and fail if
+                                                   anything is left; without --confirm it lists what it would delete
+                                                   and changes nothing (a preview needs no --confirm); --with-secrets
+                                                   deletes the stage's stored secrets too`;
 const INFRA_UNLOCK = `  infra unlock --config <orchestrator.config.ts> --stage <stage> (--yes | --confirm "unlock <stage>")
                                                    clear the stage's state lock, which a killed run leaves behind and
                                                    every later command then fails on; confirm that no run is using the stage`;
@@ -939,6 +950,14 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
       (require("./container/verbs.js") as typeof import("./container/verbs.js"))
         .podKeepAwakeVerb,
   },
+  "pod storage remove": {
+    summary: "delete what a repository that left the fleet left in your pod",
+    usage: [POD_STORAGE],
+    options: { ...HOST, ...JSON_FLAG, user: str, repo: str, confirm: str },
+    load: async () =>
+      (require("./container/verbs.js") as typeof import("./container/verbs.js"))
+        .podStorageRemoveVerb,
+  },
   "pod run": {
     summary:
       "run this machine's work tree in a pod with one command; its exit code",
@@ -1207,6 +1226,14 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
       (require("./secrets-verbs.js") as typeof import("./secrets-verbs.js"))
         .secretsSetVerb,
   },
+  "secrets remove": {
+    summary: "delete one secret from the host's provider",
+    usage: [S_REMOVE],
+    options: { ...HOST, developer: str, confirm: str },
+    load: async () =>
+      (require("./secrets-verbs.js") as typeof import("./secrets-verbs.js"))
+        .secretsRemoveVerb,
+  },
   "setup tailnet-policy": {
     summary: "the tailnet policy fragment the host spec implies",
     usage: [TP, TP_AGAINST],
@@ -1428,9 +1455,15 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
         .infraDeployVerb,
   },
   "infra remove": {
-    summary: "tear the stage down",
-    usage: [INFRA_DIFF],
-    options: INFRA_PLAN_OPTIONS,
+    summary: "delete everything the stage created, its data included",
+    usage: [INFRA_REMOVE],
+    options: {
+      config: str,
+      stage: str,
+      confirm: str,
+      "with-secrets": bool,
+      policy: str,
+    },
     load: async () =>
       (require("./infra/verbs.js") as typeof import("./infra/verbs.js"))
         .infraRemoveVerb,

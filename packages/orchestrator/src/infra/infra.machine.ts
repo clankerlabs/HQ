@@ -26,17 +26,22 @@ import { defineMachine } from "../machine/machine.js";
  * a deploy cannot run past the policy or past the plan a person reviewed. `publish` is never reached
  * before `check_outputs`: an output that holds a credential is never put where another app reads it.
  *
- * REMOVE (`infra_remove`): a stage taken down, in the one order that is safe.
+ * REMOVE (`infra_remove`): a stage taken down with everything it holds, in the one order that is safe.
  *
- *   requested   nothing was read
- *   authorized  the stage is not protected, or the caller named `*`
- *   emptied     the stage's buckets were emptied (a bucket that holds objects cannot be deleted)
- *   removed     the program's resources were removed (a protected stage's are retained)
+ *   requested   the stage's state was read, nothing was changed
+ *   authorized  the stage is a preview, or the caller typed `remove <stage>`; no policy keeps a resource
+ *   synced      the state was refreshed from the cloud and read again: what is gone already is dropped
+ *   released    no resource in the state is marked protected or retained
+ *   emptied     the stage's buckets and sites were emptied (one that holds objects cannot be deleted)
+ *   removed     the stage's resources were deleted
+ *   verified    the state holds no resource any more
  *   forgotten   the stage's published outputs are gone (final)
- *   refused     a protected stage without `--allow-destroy '*'`: nothing changed (final)
+ *   refused     not confirmed, or the organisation's policy keeps a resource: nothing changed (final)
  *
- * A stage that is deleted is emptied first (`remove` from `authorized` is for a protected stage only),
- * and its outputs are forgotten only after the resources are: a removal that failed leaves them.
+ * The refresh comes first because a delete of something that no longer exists stops the whole removal, and
+ * before the marks are lifted because it may write them again.
+ * The marks are lifted before anything is deleted: a removal reports a retained resource as deleted and
+ * leaves it running. The outputs are forgotten only after the resources are verified to be gone.
  *
  * DRIFT (`infra_drift`): the stage's state refreshed from what is there, then compared two ways.
  *
@@ -134,50 +139,62 @@ export const infraPlanMachine = defineMachine<
 });
 
 export interface InfraRemoveFacts {
-  /** The stage is protected: its resources are retained, and the caller must name `*`. */
-  protect: boolean;
-  /** The caller named `*` in `--allow-destroy`. */
-  allowAll: boolean;
+  /** The stage is a preview, or the caller typed `remove <stage>`. */
+  confirmed: boolean;
+  /** How many of its resources the organisation's policy says are never deleted. */
+  kept: number;
 }
 
+const removable = (c: InfraRemoveFacts): boolean => c.confirmed && c.kept === 0;
+
 export const infraRemoveMachine = defineMachine<
-  "requested" | "authorized" | "emptied" | "removed" | "forgotten" | "refused",
-  "authorize" | "refuse" | "empty" | "remove" | "forget",
+  | "requested"
+  | "authorized"
+  | "synced"
+  | "released"
+  | "emptied"
+  | "removed"
+  | "verified"
+  | "forgotten"
+  | "refused",
+  | "authorize"
+  | "refuse"
+  | "refresh"
+  | "release"
+  | "empty"
+  | "remove"
+  | "verify"
+  | "forget",
   InfraRemoveFacts
 >({
   name: "infra_remove",
   initial: "requested",
-  events: ["authorize", "refuse", "empty", "remove", "forget"],
+  events: [
+    "authorize",
+    "refuse",
+    "refresh",
+    "release",
+    "empty",
+    "remove",
+    "verify",
+    "forget",
+  ],
   states: {
     requested: {
       on: {
-        authorize: {
-          to: "authorized",
-          guard: (c: InfraRemoveFacts) => !c.protect || c.allowAll,
-        },
+        authorize: { to: "authorized", guard: removable },
         refuse: {
           to: "refused",
-          guard: (c: InfraRemoveFacts) => c.protect && !c.allowAll,
+          guard: (c: InfraRemoveFacts) => !removable(c),
         },
       },
     },
-    authorized: {
-      on: {
-        // A stage that is deleted has its buckets emptied first: a protected one keeps its resources.
-        empty: {
-          to: "emptied",
-          guard: (c: InfraRemoveFacts) => !c.protect,
-          effects: ["empty-buckets"],
-        },
-        remove: {
-          to: "removed",
-          guard: (c: InfraRemoveFacts) => c.protect,
-          effects: ["remove"],
-        },
-      },
-    },
+    authorized: { on: { refresh: { to: "synced", effects: ["refresh"] } } },
+    synced: { on: { release: { to: "released", effects: ["release"] } } },
+    released: { on: { empty: { to: "emptied", effects: ["empty"] } } },
     emptied: { on: { remove: { to: "removed", effects: ["remove"] } } },
-    removed: { on: { forget: { to: "forgotten", effects: ["forget"] } } },
+    removed: { on: { verify: { to: "verified" } } },
+    verified: { on: { forget: { to: "forgotten", effects: ["forget"] } } },
     forgotten: { terminal: true },
     refused: { terminal: true },
   },

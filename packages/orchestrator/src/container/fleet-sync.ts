@@ -1,3 +1,4 @@
+import { MEMBER_VOLUME_KEYS } from "./storage.js";
 import { idleNote, idleScript, parseIdle } from "./idle.js";
 import {
   diskScript,
@@ -704,16 +705,6 @@ async function syncContainers(c: {
 
 /** The one message `openPod` raises when the user is authorised for NO member — the only auth error that is a verdict on the whole pod. */
 const NOBODY_AUTHORISED = /is not authorised for any repo in /;
-
-/** The member volume keys a departed member may lose — the same fixed list `podTeardownScript` iterates. */
-const MEMBER_VOLUME_KEYS = [
-  "repo-data",
-  "postgres-data",
-  "ssh-keys",
-  "docker-data",
-  "redis-data",
-  "s3-data",
-] as const;
 
 /**
  * The pod is the unit. For each directory on the host, routed on the

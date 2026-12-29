@@ -430,7 +430,7 @@ function passthroughWords(names: readonly string[]): string {
     .join(" ");
 }
 
-function lockPreamble(
+export function lockPreamble(
   paths: Pick<ContainerPaths, "dir" | "routes" | "lock">,
   verb: string,
 ): string {

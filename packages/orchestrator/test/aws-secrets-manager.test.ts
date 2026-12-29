@@ -8,6 +8,7 @@ import {
   openState,
   secretsProvider,
   secretsList,
+  secretsRemove,
   secretsSet,
   type HostEngineDeps,
 } from "../src/host/engine.js";
@@ -56,6 +57,13 @@ function secretsManager(
           return fail("ResourceExistsException", "already exists");
         store.set(id, body.SecretString as string);
         return { body: { Name: id } };
+      }
+      case "secretsmanager.DeleteSecret": {
+        // Without this the name stays taken until AWS's recovery window ends.
+        if (body.ForceDeleteWithoutRecovery !== true)
+          throw new Error("the secret would only be scheduled for deletion");
+        store.delete(body.SecretId as string);
+        return { body: {} };
       }
       case "secretsmanager.PutSecretValue": {
         const id = body.SecretId as string;
@@ -375,6 +383,16 @@ describe("through the engine", () => {
       "Credential=ASIAROLESESSION000/",
     );
     expect(smCall.headers["x-amz-security-token"]).toBe("role-session-token");
+  });
+
+  it("`secrets remove` deletes the secret at once", async () => {
+    const store = new Map([
+      ["acme/hosts/OLD_KEY", "1"],
+      ["acme/hosts/x", "2"],
+    ]);
+    const { d } = deps(store);
+    await secretsRemove(spec, "OLD_KEY", "remove OLD_KEY", d);
+    expect([...store.keys()]).toEqual(["acme/hosts/x"]);
   });
 
   it("secretsProvider builds the provider the spec names", async () => {

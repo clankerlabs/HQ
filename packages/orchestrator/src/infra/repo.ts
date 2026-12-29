@@ -10,6 +10,7 @@ import {
   CROSS_OUTPUTS_ENV,
   FRAMEWORK_ROOT_ENV,
   REPO_ROOT_ENV,
+  isPreviewStage,
   outputEdges,
   stageProtects,
 } from "../index.js";
@@ -180,6 +181,8 @@ export interface RepoInfra {
   driver: InfraDriver;
   stage: string;
   protect: boolean;
+  /** The preview pattern makes this stage: it is removed with no typed confirmation. */
+  preview: boolean;
   /** Secrets of this app and stage, names as the repository spells them. */
   secretsEnv(): Promise<Record<string, string>>;
   /** The stored CREDENTIAL values: every secret except the names the config marks `plain`. What an output must never carry. */
@@ -307,6 +310,7 @@ export async function openRepoInfra(o: RepoInfraOptions): Promise<RepoInfra> {
     driver,
     stage: o.stage,
     protect,
+    preview: isPreviewStage(definition, o.stage),
     secretsEnv,
     async credentialValues() {
       return (await credentials()).map((c) => c.value);

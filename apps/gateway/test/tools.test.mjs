@@ -276,7 +276,8 @@ test("a person who lost their access is removed there, kept trying while the ser
   await waitFor(() => !double.state.members.has(hubotMail));
   assert.deepEqual([...double.state.members], [octoMail]);
   assert.ok(double.state.calls.filter((c) => c.route.startsWith("POST")).every((c) => c.origin === TOOLS), "every write names the server's own origin");
-  assert.match(srv.log, /"tools":"removed","login":"hubot"/);
+  // The gateway writes its line once the server has answered, so a moment after the member is gone.
+  await waitFor(() => srv.log.includes('"tools":"removed","login":"hubot"'));
   await srv.stop();
   srv = await start("octocat,hubot");
   hubot = await signIn("ghp_hubot");

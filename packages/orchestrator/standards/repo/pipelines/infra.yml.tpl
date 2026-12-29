@@ -1,8 +1,8 @@
 name: Infrastructure
 
 # THE STAGE'S INFRASTRUCTURE, by hand (docs/environments.md): `diff` plans a stage and changes
-# nothing; `remove` deletes a stage that is not protected (a preview needs no confirmation, any
-# other stage needs the text `remove <stage>`); `unlock` clears the stage's state lock after a
+# nothing; `remove` deletes everything a stage created, its data included, and fails if anything is
+# left (a preview needs no confirmation, any other stage needs the text `remove <stage>`); `unlock` clears the stage's state lock after a
 # run was killed (it needs the text `unlock <stage>`, and holds the stage's queue, so no run of
 # this repository is using the lock). A release applies infrastructure through deploy.yml. A dispatch from the default branch only: this workflow RUNS orchestrator.config.ts
 # with the state token, so a branch that edited that file must not be able to start it. The steps
@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: "diff plans the stage and changes nothing; remove deletes it; unlock clears a stale state lock."
+        description: "diff plans the stage and changes nothing; remove deletes everything it created, with no backup; unlock clears a stale state lock."
         type: choice
         default: diff
         options: [diff, remove, unlock]
@@ -21,14 +21,14 @@ on:
         description: "The stage."
         required: false
         default: "%%stage%%"
-      allow_destroy:
-        description: "Resources a remove may delete, comma-separated."
-        required: false
-        default: ""
       confirm:
         description: "remove of a stage that is not a preview: the exact text `remove <stage>`; unlock: the exact text `unlock <stage>`."
         required: false
         default: ""
+      delete_secrets:
+        description: "remove: delete the stage's stored secrets too."
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -84,7 +84,6 @@ jobs:
           action: ${{ inputs.action }}
           stage: ${{ inputs.stage }}
           state-account: %%stateAccount%%
-          allow-destroy: ${{ inputs.allow_destroy }}
           confirm: ${{ inputs.confirm }}
 
       - name: orchestrator infra ${{ inputs.action }}
@@ -94,4 +93,5 @@ jobs:
           stage: ${{ inputs.stage }}
           state-token: ${{ secrets.%%stateSecret%% }}
           state-account: %%stateAccount%%
-          allow-destroy: ${{ inputs.allow_destroy }}
+          confirm: ${{ inputs.confirm }}
+          delete-stored-values: ${{ inputs.delete_secrets }}

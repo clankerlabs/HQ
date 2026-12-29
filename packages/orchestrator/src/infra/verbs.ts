@@ -22,7 +22,7 @@ import {
   openRepoInfra,
   programEnv,
 } from "./repo.js";
-import { ProtectedStageError, removeStage } from "./remove.js";
+import { RemovalRefusedError, removeStage } from "./remove.js";
 import { preflightSecrets } from "./secrets-schema.js";
 import { wrapValue } from "./secrets.js";
 import { recordStoredOrWarn } from "./secret-meta.js";
@@ -211,13 +211,17 @@ export async function infraPreviewsVerb(ctx: VerbContext): Promise<number> {
           ...(io.infraRun ? { run: io.infraRun } : {}),
           ...(io.fetch ? { fetch: io.fetch } : {}),
         });
-        const line = await removeStage(infra, [], {
-          env: io.env,
-          ...(io.fetch ? { fetch: io.fetch } : {}),
-          log: (l) => {
-            if (!a.json) io.out(l);
+        const line = await removeStage(
+          infra,
+          {},
+          {
+            env: io.env,
+            ...(io.fetch ? { fetch: io.fetch } : {}),
+            log: (l) => {
+              if (!a.json) io.out(l);
+            },
           },
-        });
+        );
         if (!a.json) io.out(line);
         removed.push(p.stage);
       } catch (e) {
@@ -417,9 +421,63 @@ export async function infraSecretsSetVerb(ctx: VerbContext): Promise<number> {
   return 0;
 }
 
-type PlanKey = "infra diff" | "infra deploy" | "infra remove" | "infra drift";
+/** The `policy:` block of the `--policy` fleet file; `null` when the file is not a fleet file (reported). */
+function policyOf(ctx: VerbContext): FleetPolicy | undefined | null {
+  const file = flagString(ctx.flags, "policy");
+  if (!file) return undefined;
+  const parsed = parseFleetText(
+    fs.readFileSync(path.resolve(file), "utf8"),
+    file,
+  );
+  if (!parsed.fleet) {
+    ctx.io.err(`error: ${parsed.errors.join("\n")}`);
+    return null;
+  }
+  return parsed.fleet.policy;
+}
 
-/** `infra diff|deploy|remove|drift`: the stage's program against its state, under the policy. */
+/** `infra remove`: the stage and everything it holds, deleted (`remove.ts`). */
+export async function infraRemoveVerb(ctx: VerbContext): Promise<number> {
+  const a = configStage(ctx, "infra remove");
+  if (!a) return 2;
+  const { flags, io } = ctx;
+  const policy = policyOf(ctx);
+  if (policy === null) return 2;
+  const infra = await openRepoInfra({
+    config: path.resolve(a.config),
+    stage: a.stage,
+    env: io.env,
+    log: (l) => io.out(l),
+    ...(io.infraRun ? { run: io.infraRun } : {}),
+    ...(io.fetch ? { fetch: io.fetch } : {}),
+  });
+  try {
+    io.out(
+      await removeStage(
+        infra,
+        {
+          confirm: flagString(flags, "confirm"),
+          withSecrets: flags["with-secrets"] === true,
+          policy,
+        },
+        {
+          env: io.env,
+          ...(io.fetch ? { fetch: io.fetch } : {}),
+          log: io.out,
+        },
+      ),
+    );
+  } catch (e) {
+    if (!(e instanceof RemovalRefusedError)) throw e;
+    io.err(`error: ${e.message}`);
+    return 1;
+  }
+  return 0;
+}
+
+type PlanKey = "infra diff" | "infra deploy" | "infra drift";
+
+/** `infra diff|deploy|drift`: the stage's program against its state, under the policy. */
 async function infraPlan(ctx: VerbContext, key: PlanKey): Promise<number> {
   const a = configStage(ctx, key);
   if (!a) return 2;
@@ -458,20 +516,8 @@ async function infraPlan(ctx: VerbContext, key: PlanKey): Promise<number> {
     imports[pair.slice(0, at)] = pair.slice(at + 1);
   }
   const importMap = Object.keys(imports).length ? imports : undefined;
-  // `--policy <factory.yml>`: the organisation's `policy:` block, checked beside the built-in rules.
-  let policyData: FleetPolicy | undefined;
-  const policyFile = flagString(flags, "policy");
-  if (policyFile) {
-    const parsed = parseFleetText(
-      fs.readFileSync(path.resolve(policyFile), "utf8"),
-      policyFile,
-    );
-    if (!parsed.fleet) {
-      io.err(`error: ${parsed.errors.join("\n")}`);
-      return 2;
-    }
-    policyData = parsed.fleet.policy;
-  }
+  const policyData = policyOf(ctx);
+  if (policyData === null) return 2;
   const policy = {
     allowDestroy: allow,
     ...(policyData ? { data: policyData } : {}),
@@ -494,8 +540,7 @@ async function infraPlan(ctx: VerbContext, key: PlanKey): Promise<number> {
     policy,
     ...(importMap ? { imports: importMap } : {}),
   });
-  // A removal is `removeStage`'s machine (`remove.ts`); this one is the plan of a diff or a deploy.
-  if (key !== "infra remove") run.fire("diff_read");
+  run.fire("diff_read");
   for (const e of events) {
     // The properties whose inputs differ, so a reviewer can see what an update changes.
     const props = e.diffs && e.diffs.length ? ` (${e.diffs.join(", ")})` : "";
@@ -517,22 +562,6 @@ async function infraPlan(ctx: VerbContext, key: PlanKey): Promise<number> {
     io.out(
       `plan digest: ${planDigest(events, { stage, app: infra.definition.name })}`,
     );
-    return 0;
-  }
-  if (key === "infra remove") {
-    try {
-      io.out(
-        await removeStage(infra, allow, {
-          env: io.env,
-          ...(io.fetch ? { fetch: io.fetch } : {}),
-          log: io.out,
-        }),
-      );
-    } catch (e) {
-      if (!(e instanceof ProtectedStageError)) throw e;
-      io.err(`error: ${e.message}`);
-      return 1;
-    }
     return 0;
   }
   // `infra deploy`: the plan, reviewed, applied.
@@ -601,7 +630,5 @@ export const infraDiffVerb = (ctx: VerbContext): Promise<number> =>
   infraPlan(ctx, "infra diff");
 export const infraDeployVerb = (ctx: VerbContext): Promise<number> =>
   infraPlan(ctx, "infra deploy");
-export const infraRemoveVerb = (ctx: VerbContext): Promise<number> =>
-  infraPlan(ctx, "infra remove");
 export const infraDriftVerb = (ctx: VerbContext): Promise<number> =>
   infraPlan(ctx, "infra drift");

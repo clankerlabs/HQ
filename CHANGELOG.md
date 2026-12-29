@@ -5,6 +5,11 @@ What stays the same between releases, and how a removal is announced, is in
 [docs/stability.md](docs/stability.md). To take a release into a copy you run, see
 [UPGRADING.md](UPGRADING.md).
 
+## v3.12.0 (2026-12-28)
+
+- feat(orchestrator): remove one secret, or one repo's pod storage
+- feat(orchestrator)!: remove an environment and all it created
+
 ## v3.11.0 (2026-12-28)
 
 - fix(fleet): a host's own tools server needs no grant line

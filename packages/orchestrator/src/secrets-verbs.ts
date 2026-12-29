@@ -7,6 +7,7 @@ import {
   mintMissingGatewaySecrets,
   secretsList,
   secretsMeta,
+  secretsRemove,
   secretsRotate,
   secretsSet,
 } from "./host/engine.js";
@@ -167,6 +168,24 @@ export async function secretsSetVerb(ctx: VerbContext): Promise<number> {
     return 2;
   }
   await secretsSet(loadHostSpec(id, deps.root), stored, value, deps);
+  return 0;
+}
+
+/** `secrets remove <NAME>`: one stored secret deleted, once `--confirm "remove <NAME>"` is typed. */
+export async function secretsRemoveVerb(ctx: VerbContext): Promise<number> {
+  const name = ctx.args[0];
+  if (!name || ctx.args.length > 1)
+    throw new UsageError("secrets remove needs one <NAME> and --host <id>");
+  const { deps, spec } = hostVerb(ctx, "secrets remove needs --host <id>");
+  const developer = flagString(ctx.flags, "developer");
+  if (developer !== undefined && !developer.trim())
+    throw new UsageError("secrets remove --developer needs a GitHub login");
+  await secretsRemove(
+    spec,
+    developer === undefined ? name : perDeveloperSecretName(name, developer),
+    flagString(ctx.flags, "confirm"),
+    deps,
+  );
   return 0;
 }
 

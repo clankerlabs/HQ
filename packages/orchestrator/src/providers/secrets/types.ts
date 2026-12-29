@@ -45,6 +45,11 @@ export interface SecretsProvider {
    */
   set?(name: string, value: string, source?: string): Promise<void>;
   /**
+   * Delete one stored secret for good, for `orchestrator secrets remove NAME`. Absent where
+   * `set` is, for the same reason. The caller has checked that the name is held.
+   */
+  remove?(name: string): Promise<void>;
+  /**
    * The record of each stored value that has one, by name: when, by what, through which
    * verb (never the value). A value stored before records existed is absent. Absent where
    * the provider keeps nothing beside a value.

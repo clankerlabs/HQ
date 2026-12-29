@@ -55,8 +55,7 @@ name: Orchestrator deploy
 # host outputs gate. Inputs, all strings: `config` (path in the caller's
 # checkout, default `orchestrator.config.ts`), `stage` (REQUIRED, an
 # identifier), `allow_destroy` (comma list of resource names; only
-# infra-deploy / infra-remove; `*` only with infra-remove and the typed
-# `confirm`), `confirm` (infra-remove: exactly `remove <stage>`; infra-unlock,
+# infra-deploy), `confirm` (infra-remove: exactly `remove <stage>`; infra-unlock,
 # which clears a stale state lock: exactly `unlock <stage>`) and
 # `state_account` (the 32-hex id of the account that holds the state, only
 # when the config does not say; not a secret). The state credential is
@@ -225,10 +224,8 @@ on:
         default: ""
       allow_destroy:
         description: >-
-          `infra-deploy` | `infra-remove` only: comma-separated names of the
-          resources this run may delete or replace. `*` (every resource of a
-          protected stage) is accepted only with `infra-remove`, which also
-          needs `confirm`.
+          `infra-deploy` only: comma-separated names of the resources this
+          run may delete or replace.
         required: false
         type: string
         default: ""
@@ -570,19 +567,9 @@ jobs:
               [!A-Za-z0-9]*|*[!A-Za-z0-9_-]*) echo "::error::stage must be an identifier: letters, digits, - and _ (got '$STAGE')"; exit 1 ;;
             esac
             if [ -n "$ALLOW_DESTROY" ]; then
-              case "$ACTION" in
-                infra-deploy|infra-remove) ;;
-                *) echo "::error::allow_destroy is only accepted with infra-deploy or infra-remove"; exit 1 ;;
-              esac
+              [ "$ACTION" = infra-deploy ] || { echo "::error::allow_destroy is only accepted with infra-deploy"; exit 1; }
               case "$ALLOW_DESTROY" in
-                *[!A-Za-z0-9_,.:*-]*) echo "::error::allow_destroy is a comma-separated list of resource names (got '$ALLOW_DESTROY')"; exit 1 ;;
-              esac
-              case ",$ALLOW_DESTROY," in
-                *,\*,*)
-                  if [ "$ACTION" != infra-remove ]; then
-                    echo "::error::allow_destroy '*' is only accepted with infra-remove"; exit 1
-                  fi
-                  ;;
+                *[!A-Za-z0-9_,.:-]*) echo "::error::allow_destroy is a comma-separated list of resource names (got '$ALLOW_DESTROY')"; exit 1 ;;
               esac
             fi
             if [ -n "$IMPORTS" ]; then
@@ -1077,6 +1064,7 @@ jobs:
           allow-destroy: ${{ inputs.allow_destroy }}
           imports: ${{ inputs.imports }}
           approve: ${{ inputs.plan_digest }}
+          confirm: ${{ inputs.confirm }}
 
       - name: no-secret-outputs gate
         # A second reader of the stack the verb just touched: the engine's

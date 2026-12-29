@@ -540,6 +540,16 @@ flowchart LR
   r --> n["no longer allowed for this person"] --> o["left out of their pod<br/>never torn down"]
 ```
 
+A repository that leaves the fleet leaves its files and databases in each pod, in case it comes back. To delete them
+from one person's pod, and nothing else in it:
+
+```bash
+hq pod storage remove <repository> --host <id> --user <login>    # lists its volumes
+hq pod storage remove <repository> --host <id> --user <login> --confirm "remove <repository>"
+```
+
+There is no backup. It is refused while the fleet file still lists the repository.
+
 Three rules protect people. `fleet-sync` **never restarts a running
 container** — nobody consented to that: a member whose dev-container file
 changed, or whose image the run pulled past (a new release), keeps running

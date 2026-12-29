@@ -2544,6 +2544,41 @@ export async function secretsSet(
 }
 
 /**
+ * `orchestrator secrets remove NAME --host <id>`: one stored secret deleted for good. Refused while the
+ * host spec names it (the next `host up` would stop for it), and until the caller typed `remove <NAME>`.
+ */
+export async function secretsRemove(
+  spec: HostSpec,
+  name: string,
+  confirm: string | undefined,
+  deps: HostEngineDeps,
+): Promise<void> {
+  const state = await openState(spec, deps);
+  const provider = secretsProvider(spec, deps, state);
+  if (!provider.remove)
+    throw new Error(
+      `secrets.provider ${provider.kind} has no write path: ${provider.describe()} is edited where it lives`,
+    );
+  if (!(await provider.list()).includes(name))
+    throw new ActionNeededError(
+      `secret ${name} is not in ${provider.describe()}; \`hq secrets list --host ${spec.id}\` prints the names`,
+    );
+  const reader = requiredSecrets(spec).find((s) => s.name === name);
+  if (reader)
+    throw new ActionNeededError(
+      `secret ${name} is still named by the host spec (${reader.why}); take it out of .hq/hosts/${spec.id}.yml first`,
+    );
+  if (confirm?.trim() !== `remove ${name}`)
+    throw new ActionNeededError(
+      `nothing removed: ${name} would be deleted from ${provider.describe()} for good. A repository's dev-container file may still name it under env.secrets, and its pods then stop at the next provision. To delete it, add --confirm "remove ${name}"`,
+    );
+  await provider.remove(name);
+  if ((await provider.list()).includes(name))
+    throw new Error(`secret ${name} is still in ${provider.describe()}`);
+  deps.log(`secret ${name} removed from ${provider.describe()}`);
+}
+
+/**
  * `orchestrator secrets list --host <id>`: the NAMES the host's secrets provider
  * holds, sorted — never a value. What an operator reads to see which
  * developers' per-developer secrets (`NAME__LOGIN`) are seeded.

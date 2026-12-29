@@ -93,49 +93,51 @@ describe("the infra remove machine", () => {
   const none = {
     authorize: no,
     refuse: no,
+    refresh: no,
+    release: no,
     empty: no,
     remove: no,
+    verify: no,
     forget: no,
   } as const;
-  const kept = { protect: true, allowAll: false } as const;
-  const keptNamed = { protect: true, allowAll: true } as const;
-  const deleted = { protect: false, allowAll: false } as const;
+  const confirmed = { confirmed: true, kept: 0 } as const;
+  const untyped = { confirmed: false, kept: 0 } as const;
+  const keptByPolicy = { confirmed: true, kept: 1 } as const;
 
   it("decides every pair", () => {
     const decided = expectTable(infraRemoveMachine, {
       requested: {
         ...none,
         authorize: [
-          { to: "authorized", ctx: deleted },
-          { to: "authorized", ctx: keptNamed },
-          // A protected stage is refused unless the caller names `*`.
-          { ...guard, ctx: kept },
+          { to: "authorized", ctx: confirmed },
+          { ...guard, ctx: untyped },
+          // What the caller types does not lift the organisation's rule.
+          { ...guard, ctx: keptByPolicy },
         ],
         refuse: [
-          { to: "refused", ctx: kept },
-          { ...guard, ctx: keptNamed },
-          { ...guard, ctx: deleted },
+          { to: "refused", ctx: untyped },
+          { to: "refused", ctx: keptByPolicy },
+          { ...guard, ctx: confirmed },
         ],
       },
       authorized: {
         ...none,
-        empty: [
-          { to: "emptied", effects: ["empty-buckets"], ctx: deleted },
-          { ...guard, ctx: keptNamed },
-        ],
-        remove: [
-          { to: "removed", effects: ["remove"], ctx: keptNamed },
-          // A stage that is deleted is emptied first: its buckets would refuse the delete.
-          { ...guard, ctx: deleted },
-        ],
+        refresh: { to: "synced", effects: ["refresh"] },
       },
+      // Nothing is deleted while a mark could make the provider keep it.
+      synced: {
+        ...none,
+        release: { to: "released", effects: ["release"] },
+      },
+      released: { ...none, empty: { to: "emptied", effects: ["empty"] } },
       emptied: { ...none, remove: { to: "removed", effects: ["remove"] } },
-      // The stage's outputs are forgotten only after its resources are.
-      removed: { ...none, forget: { to: "forgotten", effects: ["forget"] } },
+      removed: { ...none, verify: { to: "verified" } },
+      // The stage's outputs are forgotten only after its resources are gone.
+      verified: { ...none, forget: { to: "forgotten", effects: ["forget"] } },
       forgotten: none,
       refused: none,
     });
-    expect(decided).toBe(6 * 5);
+    expect(decided).toBe(9 * 8);
   });
 });
 
@@ -202,14 +204,14 @@ function harness() {
 }
 
 describe("the infra verbs walk the machines", () => {
-  it("`infra remove` reads the plan and then removes, as it always did", async () => {
+  it("`infra remove` reads the state, never the plan of a deploy", async () => {
     const h = harness();
-    expect(await h.verb("remove", "--allow-destroy", "*")).toBe(0);
-    const diff = h.calls.findIndex((c) => c.startsWith("diff"));
-    const remove = h.calls.findIndex((c) => c.startsWith("remove"));
-    expect(diff).toBeGreaterThanOrEqual(0);
-    expect(remove).toBeGreaterThan(diff);
-    expect(h.out.at(-1)).toBe("shop/staging removed");
+    expect(await h.verb("remove")).toBe(0);
+    expect(h.calls.some((c) => c.startsWith("diff"))).toBe(false);
+    expect(h.calls.some((c) => c.startsWith("deploy"))).toBe(false);
+    expect(h.out.at(-1)).toBe(
+      "shop/staging: nothing to remove, its state records no resource",
+    );
   });
 
   it("`infra diff` ends at the report: nothing is deployed", async () => {

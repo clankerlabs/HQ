@@ -37,7 +37,7 @@ inputs:
     required: false
     default: ""
   allow-destroy:
-    description: "Comma-separated resource names this run may delete or replace (release | remove)."
+    description: "Comma-separated resource names this run may delete or replace (release)."
     required: false
     default: ""
   confirm:
@@ -146,12 +146,9 @@ runs:
           [ "${#STATE_ACCOUNT}" -eq 32 ] || { echo "::error::state_account is a 32-character account id"; exit 1; }
         fi
         if [ -n "$ALLOW_DESTROY" ]; then
-          { [ "$ACTION" != diff ] && [ "$ACTION" != unlock ]; } || { echo "::error::allow_destroy is only accepted with release or remove"; exit 1; }
+          [ "$ACTION" = release ] || { echo "::error::allow_destroy is only accepted with release"; exit 1; }
           case "$ALLOW_DESTROY" in
-            *[!A-Za-z0-9_,.:*-]*) echo "::error::allow_destroy is a comma-separated list of resource names (got '$ALLOW_DESTROY')"; exit 1 ;;
-          esac
-          case ",$ALLOW_DESTROY," in
-            *,\*,*) [ "$ACTION" = remove ] || { echo "::error::allow_destroy '*' is only accepted with remove"; exit 1; } ;;
+            *[!A-Za-z0-9_,.:-]*) echo "::error::allow_destroy is a comma-separated list of resource names (got '$ALLOW_DESTROY')"; exit 1 ;;
           esac
         fi
         if [ -n "$IMPORTS" ]; then
@@ -211,23 +208,15 @@ runs:
 
     - name: Check the removal
       # A preview holds nothing that outlives it, so it is removed without
-      # ceremony. Any other stage needs the typed confirmation, and a protected
-      # one also names `*` -- the engine refuses it otherwise.
+      # ceremony. Any other stage needs the typed confirmation, and the engine
+      # refuses the removal without it too.
       if: inputs.action == 'remove' && steps.stage.outputs.kind != 'preview'
       shell: bash
       env:
         STAGE: ${{ inputs.stage }}
         CONFIRM: ${{ inputs.confirm }}
-        ALLOW_DESTROY: ${{ inputs.allow-destroy }}
-        PROTECT: ${{ steps.stage.outputs.protect }}
       run: |
         set -euo pipefail
         if [ "$CONFIRM" != "remove $STAGE" ]; then
           echo "::error::removing $STAGE (not a preview stage) needs the confirm input to be exactly: remove $STAGE"; exit 1
-        fi
-        if [ "$PROTECT" = true ]; then
-          case ",$ALLOW_DESTROY," in
-            *,\*,*) ;;
-            *) echo "::error::$STAGE is a protected stage: removing it also needs allow_destroy '*'"; exit 1 ;;
-          esac
         fi

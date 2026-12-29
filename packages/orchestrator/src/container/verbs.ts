@@ -4,6 +4,8 @@ import { describeStep } from "../runtime/compose/stage.js";
 import { resolveFleetFile } from "../fleet/fleet-file.js";
 import { webOrigin } from "../schema/origin.js";
 import { GITHUB_LOGIN_PATTERN } from "../schema/refs.js";
+import type { ContainerDeps } from "./deps.js";
+import { removePodStorage, renderStorageRemoval } from "./storage.js";
 import {
   appendSummary,
   containerDeps,
@@ -65,6 +67,7 @@ import {
   purge,
   purgePod,
   openPod,
+  type PodInput,
   selectPod,
   sync,
   syncPod,
@@ -79,6 +82,7 @@ import {
   readSleep,
   renderSleepReport,
   type PodSleepAsk,
+  type PodSleepReport,
 } from "./sleep.js";
 
 /**
@@ -398,12 +402,12 @@ export const containerPurgeVerb = (ctx: VerbContext): Promise<number> =>
 export const containerSelectVerb = (ctx: VerbContext): Promise<number> =>
   containerLifecycle(ctx, "container select");
 
-async function podSleepAsk(
-  ctx: VerbContext,
-  ask: PodSleepAsk,
-): Promise<number> {
-  const { flags, io } = ctx;
-  const deps = { ...containerDeps(io), log: io.err };
+/** The pod of `--user` on `--host`, from the fleet file; `null` when it did not load (said on stderr). */
+async function loadPod(
+  { flags, io }: VerbContext,
+  deps: ContainerDeps,
+  verb: string,
+): Promise<PodInput | null> {
   const loaded = await loadContainerInput({
     manifestPath: flagString(flags, "repo"),
     host: flagString(flags, "host"),
@@ -417,27 +421,67 @@ async function podSleepAsk(
   for (const w of loaded.warnings) io.err(`warning: ${w}`);
   if (!loaded.ok) {
     for (const e of loaded.errors) io.err(`error: ${e}`);
-    return 2;
+    return null;
   }
   if (!isPodInput(loaded.input)) {
-    io.err(`error: pod ${ask.verb} needs a fleet file with a \`pod:\` block`);
-    return 2;
+    io.err(`error: ${verb} needs a fleet file with a \`pod:\` block`);
+    return null;
   }
-  // Opened as a switch of the pod's name is: only a person the fleet still allows moves their pod.
-  const { pod, paths, target } = await openPod(loaded.input, deps, {
-    verb: "select",
-  });
-  const now = podSleepAnswer(
+  return loaded.input;
+}
+
+/** Opened as a sync is: only a person the fleet still allows moves their pod. */
+export async function askPodSleep(
+  input: PodInput,
+  deps: ContainerDeps,
+  ask: PodSleepAsk,
+): Promise<PodSleepReport> {
+  const { pod, paths, target } = await openPod(input, deps, { verb: "sync" });
+  return podSleepAnswer(
     await deps.ssh.run(target, podSleepScript(paths, pod.project, ask)),
     pod.project,
     ask,
   );
-  emit(io, flags.json === true, now, (p) =>
+}
+
+async function podSleepAsk(
+  ctx: VerbContext,
+  ask: PodSleepAsk,
+): Promise<number> {
+  const { flags, io } = ctx;
+  const deps = { ...containerDeps(io), log: io.err };
+  const input = await loadPod(ctx, deps, `pod ${ask.verb}`);
+  if (!input) return 2;
+  emit(io, flags.json === true, await askPodSleep(input, deps, ask), (p) =>
     renderSleepReport({
-      host: loaded.input.spec.id,
+      host: input.spec.id,
       installed: true,
       pods: [{ ...p, log: [] }],
     }),
+  );
+  return 0;
+}
+
+/**
+ * `pod storage remove <repository>`: the volumes a repository left in the pod when it left the fleet
+ * (container/storage.ts). Without the typed `--confirm` it lists them and changes nothing.
+ */
+export async function podStorageRemoveVerb(ctx: VerbContext): Promise<number> {
+  const { flags, io } = ctx;
+  const repository = ctx.args[0];
+  if (!repository || ctx.args.length > 1)
+    throw new UsageError("pod storage remove needs one <repository>");
+  const deps = { ...containerDeps(io), log: io.err };
+  const input = await loadPod(ctx, deps, "pod storage remove");
+  if (!input) return 2;
+  emit(
+    io,
+    flags.json === true,
+    await removePodStorage(input, deps, {
+      repository,
+      confirm: flagString(flags, "confirm"),
+    }),
+    renderStorageRemoval,
   );
   return 0;
 }

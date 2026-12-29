@@ -18,7 +18,9 @@ import {
   sleepRemoveScript,
   wakeLine,
 } from "../../src/container/sleep.js";
+import { askPodSleep } from "../../src/container/verbs.js";
 import { freshSpec } from "../helpers/specs.js";
+import { containerFake, podInputFor } from "./helpers.js";
 
 /**
  * `sync.sleep`: the host's own program (host/pod-sleep.sh) run for real, against a `docker` that answers from
@@ -140,6 +142,16 @@ describe("the scripts the engine sends", () => {
     expect(() => podSleepAnswer("pod-sleep=off\n", "dev-alice", ask)).toThrow(
       /no `sync.sleep` in effect/,
     );
+  });
+
+  it("asks the pod's host without naming a repository: the pod sleeps as a whole", async () => {
+    const f = await containerFake({
+      sshHook: (script) =>
+        script.includes("pod-sleep=ok") ? "pod-sleep=off\n" : undefined,
+    });
+    await expect(
+      askPodSleep(podInputFor(f), f.deps, { verb: "sleep" }),
+    ).rejects.toThrow(/no `sync.sleep` in effect/);
   });
 });
 

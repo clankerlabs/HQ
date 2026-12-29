@@ -123,7 +123,7 @@ inbox accept` takes the sealed text). A person at a terminal of their own can fi
    pnpm hq secrets import --host <host id> --env-file ./<host id>.env --dry-run
    pnpm hq secrets import --host <host id> --env-file ./<host id>.env
    pnpm hq secrets set <NAME> --host <host id> < <file>
-   pnpm hq secrets list --host <host id>
+   pnpm hq secrets list --host <host id>   # `secrets remove <NAME>` deletes one that is no longer used
    ```
 
    `secrets set` stores one value from standard input (a key file); `secrets list` prints names

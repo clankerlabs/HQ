@@ -44,9 +44,9 @@ Every option of the file is listed, with its default, in the
 ## The stages
 
 `stages` names every environment. `production` protects its data by default:
-buckets, databases and sites are never deleted or replaced by a deploy, and the
-stage cannot be removed without saying so. Any other stage is disposable. A
-stage can set `protect` itself.
+buckets, databases and sites are never deleted or replaced by a deploy, only by
+[removing the stage](#removing-a-stage). Any other stage is disposable. A stage can
+set `protect` itself.
 
 `run(ctx)` builds one stage. It receives:
 
@@ -94,7 +94,7 @@ one per pull request. A preview:
   match the pattern. The check names its rule (`preview-protected`, `preview-collision`,
   `preview-pattern`, `preview-ttl`) and stops the run before anything is planned;
 - is removed with `hq infra remove --stage pr-12`, with no typed confirmation. Any
-  other stage needs the confirmation in the workflow, and a protected one needs more.
+  other stage needs [the typed confirmation](#removing-a-stage).
 
 `ttl` (hours or days, at most `30d`, default `7d`) states how long a preview is meant to live.
 Closing the pull request removes it; the lifetime is what removes a preview whose pull request
@@ -476,8 +476,36 @@ how many stages a repository may declare. Pass the file with
 `protected-kind` or `stage-count`). A protected kind is not lifted by
 `--allow-destroy`, because the person running the command is not the host owner.
 
-`hq infra remove --stage <stage>` tears a stage down; a protected stage
-needs `--allow-destroy '*'`.
+## Removing a stage
+
+`hq infra remove` deletes everything the stage created: servers, databases, buckets, sites, Workers, DNS records and
+their data, with no backup. Run it without the confirmation first. It lists what it would delete and changes nothing:
+
+```bash
+hq infra remove --config orchestrator.config.ts --stage staging
+hq infra remove --config orchestrator.config.ts --stage staging --confirm "remove staging"
+```
+
+Or start the `Infrastructure` workflow (`infra.yml`) with the action `remove`, the stage, and `remove <stage>` in
+`confirm`. A preview needs no confirmation.
+
+- **Protected stages go too.** `production` is removed the same way, with `remove production` typed out. The marks that
+  protect or keep its resources are lifted first, so nothing stays behind and keeps costing. The program is not deployed for
+  this, so a stage whose deploy is broken can still be removed.
+- **Something already deleted by hand is no problem.** The command first compares the state with what is really there, and
+  drops what is gone.
+- **Buckets and sites are emptied first**, because a provider refuses to delete one that is full. The state token needs
+  access to them; without it the run warns, and stops at a bucket or site it cannot delete.
+- **It checks at the end.** If the stage's state still holds a resource, the command fails and names it. Run it again to
+  continue from there.
+- **Stored secrets are kept** unless you add `--with-secrets` (`delete_secrets` in the workflow). Values shared by every
+  stage (`--all-stages`) always stay.
+- **The host owner's `protectedKinds` still hold** when you pass `--policy .hq/factory.yml`: the removal is refused and
+  nothing is deleted.
+
+Then take the stage out of `stages` in the config, or the next release creates it again. The command only knows what the
+stage's state records: something made by hand, or dropped from the config earlier and kept, has to be deleted at the
+provider.
 
 ## Declaring replicas
 
@@ -609,20 +637,20 @@ A repository does not have to run these commands by hand. A repository that foll
 hand from the default branch that runs one command against `orchestrator.config.ts` in your checkout,
 for one stage, with your own credentials. It never touches a host, a pod or a fleet file.
 
-| Action   | What it does                                                                                  |
-| -------- | --------------------------------------------------------------------------------------------- |
-| `diff`   | Prints every step and any policy violation. Never applies.                                    |
-| `remove` | Tears down a stage that is not protected, after emptying its buckets. Needs the confirmation. |
-| `unlock` | Clears a stage's stuck state lock. Needs `unlock <stage>`.                                    |
+| Action   | What it does                                                                       |
+| -------- | ---------------------------------------------------------------------------------- |
+| `diff`   | Prints every step and any policy violation. Never applies.                         |
+| `remove` | Deletes [everything the stage created](#removing-a-stage). Needs `remove <stage>`. |
+| `unlock` | Clears a stage's stuck state lock. Needs `unlock <stage>`.                         |
 
 Applying a stage is the release: `deploy.yml` on a push to the production branch ([release
-pipeline](release-pipeline.md)). The inputs `infra.yml` reads, all strings:
+pipeline](release-pipeline.md)). The inputs `infra.yml` reads:
 
-| Input           | Meaning                                                                                                                                                                                   |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `stage`         | Required. The stage to act on: letters, digits, `-` and `_`.                                                                                                                              |
-| `allow_destroy` | `remove` only: comma-separated names of the resources this run may delete or replace. `*` means every resource.                                                                           |
-| `confirm`       | `remove` of a stage that is not a preview, and `unlock`: the exact text `remove <stage>` or `unlock <stage>`, for example `remove staging`. Anything else stops the run before it starts. |
+| Input            | Meaning                                                                                                                                                                                   |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `stage`          | Required. The stage to act on: letters, digits, `-` and `_`.                                                                                                                              |
+| `delete_secrets` | `remove` only: delete the stage's stored secrets too.                                                                                                                                     |
+| `confirm`        | `remove` of a stage that is not a preview, and `unlock`: the exact text `remove <stage>` or `unlock <stage>`, for example `remove staging`. Anything else stops the run before it starts. |
 
 The environment file is `orchestrator.config.ts`, and the account that holds the state is the `stateAccount` value,
 only when the config does not name it (`state.accountId`); it is an identifier, not a secret.
@@ -635,7 +663,7 @@ behind any run of the same stage, so it never clears a lock a live run of this
 repository is using.
 
 A value that does not belong to the chosen action is refused rather than ignored,
-so a stray `allow_destroy` on a diff cannot look like it did something.
+so a stray `confirm` on a diff cannot look like it did something.
 
 The credential that opens the state is `REPLICATOR_STATE_TOKEN`, passed as a
 secret of that name. It reaches the command as an environment variable and never

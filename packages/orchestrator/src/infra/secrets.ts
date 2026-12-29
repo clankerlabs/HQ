@@ -5,7 +5,7 @@ import {
 } from "../providers/secrets/types.js";
 import type { InfraDriver } from "./driver.js";
 import { decodeSecretName, encodeSecretName } from "./names.js";
-import { metasOf, recordStoredOrWarn } from "./secret-meta.js";
+import { metaStoredName, metasOf, recordStoredOrWarn } from "./secret-meta.js";
 
 /**
  * The store prints a stage's secrets as `NAME=value` lines, so a value that
@@ -87,6 +87,14 @@ export class OrchestratorSecrets implements SecretsProvider {
       },
       this.record.log ?? (() => {}),
     );
+  }
+
+  /** The value, then its record when it has one. */
+  async remove(name: string): Promise<void> {
+    const record = metaStoredName(name);
+    const recorded = record in (await this.driver.listSecrets());
+    await this.driver.removeSecret(encodeSecretName(name));
+    if (recorded) await this.driver.removeSecret(record);
   }
 
   async meta(): Promise<Record<string, SecretMeta>> {

@@ -37,7 +37,7 @@ inputs:
     required: false
     default: ""
   allow-destroy:
-    description: "deploy | remove: comma-separated resource names this run may delete or replace."
+    description: "deploy: comma-separated resource names this run may delete or replace."
     required: false
     default: ""
   imports:
@@ -48,6 +48,14 @@ inputs:
     description: "deploy: the `plan digest:` an `infra diff` printed. When set, the deploy applies only a plan that still has it. Empty: no check."
     required: false
     default: ""
+  confirm:
+    description: "remove of a stage that is not a preview: the exact text `remove <stage>`. The engine deletes nothing without it."
+    required: false
+    default: ""
+  delete-stored-values:
+    description: "`true` (remove): delete the values stored for the stage too."
+    required: false
+    default: "false"
   write-outputs:
     description: "`true` (deploy): write the stage's outputs to a private file and export its path as ORCHESTRATOR_OUTPUTS_FILE for the later steps."
     required: false
@@ -74,6 +82,8 @@ runs:
         ALLOW_DESTROY: ${{ inputs.allow-destroy }}
         IMPORTS: ${{ inputs.imports }}
         APPROVE: ${{ inputs.approve }}
+        CONFIRM: ${{ inputs.confirm }}
+        DELETE_STORED_VALUES: ${{ inputs.delete-stored-values }}
         WRITE_OUTPUTS: ${{ inputs.write-outputs }}
         REPLICATOR_STATE_TOKEN: ${{ inputs.state-token }}
         ORCHESTRATOR_STATE_ACCOUNT: ${{ inputs.state-account }}
@@ -95,9 +105,10 @@ runs:
             if [ -n "$APPROVE" ]; then args+=(--approve "$APPROVE"); fi
             ;;
           remove)
-            # remove of a protected stage is refused by the engine unless the
-            # list holds `*`; the typed confirmation was checked by the caller.
-            if [ -n "$ALLOW_DESTROY" ]; then args+=(--allow-destroy "$ALLOW_DESTROY"); fi
+            # A removal deletes everything the stage created. The engine checks the typed
+            # confirmation itself, whatever the caller checked.
+            if [ -n "$CONFIRM" ]; then args+=(--confirm "$CONFIRM"); fi
+            if [ "$DELETE_STORED_VALUES" = true ]; then args+=(--with-secrets); fi
             ;;
           unlock)
             # The typed `unlock <stage>` was checked by the caller; it IS the

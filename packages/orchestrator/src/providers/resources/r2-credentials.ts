@@ -34,6 +34,8 @@ import type { FetchLike } from "../ingress/cloudflare-tunnel.js";
 export interface R2CredentialArgs {
   /** The Cloudflare API token this deployment already uses. */
   apiToken: string;
+  /** The account the buckets are in: the one an account-owned token is verified at. */
+  accountId: string;
   fetch: FetchLike;
 }
 
@@ -85,36 +87,38 @@ function describeErrors(body: CfResponse<unknown>): string {
 /**
  * The S3 pair for this deployment's Cloudflare token.
  *
- * One read, retried: `/user/tokens/verify` is the only way to learn a token's own
- * id, it changes nothing, and a transient failure here would otherwise strand a
- * converge on a credential it could have had.
+ * Verifying a token is the only way to learn its own id, and Cloudflare verifies a person's token
+ * and an account's at different addresses, each refusing the other's: both are asked. The reads change
+ * nothing and are retried, so a blip does not cost the caller a credential it could have had.
  */
 export async function r2CredentialFromToken(
   args: R2CredentialArgs,
 ): Promise<R2Credential> {
   let last: unknown;
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    try {
-      const res = await args.fetch(
-        "https://api.cloudflare.com/client/v4/user/tokens/verify",
-        { headers: { authorization: `Bearer ${args.apiToken}` } },
-      );
-      const body = parse<{ id: string }>(await res.text());
-      if (!res.ok || body.success === false || !body.result?.id) {
-        throw new Error(
-          `could not read the Cloudflare token's own id (${res.status}): ${describeErrors(body)}`,
+    for (const owner of ["user", `accounts/${args.accountId}`]) {
+      try {
+        const res = await args.fetch(
+          `https://api.cloudflare.com/client/v4/${owner}/tokens/verify`,
+          { headers: { authorization: `Bearer ${args.apiToken}` } },
         );
+        const body = parse<{ id: string }>(await res.text());
+        if (!res.ok || body.success === false || !body.result?.id) {
+          throw new Error(
+            `could not read the Cloudflare token's own id (${res.status}): ${describeErrors(body)}`,
+          );
+        }
+        return {
+          accessKeyId: body.result.id,
+          secretAccessKey: secretFromTokenValue(args.apiToken),
+          scoped: false,
+        };
+      } catch (e) {
+        last = e;
       }
-      return {
-        accessKeyId: body.result.id,
-        secretAccessKey: secretFromTokenValue(args.apiToken),
-        scoped: false,
-      };
-    } catch (e) {
-      last = e;
     }
   }
   throw new Error(
-    `${last instanceof Error ? last.message : String(last)}. Without the token's id no S3 access key id can be derived: check that \`cloudflareApiKey\` is a user API token (an account-owned one has no id of this shape), or set the pair by hand with \`hq secrets set\`.`,
+    `${last instanceof Error ? last.message : String(last)}. Without the token's id no S3 access key id can be derived: check that the token is active and belongs to the account ${args.accountId}, or to a person in it.`,
   );
 }

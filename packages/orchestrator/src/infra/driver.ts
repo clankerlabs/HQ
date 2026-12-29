@@ -56,9 +56,28 @@ export interface ExportedState {
     type: string;
     id?: string;
     custom?: boolean;
+    /** The provider is refused a delete of this resource. */
+    protect?: boolean;
+    /** A delete only drops this resource from the state: the cloud keeps it. */
+    retainOnDelete?: boolean;
     outputs?: Record<string, unknown>;
   }[];
 }
+
+/**
+ * The "editor" `state edit` opens the stage's checkpoint with: it drops the two marks that make a
+ * removal keep a resource (`protect`, `retainOnDelete`) and changes nothing else.
+ */
+const RELEASE_SCRIPT = "release-marks.mjs";
+const RELEASE_SOURCE = `import fs from "node:fs";
+const file = process.argv.at(-1);
+const state = JSON.parse(fs.readFileSync(file, "utf8"));
+for (const r of state.checkpoint.latest.resources) {
+  delete r.protect;
+  delete r.retainOnDelete;
+}
+fs.writeFileSync(file, JSON.stringify(state));
+`;
 
 const REWORD: [RegExp, string][] = [
   [/\bsst secret set\b/g, "hq secrets set"],
@@ -429,6 +448,20 @@ export class InfraDriver {
     return { resources: d.latest?.resources ?? d.deployment?.resources ?? [] };
   }
 
+  /**
+   * Drop every protect and retain mark from the stage's state, so the removal that follows deletes
+   * the resources themselves. The program is not run and nothing in the cloud changes, so a stage
+   * whose program no longer deploys can still be taken down.
+   */
+  async releaseResources(): Promise<void> {
+    await this.install();
+    fs.writeFileSync(path.join(this.o.cwd, RELEASE_SCRIPT), RELEASE_SOURCE);
+    await this.exec("lifting the stage's protection", ["state", "edit"], {
+      // Run in the working folder, by a relative name: a path may hold a space.
+      env: { EDITOR: `node ${RELEASE_SCRIPT}` },
+    });
+  }
+
   /** Remove resources from the state only (never from the cloud). The binary asks for confirmation on stdin. */
   async forgetFromState(target: string): Promise<void> {
     await this.install();
@@ -451,6 +484,11 @@ export class InfraDriver {
   /** Only the app-wide fallback values (`secrets set --all-stages`). */
   async listFallbackSecrets(): Promise<Record<string, string>> {
     return (await this.listSecretSections()).fallback;
+  }
+
+  /** Only the stage's own stored names, never the app-wide fallback ones. */
+  async listStageSecretNames(): Promise<string[]> {
+    return Object.keys((await this.listSecretSections()).stage);
   }
 
   private async listSecretSections(): Promise<{

@@ -178,6 +178,14 @@ export class AwsSecretsManager implements SecretsProvider {
     }
   }
 
+  /** At once: a secret AWS only schedules for deletion blocks its name for a week or more. */
+  async remove(name: string): Promise<void> {
+    await this.call("DeleteSecret", {
+      SecretId: this.id(name),
+      ForceDeleteWithoutRecovery: true,
+    });
+  }
+
   async list(): Promise<string[]> {
     const under = `${this.o.prefix}/`;
     const names: string[] = [];

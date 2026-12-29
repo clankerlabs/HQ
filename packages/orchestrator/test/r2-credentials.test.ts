@@ -59,6 +59,7 @@ describe("deriving the pair from this deployment's token", () => {
     ]);
     const cred = await r2CredentialFromToken({
       apiToken: "cf-token",
+      accountId: "acc",
       fetch: fetch as never,
     });
     expect(cred).toEqual({
@@ -80,6 +81,7 @@ describe("deriving the pair from this deployment's token", () => {
     ]);
     await r2CredentialFromToken({
       apiToken: "cf-token",
+      accountId: "acc",
       fetch: fetch as never,
     });
     expect(calls[0]!.url).not.toContain("cf-token");
@@ -101,15 +103,31 @@ describe("deriving the pair from this deployment's token", () => {
     }) as unknown as typeof globalThis.fetch;
     const cred = await r2CredentialFromToken({
       apiToken: "cf-token",
+      accountId: "acc",
       fetch: fetch as never,
     });
     expect(cred.accessKeyId).toBe("late");
     expect(n).toBe(3);
   });
 
-  it("names what to do when the token has no id of this shape", async () => {
-    // An ACCOUNT-owned token verifies differently, and the failure is otherwise a
-    // bare 403 in the middle of a converge with no obvious remedy.
+  it("asks at the account too: an account-owned token is refused at the person's address", async () => {
+    const { fetch, calls } = cloudflare([
+      { status: 401, body: { success: false, errors: [] } },
+      { body: { success: true, result: { id: "account-token-id" } } },
+    ]);
+    const cred = await r2CredentialFromToken({
+      apiToken: "cf-token",
+      accountId: "acc",
+      fetch: fetch as never,
+    });
+    expect(cred.accessKeyId).toBe("account-token-id");
+    expect(calls.map((c) => c.url.split("/v4/")[1])).toEqual([
+      "user/tokens/verify",
+      "accounts/acc/tokens/verify",
+    ]);
+  });
+
+  it("names what to check when neither address knows the token", async () => {
     const { fetch } = cloudflare([
       {
         status: 403,
@@ -120,8 +138,14 @@ describe("deriving the pair from this deployment's token", () => {
       },
     ]);
     await expect(
-      r2CredentialFromToken({ apiToken: "cf-token", fetch: fetch as never }),
-    ).rejects.toThrow(/9109: Unauthorized.*user API token.*hq secrets set/s);
+      r2CredentialFromToken({
+        apiToken: "cf-token",
+        accountId: "acc",
+        fetch: fetch as never,
+      }),
+    ).rejects.toThrow(
+      /9109: Unauthorized.*active and belongs to the account acc/s,
+    );
   });
 
   it("turns a non-JSON body into a named failure carrying the status", async () => {
@@ -129,7 +153,11 @@ describe("deriving the pair from this deployment's token", () => {
       { status: 502, body: "<html>bad gateway</html>" },
     ]);
     await expect(
-      r2CredentialFromToken({ apiToken: "cf-token", fetch: fetch as never }),
+      r2CredentialFromToken({
+        apiToken: "cf-token",
+        accountId: "acc",
+        fetch: fetch as never,
+      }),
     ).rejects.toThrow(/502/);
   });
 });

@@ -41,9 +41,9 @@ the framework, so the repository installs nothing.
 
 `stages` maps a stage name to its options:
 
-| Option    | Type    | Default                               | Meaning                                                                                                                                          |
-| --------- | ------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `protect` | boolean | `true` for `production`, else `false` | Keep this stage's data (buckets, databases, sites) when the program drops it. A protected stage cannot be removed without `--allow-destroy '*'`. |
+| Option    | Type    | Default                               | Meaning                                                                                                                                               |
+| --------- | ------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `protect` | boolean | `true` for `production`, else `false` | Keep this stage's data (buckets, databases, sites) when the program drops it. Only [removing the stage](environments.md#removing-a-stage) deletes it. |
 
 ## Previews
 

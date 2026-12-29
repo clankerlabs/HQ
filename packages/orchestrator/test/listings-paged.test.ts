@@ -12,6 +12,8 @@ import { REPO_ROOT } from "./helpers/specs.js";
  *  - tailnet devices: the API returns every device in one answer and has no paging;
  *  - the accounts a token opens (`infra/state.ts`), a repository list (`fleet/discover.ts`), a run's jobs (`ci/audit.ts`), the state bucket
  *    (`infra/state-list.ts`) and the bucket a state is carried through (`providers/state/objects.ts`): `per_page` with a loop to the last page.
+ *  - a site's deployments (`providers/resources/empty-pages.ts`): each page is deleted and the first one read again,
+ *    until only the live deployment is listed.
  */
 const SRC = path.join(REPO_ROOT, "packages/orchestrator/src");
 
@@ -47,6 +49,7 @@ describe("every listing is by name or paged to its end", () => {
       "fleet/team-membership.ts",
       "infra/state-list.ts",
       "infra/state.ts",
+      "providers/resources/empty-pages.ts",
       "providers/state/objects.ts",
     ]);
     for (const f of paged)

@@ -7,6 +7,7 @@ import { unwrapValue, wrapValue } from "../../src/infra/secrets.js";
  *
  *   secret list …        → `NAME=value` lines (the engine's names, encoded as the store spells them)
  *   secret set NAME …    → the value on stdin, written into `store`
+ *   secret remove NAME … → the entry deleted; a name the store does not hold fails, as the binary does
  *   state export …      → `o.stateExport` as JSON (default: an empty state)
  *   install …           → nothing to do
  *
@@ -38,6 +39,14 @@ export function fakeSecretStore(
         return { code: 0, stdout: "", stderr: "" };
       }
       store[decodeSecretName(args[2]!)!] = unwrapValue(opts.input ?? "");
+      return { code: 0, stdout: "", stderr: "" };
+    }
+    if (args[0] === "secret" && args[1] === "remove") {
+      const [from, key] = args[2]!.startsWith("Meta")
+        ? [meta, args[2]!]
+        : [store, decodeSecretName(args[2]!)!];
+      if (!(key in from)) return { code: 1, stdout: "", stderr: "not found" };
+      delete from[key];
       return { code: 0, stdout: "", stderr: "" };
     }
     if (args[0] === "state" && args[1] === "export")

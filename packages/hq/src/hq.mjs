@@ -144,6 +144,7 @@ export const ENGINE_PATHS = [
   "pod sleep",
   "pod wake",
   "pod keep-awake",
+  "pod storage",
 ];
 /** hq's own verbs: `ready` makes a session ready, `status` and `doctor` report on each part, `version` names each, `skills` links the siblings'. */
 export const HQ_VERBS = [
@@ -226,7 +227,7 @@ function allVerbs(table) {
   if (!table) rows.push(["Coordinator", "(not installed here)"]);
   rows.push([
     "Engine",
-    `${ENGINE_VERBS.join(" ")} pod run|runs|sleep|wake|keep-awake   (the HQ, a laptop or CI; not in a pod)`,
+    `${ENGINE_VERBS.join(" ")} pod run|runs|sleep|wake|keep-awake|storage   (the HQ, a laptop or CI; not in a pod)`,
   ]);
   rows.push([
     "hq",

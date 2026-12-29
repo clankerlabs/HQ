@@ -27,6 +27,22 @@ the engine, the image sources, the actions) are the ones a release changes. Keep
 `.devcontainer/`, `orchestrator.config.ts`) out of the orchestrator's directories so a merge never
 has to touch them.
 
+## 3.12.0: removing an environment removes everything
+
+`hq infra remove` now deletes every resource an environment created, `production` included, and fails if one is left.
+Before, a protected environment's resources and every site were kept ([Removing a
+stage](docs/environments.md#removing-a-stage)).
+
+- **The confirmation changed.** `--confirm "remove <stage>"` replaces `--allow-destroy '*'`, and every environment but a
+  preview needs it. Without it the command lists what it would delete and changes nothing.
+- **Render `infra.yml` again** when you move the engine pin (`hq standard sync --write`). Its `allow_destroy` input is
+  gone, and the box `delete_secrets` deletes the environment's stored secrets too. In your own calls of
+  `orchestrator-deploy.yml` and `orchestrator-release.yml`, `allow_destroy` is for a deploy only.
+- **Two smaller removals are new.** `hq pod storage remove <repository>` deletes what a repository that left the fleet
+  left in one person's pod, and `hq secrets remove <NAME>` deletes one stored host secret. Both list first and need
+  `--confirm`.
+- **`hq pod sleep`, `wake` and `keep-awake` work.** They stopped with an error about `--entry` before.
+
 ## 3.11.0: connected apps, tools and workflows, and a neutral look
 
 Your team can connect the services it uses and run workflows from the web app ([Integrations](docs/integrations.md)). It is

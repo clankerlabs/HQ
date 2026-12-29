@@ -1210,6 +1210,9 @@ install_egress_ca() {
     && chmod 0440 "$FACTORY_EGRESS_SUDOERS.tmp" \
     && mv -f "$FACTORY_EGRESS_SUDOERS.tmp" "$FACTORY_EGRESS_SUDOERS" \
     || warn "sudoers env_keep for the egress CA could not be written"
+  # Node reads only its own roots, and the member's env file is not this process's environment: a Node
+  # program that main() starts itself (factory-brokerd) refuses the proxy's certificate without this.
+  export NODE_EXTRA_CA_CERTS="$FACTORY_EGRESS_CA"
   log "egress proxy CA installed into the trust store"
 }
 

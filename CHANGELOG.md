@@ -5,6 +5,10 @@ What stays the same between releases, and how a removal is announced, is in
 [docs/stability.md](docs/stability.md). To take a release into a copy you run, see
 [UPGRADING.md](UPGRADING.md).
 
+## v3.17.1 (2026-12-29)
+
+- fix(orchestrator): a pod behind its proxy reaches the gateway
+
 ## v3.17.0 (2026-12-29)
 
 - feat(gateway): a conversation can have its own copy of the code

@@ -27,7 +27,16 @@ the engine, the image sources, the actions) are the ones a release changes. Keep
 `.devcontainer/`, `orchestrator.config.ts`) out of the orchestrator's directories so a merge never
 has to touch them.
 
+## 3.17.1: a pod behind its own proxy reaches the gateway
+
+Only a pod with `egress.proxy` turned on is affected, since 3.3.0. Its agents stayed offline in the app and git got no
+credential, because the program that asks the gateway for both did not trust the pod's proxy. Move the images to this
+release, then run `provision` for the pod again.
+
 ## 3.17.0: every agent in the app, and asking a teammate's agent
+
+Run `provision` for your pod again after the host is on this release. The agents live in the pod's image, so until then the pod keeps
+the agents it has, and the app offers no new copy. What runs in the pod stops for the restart; clones and databases stay.
 
 - **A pod answers with Claude Code, Codex and the Antigravity CLI from the start.** The two new ones ask for a sign-in at your
   first message to them. Each waiting agent takes about 50 MB of memory. To keep one agent, set

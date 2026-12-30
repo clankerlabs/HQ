@@ -1,7 +1,5 @@
 import type { HostSpec } from "../schema/host.js";
-import { RUNTIME_PROVIDER_PACKAGES } from "../infra/workdir.js";
 import { podGatewayOrigin } from "../container/front-network.js";
-import { declaresComposeRuntime } from "./compose/names.js";
 
 /**
  * THE RUNTIME SEAM: how a host runs its pods (`runtime` in the host spec). No
@@ -30,8 +28,6 @@ type RuntimeAvailability =
 
 interface RuntimeFacts {
   readonly id: HostSpec["runtime"];
-  /** The provider packages its stages initialise (their plugins are what the binary fetches). */
-  providerPackages(spec: HostSpec): readonly string[];
   /** The origin a pod reaches the host's gateway at (a host with a gateway that runs on it). */
   gatewayOrigin(spec: HostSpec): string;
 }
@@ -40,8 +36,6 @@ const RUNTIMES: Record<HostSpec["runtime"], Runtime> = {
   compose: {
     id: "compose",
     built: true,
-    providerPackages: (spec) =>
-      declaresComposeRuntime(spec) ? RUNTIME_PROVIDER_PACKAGES : [],
     gatewayOrigin: (spec) => podGatewayOrigin(spec),
   },
   "in-place": {
@@ -49,7 +43,6 @@ const RUNTIMES: Record<HostSpec["runtime"], Runtime> = {
     built: false,
     notBuilt:
       "a developer environment in the sandbox itself (`runtime: in-place`) is not built as a host the engine provisions: where there is no container runtime, `hq sandbox setup` renders the setup script of the sandbox (the platform runs it); to provision pods with a verb, use `runtime: compose` on a machine with Docker",
-    providerPackages: () => [],
     gatewayOrigin: unbuilt,
   },
 };

@@ -8,12 +8,15 @@ export const isOurCheck = (text: string): boolean => text.startsWith(FIRST);
 
 export function renderCheck(o: {
   name: string;
+  /** The dev-container file the setup is made from. */
+  devcontainer: string;
   lockfile?: string | undefined;
   /** The variables the setup waits for: the check reads each from the repository's Actions secrets. */
   secrets: readonly string[];
 }): string {
   const paths = [
     ".devcontainer/**",
+    ...(o.devcontainer.startsWith(".devcontainer/") ? [] : [o.devcontainer]),
     CHECK_FILE,
     ...(o.lockfile ? [o.lockfile] : []),
   ];

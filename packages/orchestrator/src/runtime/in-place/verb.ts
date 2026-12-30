@@ -9,7 +9,7 @@ import { parseHostRef } from "../../hostref.js";
 import { replicaRoot } from "../../replica.js";
 import { shellQuote } from "../../host/shell.js";
 import { flagString, UsageError, type VerbContext } from "../../verb-io.js";
-import { buildInPlaceModel, DEVCONTAINER_PATH } from "./model.js";
+import { buildInPlaceModel } from "./model.js";
 import { servicePins } from "./pins.js";
 import { sandboxHosts, sandboxSecrets } from "./network.js";
 import {
@@ -100,7 +100,8 @@ export async function sandboxSetupVerb(ctx: VerbContext): Promise<number> {
     hqRoot: hqRepoDir(load.value.hq.root),
     targets,
     readDevcontainerText: (t) => {
-      const file = path.join(t.dir, DEVCONTAINER_PATH);
+      if (t.devcontainer === null) return undefined;
+      const file = path.join(t.dir, t.devcontainer);
       return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : undefined;
     },
     root: replicaRoot(),

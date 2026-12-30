@@ -30,7 +30,7 @@ const thisMachine = (runAs?: "root"): HostSpec =>
     access: { provider: "none" },
     dns: { provider: "manual", zones: ["localhost"] },
     secrets: { provider: "orchestrator" },
-    state: { provider: "orchestrator", orchestrator: { backend: "file" } },
+    state: { backend: "file" },
   });
 
 function podOn(host: HostSpec, entry?: string): PodInput {

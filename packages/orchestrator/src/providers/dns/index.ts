@@ -13,7 +13,6 @@ import {
 import { RESOURCE_CLOUDFLARE_TOKEN } from "./resource-token.js";
 import { reconcileContainerDns } from "./cloudflare-records.js";
 import { declareRoute53Wildcards } from "./route53.js";
-import { AWS_PROVIDER_KEY } from "../machine/aws.js";
 import {
   CUSTOM_NAME_PREFIX,
   customEnv,
@@ -52,15 +51,13 @@ export interface DnsProvider {
   preflightSecrets(spec: HostSpec): { ref: string | undefined; why: string }[];
   /**
    * What the PROGRAM's provider needs for DNS-related resources (the gateway
-   * record, a bucket), as environment for the infrastructure binary. Joins the
+   * record, a bucket), as environment for the Pulumi CLI. Joins the
    * one-value-per-variable check with the other seams (`providers/program-env.ts`).
    */
   programEnv(
     spec: HostSpec,
     get: (ref: string) => string | undefined,
   ): Record<string, string | undefined>;
-  /** The infrastructure provider packages the program initialises for DNS (keys of `providerPins`). */
-  providerKeys(spec: HostSpec): string[];
   /** RUNNER SIDE: the zone ids the program's host records need (zone name → id). */
   resolveZones(
     spec: HostSpec,
@@ -92,7 +89,7 @@ export interface DnsProvider {
   /**
    * How one developer's names are written: `api` (this provider's `reconcile`
    * calls its vendor), `program` (resources of the developer's own small
-   * program, `declarePodRecords`, applied by the infrastructure binary), or
+   * program, `declarePodRecords`, applied by the Pulumi CLI), or
    * `none` (a wildcard or the owner covers them; `reconcile` only says so).
    */
   podRecords(spec: HostSpec): "api" | "program" | "none";
@@ -117,7 +114,6 @@ interface PodProgramSupport {
   env(
     spec: HostSpec,
     secrets: Readonly<Record<string, string>>,
-    home: string,
   ): Record<string, string | undefined>;
   /** The secrets the program receives: only what DNS needs, never the host's store. */
   secrets(
@@ -131,19 +127,6 @@ interface PodProgramSupport {
     secrets: Readonly<Record<string, string>>,
     fetch: FetchLike,
   ): Promise<{ zoneIds?: Record<string, string> }>;
-  /**
-   * Remove what an EARLIER way of writing left under these names (tagged API
-   * records), so the program can create them. Only this host's own records are
-   * touched. Returns the names it removed.
-   */
-  cleanupLegacy?(r: {
-    spec: HostSpec;
-    secrets: Readonly<Record<string, string>>;
-    fetch: FetchLike;
-    log: (line: string) => void;
-    zone: string;
-    names: string[];
-  }): Promise<string[]>;
 }
 
 const cloudflare: DnsProvider = {
@@ -155,7 +138,6 @@ const cloudflare: DnsProvider = {
     spec.gateway || spec.resources.r2.length
       ? { CLOUDFLARE_API_TOKEN: get(spec.dns.tokenFrom) }
       : {},
-  providerKeys: (spec) => (spec.gateway ? ["cloudflare"] : []),
   podRecords: (spec) => (spec.dns.records === "program" ? "program" : "api"),
   // A replica of a gateway's tunnel owns no record: the owner's stays untouched by it.
   protectsHostRecords: (spec) =>
@@ -169,12 +151,8 @@ const cloudflare: DnsProvider = {
     recordName: podRecordName,
     hostnameOf: (resource) => resource.replace(/^dns-/, ""),
     // The records always go through an explicit provider built from the DNS
-    // token (below), so the state home's own token is never what writes them;
-    // a home that is not this vendor's still needs the package initialised.
-    env: (spec, secrets, home) =>
-      home === "cloudflare"
-        ? {}
-        : { CLOUDFLARE_API_TOKEN: secrets[secretName(spec.dns.tokenFrom)] },
+    // token (below), so the state's own token is never what writes them.
+    env: () => ({}),
     secrets: (spec, secrets) => {
       const token = secrets[secretName(spec.dns.tokenFrom)];
       const out: Record<string, string> = {};
@@ -188,30 +166,6 @@ const cloudflare: DnsProvider = {
       return {
         zoneIds: { [zone]: await resolveZoneId({ zone, apiToken, fetch }) },
       };
-    },
-    cleanupLegacy: async (r) => {
-      const apiToken = r.secrets[secretName(r.spec.dns.tokenFrom)];
-      if (!apiToken || !r.names.length) return [];
-      const zoneId = await resolveZoneId({
-        zone: r.zone,
-        apiToken,
-        fetch: r.fetch,
-      });
-      const done = await reconcileContainerDns({
-        zoneId,
-        ownerTag: dnsOwnerTag(r.spec),
-        desired: [],
-        target: "",
-        remove: r.names,
-        apiToken,
-        fetch: r.fetch,
-        log: r.log,
-      });
-      for (const f of done.refused)
-        r.log(
-          `::warning::dns: ${f.name} (${f.type}, comment "${f.comment}") is not this host's record — left in place; the name cannot be created until it is gone`,
-        );
-      return done.deleted;
     },
   },
   resolveZones: async (spec, secrets, fetch) => {
@@ -283,7 +237,6 @@ const manual: DnsProvider = {
   id: "manual",
   preflightSecrets: () => [],
   programEnv: () => ({}),
-  providerKeys: () => [],
   podRecords: () => "none",
   protectsHostRecords: () => false,
   resolveZones: async () => ({}),
@@ -324,7 +277,6 @@ const route53: DnsProvider = {
   id: "route53",
   preflightSecrets: () => [],
   programEnv: () => ({}),
-  providerKeys: () => [AWS_PROVIDER_KEY],
   podRecords: () => "none",
   protectsHostRecords: () => false,
   resolveZones: async () => ({}),
@@ -354,7 +306,6 @@ const custom: DnsProvider = {
       "writes records through your own provider module",
     ),
   programEnv: () => ({}),
-  providerKeys: (spec) => Object.keys(spec.providers),
   podRecords: (spec) =>
     spec.dns.custom?.records === "per-name" ? "program" : "none",
   protectsHostRecords: () => false,

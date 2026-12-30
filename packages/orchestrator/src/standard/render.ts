@@ -131,6 +131,8 @@ export function resolveValues(
   values.ciPushTrigger = values.deploy === "true" ? "" : "true";
   // A release starts on a push or on its timer, never both.
   values.deployOnPush = values.deployCron ? "" : "true";
+  // A job that runs a stage asks for the run's identity only where a stage signs in with it.
+  values.stageIdentity = values.idToken === "true" ? "true" : "";
   // The CI mints the engine's read token from the state token only where the CI can read that
   // token: not when it is kept in an environment, which a CI run never enters.
   values.ciHostApp = values.environment ? "" : (values.hostApp ?? "");

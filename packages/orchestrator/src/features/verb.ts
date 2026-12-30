@@ -28,9 +28,13 @@ export function readFeatureRequests(file: string): FeatureRequest[] {
   const raw = parseJsonc(fs.readFileSync(file, "utf8"));
   if (typeof raw !== "object" || raw === null || Array.isArray(raw))
     throw new UsageError(`${file} is not a dev-container file (an object)`);
-  const { features, errors } = parseFeatures(
+  const { features, others, errors } = parseFeatures(
     (raw as Record<string, unknown>).features,
   );
+  if (others.length > 0)
+    errors.push(
+      `\`features\`: ${others.join(", ")} ${others.length > 1 ? "are" : "is"} not HQ's own, and \`features build\` installs HQ's own only (\`hq features list\`): \`hq devcontainer build\` builds the image of a file that names others`,
+    );
   if (errors.length > 0) throw new UsageError(errors.join("\n"));
   return features;
 }

@@ -1,8 +1,9 @@
+import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { run } from "../../src/cli.js";
 import { tokenCheck } from "../../src/infra/token-check.js";
-import { cloudflareStateLister } from "../../src/infra/state-list.js";
+import { accountObjects } from "../../src/infra/state.js";
 import { cloudflareFake } from "./cloudflare-fake.js";
 
 /**
@@ -33,8 +34,7 @@ const check = (
     declared: over.declared ?? A,
     runner: over.runner,
     token: TOKEN,
-    lister: (accountId) =>
-      cloudflareStateLister({ accountId, token: TOKEN, fetch: f.fetch }),
+    objects: (accountId) => accountObjects(accountId, TOKEN, f.fetch),
     fetch: f.fetch,
   });
 
@@ -112,7 +112,7 @@ describe("tokenCheck", () => {
 describe("orchestrator infra token-check", () => {
   const env = {
     REPLICATOR_STATE_TOKEN: TOKEN,
-    ORCHESTRATOR_WORKDIR: os.tmpdir(),
+    ORCHESTRATOR_WORKDIR: fs.mkdtempSync(path.join(os.tmpdir(), "wd-")),
   };
   const cli = async (
     f: ReturnType<typeof cloudflareFake>,

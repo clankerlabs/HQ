@@ -65,7 +65,7 @@ async function hostUpOrConverge(
   const { fleet, connect } = read.options;
   if (flags.ttl !== undefined && !hasExpiry(spec))
     throw new UsageError(
-      `--ttl is the life of an ephemeral host, one that is this machine with \`state.orchestrator.backend: ephemeral\`: host ${spec.id} is not, so it has no end of its own`,
+      `--ttl is the life of an ephemeral host, one that is this machine with \`state.backend: ephemeral\`: host ${spec.id} is not, so it has no end of its own`,
     );
   const opts: HostVerbOptions = {
     sysbox: flags.sysbox === true,
@@ -118,7 +118,7 @@ export async function hostDownVerb(ctx: VerbContext): Promise<number> {
 export async function hostOutputsVerb(ctx: VerbContext): Promise<number> {
   const { deps, spec } = hostVerb(ctx, "host outputs needs --host <id>");
   const state = await openState(spec, deps);
-  const exported = await infraForHost(spec, state).exportState();
+  const exported = await infraForHost(state).exportState();
   ctx.io.out(JSON.stringify(rootOutputs(exported)));
   return 0;
 }

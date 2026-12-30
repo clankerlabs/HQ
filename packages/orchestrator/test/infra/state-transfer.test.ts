@@ -3,7 +3,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as yaml from "yaml";
 import type { HostEngineDeps } from "../../src/host/engine.js";
-import type { SstRunner } from "../../src/infra/driver.js";
+import { encodeSecretName } from "../../src/infra/names.js";
+import { fakeInfra } from "../helpers/fake-infra.js";
 import { stateFor } from "../../src/infra/state.js";
 import { cloudflareObjects } from "../../src/providers/state/objects.js";
 import { HostSpecSchema } from "../../src/schema/host.js";
@@ -20,10 +21,9 @@ import { run } from "../../src/cli.js";
 import { REPO_ROOT } from "../helpers/specs.js";
 
 /**
- * `state export`, `import` and `move` (docs/state.md) against folder homes on disk. The binary is
- * a fake that keeps a stage's secret store as a file in the home it is handed
- * (`$XDG_CONFIG_HOME/sst/state/secret/<app>/<stage>.json`), so a name reads back from the
- * target only when the copy carried that object, as with the real one.
+ * `state export`, `import` and `move` (docs/state.md) against folder homes on disk. The stored values are
+ * the engine's own, sealed in the home, so a name reads back from the target only when the copy
+ * carried both the values and their key.
  */
 
 const EXAMPLE = path.join(REPO_ROOT, "examples", ".hq", "hosts", "docker.yml");
@@ -41,7 +41,6 @@ function place(backend: "file" | "ephemeral") {
     .replace(/backend: file/, `backend: ${backend}`);
   fs.writeFileSync(file, text);
   const spec = HostSpecSchema.parse(yaml.parse(text));
-  const run = fakeBinary();
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     XDG_DATA_HOME: path.join(base, "data"),
@@ -54,7 +53,6 @@ function place(backend: "file" | "ephemeral") {
   const deps = {
     env,
     root,
-    infraRun: run,
     fetch: async () => {
       throw new Error("no network in this test");
     },
@@ -62,46 +60,6 @@ function place(backend: "file" | "ephemeral") {
     log: () => {},
   };
   return { base, root, file, spec, deps, env };
-}
-
-function storeFile(env: NodeJS.ProcessEnv, stage: string): string {
-  return path.join(
-    env.XDG_CONFIG_HOME!,
-    "sst",
-    "state",
-    "secret",
-    APP,
-    `${stage}.json`,
-  );
-}
-
-/** The binary, as far as the secret verbs go: a stage's store in the home it is handed. */
-function fakeBinary(): SstRunner {
-  return async (args, o) => {
-    const stage = args[args.indexOf("--stage") + 1]!;
-    const file = storeFile(o.env, stage);
-    const read = (): Record<string, string> =>
-      fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
-    if (args[0] === "secret" && args[1] === "set") {
-      const all = read();
-      all[args[2]!] = o.input ?? "";
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, JSON.stringify(all));
-      const pass = path.join(path.dirname(file), "..", "..", "passphrase", APP);
-      fs.mkdirSync(pass, { recursive: true });
-      fs.writeFileSync(path.join(pass, `${stage}.json`), "PASSPHRASE");
-    }
-    if (args[0] === "secret" && args[1] === "list")
-      return {
-        code: 0,
-        stderr: "",
-        stdout: [
-          `# ${APP}/${stage}`,
-          ...Object.entries(read()).map(([k, v]) => `${k}=${v}`),
-        ].join("\n"),
-      };
-    return { code: 0, stdout: "", stderr: "" };
-  };
 }
 
 /** Store secrets through the CLI, as a person would. */
@@ -122,31 +80,36 @@ async function setSecret(
   expect(code).toBe(0);
 }
 
-/** A checkpoint, as the binary would leave it after an apply. */
-function writeCheckpoint(env: NodeJS.ProcessEnv): void {
-  const dir = path.join(env.XDG_CONFIG_HOME!, "sst", "state", "app", APP);
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, `${STAGE}.json`), '{"checkpoint":1}');
+const STATE = `.pulumi/stacks/${APP}/${STAGE}.json`;
+
+/** A stage's state, as an apply leaves it. */
+async function writeState(
+  p: ReturnType<typeof place>,
+  text = '{"checkpoint":1}',
+) {
+  const home = stateFor(p.spec, p.env).objects({});
+  await home.put(STATE, Buffer.from(text));
+  await home.put(".pulumi/meta.yaml", Buffer.from("version: 1\n"));
 }
 
 describe("a host's objects", () => {
-  it("are the stage's checkpoint, passphrase and secrets, the app's fallbacks, and the published outputs; never history or a lock", () => {
+  it("are the stage's state, passphrase and values, the app's fallbacks and the home's layout; never history or a lock", () => {
     for (const k of [
-      `app/${APP}/${STAGE}.json`,
-      `passphrase/${APP}/${STAGE}.json`,
-      `secret/${APP}/${STAGE}.json`,
-      `passphrase/${APP}/_fallback.json`,
-      `secret/${APP}/_fallback.json`,
-      `orchestrator-outputs/${APP}/${STAGE}`,
+      STATE,
+      `passphrase/${APP}/${STAGE}`,
+      `secret/${APP}/${STAGE}`,
+      `passphrase/${APP}/_fallback`,
+      `secret/${APP}/_fallback`,
+      ".pulumi/meta.yaml",
     ])
       expect(isHostObject(k, APP, STAGE)).toBe(true);
     for (const k of [
-      `lock/${APP}/${STAGE}.json`,
-      `snapshot/${APP}/${STAGE}/1.json`,
-      `eventlog/${APP}/${STAGE}/1.json`,
-      `app/${APP}/other.json`,
-      `app/${APP}/_fallback.json`,
-      `app/other-app/${STAGE}.json`,
+      `.pulumi/locks/organization/${APP}/${STAGE}/1.json`,
+      `.pulumi/history/${APP}/${STAGE}/1.json`,
+      `.pulumi/backups/${APP}/${STAGE}/1.json`,
+      `.pulumi/stacks/${APP}/other.json`,
+      `.pulumi/stacks/${APP}/_fallback.json`,
+      `.pulumi/stacks/other-app/${STAGE}.json`,
     ])
       expect(isHostObject(k, APP, STAGE)).toBe(false);
   });
@@ -157,20 +120,20 @@ describe("state export and import", () => {
     const from = place("ephemeral");
     await setSecret(from, "gatewayBrokerSecret", "BROKER-CANARY-VALUE");
     await setSecret(from, "ghcrPullToken", "GHCR-CANARY-VALUE");
-    const fromState = stateFor(from.spec, from.env);
-    writeCheckpoint(fromState.env());
+    await writeState(from);
     const key = generateIdentity();
     const out = await exportState(from.spec, from.deps, [key.recipient]);
     expect(out.secretNames!.length).toBe(2);
     expect(out.keys).toEqual([
-      `app/${APP}/${STAGE}.json`,
-      `passphrase/${APP}/${STAGE}.json`,
-      `secret/${APP}/${STAGE}.json`,
+      ".pulumi/meta.yaml",
+      STATE,
+      `passphrase/${APP}/${STAGE}`,
+      `secret/${APP}/${STAGE}`,
     ]);
     // Unreadable without the key: no value, no name, no key in the clear.
     for (const clear of [
       "BROKER-CANARY-VALUE",
-      "PASSPHRASE",
+      "passphrase",
       "checkpoint",
       APP,
     ])
@@ -184,26 +147,18 @@ describe("state export and import", () => {
     expect(r.written).toEqual(out.keys);
     expect(r.secretNames).toEqual(out.secretNames);
     expect(r.bundle.backend).toBe("ephemeral");
-    const toRoot = stateFor(to.spec, to.env).env().XDG_CONFIG_HOME!;
-    expect(
-      fs.readFileSync(
-        path.join(toRoot, "sst", "state", "app", APP, `${STAGE}.json`),
-        "utf8",
-      ),
-    ).toBe('{"checkpoint":1}');
+    const home = stateFor(to.spec, to.env).objects({});
+    expect((await home.get(STATE))!.toString()).toBe('{"checkpoint":1}');
 
     // A second import of the same file changes nothing; a different state is never overwritten.
     const again = await importState(to.spec, to.deps, out.file, [key.identity]);
     expect(again.written).toEqual([]);
     expect(again.unchanged).toEqual(out.keys);
-    fs.writeFileSync(
-      path.join(toRoot, "sst", "state", "app", APP, `${STAGE}.json`),
-      '{"checkpoint":2}',
-    );
+    await writeState(to, '{"checkpoint":2}');
     await expect(
       importState(to.spec, to.deps, out.file, [key.identity]),
     ).rejects.toThrow(
-      /already holds other bytes for app\/local-host\/local.json: nothing was written/,
+      /already holds other bytes for \.pulumi\/stacks\/local-host\/local\.json: nothing was written/,
     );
   });
 
@@ -222,22 +177,19 @@ describe("state export and import", () => {
       importState(otherSpec, other.deps, out.file, [key.identity]),
     ).rejects.toThrow(/holds the state of host local .*not of host there/);
 
-    const root = stateFor(from.spec, from.env).env().XDG_CONFIG_HOME!;
-    const lock = path.join(root, "sst", "state", "lock", APP);
-    fs.mkdirSync(lock, { recursive: true });
-    fs.writeFileSync(path.join(lock, `${STAGE}.json`), "{}");
+    const home = stateFor(from.spec, from.env).objects({});
+    const lock = `.pulumi/locks/organization/${APP}/${STAGE}/1.json`;
+    await home.put(lock, Buffer.from("{}"));
     await expect(
       exportState(from.spec, from.deps, [key.recipient]),
     ).rejects.toThrow(/is locked/);
-    fs.rmSync(path.join(lock, `${STAGE}.json`));
+    await home.delete(lock);
 
-    fs.rmSync(path.join(root, "sst", "state", "passphrase"), {
-      recursive: true,
-    });
+    await home.delete(`passphrase/${APP}/${STAGE}`);
     await expect(
       exportState(from.spec, from.deps, [key.recipient]),
     ).rejects.toThrow(
-      /not passphrase\/local-host\/local.json, the key that decrypts them/,
+      /not passphrase\/local-host\/local, the key that decrypts them/,
     );
   });
 
@@ -253,23 +205,19 @@ describe("state move", () => {
   it("file to ephemeral: copied, read back, the spec's state block rewritten with its comments, the source left in place", async () => {
     const p = place("file");
     await setSecret(p, "gatewayBrokerSecret", "v1");
-    const sourceRoot = stateFor(p.spec, p.env).env().XDG_CONFIG_HOME!;
+    const source = stateFor(p.spec, p.env).objects({});
     const r = await moveState(p.spec, p.deps, STAGE, { backend: "ephemeral" });
     expect(r.written).toEqual([
-      `passphrase/${APP}/${STAGE}.json`,
-      `secret/${APP}/${STAGE}.json`,
+      `passphrase/${APP}/${STAGE}`,
+      `secret/${APP}/${STAGE}`,
     ]);
     expect(r.secretNames!.length).toBe(1);
     const text = fs.readFileSync(p.file, "utf8");
     expect(text).toContain("backend: ephemeral");
     expect(text).toContain("# Written by `hq init host");
     const moved = HostSpecSchema.parse(yaml.parse(text));
-    expect(moved.state.orchestrator?.backend).toBe("ephemeral");
-    expect(
-      fs.existsSync(
-        path.join(sourceRoot, "sst", "state", "secret", APP, `${STAGE}.json`),
-      ),
-    ).toBe(true);
+    expect(moved.state.backend).toBe("ephemeral");
+    expect(await source.get(`secret/${APP}/${STAGE}`)).toBeDefined();
     // Moving it again to where it is now is refused.
     await expect(
       moveState(moved, p.deps, STAGE, { backend: "ephemeral" }),
@@ -290,13 +238,13 @@ describe("state move", () => {
     const p = place("file");
     await setSecret(p, "gatewayBrokerSecret", "v1");
     const before = fs.readFileSync(p.file, "utf8");
-    // A binary that reads nothing from the target.
-    const blind: SstRunner = async (args, o) =>
-      o.env.XDG_CONFIG_HOME?.includes(`${path.sep}run${path.sep}`)
-        ? { code: 0, stdout: `# ${APP}/${STAGE}\n`, stderr: "" }
-        : fakeBinary()(args, o);
+    // The source answers the name, the target nothing.
+    const { io } = fakeInfra();
+    const answers = [{ [encodeSecretName("gatewayBrokerSecret")]: "v1" }, {}];
+    io.secrets.read = async (stage) =>
+      stage === STAGE ? { ...answers.shift() } : {};
     await expect(
-      moveState(p.spec, { ...p.deps, infraRun: blind }, STAGE, {
+      moveState(p.spec, { ...p.deps, infra: io }, STAGE, {
         backend: "ephemeral",
       }),
     ).rejects.toThrow(
@@ -309,12 +257,10 @@ describe("state move", () => {
     const text = [
       "id: x",
       "state:",
-      "  provider: orchestrator",
-      "  orchestrator:",
-      "    # where it lives",
-      "    backend: s3",
-      "    region: eu-west-1",
-      "    app: x-host",
+      "  # where it lives",
+      "  backend: s3",
+      "  region: eu-west-1",
+      "  app: x-host",
       "",
     ].join("\n");
     expect(
@@ -326,12 +272,10 @@ describe("state move", () => {
       [
         "id: x",
         "state:",
-        "  provider: orchestrator",
-        "  orchestrator:",
-        "    # where it lives",
-        "    backend: r2",
-        "    app: x-host",
-        "    accountId: 0123456789abcdef0123456789abcdef",
+        "  # where it lives",
+        "  backend: r2",
+        "  app: x-host",
+        "  accountId: 0123456789abcdef0123456789abcdef",
         "",
       ].join("\n"),
     );
@@ -342,7 +286,7 @@ describe("a Cloudflare bucket's objects", () => {
   it("lists, reads and writes through the account's object API with the state token, and the token is in no message", async () => {
     const calls: { url: string; method: string; auth: string | null }[] = [];
     const stored = new Map<string, Buffer>([
-      [`secret/${APP}/${STAGE}.json`, Buffer.from([0, 1, 2, 255])],
+      [`secret/${APP}/${STAGE}`, Buffer.from([0, 1, 2, 255])],
     ]);
     const fake = (async (url: string, init?: RequestInit) => {
       const headers = new Headers(init?.headers);
@@ -357,7 +301,7 @@ describe("a Cloudflare bucket's objects", () => {
         return Response.json({
           result: [...stored.keys()]
             .filter((k) => k.startsWith(prefix))
-            .map((key) => ({ key })),
+            .map((key) => ({ key, last_modified: "2026-11-01T00:00:00Z" })),
           result_info: { is_truncated: false },
         });
       }
@@ -375,25 +319,25 @@ describe("a Cloudflare bucket's objects", () => {
           );
     }) as typeof fetch;
     const objects = cloudflareObjects({
-      accountId: "0123456789abcdef0123456789abcdef",
-      bucket: "sst-state",
+      accountId: "acc",
+      bucket: "hq-state",
       token: "TOKEN-CANARY",
       fetch: fake,
     });
-    expect(await objects.list(`secret/${APP}/`)).toEqual([
-      `secret/${APP}/${STAGE}.json`,
+    expect(await objects.list(`secret/${APP}/`)).toMatchObject([
+      { key: `secret/${APP}/${STAGE}` },
     ]);
     expect(
-      (await objects.get(`secret/${APP}/${STAGE}.json`))!.equals(
+      (await objects.get(`secret/${APP}/${STAGE}`))!.equals(
         Buffer.from([0, 1, 2, 255]),
       ),
     ).toBe(true);
-    expect(await objects.get(`app/${APP}/${STAGE}.json`)).toBeUndefined();
-    await objects.put(`app/${APP}/${STAGE}.json`, Buffer.from("{}"));
-    expect(stored.get(`app/${APP}/${STAGE}.json`)!.toString()).toBe("{}");
+    expect(await objects.get(STATE)).toBeUndefined();
+    await objects.put(STATE, Buffer.from("{}"));
+    expect(stored.get(STATE)!.toString()).toBe("{}");
     expect(calls.every((c) => c.auth === "Bearer TOKEN-CANARY")).toBe(true);
     expect(calls[0]!.url).toBe(
-      "https://api.cloudflare.com/client/v4/accounts/0123456789abcdef0123456789abcdef/r2/buckets/sst-state/objects?prefix=secret%2Flocal-host%2F&per_page=1000",
+      "https://api.cloudflare.com/client/v4/accounts/acc/r2/buckets/hq-state/objects?prefix=secret%2Flocal-host%2F&per_page=1000",
     );
     expect(objects.where).not.toContain("TOKEN-CANARY");
     await expect(objects.get("../etc/passwd")).rejects.toThrow(
@@ -403,23 +347,25 @@ describe("a Cloudflare bucket's objects", () => {
 
   it("readHostState from a bucket: the host's objects only", async () => {
     const stored = new Map<string, Buffer>([
-      [`app/${APP}/${STAGE}.json`, Buffer.from("{}")],
-      [`passphrase/${APP}/${STAGE}.json`, Buffer.from("p")],
-      [`app/${APP}/another.json`, Buffer.from("{}")],
-      [`snapshot/${APP}/${STAGE}/1.json`, Buffer.from("{}")],
+      [STATE, Buffer.from("{}")],
+      [`passphrase/${APP}/${STAGE}`, Buffer.from("p")],
+      [`.pulumi/stacks/${APP}/another.json`, Buffer.from("{}")],
+      [`.pulumi/history/${APP}/${STAGE}/1.json`, Buffer.from("{}")],
     ]);
     const objects = {
       where: "memory",
       list: async (prefix: string) =>
-        [...stored.keys()].filter((k) => k.startsWith(prefix)),
+        [...stored.keys()]
+          .filter((k) => k.startsWith(prefix))
+          .map((key) => ({ key, lastModified: new Date(0) })),
       get: async (key: string) => stored.get(key),
       put: async () => {},
       delete: async () => {},
     };
     const items = await readHostState(objects, APP, STAGE);
     expect(items.map((i) => i.key)).toEqual([
-      `app/${APP}/${STAGE}.json`,
-      `passphrase/${APP}/${STAGE}.json`,
+      STATE,
+      `passphrase/${APP}/${STAGE}`,
     ]);
   });
 });

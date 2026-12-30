@@ -2,9 +2,8 @@ import * as pulumi from "@pulumi/pulumi";
 
 /**
  * A cloud resource declared by its TYPE TOKEN, without the vendor's SDK
- * package. The infrastructure binary already carries the AWS provider (its own
- * platform depends on it), so an AWS resource needs no second copy of a 60 MB
- * SDK in the engine's dependencies: the token, the inputs and the provider
+ * package: the provider's plugin is fetched by its version, so an AWS resource
+ * needs no 60 MB SDK in the engine's dependencies. The token, the inputs and the provider
  * version are all the engine sends.
  *
  * `outputs` names the properties the program READS back (an instance's id, an

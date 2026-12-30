@@ -47,13 +47,11 @@ export interface IngressProvider {
   ): { tunnelId: pulumi.Output<string> } | undefined;
   /** The secret references the ingress needs, with why (for the preflight report and the one-token check). */
   preflightSecrets(spec: HostSpec): { ref: string | undefined; why: string }[];
-  /** What the program's provider for this ingress authenticates with, as environment for the infrastructure binary. */
+  /** What the program's provider for this ingress authenticates with, as environment for the Pulumi CLI. */
   programEnv(
     spec: HostSpec,
     get: (ref: string) => string | undefined,
   ): Record<string, string | undefined>;
-  /** The infrastructure provider packages the program initialises for this ingress (keys of `providerPins`). */
-  providerKeys(spec: HostSpec): string[];
   /** The images this ingress runs on the host beside Traefik, by digest (what `egress hosts` reads the registries from). */
   readonly images: readonly string[];
   /**
@@ -204,7 +202,6 @@ const cloudflareTunnel: IngressProvider = {
     spec.ingress.tokenFrom
       ? { CLOUDFLARE_API_TOKEN: get(spec.ingress.tokenFrom) }
       : {},
-  providerKeys: () => ["cloudflare", "random"],
   startsContainers: [CLOUDFLARED_CONTAINER],
   publishesNames: true,
   requiresTunnelId: true,
@@ -333,7 +330,6 @@ const none: IngressProvider = {
   declare: () => undefined,
   preflightSecrets: () => [],
   programEnv: () => ({}),
-  providerKeys: () => [],
   publishesNames: false,
   requiresTunnelId: false,
   convergeSecret: async () => undefined,
@@ -372,7 +368,6 @@ const direct: IngressProvider = {
   declare: () => undefined,
   preflightSecrets: () => [],
   programEnv: () => ({}),
-  providerKeys: () => [],
   publishesNames: true,
   requiresTunnelId: false,
   convergeSecret: async () => undefined,
@@ -431,7 +426,6 @@ const caddyDirect: IngressProvider = {
   declare: () => undefined,
   preflightSecrets: () => [],
   programEnv: () => ({}),
-  providerKeys: () => [],
   publishesNames: true,
   requiresTunnelId: false,
   convergeSecret: async () => undefined,
@@ -472,7 +466,6 @@ const tailnet: IngressProvider = {
     ];
   },
   programEnv: () => ({}),
-  providerKeys: () => [],
   publishesNames: false,
   requiresTunnelId: false,
   convergeSecret: (spec, _target, get, fetch) =>

@@ -21,6 +21,19 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
+/** Whether a repository holds a dev-container file at one of the standard's places. */
+const hasDevcontainer = (dir) => {
+  const at = path.join(dir, ".devcontainer");
+  return (
+    existsSync(path.join(at, "devcontainer.json")) ||
+    existsSync(path.join(dir, ".devcontainer.json")) ||
+    (existsSync(at) &&
+      readdirSync(at).some((d) =>
+        existsSync(path.join(at, d, "devcontainer.json")),
+      ))
+  );
+};
+
 /** One gap: {id, repo, why, command}. */
 const gap = (id, repo, why, command) => ({ id, repo, why, command });
 
@@ -68,15 +81,12 @@ export function gapsOf(list, { record } = {}) {
   }
   for (const r of repos) {
     if (r.present === false || !r.dir) continue;
-    if (
-      r.kind === "container" &&
-      !existsSync(path.join(r.dir, ".devcontainer", "devcontainer.json"))
-    )
+    if (r.kind === "container" && !hasDevcontainer(r.dir))
       out.push(
         gap(
           "no-devcontainer",
           r.name,
-          `${r.name} has no .devcontainer/devcontainer.json, so no container can be made for it`,
+          `${r.name} has no dev-container file, so no container can be made for it`,
           `hq init --dir ${r.path ?? r.dir}`,
         ),
       );

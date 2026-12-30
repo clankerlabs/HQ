@@ -54,13 +54,14 @@ import {
 import type { FleetRead } from "../fleet/read.js";
 import { shellQuote } from "../host/converge.js";
 import { hostNetImage } from "../replica.js";
-import { registryHost } from "../schema/safe.js";
+import { isMachineImage, registryHost } from "../schema/safe.js";
 import {
   allowRefusal,
   allowViolations,
   type FleetAllow,
 } from "../schema/allow.js";
 import type { SshRunner, SshTarget } from "../transport/ssh.js";
+import { JOIN_NETWORK } from "../runtime/compose/engine.js";
 import { resolveSignedImages } from "../host/signed-images.js";
 import {
   openHostStack,
@@ -311,7 +312,7 @@ ${nets
     (net) => `case " $traefik_nets " in
   *" "${q(net)}" "*) ;;
   *)
-    docker network connect ${q(net)} ${TRAEFIK_CONTAINER} \
+    ${JOIN_NETWORK} ${q(net)} ${TRAEFIK_CONTAINER} \
       || { echo ${q(`::error::Traefik could not join ${net}: the names of ${project} would not answer`)} >&2; exit 1; }
     echo ${q(`traefik joined ${net}`)}
     ;;
@@ -667,9 +668,20 @@ export function provisionScript(c: {
   registry?: { host: string; user: string; token: string } | undefined;
   /** The machine's proxy and CA (`provisionMachineEgress`), written beside the container's files. */
   machine?: ProvisionMachineEgress | undefined;
+  /** The image it runs, when that is one built on this machine: it must be there before anything is written. */
+  builtHere?: string | undefined;
 }): string {
   const { paths, files } = c;
   const parts = [
+    ...(c.builtHere === undefined
+      ? []
+      : [
+          `if ! docker image inspect ${shellQuote(c.builtHere)} >/dev/null 2>&1; then
+  echo ${shellQuote(`::error::${c.builtHere} is not on this machine yet: \`hq devcontainer build\` makes the image of a repository's dev-container file, \`hq host images\` the host's own`)} >&2
+  exit 1
+fi
+`,
+        ]),
     lockPreamble(paths, "provision"),
     usernsHelper(paths, { tree: [paths.dir] }),
   ];
@@ -780,6 +792,32 @@ async function takeBackRestore(
       `checkpoint ${id}: the provision failed and what the restore made could not be removed (${error instanceof Error ? error.message : String(error)}); run the same command again to go on`,
     );
   }
+}
+
+/**
+ * Containers that joined `owner`'s network, started again when it has another one now: a container that stopped and
+ * came back has a new namespace, and what joined the old one listens where nobody is.
+ */
+export function rejoinScript(owner: string, joined: readonly string[]): string {
+  return `ns() { pid=$(docker inspect -f '{{.State.Pid}}' "$1" 2>/dev/null || echo 0); [ "$pid" -gt 0 ] && docker exec "$1" readlink /proc/self/ns/net 2>/dev/null || true; }
+now=$(ns ${shellQuote(owner)})
+for c in ${joined.map(shellQuote).join(" ")}; do
+  [ -z "$now" ] || [ "$(ns "$c")" = "$now" ] || { echo "$c joins the network of ${dq(owner)} again"; docker restart "$c" >/dev/null || true; }
+done
+`;
+}
+
+/** What the pod's stage is given: each reserved value by its name, and the text of the machine's env file by its path. */
+export function podStageSecrets(
+  reserved: readonly { name: string; value: string }[],
+  machine: { env?: string | undefined; paths: { env: string } } | undefined,
+): Record<string, string> {
+  return {
+    ...Object.fromEntries(reserved.map((e) => [e.name, e.value])),
+    ...(machine?.env !== undefined
+      ? { [`file:${machine.paths.env}`]: machine.env }
+      : {}),
+  };
 }
 
 export async function provision(
@@ -998,6 +1036,9 @@ async function provisionContainer(
       repoUrl: containerRecord(input, plan).repo.url,
       registry,
       machine,
+      builtHere: [manifest.image.ref ?? manifest.image.base].find(
+        isMachineImage,
+      ),
     }),
     { log: deps.log },
   );
@@ -1007,9 +1048,21 @@ async function provisionContainer(
       // The files the container reads at start: a change is a new container, as `--force-recreate` was.
       inputs: createHash("sha256").update(JSON.stringify(own)).digest("hex"),
       keepVolumes: manifest.teardown.preserveVolumes,
-      secrets: Object.fromEntries(reserved.map((e) => [e.name, e.value])),
+      secrets: podStageSecrets(reserved, machine),
       traefik: TRAEFIK_CONTAINER,
     });
+  const joined = model.containers.filter(
+    (c) => c.network.mode === "join" && !c.oneshot,
+  );
+  if (declared && joined.length)
+    await deps.ssh.run(
+      target,
+      rejoinScript(
+        `${plan.project}-app-1`,
+        joined.map((c) => `${plan.project}-${c.name}-1`),
+      ),
+      { log: deps.log },
+    );
 
   // Tailscale: the state volume keeps the node key across recreates, so a
   // still-valid device reconnects as ITSELF (stable URL). Only when it does
@@ -1440,6 +1493,19 @@ export interface TeardownResult {
  * when the generated file is absent. Every generated file is removed; the
  * route goes with the file (Traefik watches the directory).
  */
+/**
+ * A purge's last word on the volumes: what still carries the project's label and its name goes too. A teardown before
+ * it removed the containers and kept these, so neither the stage nor compose knows of them any more. A cache volume the
+ * pod shares can carry the label (compose puts it on what it makes) but never the name: it stays.
+ */
+export function purgeVolumesScript(project: string): string {
+  const q = shellQuote;
+  return `for v in $(for l in com.docker.compose.project hq.pod; do docker volume ls -q --filter label="$l"=${q(project)}; done | sort -u); do
+  case "$v" in ${q(`${project}_`)}*) docker volume rm "$v" >/dev/null; echo "removed volume $v" ;; esac
+done
+`;
+}
+
 function teardownScript(c: {
   paths: ContainerPaths;
   project: string;
@@ -1452,9 +1518,10 @@ function teardownScript(c: {
   const files = `rm -f ${shellQuote(paths.routes)} ${shellQuote(paths.envFile)} ${shellQuote(paths.composeEnv)} ${shellQuote(paths.manifest)} ${shellQuote(paths.compose)} ${shellQuote(paths.gitToken)} ${shellQuote(paths.record)}
 rmdir ${shellQuote(paths.dir)} 2>/dev/null || true
 `;
+  const purge = c.removeVolumes ? purgeVolumesScript(c.project) : "";
   if (c.declared)
     return `${lockPreamble(paths, c.removeVolumes ? "purge" : "teardown")}
-${files}`;
+${purge}${files}`;
   return `${lockPreamble(paths, c.removeVolumes ? "purge" : "teardown")}
 ${traefikLeaveScript(c.project)}
 if [ -f ${shellQuote(paths.compose)} ]; then
@@ -1464,7 +1531,7 @@ elif docker ps -a --filter ${shellQuote(`label=com.docker.compose.project=${c.pr
 else
   echo "no environment found for project ${dq(c.project)}"
 fi
-${files}`;
+${purge}${files}`;
 }
 
 async function down(
@@ -4605,7 +4672,8 @@ else
   echo "no pod found for project ${dq(project)}"
 fi
 `);
-  if (!c.removeVolumes)
+  if (c.removeVolumes) parts.push(purgeVolumesScript(project));
+  else
     parts.push(`# A member whose own file opted out of preserving volumes (teardown.preserveVolumes: false) loses its keys — and only its.
 # (jq's // operator also replaces false, so the opt-out is compared, not defaulted.)
 for m in ${q(paths.dir)}/*/manifest.json; do
@@ -4614,6 +4682,10 @@ for m in ${q(paths.dir)}/*/manifest.json; do
   if [ "$(jq -r 'if .teardown.preserveVolumes == false then "false" else "true" end' "$m" 2>/dev/null || echo true)" = false ]; then
     for k in repo-data postgres-data ssh-keys docker-data redis-data s3-data; do
       docker volume rm ${q(`${project}_`)}"$svc-$k" >/dev/null 2>&1 && echo "removed volume ${dq(project)}_$svc-$k" || true
+    done
+    # Those of its compose file's services, by the name they all start with.
+    for v in $(docker volume ls -q | grep -F ${q(`${project}_`)}"$svc-svc_" || true); do
+      case "$v" in ${q(`${project}_`)}"$svc-svc_"*) docker volume rm "$v" >/dev/null 2>&1 && echo "removed volume $v" || true ;; esac
     done
   fi
 done

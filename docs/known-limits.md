@@ -14,16 +14,23 @@ make a container a safe place to run code you do not trust beside other people's
 
 - **One kernel, one container engine.** Every pod on a host shares the host's kernel and one engine, and the
   engine runs as root. Root inside a container that escapes is root on the host, and the host holds every pod's
-  volumes. The engine does not turn on user-namespace remapping, so there is no setting that makes container
-  root an unprivileged user of the host. A kernel flaw is a way out whatever the pod's settings say.
+  volumes. A host leaves user-namespace remapping off unless its spec asks for it
+  ([`security.userns: remap`](hosts.md#security-optional)), which makes container root an unprivileged user of the host. A kernel flaw is a way out whatever the pod's settings say.
   Capabilities that are dropped, `no-new-privileges`, process caps and the host's own firewall make an escape
   harder to use. They do not make it impossible.
+- **A setup command can be root in its container.** The commands of a dev-container file may use
+  [`sudo`](devcontainer.md#sudo-and-root), and the scripts they call are in the clone, so an agent that edits one is
+  root in its own container at the next start. `pod.sudo: none` turns it off.
 - **Remapping would not separate one pod from another.** Under remapping every container of the engine would
   still share one mapping of root, so root in one pod could read another pod's root-owned files. Separating
   pods from each other needs an engine or a user for each pod, or an isolating runtime. None is built.
 - **A pod is one trust domain.** Its members share a filesystem root, a network namespace and a private-network
   device by design. A person's agents are one pod; two people are two pods. `pod.isolated` gives a member its
   own network namespace behind the pod's egress proxy, and it is experimental (see below).
+- **An image a repository names is inside that trust domain.** What its image holds, and the
+  [other services of its compose file](devcontainer.md#a-compose-file-and-its-other-services), run in the pod's network,
+  and a process that is root there is not held back by the pod's egress lockdown. Read a change to either as you read a
+  change to the code that runs in the pod. An isolated member's network has no way out but the proxy, whoever asks.
 - **An allowed destination can receive what a process can read.** The egress proxy decides where a pod may go
   and swaps secrets in at the boundary. It cannot tell a repository's source from a credential a process has
   read and sends to a name the pod is allowed to reach.
@@ -534,6 +541,11 @@ Two ways round it:
 
 A pod does not have this problem: its names are published before its containers start.
 
+The dev container also holds the network its [compose file's other services](devcontainer.md#a-compose-file-and-its-other-services)
+and the built-in `redis` and `s3` run in. When it alone is restarted (a crash, `docker restart`), they stay in the
+network it left, and the app no longer reaches them: run `provision` again, which puts them back. In a pod that network
+belongs to a container that does nothing else, so a member that restarts finds everything where it was.
+
 ## The release builds and publishes in one job
 
 The rendered `deploy.yml` runs your build command and then the steps that hold `REPLICATOR_STATE_TOKEN`
@@ -563,11 +575,11 @@ has no reason to reply, and put the widget check (`captchaSecret`) in front of a
 ## The base image's float moves with your HQ's builds
 
 The project publishes no image: your HQ builds `factory-base` and `factory-gateway` itself and keeps them in its
-own registry ([Quickstart](quickstart.md#build-your-images-first)). A pod runs `<your namespace>/factory-base:3`, a float your HQ's
+own registry ([Quickstart](quickstart.md#build-your-images-first)). A pod runs `<your namespace>/factory-base:4`, a float your HQ's
 `Images` workflow moves forward to the newest release of the line it has built, unless the repository's
 `devcontainer.json` names another image. So a new build of your HQ can change what the next pod build runs
 without a commit in the repository that names the float, and the registry sees which images your hosts pull and
-when. The way to hold it is to name an exact tag (`v3.0.0`, never moved) or a digest in `image`. Nothing resolves
+when. The way to hold it is to name an exact tag (`v4.0.0`, never moved) or a digest in `image`. Nothing resolves
 the float to a digest for you, writes it into your configuration or tells you when it moves.
 
 A host spec that sets no `image.namespace` pulls from this replica's own namespace, a default kept for one

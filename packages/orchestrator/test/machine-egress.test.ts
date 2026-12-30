@@ -65,7 +65,7 @@ const here = (over: Record<string, unknown> = {}): HostSpec =>
     ingress: { provider: "none" },
     access: { provider: "none" },
     secrets: { provider: "orchestrator" },
-    state: { provider: "orchestrator", orchestrator: { backend: "file" } },
+    state: { backend: "file" },
     image: { namespace: "localhost/hq" },
     ...over,
   } as HostSpecInput);
@@ -354,7 +354,7 @@ describe("named allowlists", () => {
 describe("the images built on the machine", () => {
   const images = [
     {
-      ref: "localhost/hq/factory-base:3",
+      ref: "localhost/hq/factory-base:4",
       dockerfile: "images/base/Dockerfile",
     },
   ];
@@ -456,7 +456,6 @@ ctx=""; for a in "$@"; do case "$a" in egress=*) ctx="\${a#egress=}" ;; esac; do
             refresh: async () => {},
             destroy: async () => ({ steps: [] }),
             outputs: async () => ({}),
-            hostConfig: async () => undefined,
             export: async () => ({ resources: [] }),
           };
         },
@@ -683,7 +682,7 @@ describe("the CA path is a path, wherever it came from", () => {
         [
           "-c",
           renderMachineImageBuild(
-            [{ ref: "localhost/hq/factory-base:3", dockerfile: "Dockerfile" }],
+            [{ ref: "localhost/hq/factory-base:4", dockerfile: "Dockerfile" }],
             dir,
             { caFile: bad, machineNetwork: false },
           ),

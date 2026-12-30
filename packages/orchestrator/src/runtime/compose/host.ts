@@ -6,6 +6,7 @@ import {
   FRONT_LABEL,
   TRAEFIK_CONTAINER,
 } from "../../container/front-network.js";
+import { JOIN_NETWORK } from "./engine.js";
 import type { ComposeHostFacts } from "./host-spec.js";
 import { HOST_NETWORK } from "./names.js";
 
@@ -134,7 +135,7 @@ export function declareComposeHost(
         "set -eu",
         `joined=" $(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$TRAEFIK") "`,
         `for n in $(docker network ls --filter label=${FRONT_LABEL}=1 --format '{{.Name}}'); do`,
-        '  case "$joined" in *" $n "*) ;; *) docker network connect "$n" "$TRAEFIK" ;; esac',
+        `  case "$joined" in *" $n "*) ;; *) ${JOIN_NETWORK} "$n" "$TRAEFIK" ;; esac`,
         "done",
       ].join("\n"),
       environment: { TRAEFIK: traefik.name },

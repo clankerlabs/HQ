@@ -140,9 +140,9 @@ export async function stateImportVerb(ctx: VerbContext): Promise<number> {
   return 0;
 }
 
-const MOVE_TARGETS = ["file", "ephemeral", "r2"] as const;
+const MOVE_TARGETS = ["file", "ephemeral", "r2", "s3"] as const;
 
-/** `state move --host <id> --to <file|ephemeral|r2> [--account <id>]`. */
+/** `state move --host <id> --to <file|ephemeral|r2|s3> [--account <id>] [--region <r> --state-bucket <name>]`. */
 export async function stateMoveVerb(ctx: VerbContext): Promise<number> {
   const { id, deps, spec } = hostVerb(
     ctx,
@@ -150,16 +150,22 @@ export async function stateMoveVerb(ctx: VerbContext): Promise<number> {
   );
   const to = flagString(ctx.flags, "to");
   const account = flagString(ctx.flags, "account");
+  const region = flagString(ctx.flags, "region");
+  const bucket = flagString(ctx.flags, "state-bucket");
   if (!to || !(MOVE_TARGETS as readonly string[]).includes(to))
-    throw new UsageError(
-      `state move needs --to ${MOVE_TARGETS.join("|")} (an AWS state is not moved yet)`,
-    );
+    throw new UsageError(`state move needs --to ${MOVE_TARGETS.join("|")}`);
   if (to === "r2" && !account)
     throw new UsageError(
       "state move --to r2 needs --account <id>: the account that holds the state bucket",
     );
   if (to !== "r2" && account)
-    throw new UsageError(`--account belongs to --to r2`);
+    throw new UsageError("--account belongs to --to r2");
+  if (to === "s3" && !(region && bucket))
+    throw new UsageError(
+      "state move --to s3 needs --region <region> and --state-bucket <name>: the bucket of your account the state goes to",
+    );
+  if (to !== "s3" && (region || bucket))
+    throw new UsageError("--region and --state-bucket belong to --to s3");
   const r = await moveState(
     spec,
     deps,
@@ -167,6 +173,8 @@ export async function stateMoveVerb(ctx: VerbContext): Promise<number> {
     {
       backend: to as (typeof MOVE_TARGETS)[number],
       ...(account ? { accountId: account } : {}),
+      ...(region ? { region } : {}),
+      ...(bucket ? { bucket } : {}),
     },
     objectsFetch(ctx),
   );

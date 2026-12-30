@@ -1,9 +1,5 @@
 import { describe, it, expect } from "@jest/globals";
-import {
-  HostSpecSchema,
-  COMPUTE_REPLACED,
-  type HostSpecInput,
-} from "../src/schema/host.js";
+import { HostSpecSchema, type HostSpecInput } from "../src/schema/host.js";
 import { shellArgv } from "../src/container/shell.js";
 import { PROFILE_IDS } from "../src/profiles.js";
 
@@ -24,7 +20,7 @@ const spec = (over: Record<string, unknown> = {}): HostSpecInput =>
     ingress: { provider: "none" },
     access: { provider: "none" },
     secrets: { provider: "orchestrator" },
-    state: { provider: "orchestrator", orchestrator: { backend: "file" } },
+    state: { backend: "file" },
     ...over,
   }) as HostSpecInput;
 
@@ -105,77 +101,17 @@ describe("machine, runtime and transport", () => {
     expect(issues(spec(over))).toContainEqual(expect.stringMatching(reason));
   });
 
-  it("refuses a spec that still says `compute:`, naming the three keys, with no alias", () => {
-    const { machine, runtime, transport, ...rest } = spec() as Record<
-      string,
-      unknown
-    >;
-    void machine;
-    void runtime;
-    void transport;
-    const old = {
-      ...rest,
-      compute: {
-        provider: "existing-host",
-        existingHost: { address: "203.0.113.7" },
-      },
-    } as unknown as HostSpecInput;
-    const found = issues(old);
-    expect(found).toContainEqual(`: ${COMPUTE_REPLACED}`);
-    expect(COMPUTE_REPLACED).toContain("`machine.provider`");
-    expect(COMPUTE_REPLACED).toContain("`runtime`");
-    expect(COMPUTE_REPLACED).toContain("`transport.provider`");
-    // Beside the new keys, too: `compute` is never read.
-    expect(
-      issues({ ...spec(), compute: {} } as unknown as HostSpecInput),
-    ).toEqual([`: ${COMPUTE_REPLACED}`]);
-  });
-
   it.each([
-    [
-      { machine: { provider: "existing-host" } },
-      /^machine\.provider: `existing-host` is now `existing`/,
-    ],
-    [
-      { machine: { provider: "local" } },
-      /^machine\.provider: `local` is now `existing`/,
-    ],
-    [
-      { access: { provider: "ssh-direct" } },
-      /^access\.provider: `access\.provider: ssh-direct` is gone: .*`transport\.provider` \(`ssh`\)/,
-    ],
-    [
-      {
-        state: {
-          provider: "orchestrator",
-          orchestrator: { backend: "local" },
-        },
-      },
-      /^state\.orchestrator\.backend: .*`file`/,
-    ],
-    [
-      {
-        state: {
-          provider: "orchestrator",
-          orchestrator: { backend: "cloudflare", accountId: "0".repeat(32) },
-        },
-      },
-      /^state\.orchestrator\.backend: .*`r2`/,
-    ],
-    [
-      {
-        state: {
-          provider: "orchestrator",
-          orchestrator: { backend: "aws", region: "eu-west-1" },
-        },
-      },
-      /^state\.orchestrator\.backend: .*`s3`/,
-    ],
+    [{ machine: { provider: "local" } }, /^machine\.provider: .*"existing"/],
+    [{ access: { provider: "vpn" } }, /^access\.provider: .*"tailscale"/],
+    [{ state: { backend: "local" } }, /^state\.backend: .*"file"/],
     [{ runtime: "docker" }, /^runtime: one of compose, in-place/],
   ])(
-    "refuses an old or unknown value with the new one in the message",
+    "refuses an unknown value with the known ones in the message",
     (over, reason) => {
-      expect(issues(spec(over))).toContainEqual(expect.stringMatching(reason));
+      expect(issues(spec(over as never))).toContainEqual(
+        expect.stringMatching(reason),
+      );
     },
   );
 

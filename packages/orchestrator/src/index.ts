@@ -82,10 +82,12 @@ export type {
   RunContext,
   StageKind,
   StageOptions,
+  TerraformStage,
 } from "./app.js";
 export {
   CROSS_OUTPUTS_ENV,
   classifyStage,
+  describeTerraform,
   isPreviewStage,
   makeContext,
   outputEdges,

@@ -60,17 +60,29 @@ const RELEASES_URL = `${REPO_URL}/releases`;
 type Step = { comment: string; command: string };
 
 /**
- * Where the host runs, and the five commands for each. A server you own is the path that has run live; this
- * machine is the alternative. How far each has run is in docs/stability.md, not on this page. Each command of
+ * Where the host runs, and the five commands for each. A server you own is the path that has run live; one a
+ * Terraform folder declares and this machine are the alternatives. How far each has run is in docs/stability.md, not on this page. Each command of
  * this machine is the quickstart's, word for word, with a login and a repository filled in.
  */
 const HOSTS: { id: string; label: string; note: string; steps: Step[] }[] = [
   {
     id: "server",
-    label: "A server you own",
+    label: "Your server",
     note: "A server you own, a DNS zone and the sign-in. Before host up, your HQ builds its two images once in your own registry.",
     steps: [
       { comment: "describe a machine you own, your repositories and who works on them", command: "hq setup host --profile ssh --host dev --zone example.com --address 203.0.113.7 --email you@example.com --gateway --repo you/app --users you" },
+      { comment: "go on: every credential still missing, by name, then the plan", command: "hq setup host --host dev" },
+      { comment: "say yes to exactly the plan you read", command: "hq setup host --host dev --approve <digest>" },
+      { comment: "bring the host up", command: "hq host up --host dev --fleet .hq/factory.yml" },
+      { comment: "your pod: every repository, one name, ready for your agent", command: "hq container provision --host dev --user you --repo .hq/factory.yml" },
+    ],
+  },
+  {
+    id: "terraform",
+    label: "Terraform",
+    note: "The folder you run terraform apply in stays yours, state included: HQ reads the server's address from an output and applies nothing. With no folder named, it looks for one in your repositories. Other outputs can reach your pods as secrets.",
+    steps: [
+      { comment: "name the folder that declares the server, your repositories and who works on them", command: "hq setup host --profile ssh --host dev --zone example.com --terraform ../infra --email you@example.com --gateway --repo you/app --users you" },
       { comment: "go on: every credential still missing, by name, then the plan", command: "hq setup host --host dev" },
       { comment: "say yes to exactly the plan you read", command: "hq setup host --host dev --approve <digest>" },
       { comment: "bring the host up", command: "hq host up --host dev --fleet .hq/factory.yml" },
@@ -93,9 +105,9 @@ const HOSTS: { id: string; label: string; note: string; steps: Step[] }[] = [
 
 /** The four steps a person grows through, with the names every page uses (docs/growing.md, `hq help`). */
 const PATH = [
-  { icon: BookOpen, title: "One repository", get: "One script that sets up its cloud agent sessions: tools, database, environment and dependencies. Claude Code can run it by itself as a session starts.", need: "a repository on GitHub.", command: "hq setup repo" },
+  { icon: BookOpen, title: "One repository", get: "One script that sets up its cloud agent sessions: tools, database, environment and dependencies. Claude Code can run it by itself as a session starts. A dev container you already have is used as it is.", need: "a repository on GitHub.", command: "hq setup repo" },
   { icon: Network, title: "Several repositories", get: "One session sees them all, with one set of rules, every skill and one check across them.", need: "your own copy of HQ, on GitHub.", command: "hq setup fleet" },
-  { icon: ShieldCheck, title: "Your own server", get: "A pod that stays up when the session ends. Open it from a phone, a browser or your editor.", need: "a server or a cloud account, and a domain.", command: "hq setup host" },
+  { icon: ShieldCheck, title: "Your own server", get: "A pod that stays up when the session ends. Open it from a phone, a browser or your editor.", need: "a server, your Terraform or a cloud account, and a domain.", command: "hq setup host" },
   { icon: UserCheck, title: "Your team", get: "A pod for each person, and boards where people and agents share the work.", need: "the GitHub login of each person.", command: "hq team add" },
 ];
 
@@ -408,7 +420,7 @@ export default function HqRepo() {
         <section className="hq-section hq-reveal hq-split" id="start">
           <Heading n="03" kicker="your server" title="Five commands to your first pod.">
             <p>
-              This is step 3 in detail. Pick where the host runs: a server you own, or this machine to try it first. On a server, the first three only write files,
+              This is step 3 in detail. Pick where the host runs: a server you own, one your Terraform declares, or this machine to try it first. On a server, the first three only write files,
               list what is missing and take your yes to the plan. <code>host up</code> creates the server's resources, and you run it yourself. The quickstart has every
               step. Or hand it to your agent: the <code>setup</code> skill runs the same steps and asks before it creates anything.
               Connectors and their automations are <a href={HOST_IT_URL} target="_blank" rel="noreferrer">a few more lines in the host's file</a>.

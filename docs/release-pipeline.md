@@ -45,15 +45,15 @@ to be readable by yours (or `FACTORY_GITHUB_TOKEN`, or a stored GitHub App throu
 The steps are composite actions of the engine, in `.github/actions/`, and the rendered workflows run them from the
 engine checkout they make at `.factory/` (at `engineRef`). No workflow of another repository is called.
 
-| Action             | Holds                                                                                                                                                                          |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `release-validate` | The input checks, the stage's kind (a listed stage or a preview, protected or not), the preview's stage check and the removal's typed confirmation.                            |
-| `release-static`   | The static step in three phases: `prepare` (the contract, the decision, its validation), `alias` (a preview's canonical URL), `publish` (seal, credentials, publish, receipt). |
-| `release-infra`    | One `hq infra diff\|deploy\|remove\|unlock` for the stage: `deploy.yml` deploys, `infra.yml` diffs, removes and unlocks.                                                       |
-| `run-command`      | One of your commands (build, workers, runtime, smoke) with `bash -euo pipefail -c` and the environment above.                                                                  |
-| `ci`               | The standard CI, run by a repository's rendered `ci.yml`: the standard check, the cached install, the package scripts.                                                         |
-| `drift`            | The scheduled drift check of the stages, run by `drift.yml` ([Drift on a schedule](environments.md#drift-on-a-schedule)).                                                      |
-| `previews`         | The preview expiry, run by `previews.yml` ([Preview expiry](environments.md#preview-expiry)).                                                                                  |
+| Action             | Holds                                                                                                                                                                                        |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `release-validate` | The input checks, the stage's kind (a listed stage or a preview, protected or not), the Terraform a stage's own folder pins, the preview's stage check and the removal's typed confirmation. |
+| `release-static`   | The static step in three phases: `prepare` (the contract, the decision, its validation), `alias` (a preview's canonical URL), `publish` (seal, credentials, publish, receipt).               |
+| `release-infra`    | One `hq infra diff\|deploy\|remove\|unlock` for the stage: `deploy.yml` deploys, `infra.yml` diffs, removes and unlocks.                                                                     |
+| `run-command`      | One of your commands (build, workers, runtime, smoke) with `bash -euo pipefail -c` and the environment above.                                                                                |
+| `ci`               | The standard CI, run by a repository's rendered `ci.yml`: the standard check, the cached install, the package scripts.                                                                       |
+| `drift`            | The scheduled drift check of the stages, run by `drift.yml` ([Drift on a schedule](environments.md#drift-on-a-schedule)).                                                                    |
+| `previews`         | The preview expiry, run by `previews.yml` ([Preview expiry](environments.md#preview-expiry)).                                                                                                |
 
 What an action cannot hold stays in the workflow: the `secrets`, the `permissions`, the concurrency
 group and the job itself, and the bootstrap that must run before the engine is on disk (the refusal

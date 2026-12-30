@@ -21,7 +21,6 @@ import {
   specDirOf,
   usesCustomProvider,
 } from "../src/providers/custom.js";
-import { hostProviderKeys } from "../src/providers/packages.js";
 import {
   podApp,
   reconcilePodProgram,
@@ -75,10 +74,7 @@ const customInput = (over: Record<string, unknown> = {}): HostSpecInput =>
       },
     },
     access: { provider: "none" },
-    state: {
-      provider: "orchestrator",
-      orchestrator: { backend: "file", app: "acme-hosts" },
-    },
+    state: { backend: "file", app: "acme-hosts" },
     ...over,
   }) as HostSpecInput;
 const spec = HostSpecSchema.parse(customInput());
@@ -189,7 +185,6 @@ describe("the schema", () => {
 describe("the provider seams", () => {
   it("dns: its own packages and its credentials from the store; the machine is the engine's", () => {
     expect(machineProvider(spec).id).toBe("existing");
-    expect(hostProviderKeys(spec)).toEqual(["examplecloud"]);
     const names = requiredSecrets(spec).map((s) => s.name);
     expect(names).toEqual(expect.arrayContaining(["exampleDnsToken"]));
     expect(names).not.toEqual(
@@ -391,7 +386,6 @@ function fakeAutomation(o: {
       return { steps: [] };
     },
     outputs: async () => ({}),
-    hostConfig: async () => undefined,
     export: async () => ({
       resources: [
         {
@@ -446,14 +440,11 @@ describe("one developer's names through their own program", () => {
     const r = await reconcilePodProgram(request(a, ["dev-alice.acme.example"]));
     expect(podApp("acme-hosts")).toBe("acme-hosts-pods");
     const open = a.opened[0]!;
-    expect(open.stackName).toBe("acme-hosts-pods/dev-alice");
     expect(open.entry).toMatchObject({
       app: "acme-hosts-pods",
       stage: "dev-alice",
-      home: "local",
       exportName: "orchestratorPodDns",
-      providerKeys: ["examplecloud"],
-      extraProviders: { examplecloud: "1.2.3" },
+      providers: { examplecloud: "1.2.3" },
       bundles: { dns: "/repo/hosts/infra/host-provider.ts" },
       secrets: { exampleDnsToken: SECRETS.exampleDnsToken },
     });

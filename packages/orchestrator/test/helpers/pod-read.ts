@@ -40,6 +40,8 @@ export interface PodEntry {
   slug: string;
   /** The dev-container file; omit for a workspace entry. */
   text?: string | undefined;
+  /** The compose files it names, by their path in the repository. */
+  files?: Record<string, string> | undefined;
   ref?: string | undefined;
   sha?: string | undefined;
   sshPort?: number | undefined;
@@ -103,6 +105,11 @@ export function memberFile(
         // so they opt out (container/egress.test.ts covers the default).
         egress: { proxy: { enabled: false } },
         ...orchestrator,
+        // Each member's image is one its own repository builds on the engine's.
+        image: {
+          base: "ghcr.io/clankerlabs/factory-base:4",
+          ...(orchestrator.image as Record<string, unknown> | undefined),
+        },
       },
     },
   });
@@ -186,6 +193,7 @@ export function podRead(
           slug: e.slug,
           sha,
           path: ".devcontainer/devcontainer.json",
+          ...(e.files ? { files: new Map(Object.entries(e.files)) } : {}),
           access: fleetRepos.find((r) => r.url === url)!.access,
           url,
           hostRef: "./hosts/acme-hel1.yml",

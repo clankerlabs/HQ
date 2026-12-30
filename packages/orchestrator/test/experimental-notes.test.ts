@@ -104,7 +104,7 @@ describe("orchestrator validate", () => {
     ["ssh.yml", "machine.provider: existing"],
     ["caddy-direct.yml", "ingress.provider: caddy-direct"],
     ["aws-oidc.yml", "secrets.provider: aws-secrets-manager"],
-    ["aws-oidc.yml", "state.orchestrator.backend: s3"],
+    ["aws-oidc.yml", "state.backend: s3"],
   ])(
     "a note when %s uses %s, and it is not a warning",
     async (example, key) => {

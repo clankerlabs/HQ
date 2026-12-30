@@ -50,10 +50,8 @@ secrets:
   provider: orchestrator
 
 state:
-  provider: orchestrator
-  orchestrator:
-    accountId: 0123456789abcdef0123456789abcdef
-    app: acme-hosts
+  accountId: 0123456789abcdef0123456789abcdef
+  app: acme-hosts
 
 # At most 10 pods a host; their memory ceilings (10 x 4.5 GiB = 45 GiB) may add
 # up to three times the host's 16 GiB.
@@ -64,7 +62,7 @@ pods:
 
 gateway:
   host: api.example.dev
-  imageTag: "v3.17.1"
+  imageTag: "v4.0.0"
   appFrom: {}
   githubOrg: acme
   cluster:

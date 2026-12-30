@@ -98,7 +98,7 @@ name: Orchestrator deploy
 # Either way the value reaches a step only as an environment variable.
 #
 # Least privilege: `contents: read` + `packages: read` and nothing else. No
-# `id-token: write`: a host spec with `state.orchestrator.oidc` can open its AWS
+# `id-token: write`: a host spec with `state.oidc` can open its AWS
 # state with a role through the job's identity token, but a reusable workflow
 # cannot request more than its callers grant, and none of them grants the
 # permission yet, so this workflow does not use it.
@@ -326,7 +326,7 @@ on:
         default: false
     secrets:
       REPLICATOR_STATE_TOKEN:
-        description: "The credential that opens the host's own state and secret store (state.provider orchestrator): a Cloudflare token scoped to the state bucket's account."
+        description: "The credential that opens the host's own state and secret store (`state.backend: r2`): a Cloudflare token scoped to the state bucket's account."
         required: false
       FACTORY_GITHUB_TOKEN:
         description: "A GitHub token that reads the engine checkout (<engine repository> while it is private) and any private `repo:` host.ref or fleet repository. Unset: the caller's ambient token."
@@ -569,7 +569,7 @@ jobs:
             if [ -n "$ALLOW_DESTROY" ]; then
               [ "$ACTION" = infra-deploy ] || { echo "::error::allow_destroy is only accepted with infra-deploy"; exit 1; }
               case "$ALLOW_DESTROY" in
-                *[!A-Za-z0-9_,.:-]*) echo "::error::allow_destroy is a comma-separated list of resource names (got '$ALLOW_DESTROY')"; exit 1 ;;
+                *[!][A-Za-z0-9_,.:\"-]*) echo "::error::allow_destroy is a comma-separated list of resource names (got '$ALLOW_DESTROY')"; exit 1 ;;
               esac
             fi
             if [ -n "$IMPORTS" ]; then
@@ -783,11 +783,29 @@ jobs:
             if (!r.ok) process.exit(1);
             if (!r.stack) { console.log("::error::validate resolved no host, so no stack"); process.exit(1); }
             if (typeof r.pod !== "boolean") { console.log("::error::validate report did not identify whether this is a pod"); process.exit(1); }
+            const loose = r.terraform.find((t) => !t.version);
+            if (loose) { console.log(`::error::the Terraform folder ${loose.dir} pins no exact version of ${loose.command}: write it in the folder (.terraform-version, or .opentofu-version for OpenTofu); this run installs exactly that version`); process.exit(1); }
+            const programs = r.terraform.map((t) => `${t.command} ${t.version}`);
+            if (new Set(r.terraform.map((t) => t.command)).size < programs.length) { console.log(`::error::the Terraform folders of this host pin several versions of one program (${programs.join(", ")}): pin the same one`); process.exit(1); }
             const out = require("node:fs").createWriteStream(process.env.GITHUB_OUTPUT, { flags: "a" });
-            out.write(`host=${r.host}\nzone=${r.zone}\nstack=${r.stack.name}\nbackend=${r.stack.backendUrl}\nprovider=${r.stack.provider}\npod=${r.pod}\n`);
+            out.write(`host=${r.host}\nzone=${r.zone}\nstack=${r.stack.name}\nbackend=${r.stack.backendUrl}\nprovider=${r.stack.provider}\npod=${r.pod}\nterraform=${programs.join(",")}\n`);
             out.end();
             console.log(`validate: OK -- host ${r.host}, zone ${r.zone}, stack ${r.stack.name} on ${r.stack.backendUrl}`);
           '
+
+      # A host that reads Terraform folders (for its server, or for secrets): the program each is written for,
+      # at the exact version it pins, checked against its vendor's signature.
+      - name: Install the host's Terraform
+        if: steps.validate.outputs.terraform != ''
+        env:
+          TERRAFORM: ${{ steps.validate.outputs.terraform }}
+        run: |
+          set -euo pipefail
+          IFS=, read -ra programs <<< "$TERRAFORM"
+          for p in "${programs[@]}"; do
+            "$FACTORY_DIR/.github/scripts/install-terraform.sh" "${p% *}" "${p#* }" "$RUNNER_TEMP/terraform/bin"
+          done
+          echo "$RUNNER_TEMP/terraform/bin" >> "$GITHUB_PATH"
 
       - name: Set up a tailnet client on the runner
         # tailnet-policy-check reads the tailnet's API only: no join, no ssh.
@@ -1046,6 +1064,18 @@ jobs:
           else
             node "$FACTORY_BIN" "${args[@]}"
           fi
+
+      # A stage that is a Terraform folder: the program it is written for, at the exact version it pins.
+      - name: Install the stage's Terraform
+        if: steps.verb.outputs.kind == 'infra'
+        env:
+          CONFIG: ${{ inputs.config }}
+          STAGE: ${{ inputs.stage }}
+        run: |
+          set -euo pipefail
+          node "$FACTORY_BIN" infra stage --config "$CONFIG" --stage "$STAGE" > "$RUNNER_TEMP/stage.json"
+          bin="$("$FACTORY_DIR/.github/scripts/stage-terraform.sh" "$RUNNER_TEMP/stage.json")"
+          if [ -n "$bin" ]; then echo "$bin" >> "$GITHUB_PATH"; fi
 
       - name: orchestrator ${{ steps.verb.outputs.verb }} (${{ inputs.stage }})
         id: infra

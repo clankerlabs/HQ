@@ -20,7 +20,10 @@ export const MEMBER_VOLUME_KEYS = [
   "s3-data",
 ] as const;
 
-const MEMBER_VOLUME = new RegExp(`^(.+)-(?:${MEMBER_VOLUME_KEYS.join("|")})$`);
+/** Those, and the ones of its compose file's services (`composeVolumes`). */
+const MEMBER_VOLUME = new RegExp(
+  `^(.+)-(?:${MEMBER_VOLUME_KEYS.join("|")}|svc_[a-z0-9-]+)$`,
+);
 
 /** Every volume of the pod's project, one per line, then `storage-done=1`. Reads only. */
 export function storageListScript(project: string): string {

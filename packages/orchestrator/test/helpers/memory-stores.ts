@@ -2,7 +2,10 @@ import type {
   OutputsStore,
   StoredOutputs,
 } from "../../src/infra/outputs-store.js";
-import type { StateLister, StateObject } from "../../src/infra/state-list.js";
+import type {
+  StateObject,
+  StateObjects,
+} from "../../src/providers/state/objects.js";
 
 /** An in-memory outputs store: the published outputs a test seeds. */
 export function memoryOutputsStore(
@@ -27,13 +30,11 @@ export function memoryOutputsStore(
   };
 }
 
-/** An in-memory state lister: the objects a test seeds. */
-export function memoryStateLister(
-  accountId: string,
+/** An in-memory state home that lists the objects a test seeds. */
+export function listedObjects(
   objects: readonly StateObject[],
-): StateLister {
+): Pick<StateObjects, "list"> {
   return {
-    accountId,
     async list(prefix) {
       return objects.filter((o) => o.key.startsWith(prefix));
     },

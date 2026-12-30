@@ -167,7 +167,7 @@ describe("the naming convention of hosts", () => {
     expect(enums["machine.provider"]).toEqual([...MACHINE_PROVIDERS]);
     expect(enums["runtime"]).toEqual([...RUNTIMES]);
     expect(enums["transport.provider"]).toEqual([...TRANSPORTS]);
-    expect(enums["state.orchestrator.backend"]).toEqual([...STATE_BACKENDS]);
+    expect(enums["state.backend"]).toEqual([...STATE_BACKENDS]);
     expect(enums["access.provider"]).toEqual([...ACCESS_PROVIDERS]);
     expect(enumViolations(enums)).toEqual([]);
   });
@@ -176,13 +176,13 @@ describe("the naming convention of hosts", () => {
     expect(
       enumViolations({
         "machine.provider": ["existing", "Existing_Host"],
-        "state.orchestrator.backend": ["local"],
+        "state.backend": ["local"],
         "access.provider": ["local"],
         "transport.provider": ["local"],
       }),
     ).toEqual([
       "machine.provider: `Existing_Host` is not lowercase kebab",
-      "state.orchestrator.backend: `local` is a value of the transport only",
+      "state.backend: `local` is a value of the transport only",
       "access.provider: `local` is a value of the transport only",
     ]);
   });
@@ -193,7 +193,7 @@ describe("the naming convention of hosts", () => {
       expect(all).not.toContain(gone);
     const enums = specEnums();
     for (const gone of ["cloudflare", "aws", "local"])
-      expect(enums["state.orchestrator.backend"]).not.toContain(gone);
+      expect(enums["state.backend"]).not.toContain(gone);
   });
 
   it("no printed line of the engine and no doc calls a host local or a profile a mode", () => {

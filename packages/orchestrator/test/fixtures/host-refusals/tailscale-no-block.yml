@@ -21,7 +21,5 @@ access:
 secrets:
   provider: orchestrator
 state:
-  provider: orchestrator
-  orchestrator:
-    accountId: 1234567890abcdef1234567890abcdef
-    app: acme-hosts
+  accountId: 1234567890abcdef1234567890abcdef
+  app: acme-hosts

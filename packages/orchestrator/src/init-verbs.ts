@@ -1,6 +1,9 @@
 import * as fs from "node:fs";
+import * as path from "node:path";
 import { enginePin, renderPinNote } from "./engine-pin.js";
-import { FLEET_DIR } from "./fleet/fleet-file.js";
+import { FLEET_DIR, fleetFileIn } from "./fleet/fleet-file.js";
+import { hqRepoDir } from "./fleet/hq.js";
+import { loadHqFleet } from "./fleet/list.js";
 import { hqImages, imagesStep } from "./hq-images.js";
 import {
   renderInitDevcontainer,
@@ -186,6 +189,17 @@ export async function withAccountFromToken(
   return { ...o, account: found.id };
 }
 
+/** The HQ's own repository and, where it has a fleet file, the checkouts that file lists. */
+function checkoutsOf(dir: string): string[] {
+  const loaded = loadHqFleet(fleetFileIn(dir));
+  return [
+    hqRepoDir(path.resolve(dir)),
+    ...(loaded.status === "ok"
+      ? loaded.value.rows.filter((r) => r.present).map((r) => r.dir)
+      : []),
+  ];
+}
+
 /** The `init host` flags, read once for `init host` and for `bootstrap`. */
 export function hostInitOptions(
   flags: VerbContext["flags"],
@@ -214,8 +228,12 @@ export function hostInitOptions(
     email: str("email"),
     address: str("address"),
     sshUser: str("ssh-user"),
+    terraform: str("terraform"),
+    terraformOutput: str("terraform-output"),
+    checkouts: profile === "ssh" ? checkoutsOf(dir) : [],
     state: str("state"),
     region: str("region"),
+    stateBucket: str("state-bucket"),
     instanceType: str("instance-type"),
     hostedZone: str("hosted-zone"),
     account: str("account"),

@@ -1,8 +1,8 @@
-import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { SstRunner } from "../../src/infra/driver.js";
+import type { InfraIo } from "../../src/infra/driver.js";
+import { exported, fakeInfra, memorySecrets } from "../helpers/fake-infra.js";
 import { RemovalRefusedError, removeStage } from "../../src/infra/remove.js";
 import { memoryOutputsStore } from "../helpers/memory-stores.js";
 import { openRepoInfra } from "../../src/infra/repo.js";
@@ -10,14 +10,14 @@ import { fakeFetch, type Route } from "../helpers/fake-fetch.js";
 
 /**
  * `orchestrator infra remove` empties a stage's buckets before it deletes the stage, so a stage that
- * holds objects is removed with nobody at the keyboard. The binary and Cloudflare are faked.
+ * holds objects is removed with nobody at the keyboard. The program and Cloudflare are faked.
  */
 const PREVIEW = path.join(__dirname, "fixtures", "preview.config.ts");
 const ACCOUNT = "1234567890abcdef1234567890abcdef";
 const TOKEN = "state-token-value-123";
 const env = {
   REPLICATOR_STATE_TOKEN: TOKEN,
-  ORCHESTRATOR_WORKDIR: os.tmpdir(),
+  ORCHESTRATOR_WORKDIR: fs.mkdtempSync(path.join(os.tmpdir(), "wd-")),
 };
 
 const BUCKET_TYPE = "cloudflare:index/r2Bucket:R2Bucket";
@@ -30,49 +30,51 @@ interface Fake {
 }
 
 /**
- * The binary: its checkpoint holds the given resources, and every verb is recorded in order. A removal does what
- * the real one was seen to do (4.17.2): it stops at a protected resource, and it drops a retained one from the
- * state while the cloud keeps it. `cloud` is what still exists.
+ * The program over a state that holds the given resources, every command recorded in order. A removal does what
+ * the real one does: it stops at a protected resource, and it drops a retained one from the state while the
+ * cloud keeps it. `cloud` is what still exists.
  */
-function binary(
+function program(
   given: Fake[],
-  o: { secrets?: string; stuck?: boolean; gone?: string[] } = {},
+  o: {
+    secrets?: Record<string, Record<string, string>>;
+    stuck?: boolean;
+    gone?: string[];
+  } = {},
 ) {
-  const verbs: string[] = [];
   let resources = given.map((r) => ({ ...r }));
   let cloud = given.map((r) => r.urn);
-  const run: SstRunner = async (args, opts) => {
-    verbs.push(args.slice(0, 2).join(" "));
-    const done = { code: 0, stdout: "", stderr: "" };
-    if (args[0] === "state" && args[1] === "export")
-      return { ...done, stdout: JSON.stringify({ latest: { resources } }) };
-    if (args[0] === "state" && args[1] === "edit") {
-      const file = path.join(opts.cwd, "checkpoint.json");
-      fs.writeFileSync(
-        file,
-        JSON.stringify({ version: 3, checkpoint: { latest: { resources } } }),
-      );
-      const [cmd, ...rest] = opts.env.EDITOR!.split(" ");
-      execFileSync(cmd!, [...rest, file], { cwd: opts.cwd });
-      resources = JSON.parse(fs.readFileSync(file, "utf8")).checkpoint.latest
-        .resources;
-    }
-    if (args[0] === "refresh")
-      resources = resources.filter((r) => !o.gone?.includes(r.urn));
-    if (args[0] === "remove" && resources.some((r) => o.gone?.includes(r.urn)))
-      return { code: 1, stdout: "", stderr: "Error: 404 Not Found (10009)" };
-    if (args[0] === "remove" && !o.stuck) {
+  const isGone = (r: Fake) => o.gone?.includes(r.urn);
+  const values = memorySecrets(o.secrets);
+  const { io, calls } = fakeInfra({
+    secrets: values,
+    answer: ({ args, input }) => {
+      const words = args.slice(0, 2).join(" ");
+      if (words === "stack export") return exported(resources);
+      if (words === "stack import")
+        resources = JSON.parse(input!).deployment.resources;
+      if (args[0] === "refresh")
+        resources = resources.filter((r) => !isGone(r));
+      if (args[0] !== "destroy" || o.stuck) return undefined;
+      if (resources.some(isGone))
+        return { code: 1, stderr: "Error: 404 Not Found (10009)" };
       if (resources.some((r) => r.protect))
-        return { code: 1, stdout: "", stderr: "Error: it is protected" };
+        return { code: 1, stderr: "Error: it is protected" };
       const kept = resources.filter((r) => r.retainOnDelete).map((r) => r.urn);
       cloud = cloud.filter((u) => kept.includes(u));
       resources = [];
-    }
-    if (args[0] === "secret" && args[1] === "list")
-      return { ...done, stdout: o.secrets ?? "" };
-    return done;
+      return undefined;
+    },
+  });
+  return {
+    io,
+    values,
+    verbs: () =>
+      calls.map((c) =>
+        c.args[0] === "stack" ? c.args.slice(0, 2).join(" ") : c.args[0]!,
+      ),
+    cloud: () => cloud,
   };
-  return { run, verbs, cloud: () => cloud };
 }
 
 const bucket = (name: string) => ({
@@ -109,21 +111,21 @@ function cloudflare(extra: Route[] = []) {
   ]);
 }
 
-const open = (stage: string, run: SstRunner) =>
+const open = (stage: string, io: InfraIo) =>
   openRepoInfra({
     config: PREVIEW,
     stage,
     env,
-    run,
+    io,
     outputsStore: memoryOutputsStore(ACCOUNT),
   });
 
 describe("removeStage empties a bucket before the stage is deleted", () => {
   it("lists and deletes the objects, aborts the upload, and only then runs the remove verb", async () => {
-    const b = binary([bucket("shop-pr-12")]);
+    const b = program([bucket("shop-pr-12")]);
     const cf = cloudflare();
     const lines: string[] = [];
-    const infra = await open("pr-12", b.run);
+    const infra = await open("pr-12", b.io);
     const line = await removeStage(
       infra,
       {},
@@ -137,9 +139,9 @@ describe("removeStage empties a bucket before the stage is deleted", () => {
       "fixture-app/pr-12 removed: 1 resource(s) deleted, none left",
     );
     // the bucket was read from the stage's own state, before anything was deleted
-    expect(b.verbs.indexOf("state export")).toBeGreaterThan(-1);
-    expect(b.verbs.indexOf("state export")).toBeLessThan(
-      b.verbs.indexOf("remove --stage"),
+    expect(b.verbs().indexOf("stack export")).toBeGreaterThan(-1);
+    expect(b.verbs().indexOf("stack export")).toBeLessThan(
+      b.verbs().indexOf("destroy"),
     );
     const s3 = cf.calls.filter((c) => c.url.includes("r2.cloudflarestorage"));
     expect(s3.length).toBeGreaterThan(0);
@@ -160,7 +162,7 @@ describe("removeStage empties a bucket before the stage is deleted", () => {
   });
 
   it("a stage with no bucket is removed with no request to Cloudflare", async () => {
-    const b = binary([
+    const b = program([
       {
         urn: "urn:pulumi:pr-12::fixture-app::cloudflare:index/zone:Zone::z",
         type: "cloudflare:index/zone:Zone",
@@ -168,7 +170,7 @@ describe("removeStage empties a bucket before the stage is deleted", () => {
     ]);
     const cf = cloudflare();
     await removeStage(
-      await open("pr-12", b.run),
+      await open("pr-12", b.io),
       {},
       {
         env,
@@ -176,11 +178,11 @@ describe("removeStage empties a bucket before the stage is deleted", () => {
       },
     );
     expect(cf.calls).toEqual([]);
-    expect(b.verbs).toContain("remove --stage");
+    expect(b.verbs()).toContain("destroy");
   });
 
   it("a token that gives no S3 credential is said so, and the removal goes on", async () => {
-    const b = binary([bucket("shop-pr-12")]);
+    const b = program([bucket("shop-pr-12")]);
     const cf = fakeFetch([
       (c) =>
         c.url.endsWith("/tokens/verify")
@@ -192,7 +194,7 @@ describe("removeStage empties a bucket before the stage is deleted", () => {
     ]);
     const lines: string[] = [];
     await removeStage(
-      await open("pr-12", b.run),
+      await open("pr-12", b.io),
       {},
       {
         env,
@@ -201,11 +203,11 @@ describe("removeStage empties a bucket before the stage is deleted", () => {
       },
     );
     expect(lines.join("\n")).toMatch(/warning: .*shop-pr-12.* not emptied/);
-    expect(b.verbs).toContain("remove --stage");
+    expect(b.verbs()).toContain("destroy");
   });
 
   it("a bucket the credential reached but could not be emptied stops the removal before anything is deleted", async () => {
-    const b = binary([bucket("shop-pr-12")]);
+    const b = program([bucket("shop-pr-12")]);
     const cf = fakeFetch([
       (c) =>
         c.url.endsWith("/user/tokens/verify")
@@ -217,9 +219,9 @@ describe("removeStage empties a bucket before the stage is deleted", () => {
           : undefined,
     ]);
     await expect(
-      removeStage(await open("pr-12", b.run), {}, { env, fetch: cf.fetch }),
+      removeStage(await open("pr-12", b.io), {}, { env, fetch: cf.fetch }),
     ).rejects.toThrow(/R2 list failed \(403\)/);
-    expect(b.verbs).not.toContain("remove --stage");
+    expect(b.verbs()).not.toContain("destroy");
   });
 });
 
@@ -250,12 +252,12 @@ describe("removed means gone", () => {
   ];
 
   it("a protected stage loses its marks, its objects and its old deployments, and then every resource", async () => {
-    const b = binary(production());
+    const b = program(production());
     const deployments = ["live", "old-1", "old-2"];
     const cf = cloudflare(site(deployments));
     const lines: string[] = [];
     const line = await removeStage(
-      await open("production", b.run),
+      await open("production", b.io),
       { confirm },
       { env, fetch: cf.fetch, log: (l) => lines.push(l) },
     );
@@ -264,14 +266,15 @@ describe("removed means gone", () => {
     expect(line).toBe(
       "fixture-app/production removed: 2 resource(s) deleted, none left",
     );
-    expect(b.verbs.filter((v) => !v.startsWith("secret"))).toEqual([
-      "install --config",
-      "state export",
-      "refresh --stage",
-      "state export",
-      "state edit",
-      "remove --stage",
-      "state export",
+    expect(b.verbs()).toEqual([
+      "stack export",
+      "refresh",
+      "stack export",
+      // The marks are lifted in the state itself: read whole, written back.
+      "stack export",
+      "stack import",
+      "destroy",
+      "stack export",
     ]);
     expect(lines.join("\n")).toMatch(/stored secrets .* are kept/);
     expect(lines.join("\n")).toMatch(/still declares production/);
@@ -279,11 +282,11 @@ describe("removed means gone", () => {
 
   it("a resource someone already deleted by hand does not stop the removal", async () => {
     const [shop, website] = production();
-    const b = binary([shop!, website!], { gone: [shop!.urn] });
+    const b = program([shop!, website!], { gone: [shop!.urn] });
     const cf = cloudflare(site(["live"]));
     const lines: string[] = [];
     const line = await removeStage(
-      await open("production", b.run),
+      await open("production", b.io),
       { confirm },
       { env, fetch: cf.fetch, log: (l) => lines.push(l) },
     );
@@ -295,10 +298,10 @@ describe("removed means gone", () => {
 
   it("without the exact confirmation it lists what would go and changes nothing", async () => {
     for (const typed of [undefined, "remove", "remove staging", "*"]) {
-      const b = binary(production());
+      const b = program(production());
       const cf = cloudflare();
       const failed = removeStage(
-        await open("production", b.run),
+        await open("production", b.io),
         { confirm: typed },
         { env, fetch: cf.fetch },
       );
@@ -307,28 +310,28 @@ describe("removed means gone", () => {
         /holds 2 resource\(s\)[^]*R2Bucket shop[^]*PagesProject site[^]*--confirm "remove production"/,
       );
       expect(cf.calls).toEqual([]);
-      expect(b.verbs).not.toContain("refresh --stage");
-      expect(b.verbs).not.toContain("state edit");
-      expect(b.verbs).not.toContain("remove --stage");
+      expect(b.verbs()).not.toContain("refresh");
+      expect(b.verbs()).not.toContain("stack import");
+      expect(b.verbs()).not.toContain("destroy");
     }
   });
 
   it("a kind the organisation protects stops the removal, confirmed or not", async () => {
-    const b = binary(production());
+    const b = program(production());
     await expect(
-      removeStage(await open("production", b.run), {
+      removeStage(await open("production", b.io), {
         confirm,
         policy: { protectedKinds: ["bucket"] },
       }),
     ).rejects.toThrow(/protected-kind[^]*shop/);
-    expect(b.verbs).not.toContain("remove --stage");
+    expect(b.verbs()).not.toContain("destroy");
   });
 
   it("a resource the state still holds afterwards is a failure that names it", async () => {
-    const b = binary([bucket("shop-pr-12")], { stuck: true });
+    const b = program([bucket("shop-pr-12")], { stuck: true });
     await expect(
       removeStage(
-        await open("pr-12", b.run),
+        await open("pr-12", b.io),
         {},
         {
           env,
@@ -339,21 +342,22 @@ describe("removed means gone", () => {
   });
 
   it("deletes the stage's own stored secrets only when asked, never the shared ones", async () => {
-    const secrets =
-      "# fallback\nSharedKey=a\n\n# fixture-app/production\nOwnKey=b\n";
     for (const withSecrets of [false, true]) {
-      const names: string[] = [];
-      const b = binary(production(), { secrets });
-      const run: SstRunner = (args, opts) => {
-        if (args[1] === "remove") names.push(args[2]!);
-        return b.run(args, opts);
-      };
+      const b = program(production(), {
+        secrets: {
+          _fallback: { SharedKey: "a" },
+          production: { OwnKey: "b" },
+        },
+      });
       await removeStage(
-        await open("production", run),
+        await open("production", b.io),
         { confirm, withSecrets },
         { env, fetch: cloudflare(site(["live"])).fetch },
       );
-      expect(names).toEqual(withSecrets ? ["OwnKey"] : []);
+      expect(b.values.stages).toEqual({
+        _fallback: { SharedKey: "a" },
+        production: withSecrets ? {} : { OwnKey: "b" },
+      });
     }
   });
 });

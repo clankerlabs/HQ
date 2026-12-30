@@ -346,7 +346,11 @@ const SIDECAR_MEMORY_MIB = {
  */
 export function podFixedMemoryMib(
   members: readonly {
-    services: { redis?: unknown; s3?: unknown };
+    services: {
+      redis?: unknown;
+      s3?: unknown;
+      compose?: readonly { memoryMib: number }[] | undefined;
+    };
   }[],
   withProxy: boolean,
 ): number {
@@ -356,6 +360,7 @@ export function podFixedMemoryMib(
     // The REST proxy beside the cache is counted whether or not it is asked for: an upper bound.
     if (m.services.redis) total += mib.redis + mib.redisRest;
     if (m.services.s3) total += mib.s3 + mib.s3Init;
+    for (const s of m.services.compose ?? []) total += s.memoryMib;
   }
   return total;
 }
@@ -520,6 +525,80 @@ function cacheContainer(
   );
 }
 
+/** The volume keys of a repository's own file and of its compose file's services, each once: `svc_<name>`, as no repository's own name ends in one. */
+export function composeVolumes(
+  manifest: Pick<ResolvedManifest, "services" | "container">,
+  prefix = "",
+): string[] {
+  return [
+    ...new Set(
+      [
+        ...(manifest.container?.volumes ?? []),
+        ...(manifest.services.compose ?? []).flatMap((s) => s.volumes),
+      ].map((v) => `${prefix}svc_${v.name}`),
+    ),
+  ];
+}
+
+/** What a repository's file gives its own container: a volume it shares with a service of its compose file is one volume. */
+function containerExtras(
+  manifest: ResolvedManifest,
+  prefix = "",
+): Pick<PodContainer, "tmpfs" | "shmMib" | "ulimits"> & {
+  volumes: PodMount[];
+} {
+  const { volumes, ...rest } = manifest.container ?? {};
+  return {
+    ...rest,
+    volumes: (volumes ?? []).map((v) =>
+      volumeMount(`${prefix}svc_${v.name}`, v.target, v.readOnly),
+    ),
+  };
+}
+
+/** The key of a compose service's container: `db` is `svc-db`, apart from every name of the engine's own. */
+export const composeServiceKey = (name: string, prefix = ""): string =>
+  `${prefix}svc-${name}`;
+
+/** The containers of a repository's own compose file, in `owner`'s network, where the app finds each on loopback under its name. */
+function composeContainers(
+  manifest: ResolvedManifest,
+  owner: string,
+  prefix = "",
+): PodContainer[] {
+  return (manifest.services.compose ?? []).map((s) =>
+    sidecar(
+      {
+        name: composeServiceKey(s.name, prefix),
+        role: "service",
+        image: s.image,
+        pull: pullPolicy(s.image),
+        network: { mode: "join", owner },
+        ...(s.oneshot ? { oneshot: true as const } : {}),
+        ...(s.entrypoint ? { entrypoint: s.entrypoint } : {}),
+        ...(s.command ? { command: s.command } : {}),
+        ...(s.user !== undefined ? { user: s.user } : {}),
+        ...(s.workdir !== undefined ? { workdir: s.workdir } : {}),
+        env: s.env,
+        dependsOn: s.dependsOn.map((d) => ({
+          name: composeServiceKey(d.name, prefix),
+          until: d.until,
+        })),
+        ...(s.health ? { health: s.health } : {}),
+        mounts: s.volumes.map((v) =>
+          volumeMount(`${prefix}svc_${v.name}`, v.target, v.readOnly),
+        ),
+        ...(s.tmpfs ? { tmpfs: s.tmpfs } : {}),
+        ...(s.shmMib !== undefined ? { shmMib: s.shmMib } : {}),
+      },
+      s.memoryMib,
+    ),
+  );
+}
+
+const composeNames = (manifest: ResolvedManifest): string[] =>
+  (manifest.services.compose ?? []).map((s) => s.name);
+
 /** The Redis REST proxy beside `cache`; its token is `token` (a single container) or in `tokenFile` (a pod member). */
 function cacheRestContainer(c: {
   name: string;
@@ -666,9 +745,11 @@ export function buildContainerModel(input: ContainerModelInput): PodModel {
       `container model: \`cache\` is a pod feature (its volume is shared by the pods that hold the repository); a single container has none`,
     );
 
+  const sudo = manifest.env.static.FACTORY_SUDO ?? "setup";
   const env: Record<string, EnvValue> = {
     FACTORY_MANIFEST: CONTAINER_MANIFEST_PATH,
     FACTORY_ENV_FILE: CONTAINER_ENV_FILE_PATH,
+    FACTORY_SUDO: sudo,
   };
   for (const name of input.reservedNames) env[name] = { secret: name };
 
@@ -683,6 +764,7 @@ export function buildContainerModel(input: ContainerModelInput): PodModel {
   const app = SINGLE_CONTAINER_SERVICE;
   const image = input.image ?? manifest.image.ref ?? manifest.image.base;
   const out = machineEgressFor(input.machine);
+  const { volumes: ownVolumes, ...extras } = containerExtras(manifest);
   const containers: PodContainer[] = [
     container({
       name: app,
@@ -702,11 +784,14 @@ export function buildContainerModel(input: ContainerModelInput): PodModel {
       capabilities: input.runtime
         ? { drop: [], add: ["NET_ADMIN"] }
         : { drop: ["ALL"], add: [...SINGLE_CONTAINER_CAPS] },
-      // A process cap always (a build cannot fork the host to a halt). No
-      // `no-new-privileges`: a single container keeps its developer's sudo.
+      noNewPrivileges: (sudo === "setup" || sudo === "none") && !input.runtime,
+      // A process cap always: a build cannot fork the host to a halt.
       limits: { pids: POD_DEFAULT_PIDS },
       devices: [TUN_DEVICE],
       network: { mode: "own", attach: [{ network: FRONT_NETWORK }] },
+      ...(manifest.services.compose
+        ? { loopbackNames: composeNames(manifest) }
+        : {}),
       mounts: [
         ...VOLUME_KEYS.map((k) => volumeMount(k, mounts[k])),
         hostMount(
@@ -717,7 +802,9 @@ export function buildContainerModel(input: ContainerModelInput): PodModel {
         hostMount(`${input.containerDir}/env`, CONTAINER_ENV_FILE_PATH, true),
         ...(input.gitTokenFile ? [gitTokenMount(input.gitTokenFile)] : []),
         ...out.mounts,
+        ...ownVolumes,
       ],
+      ...extras,
       dev: devFacts(manifest),
     }),
   ];
@@ -760,6 +847,8 @@ export function buildContainerModel(input: ContainerModelInput): PodModel {
     );
     volumes.push(S3_VOLUME);
   }
+  containers.push(...composeContainers(manifest, app));
+  volumes.push(...composeVolumes(manifest));
 
   return {
     kind: "container",
@@ -1000,6 +1089,13 @@ export function buildPodModel(input: PodModelInput): PodModel {
   // through it itself.
   const direct = egress ? undefined : machineEgressFor(input.machine);
   const netImage = input.netImage ?? POD_NET_IMAGE;
+  const sharedNames = [
+    ...new Set(
+      input.members
+        .filter((m) => m.member.netns !== "isolated")
+        .flatMap((m) => composeNames(m.manifest)),
+    ),
+  ];
   const containers: PodContainer[] = [
     container({
       name: POD_NET_SERVICE,
@@ -1015,6 +1111,8 @@ export function buildPodModel(input: PodModelInput): PodModel {
       envFiles: [{ path: paths.netEnv, names: [...input.netEnvNames] }],
       // The members share this namespace, and so its resolver.
       ...(direct?.machineName ? { machineName: direct.machineName } : {}),
+      // The compose services of every member that shares it, each by its name.
+      ...(sharedNames.length ? { loopbackNames: sharedNames } : {}),
       // tailscaled + the iptables front door live here, and only here: the
       // one container that holds NET_ADMIN (and NET_RAW, which iptables opens
       // its netfilter socket with).
@@ -1085,6 +1183,10 @@ export function buildPodModel(input: PodModelInput): PodModel {
     const runtime =
       ownIp !== undefined ? byService.get(svc)!.runtime : undefined;
     const image = restored ?? manifest.image.ref ?? manifest.image.base;
+    const { volumes: ownVolumes, ...extras } = containerExtras(
+      manifest,
+      `${svc}-`,
+    );
     containers.push(
       container({
         name: svc,
@@ -1102,6 +1204,9 @@ export function buildPodModel(input: PodModelInput): PodModel {
                 dns: [egress!.proxyIp],
               }
             : { mode: "join", owner: POD_NET_SERVICE },
+        ...(ownIp !== undefined && manifest.services.compose
+          ? { loopbackNames: composeNames(manifest) }
+          : {}),
         // net still comes first: it mints the shared host keys every sshd reads.
         dependsOn: [
           { name: POD_NET_SERVICE, until: "healthy" },
@@ -1129,10 +1234,12 @@ export function buildPodModel(input: PodModelInput): PodModel {
         ...(runtime
           ? {}
           : { capabilities: { drop: ["ALL"], add: [...POD_BASE_CAPS] } }),
-        // With no sudo at all nothing in a member has a reason to gain
+        // With no sudo in a terminal nothing in a member has a reason to gain
         // privileges, so the kernel is told never to let it (a setuid program
-        // then runs as its caller). `full` and `narrow` keep sudo working.
-        noNewPrivileges: pod.sudo === "none" && !runtime,
+        // then runs as its caller). `full` and `narrow` keep sudo working; under
+        // `setup` the entrypoint hands the setup commands what they need.
+        noNewPrivileges:
+          (pod.sudo === "none" || pod.sudo === "setup") && !runtime,
         limits: memberLimits(pod.limits),
         mounts: [
           volumeMount(`${svc}-repo-data`, manifest.repo.path),
@@ -1175,7 +1282,9 @@ export function buildPodModel(input: PodModelInput): PodModel {
           // The package-manager caches: host volumes shared with every pod that
           // holds this repository at the same lockfile, outside the clone.
           ...cacheMounts.mounts,
+          ...ownVolumes,
         ],
+        ...extras,
         dev: devFacts(manifest, {
           slug: m.slug,
           ports: m.ports,
@@ -1215,6 +1324,7 @@ export function buildPodModel(input: PodModelInput): PodModel {
           },
         }),
       );
+    containers.push(...composeContainers(manifest, owner, `${svc}-`));
   }
 
   if (egress)

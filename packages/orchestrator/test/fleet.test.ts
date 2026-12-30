@@ -90,17 +90,17 @@ function fleetDir(
 
 function github() {
   // Bare files on purpose: the pins below prove the seam REPORTS an
-  // invalid file by name (a bare `{ "image" }` has no port); `githubValid`
+  // invalid file by name (a file with only a name has no container); `githubValid`
   // is the pair that resolves, for the validate-OK pins.
   return fakeGithub({
     "acme/web": {
       branches: { main: SHA_A, develop: SHA_B },
-      files: { ".devcontainer/devcontainer.json": '{ "image": "acme/web" }' },
+      files: { ".devcontainer/devcontainer.json": '{ "name": "web" }' },
     },
     "acme/api": {
       shas: [SHA_C],
       files: {
-        ".devcontainer/api/devcontainer.json": '{ "image": "acme/api" }',
+        ".devcontainer/api/devcontainer.json": '{ "name": "api" }',
       },
     },
   });
@@ -353,7 +353,7 @@ describe("fleet/read.ts", () => {
         ref: "main",
         sha: SHA_A,
         devcontainerPath: ".devcontainer/devcontainer.json",
-        devcontainerText: '{ "image": "acme/web" }',
+        devcontainerText: '{ "name": "web" }',
         devcontainer: undefined,
       },
       {
@@ -363,7 +363,7 @@ describe("fleet/read.ts", () => {
         ref: SHA_C,
         sha: SHA_C,
         devcontainerPath: ".devcontainer/api/devcontainer.json",
-        devcontainerText: '{ "image": "acme/api" }',
+        devcontainerText: '{ "name": "api" }',
         devcontainer: undefined,
       },
     ]);
@@ -516,7 +516,7 @@ describe("fleet/read.ts", () => {
     };
     const gateway = {
       host: `gateway.${host.dns.zones[0]}`,
-      imageTag: "v3.17.1",
+      imageTag: "v4.0.0",
       defaultManagers: ["alice"],
     };
     const tools = { host: `tools.${host.dns.zones[0]}` };
@@ -602,7 +602,7 @@ describe("fleet/read.ts", () => {
     expect(gh.calls.filter((c) => c.url.includes("acme/hosts"))).toEqual([]);
   });
 
-  it("the devcontainer seam PARSES: a bare `{ \"image\" }` is invalid by name, and the injected parser receives text, slug, sha, path plus the entry's access, url and the fleet's host ref", async () => {
+  it("the devcontainer seam PARSES: a file with no container is invalid by name, and the injected parser receives text, slug, sha, path plus the entry's access, url and the fleet's host ref", async () => {
     const bare = parseDevcontainer({
       text: "{}",
       slug: "a/b",
@@ -611,19 +611,18 @@ describe("fleet/read.ts", () => {
     });
     expect(bare.status).toBe("invalid");
     if (bare.status === "invalid")
-      expect(bare.errors.join("\n")).toContain("`image` is required");
+      expect(bare.errors.join("\n")).toContain("the file names no container");
     const { file } = fleetDir(BASELINE);
     const gh = github();
     const byDefault = await readFleetFile(file, {
       resolvers: { fetchText: gh.fetchText, env: {} },
     });
-    // The fake repos carry `{ "image": … }` and nothing else: no forwarded
-    // port, so no default port — invalid, with the repo named in the label.
+    // The fake repos carry a name and nothing else: invalid, with the repo named in the label.
     for (const r of byDefault.repos) {
       expect(r.devcontainer.status).toBe("invalid");
       if (r.devcontainer.status === "invalid")
         expect(r.devcontainer.errors.join("\n")).toContain(
-          "`forwardPorts` must list at least one port",
+          "the file names no container",
         );
     }
     const seen: unknown[] = [];
@@ -640,7 +639,7 @@ describe("fleet/read.ts", () => {
     });
     expect(seen).toEqual([
       {
-        text: '{ "image": "acme/web" }',
+        text: '{ "name": "web" }',
         slug: "acme/web",
         sha: SHA_A,
         path: ".devcontainer/devcontainer.json",
@@ -649,7 +648,7 @@ describe("fleet/read.ts", () => {
         hostRef: "./hosts/acme-hel1.yml",
       },
       {
-        text: '{ "image": "acme/api" }',
+        text: '{ "name": "api" }',
         slug: "acme/api",
         sha: SHA_C,
         path: ".devcontainer/api/devcontainer.json",
@@ -663,7 +662,7 @@ describe("fleet/read.ts", () => {
     ]);
     expect(wired.repos[0]!.devcontainer).toEqual({
       status: "resolved",
-      manifest: { image: "acme/web" },
+      manifest: { name: "web" },
       warnings: [],
     });
   });
@@ -679,6 +678,11 @@ describe("fleet/read.ts", () => {
             forwardPorts: [3000],
             portsAttributes: { "3000": { label: "web" } },
             postCreateCommand: "npm ci",
+            customizations: {
+              orchestrator: {
+                image: { base: "ghcr.io/clankerlabs/factory-base:4" },
+              },
+            },
           }),
         },
       },
@@ -777,9 +781,7 @@ describe("orchestrator validate <factory.yml>", () => {
       resolvers: { fetchText: github().fetchText, env: {} },
     });
     expect(bare.ok).toBe(false);
-    expect(bare.errors.join("\n")).toContain(
-      "`forwardPorts` must list at least one port",
-    );
+    expect(bare.errors.join("\n")).toContain("the file names no container");
     const gh = githubValid();
     const r = await validateFile(file, {
       resolvers: { fetchText: gh.fetchText, env: {} },
@@ -792,10 +794,10 @@ describe("orchestrator validate <factory.yml>", () => {
     // templates carry `{repo}` and render a different name per repo.
     expect(r.warnings).toEqual([
       expect.stringContaining(
-        "acme/web: image.ref `acme/web` has no pull token",
+        "acme/web: image.ref `ghcr.io/acme/web-dev:latest` has no pull token",
       ),
       expect.stringContaining(
-        "acme/api: image.ref `acme/api` has no pull token",
+        "acme/api: image.ref `ghcr.io/acme/api-dev:latest` has no pull token",
       ),
     ]);
     expect(r.host?.id).toBe("acme-hel1");
@@ -904,6 +906,7 @@ describe("orchestrator validate <factory.yml>", () => {
         name: "acme-hosts/acme-hel1",
         backendUrl: expect.stringContaining("1234567890abcdef1234567890abcdef"),
       },
+      terraform: [],
       repos: [
         {
           url: "https://github.com/acme/web",
@@ -1475,10 +1478,10 @@ describe("orchestrator validate <pod fleet>", () => {
     // no "one developer holds ONE of these two" — every member is on the apex.
     expect(r.warnings).toEqual([
       expect.stringContaining(
-        "acme/web: image.ref `acme/web` has no pull token",
+        "acme/web: image.ref `ghcr.io/acme/web-dev:latest` has no pull token",
       ),
       expect.stringContaining(
-        "acme/api: image.ref `acme/api` has no pull token",
+        "acme/api: image.ref `ghcr.io/acme/api-dev:latest` has no pull token",
       ),
     ]);
     expect(r.repos).toEqual([

@@ -4,9 +4,10 @@ import * as yaml from "yaml";
 import {
   hostSpecPath,
   openState,
-  secretsProvider,
+  secretStoreOf,
   type HostEngineDeps,
 } from "../host/engine.js";
+import { FALLBACK_STAGE } from "../infra/secret-store.js";
 import { stateFor } from "../infra/state.js";
 import type { StateObjects } from "../providers/state/objects.js";
 import type {
@@ -28,25 +29,25 @@ import { stateMove } from "./move.machine.js";
  *   - `state move` is the two without the file: from the backend the spec names to another, then
  *     the spec's `state` block is rewritten.
  *
- * What a host's state is: the objects the infrastructure binary keeps for the host's stage (the
- * checkpoint, the passphrase and the encrypted secret store) and the app's fallback passphrase and
- * secrets. Not the history (snapshots, the event log) and never a lock: a locked state is refused,
- * since a run holds it or was killed while it held it. The binary is the only thing that reads the
- * objects; this copies them byte for byte and checks each against its digest.
+ * What a host's state is: the infrastructure program's state of the host's stage, the passphrase and the
+ * encrypted stored values, and the app's fallback passphrase and values. Not the history and never a lock: a locked state is refused,
+ * since a run holds it or was killed while it held it. This copies them byte for byte and checks each against its digest.
  *
  * Every write is all or nothing: an object the target already holds with other bytes refuses the
  * whole import before anything is written. And every copy is proved by reading the secret names
- * back through the binary from the target.
+ * back from the target.
  */
 
 /** The file's format, inside the seal. */
 const BUNDLE_FORMAT = "hq-state/1";
 
-/** The binary's kinds a host's state is made of, and the engine's published outputs. */
-const KINDS = ["app", "passphrase", "secret", "orchestrator-outputs"] as const;
+/** Where the parts of a host's state are kept in a home. */
+const STATES = ".pulumi/stacks";
+const KINDS = [STATES, "passphrase", "secret"] as const;
+/** Says which layout a home's states are in; the program takes a home without it for an older one. */
+const LAYOUT = ".pulumi/meta.yaml";
 /** The kinds that also keep an app-wide `_fallback` object. */
 const FALLBACK_KINDS = new Set(["passphrase", "secret"]);
-const FALLBACK = "_fallback";
 
 export interface StateItem {
   key: string;
@@ -76,12 +77,13 @@ const sha256 = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 
 /** Whether `key` is one of the host's objects (not history, not a lock). */
 export function isHostObject(key: string, app: string, stage: string): boolean {
+  if (key === LAYOUT) return true;
   for (const kind of KINDS) {
     const prefix = `${kind}/${app}/`;
     if (!key.startsWith(prefix)) continue;
     const name = key.slice(prefix.length);
     if (name === stage || name === `${stage}.json`) return true;
-    if (FALLBACK_KINDS.has(kind) && name === `${FALLBACK}.json`) return true;
+    if (FALLBACK_KINDS.has(kind) && name === FALLBACK_STAGE) return true;
   }
   return false;
 }
@@ -92,33 +94,35 @@ export async function readHostState(
   app: string,
   stage: string,
 ): Promise<StateItem[]> {
-  const locks = (await objects.list(`lock/${app}/`)).filter(
-    (k) =>
-      k === `lock/${app}/${stage}.json` ||
-      k === `lock/${app}/${stage}` ||
-      k.startsWith(`lock/${app}/${stage}/`),
+  const locks = await objects.list(
+    `.pulumi/locks/organization/${app}/${stage}/`,
   );
   if (locks.length)
     throw new Error(
-      `the state of ${app}/${stage} in ${objects.where} is locked (${locks.join(", ")}): a run holds it, or was killed while it held it. Let the run end, or clear the lock with \`hq infra unlock\`, then try again`,
+      `the state of ${app}/${stage} in ${objects.where} is locked (${locks.map((l) => l.key).join(", ")}): a run holds it, or was killed while it held it. Let the run end, or clear the lock with \`hq infra unlock\`, then try again`,
     );
   const items: StateItem[] = [];
   for (const kind of KINDS)
-    for (const key of await objects.list(`${kind}/${app}/`)) {
+    for (const { key } of await objects.list(`${kind}/${app}/`)) {
       if (!isHostObject(key, app, stage)) continue;
       const data = await objects.get(key);
       if (data) items.push({ key, data });
     }
+  const layout = await objects.get(LAYOUT);
+  if (items.length && layout) items.push({ key: LAYOUT, data: layout });
   if (!items.length)
     throw new Error(
       `${objects.where} holds no state for ${app}/${stage}: nothing to carry`,
     );
   const has = (k: string) => items.some((i) => i.key === k);
-  for (const name of [stage, FALLBACK]) {
-    const encrypted = [`secret/${app}/${name}.json`, `app/${app}/${name}.json`];
-    if (encrypted.some(has) && !has(`passphrase/${app}/${name}.json`))
+  for (const name of [stage, FALLBACK_STAGE]) {
+    const encrypted = [
+      `secret/${app}/${name}`,
+      `${STATES}/${app}/${name}.json`,
+    ];
+    if (encrypted.some(has) && !has(`passphrase/${app}/${name}`))
       throw new Error(
-        `${objects.where} holds ${encrypted.filter(has).join(" and ")} but not passphrase/${app}/${name}.json, the key that decrypts them: refusing to carry a state nobody could open`,
+        `${objects.where} holds ${encrypted.filter(has).join(" and ")} but not passphrase/${app}/${name}, the key that decrypts them: refusing to carry a state nobody could open`,
       );
   }
   return items.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
@@ -156,7 +160,7 @@ export interface TransferOptions {
   objectsFetch?: typeof fetch;
 }
 
-type Deps = Pick<HostEngineDeps, "env" | "fetch" | "infraRun" | "root"> &
+type Deps = Pick<HostEngineDeps, "env" | "fetch" | "infra" | "root"> &
   Partial<Pick<HostEngineDeps, "now" | "log">>;
 
 /** The stored secret names, when the secrets are kept beside the state (`secrets.provider: orchestrator`). */
@@ -166,7 +170,7 @@ async function secretNames(
   state: StateBackend,
 ): Promise<string[] | undefined> {
   if (spec.secrets.provider !== "orchestrator") return undefined;
-  return [...(await secretsProvider(spec, deps, state).list())].sort();
+  return [...(await secretStoreOf(spec, deps, state).list())].sort();
 }
 
 /** Every name of `want` that `got` lacks. */
@@ -294,6 +298,9 @@ export interface MoveTarget {
   backend: StateBackendName;
   /** `r2`: the account that holds the state bucket. */
   accountId?: string | undefined;
+  /** `s3`: the bucket and its region. */
+  region?: string | undefined;
+  bucket?: string | undefined;
 }
 
 export interface MoveResult {
@@ -305,15 +312,15 @@ export interface MoveResult {
   specFile: string;
 }
 
-/** The spec file's text with its `state.orchestrator` block for `to`; comments and the rest kept. */
+/** The spec file's text with its `state` block for `to`; comments and the rest kept. */
 export function rewriteStateBlock(text: string, to: MoveTarget): string {
   const doc = yaml.parseDocument(text);
-  const at = ["state", "orchestrator"];
-  if (!doc.hasIn(at))
-    throw new Error("the host spec has no `state.orchestrator` block");
-  doc.setIn([...at, "backend"], to.backend);
-  for (const k of ["accountId", "region", "oidc"]) doc.deleteIn([...at, k]);
-  if (to.accountId) doc.setIn([...at, "accountId"], to.accountId);
+  if (!doc.hasIn(["state"])) throw new Error("the host spec has no `state`");
+  doc.setIn(["state", "backend"], to.backend);
+  for (const k of ["accountId", "region", "bucket", "oidc"])
+    doc.deleteIn(["state", k]);
+  for (const k of ["accountId", "region", "bucket"] as const)
+    if (to[k]) doc.setIn(["state", k], to[k]);
   return doc.toString();
 }
 

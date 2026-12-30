@@ -135,7 +135,7 @@ test("with several gaps the first is named and the rest are counted", () => {
     gapsOf(list([entry("bare", repo("bare2"), { rules: [] })])),
     null,
   );
-  assert.match(lines[0], /^next: bare has no \.devcontainer/);
+  assert.match(lines[0], /^next: bare has no dev-container file/);
   assert.match(lines[1], /^ {2}run: hq init --dir/);
   assert.match(lines[2], /2 more/);
 });

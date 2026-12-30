@@ -41,11 +41,9 @@ secrets:
   provider: orchestrator
 
 state:
-  provider: orchestrator
-  orchestrator:
-    # A folder on this computer: back it up.
-    backend: file
-    app: one-machine-host
+  # A folder on this computer: back it up.
+  backend: file
+  app: one-machine-host
 
 # At most four pods. Their memory ceilings (3 GiB a member and the pod's own
 # containers: 3.5 GiB a pod, 14 GiB for four) may not pass the 16 GiB above. A
@@ -56,7 +54,7 @@ pods:
 
 gateway:
   host: one-machine-gateway.tail0000.ts.net
-  imageTag: "v3.17.1"
+  imageTag: "v4.0.0"
   app:
     serve: host
   # A person of `acme` may sign in.

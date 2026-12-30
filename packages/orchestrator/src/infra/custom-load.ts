@@ -12,7 +12,8 @@ export async function loadCustomModules(
   if (!paths || !Object.keys(paths).length) return undefined;
   const out: Partial<Record<"dns", HostProvider>> = {};
   for (const [kind, file] of Object.entries(paths) as ["dns", string][]) {
-    const mod = (await import(file)) as { default?: HostProvider };
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require(file) as { default?: HostProvider };
     if (!mod.default || typeof mod.default !== "object")
       throw new Error(
         `${file}: a provider module must default-export an object (\`export default { machine: { declare(ctx) { … } } }\`)`,

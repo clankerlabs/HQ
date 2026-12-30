@@ -9,6 +9,11 @@ import {
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as yaml from "yaml";
+import {
+  readTerraformFolder,
+  terraformFoldersIn,
+  type TerraformFolderFound,
+} from "./providers/terraform-folder.js";
 import { PLACEHOLDER_ACCOUNT, renderTemplate } from "./init.js";
 import { HostSpecSchema, type HostSpec } from "./schema/host.js";
 import { REPLICA, REPLICA_IMAGE_SIGNER, baseImageRef } from "./replica.js";
@@ -75,6 +80,12 @@ export interface InitHostOptions {
   /** `ssh`: the server's public address and login. */
   address?: string | undefined;
   sshUser?: string | undefined;
+  /** `ssh`: the Terraform folder that declares the server, in place of `address`. */
+  terraform?: string | undefined;
+  /** The output of that folder that holds the server's address. Default: the one whose name says so. */
+  terraformOutput?: string | undefined;
+  /** `ssh`: the checkouts to look for such a folder in, when neither it nor an address is given. */
+  checkouts?: readonly string[] | undefined;
   /** `ssh` and `docker`: where the state lives. Default `file`, or `ephemeral` for `docker` when `ci`. */
   state?: string | undefined;
   /**
@@ -86,6 +97,8 @@ export interface InitHostOptions {
   port?: string | undefined;
   /** `aws`, or `--state s3`. */
   region?: string | undefined;
+  /** `aws`, or `--state s3`: the bucket the state is kept in. The first write makes it. */
+  stateBucket?: string | undefined;
   instanceType?: string | undefined;
   hostedZone?: string | undefined;
   /** `hetzner`, or `--state r2`: the edge account id (32 hex). */
@@ -124,9 +137,9 @@ export interface InitHostResult {
 /** What each profile cannot be written without. */
 const REQUIRED: Record<HostProfile, (keyof InitHostOptions)[]> = {
   docker: [],
-  ssh: ["address", "email"],
+  ssh: ["email"],
   hetzner: ["account"],
-  aws: ["region", "hostedZone", "email"],
+  aws: ["region", "stateBucket", "hostedZone", "email"],
 };
 
 const FLAG: Partial<Record<keyof InitHostOptions, string>> = {
@@ -134,8 +147,58 @@ const FLAG: Partial<Record<keyof InitHostOptions, string>> = {
   sshUser: "ssh-user",
   instanceType: "instance-type",
   serverType: "server-type",
+  stateBucket: "state-bucket",
+  terraformOutput: "terraform-output",
 };
 const flag = (k: keyof InitHostOptions) => `--${FLAG[k] ?? k}`;
+
+/** Where an `ssh` host's server is said: an address, or one output of a Terraform folder, or why neither is known. */
+function serverOf(
+  opts: InitHostOptions,
+):
+  | { folder: TerraformFolderFound; output: string }
+  | { error: string }
+  | undefined {
+  const { address, terraform, terraformOutput } = opts;
+  if (address !== undefined)
+    return terraform !== undefined || terraformOutput !== undefined
+      ? {
+          error:
+            "--address and --terraform are two ways to say where the server is: give one",
+        }
+      : undefined;
+  const say = (f: TerraformFolderFound) =>
+    `${f.dir} (${f.addresses.join(", ") || f.outputs.join(", ") || "no output"})`;
+  let folder: TerraformFolderFound | undefined;
+  if (terraform !== undefined) {
+    folder = readTerraformFolder(path.resolve(terraform));
+    if (!folder)
+      return { error: `--terraform \`${terraform}\` holds no Terraform files` };
+  } else {
+    const found = terraformFoldersIn(opts.checkouts ?? []);
+    if (found.length === 0)
+      return {
+        error:
+          "--address is required for --profile ssh: the server's public address (or --terraform <folder>, the Terraform folder that declares it)",
+      };
+    if (found.length > 1)
+      return {
+        error: `say where the server is: --address <ip>, or --terraform <folder> with one of the Terraform folders here: ${found.map(say).join("; ")}`,
+      };
+    folder = found[0]!;
+  }
+  if (terraformOutput !== undefined)
+    return folder.outputs.includes(terraformOutput)
+      ? { folder, output: terraformOutput }
+      : {
+          error: `--terraform-output \`${terraformOutput}\` is not an output of ${say(folder)}`,
+        };
+  if (folder.addresses.length === 1)
+    return { folder, output: folder.addresses[0]! };
+  return {
+    error: `say which output holds the server's address, with --terraform-output <name>: ${say(folder)}`,
+  };
+}
 
 export function initHost(opts: InitHostOptions): InitHostResult {
   const errors: string[] = [];
@@ -174,7 +237,10 @@ export function initHost(opts: InitHostOptions): InitHostResult {
       "email",
       "address",
       "sshUser",
+      "terraform",
+      "terraformOutput",
       "region",
+      "stateBucket",
       "instanceType",
       "hostedZone",
       "account",
@@ -205,6 +271,13 @@ export function initHost(opts: InitHostOptions): InitHostResult {
   for (const k of REQUIRED[profile])
     if (!opts[k])
       errors.push(`${flag(k)} is required for --profile ${profile}`);
+  const server = profile === "ssh" ? serverOf(opts) : undefined;
+  if (server && "error" in server) errors.push(server.error);
+  const folder = server && "folder" in server ? server : undefined;
+  if (profile !== "ssh" && !machine)
+    for (const k of ["terraform", "terraformOutput"] as const)
+      if (opts[k] !== undefined)
+        errors.push(`${flag(k)} belongs to --profile ssh`);
   const homes = STATE_HOMES[profile];
   const state =
     opts.state ??
@@ -217,6 +290,8 @@ export function initHost(opts: InitHostOptions): InitHostResult {
     errors.push(`--state \`${state}\` is not one of ${homes.join(", ")}`);
   if (state === "s3" && !opts.region)
     errors.push("--region is required for --state s3");
+  if (state === "s3" && !opts.stateBucket)
+    errors.push("--state-bucket is required for --state s3");
   if (state === "r2" && !opts.account)
     errors.push("--account is required for --state r2");
   if (opts.account !== undefined && !/^[0-9a-f]{32}$/.test(opts.account))
@@ -286,8 +361,18 @@ export function initHost(opts: InitHostOptions): InitHostResult {
       app: `${id}-host`,
       email: opts.email,
       address: opts.address,
+      terraform: folder ? "1" : undefined,
+      noTerraform: folder ? undefined : "1",
+      terraformDir: folder
+        ? path
+            .relative(path.dirname(file), folder.folder.dir)
+            .split(path.sep)
+            .join("/")
+        : undefined,
+      terraformOutput: folder?.output,
       sshUser: opts.sshUser ?? "root",
       region: opts.region,
+      stateBucket: opts.stateBucket,
       instanceType: opts.instanceType ?? "t3.large",
       hostedZone: opts.hostedZone,
       account: opts.account ?? PLACEHOLDER_ACCOUNT,
@@ -342,7 +427,7 @@ export function initHost(opts: InitHostOptions): InitHostResult {
     ok: true,
     written: opts.dryRun ? [] : [rel],
     errors: [],
-    next: nextSteps(spec, profile, opts.imageNamespace === undefined),
+    next: nextSteps(spec, profile, folder, opts.imageNamespace === undefined),
     spec,
   };
 }
@@ -351,11 +436,12 @@ export function initHost(opts: InitHostOptions): InitHostResult {
 function nextSteps(
   spec: HostSpec,
   profile: HostProfile,
+  folder: { folder: TerraformFolderFound; output: string } | undefined,
   defaultNamespace: boolean,
 ): string[] {
   if (profile === "docker") return machineSteps(spec);
   const next: string[] = [];
-  const home = spec.state.orchestrator?.backend ?? "r2";
+  const home = spec.state.backend;
   if (home === "r2")
     next.push(
       "export REPLICATOR_STATE_TOKEN: a token of the account above that can read and write its object storage (it opens the state and the secret store)",
@@ -363,6 +449,15 @@ function nextSteps(
   if (home === "s3" || profile === "aws")
     next.push(
       "have AWS credentials in the environment (a role or a profile) for the account and region above",
+    );
+  if (folder)
+    next.push(
+      `apply the Terraform folder if that is still to do: HQ runs \`${folder.folder.command} output\` in it, reads \`${folder.output}\` and applies nothing. What its state and providers sign in with goes under \`env\` or \`passEnv\` of \`terraform.infra\` in hosts/${spec.id}.yml`,
+      ...(folder.folder.version === undefined
+        ? [
+            `pin the exact version of \`${folder.folder.command}\` in the folder (${folder.folder.command === "tofu" ? "`.opentofu-version`" : "`.terraform-version`"}): the deploy workflow installs that one`,
+          ]
+        : []),
     );
   next.push(
     `see which credentials are still needed, where each comes from and who acts: \`hq setup plan --host ${spec.id}\``,

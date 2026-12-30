@@ -82,7 +82,7 @@ describe("the front network", () => {
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("traefik joined dev-alice-front");
     expect(fs.readFileSync(a.log, "utf8")).toContain(
-      "network connect dev-alice-front traefik",
+      "network connect --gw-priority -1 dev-alice-front traefik",
     );
 
     const b = stubDocker(fs.mkdtempSync(path.join(dir, "b-")), {

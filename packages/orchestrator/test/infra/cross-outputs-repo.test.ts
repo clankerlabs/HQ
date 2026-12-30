@@ -5,8 +5,7 @@ import * as pulumi from "@pulumi/pulumi";
 import { CROSS_OUTPUTS_ENV } from "../../src/index.js";
 import { openRepoInfra, programEnv } from "../../src/infra/repo.js";
 import { orchestratorRepo } from "../../src/infra/repo-entry.js";
-import type { SstRunner } from "../../src/infra/driver.js";
-import { encodeSecretName } from "../../src/infra/names.js";
+import { fakeSecretStore } from "../helpers/fake-infra.js";
 import { memoryOutputsStore } from "../helpers/memory-stores.js";
 import { installMocks } from "../helpers/host-pulumi-mock.js";
 
@@ -15,22 +14,13 @@ const CONSUMER = path.join(__dirname, "fixtures", "consumer.config.ts");
 const ACCOUNT = "1234567890abcdef1234567890abcdef";
 const env = {
   REPLICATOR_STATE_TOKEN: "state-token-value",
-  ORCHESTRATOR_WORKDIR: os.tmpdir(),
+  ORCHESTRATOR_WORKDIR: fs.mkdtempSync(path.join(os.tmpdir(), "wd-")),
 };
 
-/** A binary that holds the given stored secrets for every stage. */
-const runWith =
-  (secrets: Record<string, string>): SstRunner =>
-  async (args) => ({
-    code: 0,
-    stderr: "",
-    stdout:
-      args[0] === "secret" && args[1] === "list"
-        ? `# fixture-app/staging\n${Object.entries(secrets)
-            .map(([k, v]) => `${encodeSecretName(k)}=${v}`)
-            .join("\n")}\n`
-        : "",
-  });
+/** The seams, with these values stored. */
+const holding = (secrets: Record<string, string>) => ({
+  io: fakeSecretStore(secrets).io,
+});
 
 describe("a consumer repository reading a producer's outputs", () => {
   it("resolves its dependsOn from the state account and hands them to the program's environment", async () => {
@@ -40,7 +30,7 @@ describe("a consumer repository reading a producer's outputs", () => {
       config: PRODUCER,
       stage: "staging",
       env,
-      run: runWith({}),
+      ...holding({}),
       outputsStore: store,
     });
     await producer.publishOutputs({
@@ -60,7 +50,7 @@ describe("a consumer repository reading a producer's outputs", () => {
       config: CONSUMER,
       stage: "staging",
       env,
-      run: runWith({}),
+      ...holding({}),
       outputsStore: store,
     });
     const pe = await programEnv(consumer);
@@ -77,7 +67,7 @@ describe("a consumer repository reading a producer's outputs", () => {
       config: CONSUMER,
       stage: "staging",
       env,
-      run: runWith({}),
+      ...holding({}),
       outputsStore: memoryOutputsStore(ACCOUNT),
     });
     await expect(programEnv(consumer)).rejects.toThrow(
@@ -90,7 +80,7 @@ describe("a consumer repository reading a producer's outputs", () => {
       config: CONSUMER,
       stage: "staging",
       env,
-      run: runWith({}),
+      ...holding({}),
       outputsStore: memoryOutputsStore(ACCOUNT),
     });
     const pe = await programEnv(consumer, undefined, { outputs: "lenient" });
@@ -106,7 +96,7 @@ describe("a consumer repository reading a producer's outputs", () => {
       config: PRODUCER,
       stage: "staging",
       env,
-      run: runWith({}),
+      ...holding({}),
       outputsStore: store,
     });
     expect((await programEnv(infra))[CROSS_OUTPUTS_ENV]).toBeUndefined();
@@ -118,7 +108,7 @@ describe("a consumer repository reading a producer's outputs", () => {
       config: PRODUCER,
       stage: "staging",
       env,
-      run: runWith({ adminToken: "s3cr3t-value-123" }),
+      ...holding({ adminToken: "s3cr3t-value-123" }),
       outputsStore: store,
     });
     await expect(
@@ -136,7 +126,7 @@ describe("a consumer repository reading a producer's outputs", () => {
       config: PRODUCER,
       stage: "staging",
       env,
-      run: runWith({}),
+      ...holding({}),
       outputsStore: store,
     });
     await infra.publishOutputs({ a: "b" });
@@ -160,7 +150,7 @@ describe("a consumer repository reading a producer's outputs", () => {
       config: cfg,
       stage: "staging",
       env,
-      run: runWith({}),
+      ...holding({}),
       outputsStore: memoryOutputsStore(ACCOUNT),
     });
     await expect(programEnv(consumer)).rejects.toThrow(/same-state-account/);
@@ -180,7 +170,7 @@ describe("orchestratorRepo hands ctx.output the resolved values", () => {
     const file = path.join(dir, "config.cjs");
     fs.writeFileSync(
       file,
-      `module.exports = { name: "web", stages: { staging: {} }, dependsOn: [{ app: "api", stage: "staging", key: "publicUrl" }], run: ${body} };\n`,
+      `exports.default = { name: "web", stages: { staging: {} }, dependsOn: [{ app: "api", stage: "staging", key: "publicUrl" }], run: ${body} };\n`,
     );
     return file;
   }

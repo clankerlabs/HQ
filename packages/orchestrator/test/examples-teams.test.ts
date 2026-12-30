@@ -413,7 +413,7 @@ describe("examples/teams", () => {
         if (spec.ingress.provider === "tailnet")
           expect(spec.ingress.tailnet?.domain).toBe("tail0000.ts.net");
         const ids = [
-          spec.state.orchestrator?.accountId,
+          spec.state.accountId,
           "accountId" in spec.ingress ? spec.ingress.accountId : undefined,
         ].filter((x): x is string => x !== undefined);
         for (const id of ids)

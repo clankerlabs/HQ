@@ -3,7 +3,7 @@ import { defaultDeps, type HostEngineDeps } from "../host/engine.js";
 
 /**
  * The CONTAINER ENGINE's external seams. Everything the host engine already
- * injects (the stack opener, the binary's runner, HTTP, SSH, the
+ * injects (the stack opener, the infrastructure program's runner, HTTP, SSH, the
  * clock, the checkout root) plus the two edges a provision has and a host
  * operation does not: a sleep for the verify probes' retry windows, and a
  * runner-side subprocess for `env.computed` scripts. Tests inject fakes for

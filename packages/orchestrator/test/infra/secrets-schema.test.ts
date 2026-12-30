@@ -3,7 +3,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { run, type Io } from "../../src/cli.js";
 import { initRepo } from "../../src/init.js";
-import type { SstRunner } from "../../src/infra/driver.js";
+import type { InfraIo } from "../../src/infra/driver.js";
+import { fakeSecretStore, previewed } from "../helpers/fake-infra.js";
 import { encodeSecretName } from "../../src/infra/names.js";
 import {
   GENERATORS,
@@ -21,56 +22,20 @@ import {
  */
 const ACCOUNT = "1234567890abcdef1234567890abcdef";
 
-interface Store {
-  stage: Record<string, string>;
-  fallback: Record<string, string>;
-  /** The values stored. */
-  sets: { stored: string; fallback: boolean; input: string }[];
-  /** The records of when each was stored (a `Meta…` entry, infra/secret-meta.ts): no value in them. */
-  records: { stored: string; fallback: boolean; input: string }[];
-}
-
-function fakeStore(initial: Record<string, string> = {}) {
-  const store: Store = {
-    stage: Object.fromEntries(
-      Object.entries(initial).map(([k, v]) => [encodeSecretName(k), v]),
-    ),
-    fallback: {},
-    sets: [],
-    records: [],
+/** A store holding these values, and what a test reads of it. */
+function fakeStore(
+  initial: Record<string, string> = {},
+  steps: Parameters<typeof previewed>[0] = [],
+) {
+  const own = { ...initial };
+  const fake = fakeSecretStore(own, {
+    answer: (c) => (c.args[0] === "preview" ? previewed(steps) : undefined),
+  });
+  return {
+    store: { own, fallback: fake.fallback, sets: fake.writes },
+    calls: fake.calls,
+    io: fake.io,
   };
-  const runner: SstRunner = async (args, o) => {
-    if (args[0] === "secret" && args[1] === "list") {
-      const lines = (m: Record<string, string>) =>
-        Object.entries(m).map(([k, v]) => `${k}=${v}`);
-      return {
-        code: 0,
-        stderr: "",
-        stdout: [
-          "# fallback",
-          ...lines(store.fallback),
-          "",
-          "# app/stage",
-          ...lines(store.stage),
-        ].join("\n"),
-      };
-    }
-    if (args[0] === "secret" && args[1] === "set") {
-      const fb = args.includes("--fallback");
-      (args[2]!.startsWith("Meta") ? store.records : store.sets).push({
-        stored: args[2]!,
-        fallback: fb,
-        input: o.input ?? "",
-      });
-      (fb ? store.fallback : store.stage)[args[2]!] = o.input ?? "";
-    }
-    return {
-      code: 0,
-      stderr: "",
-      stdout: args[0] === "diff" ? "[]" : "",
-    };
-  };
-  return { store, runner };
 }
 
 function repo(profile: string = "worker"): string {
@@ -87,7 +52,7 @@ function repo(profile: string = "worker"): string {
   return dir;
 }
 
-function harness(dir: string, runner: SstRunner) {
+function harness(dir: string, infra: InfraIo) {
   const out: string[] = [];
   const err: string[] = [];
   const io: Io = {
@@ -98,7 +63,7 @@ function harness(dir: string, runner: SstRunner) {
       ORCHESTRATOR_STATE_ACCOUNT: ACCOUNT,
       ORCHESTRATOR_WORKDIR: fs.mkdtempSync(path.join(os.tmpdir(), "wd-")),
     },
-    infraRun: runner,
+    infra,
   };
   const cfg = path.join(dir, "orchestrator.config.ts");
   const verb = (...argv: string[]) =>
@@ -190,8 +155,8 @@ describe("the values file", () => {
 describe("infra secrets check", () => {
   it("lists the required names the stage lacks, all at once, with the exact commands; exit 1", async () => {
     const dir = repo();
-    const { store, runner } = fakeStore();
-    const h = harness(dir, runner);
+    const { store, io } = fakeStore();
+    const h = harness(dir, io);
     expect(await h.verb("secrets", "check")).toBe(1);
     const t = h.text();
     expect(t).toContain("2 required secrets are not set for shop/staging");
@@ -209,9 +174,9 @@ describe("infra secrets check", () => {
 
   it("is quiet and exits 0 when every required name is held (the app-wide fallback counts)", async () => {
     const dir = repo();
-    const { store, runner } = fakeStore({ sessionKey: "S3CRET-VALUE-1" });
+    const { store, io } = fakeStore({ sessionKey: "S3CRET-VALUE-1" });
     store.fallback[encodeSecretName("zoneId")] = "zone-1";
-    const h = harness(dir, runner);
+    const h = harness(dir, io);
     expect(await h.verb("secrets", "check")).toBe(0);
     expect(h.text()).toContain("every required secret is set (2 of 2");
     expect(h.text()).not.toContain("S3CRET-VALUE-1");
@@ -219,16 +184,16 @@ describe("infra secrets check", () => {
 
   it("an empty stored value is not set", async () => {
     const dir = repo();
-    const { runner } = fakeStore({ sessionKey: "", zoneId: "z" });
-    const h = harness(dir, runner);
+    const { io } = fakeStore({ sessionKey: "", zoneId: "z" });
+    const h = harness(dir, io);
     expect(await h.verb("secrets", "check")).toBe(1);
     expect(h.text()).toContain("1 required secret is not set");
   });
 
   it("--json prints names only", async () => {
     const dir = repo();
-    const { runner } = fakeStore({ zoneId: "VALUE-NOT-PRINTED" });
-    const h = harness(dir, runner);
+    const { io } = fakeStore({ zoneId: "VALUE-NOT-PRINTED" });
+    const h = harness(dir, io);
     expect(await h.verb("secrets", "check", "--json")).toBe(1);
     const j = JSON.parse(h.out.filter((l) => l.startsWith("{"))[0]!) as {
       ok: boolean;
@@ -255,8 +220,8 @@ describe("infra secrets check", () => {
           "",
         ),
     );
-    const { runner } = fakeStore();
-    const h = harness(dir, runner);
+    const { io } = fakeStore();
+    const h = harness(dir, io);
     expect(await h.verb("secrets", "check")).toBe(1);
     expect(h.text()).toContain("declares no secrets");
   });
@@ -265,35 +230,32 @@ describe("infra secrets check", () => {
 describe("infra secrets ensure", () => {
   it("generates what can be generated, takes the rest from a 0600 values file, prints no value", async () => {
     const dir = repo();
-    const { store, runner } = fakeStore();
+    const { store, io } = fakeStore();
     const f = valuesFile(dir, "zoneId=ZONE-VALUE-123\n");
-    const h = harness(dir, runner);
+    const h = harness(dir, io);
     expect(await h.verb("secrets", "ensure", "--values-file", f)).toBe(0);
     const t = h.text();
     expect(t).toContain("set      sessionKey (generated)");
     expect(t).toContain("set      zoneId (values file)");
     expect(t).not.toContain("ZONE-VALUE-123");
-    const generated = store.sets.find(
-      (s) => s.stored === encodeSecretName("sessionKey"),
-    )!;
-    expect(generated.input).toMatch(/^[0-9a-f]{64}$/);
-    expect(t).not.toContain(generated.input);
-    expect(
-      store.sets.find((s) => s.stored === encodeSecretName("zoneId"))!.input,
-    ).toBe("ZONE-VALUE-123");
+    const generated = store.sets.find((s) => s.name === "sessionKey")!;
+    expect(generated.value).toMatch(/^[0-9a-f]{64}$/);
+    expect(t).not.toContain(generated.value);
+    expect(store.sets.find((s) => s.name === "zoneId")!.value).toBe(
+      "ZONE-VALUE-123",
+    );
     // the value travels on stdin, never as an argument
-    expect(store.sets.every((s) => s.stored.startsWith("S"))).toBe(true);
   });
 
   it("is idempotent: a name already set is kept, never rotated", async () => {
     const dir = repo();
-    const { store, runner } = fakeStore({ sessionKey: "KEEP-ME" });
+    const { store, io } = fakeStore({ sessionKey: "KEEP-ME" });
     const f = valuesFile(dir, "zoneId=z-1\nsessionKey=OTHER\n");
-    const h = harness(dir, runner);
+    const h = harness(dir, io);
     expect(await h.verb("secrets", "ensure", "--values-file", f)).toBe(0);
     expect(h.text()).toContain("kept     sessionKey (already set)");
-    expect(store.stage[encodeSecretName("sessionKey")]).toBe("KEEP-ME");
-    const again = harness(dir, runner);
+    expect(store.own.sessionKey).toBe("KEEP-ME");
+    const again = harness(dir, io);
     const before = store.sets.length;
     expect(await again.verb("secrets", "ensure", "--values-file", f)).toBe(0);
     expect(store.sets.length).toBe(before);
@@ -301,21 +263,19 @@ describe("infra secrets ensure", () => {
 
   it("without the values file it sets what it can and exits 1 naming what is still missing, with the set command", async () => {
     const dir = repo();
-    const { store, runner } = fakeStore();
-    const h = harness(dir, runner);
+    const { store, io } = fakeStore();
+    const h = harness(dir, io);
     expect(await h.verb("secrets", "ensure")).toBe(1);
-    expect(store.sets.map((s) => s.stored)).toEqual([
-      encodeSecretName("sessionKey"),
-    ]);
+    expect(store.sets.map((s) => s.name)).toEqual(["sessionKey"]);
     expect(h.text()).toContain("1 required secret is not set");
     expect(h.text()).toContain(`hq infra secrets set zoneId --config ${h.cfg}`);
   });
 
   it("refuses a values file others can read and sets nothing", async () => {
     const dir = repo();
-    const { store, runner } = fakeStore();
+    const { store, io } = fakeStore();
     const f = valuesFile(dir, "zoneId=LEAKY-VALUE\n", 0o644);
-    const h = harness(dir, runner);
+    const h = harness(dir, io);
     expect(await h.verb("secrets", "ensure", "--values-file", f)).toBe(1);
     expect(h.text()).toMatch(/readable by other users/);
     expect(h.text()).not.toContain("LEAKY-VALUE");
@@ -324,28 +284,29 @@ describe("infra secrets ensure", () => {
 
   it("refuses a name the schema does not declare; --values-file belongs to ensure", async () => {
     const dir = repo();
-    const { store, runner } = fakeStore();
+    const { store, io } = fakeStore();
     const f = valuesFile(dir, "typo=1\n");
-    const h = harness(dir, runner);
+    const h = harness(dir, io);
     expect(await h.verb("secrets", "ensure", "--values-file", f)).toBe(1);
     expect(h.text()).toContain("`typo` is not declared");
     expect(store.sets).toEqual([]);
-    const c = harness(dir, runner);
+    const c = harness(dir, io);
     expect(await c.verb("secrets", "check", "--values-file", f)).toBe(2);
   });
 
   it("--all-stages stores as the app-wide fallback and looks only at it", async () => {
     const dir = repo();
-    const { store, runner } = fakeStore({ sessionKey: "stage-own" });
+    const { store, io } = fakeStore({ sessionKey: "stage-own" });
     const f = valuesFile(dir, "zoneId=z\n");
-    const h = harness(dir, runner);
+    const h = harness(dir, io);
     expect(
       await h.verb("secrets", "ensure", "--all-stages", "--values-file", f),
     ).toBe(0);
-    expect(store.sets.every((s) => s.fallback)).toBe(true);
-    expect(store.sets.map((s) => s.stored).sort()).toEqual(
-      [encodeSecretName("sessionKey"), encodeSecretName("zoneId")].sort(),
-    );
+    expect(store.sets.every((s) => s.stage === "_fallback")).toBe(true);
+    expect(store.sets.map((s) => s.name).sort()).toEqual([
+      "sessionKey",
+      "zoneId",
+    ]);
   });
 
   it("leaves an optional name without a source unset", async () => {
@@ -363,26 +324,21 @@ describe("infra secrets ensure", () => {
         .replace('ctx.secret("sessionKey")', 'ctx.secret("gen")')
         .replace('ctx.secret("zoneId")', 'ctx.secret("gen")'),
     );
-    const { store, runner } = fakeStore();
-    const h = harness(dir, runner);
+    const { store, io } = fakeStore();
+    const h = harness(dir, io);
     expect(await h.verb("secrets", "ensure")).toBe(0);
     expect(h.text()).toContain("skipped  opt");
     expect(store.sets).toHaveLength(1);
-    expect(store.sets[0]!.input).toMatch(/^[0-9a-f-]{36}$/);
+    expect(store.sets[0]!.value).toMatch(/^[0-9a-f-]{36}$/);
   });
 });
 
 describe("the preflight of infra diff and infra deploy", () => {
   it("fails naming every missing secret at once, with the exact set lines, before anything is planned", async () => {
     const dir = repo();
-    const calls: string[] = [];
-    const { runner } = fakeStore();
-    const spy: SstRunner = async (args, o) => {
-      calls.push(args[0]!);
-      return runner(args, o);
-    };
+    const { io, calls } = fakeStore();
     for (const verb of ["diff", "deploy"]) {
-      const h = harness(dir, spy);
+      const h = harness(dir, io);
       expect(await h.verb(verb)).toBe(1);
       expect(h.text()).toContain("2 required secrets are not set");
       expect(h.text()).toContain(
@@ -392,39 +348,30 @@ describe("the preflight of infra diff and infra deploy", () => {
         `hq infra secrets set zoneId --config ${h.cfg} --stage staging`,
       );
     }
-    expect(calls).not.toContain("diff");
-    expect(calls).not.toContain("deploy");
+    expect(calls).toEqual([]);
   });
 
   it("lets the diff through once the names are held", async () => {
     const dir = repo();
-    const { runner } = fakeStore({ sessionKey: "a", zoneId: "b" });
-    const h = harness(dir, runner);
+    const { io } = fakeStore({ sessionKey: "a", zoneId: "b" });
+    const h = harness(dir, io);
     expect(await h.verb("diff")).toBe(0);
     expect(h.text()).toContain("shop/staging: 0 step(s), policy ok");
   });
 
   it("names the properties an update changes, so a reviewer can read it", async () => {
     const dir = repo();
-    const { runner: base } = fakeStore({ sessionKey: "a", zoneId: "b" });
     const urn =
       "urn:pulumi:staging::shop::cloudflare:index/workersScript:WorkersScript::marketplace-script";
-    const runner: SstRunner = async (args, o) =>
-      args[0] === "diff"
-        ? {
-            code: 0,
-            stderr: "",
-            stdout: JSON.stringify([
-              {
-                op: "update",
-                type: "cloudflare:index/workersScript:WorkersScript",
-                urn,
-                diffs: ["bindings", "compatibilityDate"],
-              },
-            ]),
-          }
-        : base(args, o);
-    const h = harness(dir, runner);
+    const { io } = fakeStore({ sessionKey: "a", zoneId: "b" }, [
+      {
+        op: "update",
+        type: "cloudflare:index/workersScript:WorkersScript",
+        urn,
+        diffs: ["bindings", "compatibilityDate"],
+      },
+    ]);
+    const h = harness(dir, io);
     expect(await h.verb("diff")).toBe(0);
     expect(h.text()).toContain(
       "update cloudflare:index/workersScript:WorkersScript marketplace-script (bindings, compatibilityDate)",
@@ -434,7 +381,7 @@ describe("the preflight of infra diff and infra deploy", () => {
 
   it("does nothing for a repository whose secrets block is empty", async () => {
     const dir = repo("static-site");
-    const { runner } = fakeStore();
-    expect(await harness(dir, runner).verb("diff")).toBe(0);
+    const { io } = fakeStore();
+    expect(await harness(dir, io).verb("diff")).toBe(0);
   });
 });

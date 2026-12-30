@@ -1,19 +1,20 @@
+import type { StateObjects } from "../providers/state/objects.js";
+
 /**
  * The plain outputs a stage published, kept beside its state so another app in
  * the SAME state account can read them (`ctx.output`, docs/environments.md).
  *
  * One small JSON object per `<app>/<stage>` under the `orchestrator-outputs/`
- * prefix of the state bucket, written through the same Cloudflare object API
- * and the same token the state itself uses. The object holds names and
+ * prefix of the state's home (providers/state/objects.ts). The object holds names and
  * addresses only: it is written after `assertNoSecretOutputs` and a name check
  * (`cross-outputs.ts`), never carries the reserved `__env`, and is deleted
  * when the stage is removed. This module is the transport; the rules live in
  * `cross-outputs.ts` so they can be tested without any store.
  */
 
-/** The state bucket every app of an account shares (the binary's fixed name). */
-export const STATE_BUCKET = "sst-state";
-/** The prefix the published outputs live under: distinct from the binary's own `app/`, `secret/`, … kinds. */
+/** The state bucket every app of an account shares . */
+export const STATE_BUCKET = "hq-state";
+/** The prefix the published outputs live under: beside the state and the stored values. */
 export const OUTPUTS_KIND = "orchestrator-outputs";
 
 export interface StoredOutputs {
@@ -65,58 +66,23 @@ export function parseStoredOutputs(
   return d as StoredOutputs;
 }
 
-export interface CloudflareStoreOptions {
-  accountId: string;
-  /** The state token (`REPLICATOR_STATE_TOKEN`). Sent as the bearer and never put in a message. */
-  token: string;
-  fetch?: typeof fetch;
-}
-
-/** The store over the Cloudflare object API for the account's state bucket. */
-export function cloudflareOutputsStore(
-  o: CloudflareStoreOptions,
+/** The outputs among the objects of a state home. */
+export function outputsStore(
+  accountId: string,
+  objects: StateObjects,
 ): OutputsStore {
-  const f = o.fetch ?? fetch;
-  const url = (app: string, stage: string) =>
-    `https://api.cloudflare.com/client/v4/accounts/${o.accountId}/r2/buckets/${STATE_BUCKET}/objects/${OUTPUTS_KIND}/${encodeURIComponent(app)}/${encodeURIComponent(stage)}`;
-  const fail = async (what: string, res: Response): Promise<never> => {
-    let why = "";
-    try {
-      const body = (await res.json()) as {
-        errors?: { code?: number; message?: string }[];
-      };
-      why = (body.errors ?? [])
-        .map((e) => `${e.message ?? ""}${e.code ? ` (${e.code})` : ""}`)
-        .join("; ");
-    } catch {
-      /* not JSON */
-    }
-    throw new Error(
-      `${what} failed: Cloudflare answered HTTP ${res.status}${why ? ` — ${why}` : ""}`,
-    );
-  };
-  const auth = { authorization: `Bearer ${o.token}` };
+  const key = (app: string, stage: string) => `${OUTPUTS_KIND}/${app}/${stage}`;
   return {
-    accountId: o.accountId,
+    accountId,
     async get(app, stage) {
-      const res = await f(url(app, stage), { headers: auth });
-      if (res.status === 404) return undefined;
-      if (!res.ok) return fail(`reading the outputs of ${app}/${stage}`, res);
-      return parseStoredOutputs(await res.text(), app, stage);
+      const text = await objects.get(key(app, stage));
+      return text && parseStoredOutputs(text.toString("utf8"), app, stage);
     },
-    async put(doc) {
-      const res = await f(url(doc.app, doc.stage), {
-        method: "PUT",
-        headers: { ...auth, "content-type": "application/json" },
-        body: `${JSON.stringify(doc)}\n`,
-      });
-      if (!res.ok)
-        return fail(`publishing the outputs of ${doc.app}/${doc.stage}`, res);
-    },
-    async delete(app, stage) {
-      const res = await f(url(app, stage), { method: "DELETE", headers: auth });
-      if (!res.ok && res.status !== 404)
-        return fail(`removing the outputs of ${app}/${stage}`, res);
-    },
+    put: (doc) =>
+      objects.put(
+        key(doc.app, doc.stage),
+        Buffer.from(`${JSON.stringify(doc)}\n`),
+      ),
+    delete: (app, stage) => objects.delete(key(app, stage)),
   };
 }

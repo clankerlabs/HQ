@@ -133,7 +133,7 @@ export async function resolvePlacementTeams(
 
 /** Where the engine finds the App: the host specs' stored values (opened lazily, only when a team rule needs them). */
 export interface PlacementTeamSource {
-  deps?: Pick<HostEngineDeps, "env" | "fetch" | "infraRun"> | undefined;
+  deps?: Pick<HostEngineDeps, "env" | "fetch" | "infra" | "root"> | undefined;
   baseDir: string;
   label: string;
   resolvers?: HostRefResolvers | undefined;

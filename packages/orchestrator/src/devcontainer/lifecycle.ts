@@ -53,12 +53,33 @@ export function shellJoin(argv: readonly string[]): string {
     .join(" ");
 }
 
+/** Where a command of `postStartCommand` leaves its output, in the developer's home. */
+const START_LOG = "$HOME/.hq-post-start.log";
+
+export type StartField = "postStartCommand" | "postAttachCommand";
+
+/** A command that is started and not waited for: it may be a server, and its output goes to a file. */
+export function inBackground(
+  hook: HookInput,
+  field: StartField = "postStartCommand",
+): HookInput {
+  const { run, name } =
+    typeof hook === "string" ? { run: hook, name: undefined } : hook;
+  return {
+    name: name ? `${field}: ${name}` : field,
+    run: `nohup sh -c ${shellJoin([run])} >>"${START_LOG}" 2>&1 </dev/null &`,
+    fatal: false,
+  };
+}
+
 export function lifecycleHooks(
-  field: LifecycleField,
+  field: LifecycleField | StartField | "initializeCommand",
   value: unknown,
 ): LifecycleHooks {
   const errors: string[] = [];
-  if (value === undefined) return { hooks: [], names: [], errors };
+  // An empty command is how the standard's own tools say "none".
+  if (value === undefined || value === "")
+    return { hooks: [], names: [], errors };
 
   const one = (v: unknown, where: string): string | undefined => {
     if (typeof v === "string") {

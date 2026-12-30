@@ -119,7 +119,10 @@ runs:
           # `|| code=$?`: a bare failing command (exit 2 = drift) would end the step before
           # the other stages are checked and before the outputs below are written.
           code=0
-          node "$FACTORY_BIN" "${args[@]}" || code=$?
+          # A stage that is a Terraform folder runs with the program and the version that folder pins.
+          { node "$FACTORY_BIN" infra stage --config "$CONFIG" --stage "$stage" > "$RUNNER_TEMP/stage.json" &&
+            bin="$("$FACTORY_ROOT/.github/scripts/stage-terraform.sh" "$RUNNER_TEMP/stage.json")"; } || { failed="$failed $stage"; continue; }
+          PATH="${bin:+$bin:}$PATH" node "$FACTORY_BIN" "${args[@]}" || code=$?
           case "$code" in
             0) ;;
             2) drifted="$drifted $stage" ;;

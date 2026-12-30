@@ -1,3 +1,4 @@
+import type { ContainerExtras, SideService } from "./container-config.js";
 import type { ResolvedCache } from "./cache.js";
 
 /**
@@ -38,6 +39,8 @@ export interface ResolvedPort {
   public: boolean;
   /** The one port served at `hostnames.default`. Exactly one is true. */
   default: boolean;
+  /** The file names no port: this one was assumed, and two such members of a pod do not clash. */
+  assumed?: true | undefined;
   /** Served on `hostnames.default` by path rather than on its own hostname. */
   pathRouted: boolean;
   pathPrefixes?: string[] | undefined;
@@ -160,6 +163,8 @@ export interface ResolvedManifest {
   };
   ports: ResolvedPort[];
   services: {
+    /** The other containers of the repository's own compose file. */
+    compose?: SideService[] | undefined;
     postgres?: ResolvedPostgres | undefined;
     redis?: ResolvedRedis | undefined;
     s3?: ResolvedS3 | undefined;
@@ -287,6 +292,8 @@ export interface ResolvedManifest {
           | undefined;
       }
     | undefined;
+  /** The volumes, folders in memory and limits the dev-container file gives its own container; absent = none. */
+  container?: ContainerExtras | undefined;
   /**
    * Package-manager caches on volumes of the host (schema/cache.ts); absent = none. A pod
    * member only: the entrypoint makes each `path` the repository user's before any hook.

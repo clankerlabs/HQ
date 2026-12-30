@@ -54,16 +54,23 @@
         "url": "https://github.com/acme/storefront",
         "defaultBranch": "develop"
       },
-      "image": { "base": "ghcr.io/clankerlabs/factory-base:3" },
+      "image": { "base": "ghcr.io/clankerlabs/factory-base:4" },
       "hostnames": {
         "default": "dev-{user}.{zone}",
         "port": "{port}-dev-{user}.{zone}"
       },
       "ports": {
-        "server": { "public": true, "default": true, "health": "/api/health/ready" },
+        "server": {
+          "public": true,
+          "default": true,
+          "health": "/api/health/ready"
+        },
         "expo": {
           "public": true,
-          "paths": { "prefixes": ["/_expo", "/assets", "/hot"], "regexps": ["\\.(bundle|map)$"] }
+          "paths": {
+            "prefixes": ["/_expo", "/assets", "/hot"],
+            "regexps": ["\\.(bundle|map)$"]
+          }
         },
         "catalog": { "public": true },
         "search": { "public": true },
@@ -81,7 +88,10 @@
           }
         },
         "redis": {
-          "exports": { "restUrl": "UPSTASH_REDIS_REST_URL", "restToken": "UPSTASH_REDIS_REST_TOKEN" }
+          "exports": {
+            "restUrl": "UPSTASH_REDIS_REST_URL",
+            "restToken": "UPSTASH_REDIS_REST_TOKEN"
+          }
         },
         "s3": {
           "buckets": ["shop-media"],
@@ -131,12 +141,21 @@
           "SIGNING_MASTER_KEY"
         ],
         "computed": [
-          { "script": "scripts/dev/resolve-search-index.sh", "exports": ["SEARCH_INDEX"] }
+          {
+            "script": "scripts/dev/resolve-search-index.sh",
+            "exports": ["SEARCH_INDEX"]
+          }
         ]
       },
       "hooks": { "env": ["FACTORY_BROKER_SECRET"] },
       "lifecycle": {
-        "bestEffort": ["test schema", "build search index", "boot check", "playwright chromium", "expo tunnel"]
+        "bestEffort": [
+          "test schema",
+          "build search index",
+          "boot check",
+          "playwright chromium",
+          "expo tunnel"
+        ]
       },
       "procfile": "Procfile.dev",
       "agents": {
@@ -146,7 +165,11 @@
       "coordination": {
         "actorLabel": "dev-{user}"
       },
-      "sync": { "branch": "develop", "autoSyncSeconds": 300, "restart": ["server"] },
+      "sync": {
+        "branch": "develop",
+        "autoSyncSeconds": 300,
+        "restart": ["server"]
+      },
       "teardown": { "preserveVolumes": true }
     }
   }

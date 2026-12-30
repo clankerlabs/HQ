@@ -6,6 +6,7 @@
   "customizations": {
     "orchestrator": {
       "$schema": "https://raw.githubusercontent.com/clankerlabs/HQ/main/schemas/devcontainer-customizations.v1.json",
+      "image": { "base": "ghcr.io/clankerlabs/factory-base:4" },
       "repo": { "url": "https://github.com/acme/hello" }
     }
   }

@@ -1,5 +1,6 @@
 import { planPod } from "../src/plan.js";
 import { podPaths } from "../src/container/layout.js";
+import { podStageSecrets } from "../src/container/lifecycle.js";
 import { FRONT_LABEL } from "../src/container/front-network.js";
 import { readHostFiles } from "../src/host/files.js";
 import { buildPodModel, type PodModelInput } from "../src/pod/build.js";
@@ -41,7 +42,7 @@ const thisMachine = (over: Record<string, unknown> = {}) =>
     ingress: { provider: "none" },
     access: { provider: "none" },
     secrets: { provider: "orchestrator" },
-    state: { provider: "orchestrator", orchestrator: { backend: "file" } },
+    state: { backend: "file" },
     ...over,
   } as HostSpecInput);
 
@@ -222,6 +223,27 @@ describe("a pod's stage", () => {
     expect(podStageName("local", model.name)).toBe(`local-${model.name}`);
   });
 
+  it("gives a container the memory folders, shared memory and limits its file asks for", async () => {
+    const asked: PodModel = {
+      ...model,
+      containers: model.containers.map((c) =>
+        c.name === member.name
+          ? {
+              ...c,
+              tmpfs: ["/scratch", "/run/lock:size=64m"],
+              shmMib: 256,
+              ulimits: { nofile: { soft: 1024, hard: 4096 } },
+            }
+          : c,
+      ),
+    };
+    const { run } = await pod({ model: asked });
+    const made = run.byName(`${model.name}-${member.name}-1`).inputs;
+    expect(made.tmpfs).toEqual({ "/scratch": "", "/run/lock": "size=64m" });
+    expect(made.shmSize).toBe(256);
+    expect(made.ulimits).toEqual([{ name: "nofile", soft: 1024, hard: 4096 }]);
+  });
+
   it("names every container, network and volume the way the compose project did", async () => {
     const { declared, run } = await pod();
     expect(declared.containers).toEqual(
@@ -322,10 +344,10 @@ describe("a pod's stage", () => {
     ).toEqual(model.volumes.map(() => "docker:index/volume:Volume"));
   });
 
-  it("runs a joined container in its owner's namespace, after it", async () => {
+  it("runs a joined container in its owner's namespace, by the owner's id: a new owner makes it anew", async () => {
     const { run } = await pod();
     const joined = run.byName(`${model.name}-${member.name}-1`).inputs;
-    expect(joined.networkMode).toBe(`container:${model.name}-net-1`);
+    expect(joined.networkMode).toBe(`container:${model.name}-net-1-id`);
     expect(joined.networksAdvanced).toBeUndefined();
   });
 
@@ -384,6 +406,41 @@ describe("a pod's stage", () => {
         (r) => r.type === "docker:index/remoteImage:RemoteImage",
       ),
     ).toBe(false);
+    // By its id, read at every preview: the same name built again is a new container.
+    expect(local.byName(`${model.name}-net-1`).inputs.image).toBe(
+      `sha256:id-of(${built.containers.find((c) => c.role === "net")!.image})`,
+    );
+  });
+
+  it("gives the machine's name to the container that dials a proxy on the machine's loopback", async () => {
+    const { run } = await pod({
+      model: {
+        ...model,
+        containers: model.containers.map((c) =>
+          c.role === "net" ? { ...c, machineName: "host.docker.internal" } : c,
+        ),
+      },
+    });
+    const net = run.byName(`${model.name}-net-1`).inputs;
+    expect(net.hosts).toEqual([
+      { host: "host.docker.internal", ip: "host-gateway" },
+    ]);
+    expect(
+      run.byName(`${model.name}-${member.name}-1`).inputs.hosts,
+    ).toBeUndefined();
+  });
+
+  it("the stage is given the text of the machine's env file under the path the container reads", () => {
+    expect(
+      podStageSecrets([{ name: "FACTORY_USER", value: "me" }], {
+        env: "HTTPS_PROXY='http://p:1'\n",
+        paths: { env: "/opt/hq/egress/env" },
+      }),
+    ).toEqual({
+      FACTORY_USER: "me",
+      "file:/opt/hq/egress/env": "HTTPS_PROXY='http://p:1'\n",
+    });
+    expect(podStageSecrets([], undefined)).toEqual({});
   });
 
   it("reads an env file's contents from the stage's secrets, and makes the environment a secret", async () => {
@@ -392,6 +449,27 @@ describe("a pod's stage", () => {
       expect.arrayContaining(["TOKEN=s3cr$t", "PLAIN=one"]),
     );
     expect(() => containerEnv(member, {})).toThrow(/given no contents/);
+  });
+
+  it("what joined a namespace is found on loopback by the names its owner carries, and runs as its own user and folder", async () => {
+    const { run } = await pod({
+      model: {
+        ...model,
+        containers: model.containers.map((c) =>
+          c.name === "net"
+            ? { ...c, loopbackNames: ["db"] }
+            : { ...c, user: "999", workdir: "/srv" },
+        ),
+      },
+    });
+    expect(run.byName(`${model.name}-net-1`).inputs.hosts).toContainEqual({
+      host: "db",
+      ip: "127.0.0.1",
+    });
+    expect(run.byName(`${model.name}-${member.name}-1`).inputs).toMatchObject({
+      user: "999",
+      workingDir: "/srv",
+    });
   });
 
   it("a secret reference is resolved by name; a literal stays literal", () => {

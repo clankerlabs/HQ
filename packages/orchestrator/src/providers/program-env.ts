@@ -54,7 +54,7 @@ const VIA_EXPLICIT_PROVIDER: Readonly<Record<string, string>> = {
 /**
  * The state's HOME and the program's resources share one child environment.
  * Where both need a variable with the SAME value nothing more is needed; where
- * they differ the home keeps the variable (the binary reads its state with it)
+ * they differ the home keeps the variable (the state is read with it)
  * and the resource value travels in the program's secrets for an explicit
  * provider. A variable with no explicit-provider route is refused: the home's
  * value would otherwise silently win and the resources would be created with

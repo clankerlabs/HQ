@@ -23,7 +23,7 @@ import {
  *
  * The credentials are the runner's own, read from the environment at request
  * time (the three standard variables: a key pair and a session token, which is
- * what the OIDC state home hands out: `state.orchestrator.oidc`). The engine
+ * what the OIDC state home hands out: `state.oidc`). The engine
  * signs the requests itself (`aws-sigv4.ts`); there is no SDK dependency.
  */
 const SERVICE = "secretsmanager";
@@ -75,7 +75,7 @@ export class AwsSecretsManager implements SecretsProvider {
     const secretAccessKey = env.AWS_SECRET_ACCESS_KEY;
     if (!accessKeyId || !secretAccessKey)
       throw new Error(
-        `secrets.provider is aws-secrets-manager but the runner holds no AWS credentials (AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, with AWS_SESSION_TOKEN for a role): with \`state.orchestrator.oidc\` the engine assumes the role first; otherwise export them from your role or profile`,
+        `secrets.provider is aws-secrets-manager but the runner holds no AWS credentials (AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, with AWS_SESSION_TOKEN for a role): with \`state.oidc\` the engine assumes the role first; otherwise export them from your role or profile`,
       );
     return {
       accessKeyId,

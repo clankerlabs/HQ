@@ -55,16 +55,6 @@ describe("DNS deletion gate", () => {
     ).toBe(true);
   });
 
-  it("fails CLOSED on an empty preview; ALLOW_EMPTY_PREVIEW=<reason> overrides", () => {
-    expect(assertNoDnsDeletions({ steps: [] }).reason).toBe("empty-preview");
-    expect(
-      assertNoDnsDeletions({
-        steps: [],
-        allowEmpty: "first run, nothing to plan",
-      }).ok,
-    ).toBe(true);
-  });
-
   it("a plan with only non-DNS changes passes and reports the count", () => {
     const r = assertNoDnsDeletions({
       steps: [

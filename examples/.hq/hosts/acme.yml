@@ -63,11 +63,9 @@ secrets:
   provider: orchestrator
 
 state:
-  provider: orchestrator
-  orchestrator:
-    # The Cloudflare account that holds the state bucket (an identifier, not a credential).
-    accountId: 0123456789abcdef0123456789abcdef
-    app: acme-host
+  # The Cloudflare account that holds the state bucket (an identifier, not a credential).
+  accountId: 0123456789abcdef0123456789abcdef
+  app: acme-host
 
 # The coordination server the pods talk to: GitHub sign-in, repository heads,
 # agent presence, the agents' MCP server and the pod broker. `host converge`
@@ -77,5 +75,5 @@ gateway:
   host: api.dev.example.com
   # An exact release tag of the gateway image; rollback is the previous one.
   # `image:` names a mirror or a fork of the image (default: `<image.namespace>/factory-gateway`).
-  imageTag: "v3.17.1"
+  imageTag: "v4.0.0"
   appFrom: {}

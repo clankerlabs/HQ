@@ -7,7 +7,6 @@ import { HOST_PROFILES, initHost, manualDnsRecords } from "../src/init-host.js";
 import { hostInitOptions } from "../src/init-verbs.js";
 import { edgeAccountFromEnv } from "../src/providers/edge-account.js";
 import { ENGINE_VERSION } from "../src/engine-range.js";
-import { hostProviderKeys } from "../src/providers/packages.js";
 import { HostSpecSchema } from "../src/schema/host.js";
 import { stateFor } from "../src/infra/state.js";
 import { loadHostSpec } from "../src/host/engine.js";
@@ -44,8 +43,7 @@ describe("orchestrator init host", () => {
     expect(spec.machine.provider).toBe("existing");
     expect(spec.ingress.provider).toBe("direct");
     expect(spec.dns.provider).toBe("manual");
-    expect(stateFor(spec, {}).home).toBe("local");
-    expect(hostProviderKeys(spec)).toEqual([]);
+    expect(stateFor(spec, {}).backend).toBe("file");
     const next = r.next.join("\n");
     // The credentials are the plan's (`setup plan`): the file names no secret itself.
     expect(next).toContain("hq setup plan --host box");
@@ -63,10 +61,16 @@ describe("orchestrator init host", () => {
     };
     const a = tmp();
     expect(
-      initHost({ ...base, dir: a, id: "a", state: "s3", region: "eu-west-1" })
-        .errors,
+      initHost({
+        ...base,
+        dir: a,
+        id: "a",
+        state: "s3",
+        region: "eu-west-1",
+        stateBucket: "acme-state",
+      }).errors,
     ).toEqual([]);
-    expect(read(a, "a").state.orchestrator).toMatchObject({
+    expect(read(a, "a").state).toMatchObject({
       backend: "s3",
       region: "eu-west-1",
     });
@@ -79,11 +83,14 @@ describe("orchestrator init host", () => {
       account: ACCOUNT,
     });
     expect(viaBucket.errors).toEqual([]);
-    expect(read(c, "c").state.orchestrator?.accountId).toBe(ACCOUNT);
+    expect(read(c, "c").state.accountId).toBe(ACCOUNT);
     expect(viaBucket.next.join("\n")).toContain("REPLICATOR_STATE_TOKEN");
     expect(
       initHost({ ...base, dir: tmp(), id: "x", state: "s3" }).errors,
-    ).toEqual(["--region is required for --state s3"]);
+    ).toEqual([
+      "--region is required for --state s3",
+      "--state-bucket is required for --state s3",
+    ]);
   });
 
   it("aws: one account, no stored credential, nothing of another vendor", () => {
@@ -94,6 +101,7 @@ describe("orchestrator init host", () => {
       id: "cloud",
       zone: "dev.acme.example",
       region: "eu-west-1",
+      stateBucket: "acme-hq-state",
       hostedZone: "Z0123456789ABCDEFGHIJ",
       email: "ops@acme.example",
     });
@@ -104,8 +112,7 @@ describe("orchestrator init host", () => {
       instanceType: "t3.large",
     });
     expect(spec.dns.route53?.hostedZoneId).toBe("Z0123456789ABCDEFGHIJ");
-    expect(hostProviderKeys(spec)).toEqual(["aws"]);
-    expect(stateFor(spec, {}).home).toBe("aws");
+    expect(stateFor(spec, {}).backend).toBe("s3");
     expect(r.next.join("\n")).not.toContain("secrets set");
     expect(r.next[0]).toContain("AWS credentials in the environment");
   });
@@ -141,6 +148,7 @@ describe("orchestrator init host", () => {
       expect.stringContaining("--id is required"),
       expect.stringContaining("--zone is required"),
       "--region is required for --profile aws",
+      "--state-bucket is required for --profile aws",
       "--hosted-zone is required for --profile aws",
       "--email is required for --profile aws",
     ]);
@@ -196,6 +204,7 @@ describe("orchestrator init host", () => {
       id: "cloud",
       zone: "dev.acme.example",
       region: "not a region",
+      stateBucket: "acme-hq-state",
       hostedZone: "Z0123456789ABCDEFGHIJ",
       email: "ops@acme.example",
     });
@@ -212,6 +221,7 @@ describe("orchestrator init host", () => {
       id: "acme-aws",
       zone: "dev.example.com",
       region: "eu-west-1",
+      stateBucket: "acme-hq-state",
       hostedZone: "Z0123456789ABCDEFGHIJ",
       email: "ops@example.com",
       imageNamespace: "ghcr.io/acme",
@@ -256,7 +266,7 @@ describe("orchestrator init host", () => {
     expect(spec.access.provider).toBe("none");
     expect(spec.dns.zones).toEqual(["localhost"]);
     expect(spec.image?.namespace).toBe("localhost/hq");
-    expect(spec.state.orchestrator?.backend).toBe("file");
+    expect(spec.state.backend).toBe("file");
     expect(manualDnsRecords(spec, "127.0.0.1")).toEqual([]);
     // Without --gateway, as for every other profile: no sign-in, so nothing a person approves in a
     // browser, and the steps go straight from the images to one container of a public repository.
@@ -268,7 +278,7 @@ describe("orchestrator init host", () => {
       expect.stringContaining("`hq host images --host local`"),
       expect.stringContaining("`hq host up --host local`"),
       expect.stringMatching(
-        /hq init devcontainer --dir \.\.\/<repo> --image localhost\/hq\/factory-base:3.*repo\.url.*Procfile\.dev.*HTTP 200/,
+        /hq init devcontainer --dir \.\.\/<repo> --image localhost\/hq\/factory-base:4.*repo\.url.*Procfile\.dev.*HTTP 200/,
       ),
       expect.stringContaining(
         "`hq container provision --host local --user <your GitHub login> --repo ../<repo>/.devcontainer/devcontainer.json`",
@@ -352,7 +362,7 @@ describe("orchestrator init host", () => {
       const r = initHost({ dir, profile: "docker", id: "here", ...o });
       return r.ok
         ? {
-            backend: r.spec!.state.orchestrator?.backend,
+            backend: r.spec!.state.backend,
             text: fs.readFileSync(path.join(dir, "hosts", "here.yml"), "utf8"),
           }
         : { errors: r.errors.join("\n") };
@@ -361,7 +371,7 @@ describe("orchestrator init host", () => {
     const ci = backend({ ci: true });
     expect(ci.backend).toBe("ephemeral");
     expect(ci.text).toContain(
-      "ends with it, unless\n    # `hq state export` takes it along",
+      "ends with it, unless\n  # `hq state export` takes it along",
     );
     expect(backend({ ci: true, state: "file" }).backend).toBe("file");
     expect(backend({ state: "ephemeral" }).backend).toBe("ephemeral");
@@ -535,7 +545,7 @@ describe("init host reads the Cloudflare account from the token", () => {
     expect(err.join("\n")).toContain(
       "using the one Cloudflare account this token sees: Acme",
     );
-    expect(read(dir, "box").state.orchestrator?.accountId).toBe(ACCOUNT);
+    expect(read(dir, "box").state.accountId).toBe(ACCOUNT);
     expect([...out, ...err].join("\n")).not.toContain("TOKEN-CANARY");
   });
 });
@@ -558,6 +568,7 @@ describe("init host --gateway", () => {
       {
         profile: "aws",
         region: "eu-west-1",
+        stateBucket: "acme-hq-state",
         hostedZone: "Z0123456789ABCDEFGHIJ",
         email: "a@b.co",
       },
@@ -662,5 +673,123 @@ describe("init host --private-images", () => {
     const r = make({});
     expect(r.spec!.image?.pull).toBeUndefined();
     expect(r.next.join("\n")).not.toContain("ghcrPullToken");
+  });
+});
+
+describe("init host --profile ssh: the server is in a Terraform folder", () => {
+  const FLAGS = {
+    profile: "ssh",
+    id: "box",
+    zone: "dev.acme.example",
+    email: "ops@acme.example",
+  };
+  /** A checkout beside the HQ, with these Terraform files. */
+  const checkout = (files: Record<string, string>) => {
+    const at = tmp();
+    for (const [rel, text] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(at, rel)), { recursive: true });
+      fs.writeFileSync(path.join(at, rel), text);
+    }
+    return at;
+  };
+  const ROOT = `terraform {\n  required_version = "= 1.17.3"\n  backend "s3" {}\n}\n`;
+  const IP = `output "server_ip" {\n  value = "203.0.113.9"\n}\noutput "database_url" {\n  value = ""\n}\n`;
+
+  it("finds the one folder whose output is an address, and writes it", () => {
+    const dir = path.join(tmp(), ".hq");
+    const at = checkout({
+      "infra/main.tf": ROOT,
+      "infra/outputs.tf": `# output "old_ip" {}\n${IP}`,
+      // A module is not a folder anyone applies.
+      "infra/modules/vm/outputs.tf": IP,
+      "lib/outputs.tf": IP,
+    });
+    const r = initHost({ ...FLAGS, dir, checkouts: [at] });
+    expect(r.errors).toEqual([]);
+    const spec = read(dir, "box");
+    expect(spec.machine.provider).toBe("terraform");
+    expect(spec.machine.terraform).toMatchObject({
+      folder: "infra",
+      addressOutput: "server_ip",
+      apply: false,
+    });
+    expect(path.resolve(dir, "hosts", spec.terraform.infra!.dir)).toBe(
+      path.join(at, "infra"),
+    );
+    expect(spec.transport.ssh?.address).toBeUndefined();
+    expect(r.next[0]).toMatch(
+      /runs `terraform output` in it, reads `server_ip` and applies nothing/,
+    );
+  });
+
+  it("two folders, or two addresses, are a person's choice: it lists them", () => {
+    const two = checkout({ "a/main.tf": ROOT + IP, "b/main.tf": ROOT + IP });
+    const many = initHost({ ...FLAGS, dir: tmp(), checkouts: [two] });
+    expect(many.errors.join()).toMatch(/say where the server is.*\/a .*\/b /);
+    const dir = tmp();
+    const named = { ...FLAGS, dir, terraform: path.join(two, "b") };
+    fs.appendFileSync(path.join(two, "b/main.tf"), 'output "app_ip" {}\n');
+    expect(initHost(named).errors.join()).toMatch(
+      /--terraform-output <name>.*server_ip, app_ip/,
+    );
+    expect(
+      initHost({ ...named, terraformOutput: "nope" }).errors.join(),
+    ).toMatch(/not an output/);
+    expect(initHost({ ...named, terraformOutput: "app_ip" }).errors).toEqual(
+      [],
+    );
+    expect(read(dir, "box").machine.terraform?.addressOutput).toBe("app_ip");
+  });
+
+  it("an address and a folder are two answers, and a folder belongs to ssh alone", () => {
+    const at = checkout({ "main.tofu": ROOT + IP });
+    expect(
+      initHost({ ...FLAGS, dir: tmp(), address: "203.0.113.9", terraform: at })
+        .errors,
+    ).toHaveLength(1);
+    expect(
+      initHost({
+        ...FLAGS,
+        profile: "docker",
+        zone: undefined,
+        email: undefined,
+        dir: tmp(),
+        terraform: at,
+      }).errors.join(),
+    ).toMatch(/--terraform belongs/);
+    const dir = tmp();
+    expect(initHost({ ...FLAGS, dir, terraform: at }).errors).toEqual([]);
+    expect(read(dir, "box").terraform.infra?.dir).toContain(path.basename(at));
+  });
+
+  it("the command looks in the HQ and in the checkouts of its fleet file", async () => {
+    const home = tmp();
+    const hq = path.join(home, "hq");
+    fs.mkdirSync(path.join(hq, ".hq"), { recursive: true });
+    fs.mkdirSync(path.join(hq, "terraform"));
+    fs.writeFileSync(path.join(hq, "terraform/main.tf"), ROOT + IP);
+    const said: string[] = [];
+    const io: Io = {
+      out: (s) => said.push(s),
+      err: (s) => said.push(s),
+      env: { ...process.env, FACTORY_ROOT: hq },
+    };
+    const code = await run(
+      [
+        "init",
+        "host",
+        ...Object.entries(FLAGS).flatMap(([k, v]) => [`--${k}`, v]),
+        "--dir",
+        path.join(hq, ".hq"),
+      ],
+      io,
+    );
+    expect([code, said.join("\n")]).toEqual([
+      0,
+      expect.stringContaining("wrote"),
+    ]);
+    expect(read(path.join(hq, ".hq"), "box").terraform.infra?.dir).toBe(
+      "../../terraform",
+    );
   });
 });

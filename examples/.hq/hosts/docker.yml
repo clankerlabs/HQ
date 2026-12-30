@@ -45,12 +45,10 @@ secrets:
   provider: orchestrator
 
 state:
-  provider: orchestrator
-  orchestrator:
-    # A folder of this machine ($XDG_DATA_HOME/hq/state): back it up, and carry
-    # it to another place with `hq state export` (docs/state.md).
-    backend: file
-    app: local-host
+  # A folder of this machine ($XDG_DATA_HOME/hq/state): back it up, and carry
+  # it to another place with `hq state export` (docs/state.md).
+  backend: file
+  app: local-host
 
 image:
   # Built on this machine by `hq host images`, never pulled:

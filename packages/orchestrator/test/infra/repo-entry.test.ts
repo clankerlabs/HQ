@@ -11,7 +11,7 @@ function config(body: string): string {
   const file = path.join(dir, "config.cjs");
   fs.writeFileSync(
     file,
-    `module.exports = { name: "x", stages: { staging: {} }, run: ${body} };\n`,
+    `exports.default = { name: "x", stages: { staging: {} }, run: ${body} };\n`,
   );
   return file;
 }
@@ -74,7 +74,7 @@ describe("a preview stage's resources", () => {
     const file = path.join(dir, "config.cjs");
     fs.writeFileSync(
       file,
-      `module.exports = { name: "x", stages: { staging: {}, production: {} }, preview: { pattern: "pr-{number}", ttl: "7d" }, run: (ctx) => ({ stage: ctx.stage, preview: ctx.preview, protect: ctx.protect }) };\n`,
+      `exports.default = { name: "x", stages: { staging: {}, production: {} }, preview: { pattern: "pr-{number}", ttl: "7d" }, run: (ctx) => ({ stage: ctx.stage, preview: ctx.preview, protect: ctx.protect }) };\n`,
     );
     return file;
   }

@@ -54,7 +54,7 @@ export function loadSpec(file: string): HostSpec {
 export const DEV_HOST_ID = "dev-host";
 /** `<app>/<id>` — the committed host's stack name in the orchestrator state: the app its own spec names. */
 export function devHostStack(): string {
-  return `${clankerlabsSpec().state.orchestrator?.app}/${DEV_HOST_ID}`;
+  return `${clankerlabsSpec().state.app}/${DEV_HOST_ID}`;
 }
 
 /** hosts/dev-host.yml — the committed clankerlabs host (gateway block, legacy names, orchestrator state and secrets). */

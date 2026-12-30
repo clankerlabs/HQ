@@ -311,7 +311,6 @@ export async function bootstrapVerb(ctx: VerbContext): Promise<number> {
         try {
           const spec = loadHostSpec(id, deps.root);
           const exported = await infraForHost(
-            spec,
             await openState(spec, deps),
           ).exportState();
           return Object.keys(rootOutputs(exported)).length > 0;

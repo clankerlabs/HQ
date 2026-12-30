@@ -1,3 +1,4 @@
+import { composeVolumes } from "./pod/build.js";
 import { usesPrivateNetwork } from "./providers/access/index.js";
 import type { ResolvedManifest } from "./schema/resolved.js";
 import type { HostSpec } from "./schema/host.js";
@@ -166,6 +167,7 @@ export function podMemberVolumes(
     `${service}-docker-data`,
     ...(manifest.services.redis ? [`${service}-redis-data`] : []),
     ...(manifest.services.s3 ? [`${service}-s3-data`] : []),
+    ...composeVolumes(manifest, `${service}-`),
   ];
 }
 
@@ -365,6 +367,7 @@ export function planContainer(
       ...VOLUME_KEYS,
       ...(manifest.services.redis ? ["redis-data"] : []),
       ...(manifest.services.s3 ? ["s3-data"] : []),
+      ...composeVolumes(manifest),
     ],
   };
   if (usesPrivateNetwork(host)) {
@@ -511,8 +514,8 @@ export interface PodPlan {
   selected: string;
   /** `pod.siblings`: every member's checkout mounted in every member at its `path` (one developer, one uid, one trust domain). */
   siblings: boolean;
-  /** `pod.sudo` resolved (default `none`): what a member's developer user may do as root. */
-  sudo: "full" | "narrow" | "none";
+  /** `pod.sudo` resolved (default `setup`): what may run as root in a member. */
+  sudo: "full" | "narrow" | "setup" | "none";
   /** `pod.tailnet` resolved (default `deny`): may a member's process open a NEW connection to the tailnet. */
   tailnet: "deny" | "allow";
   /** `pod.limits` resolved: the ceiling on each member (`pids` always, the others only when named). */
@@ -746,7 +749,7 @@ export function planPod(
     ...(hq ? { hq } : {}),
     selected,
     siblings: pod.siblings,
-    sudo: pod.sudo ?? "none",
+    sudo: pod.sudo ?? "setup",
     tailnet: pod.tailnet ?? "deny",
     limits: {
       pids: pod.limits?.pids ?? POD_DEFAULT_PIDS,

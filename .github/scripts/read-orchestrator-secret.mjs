@@ -2,7 +2,7 @@
 // Reads stored values out of the orchestrator's state bucket with nothing but the
 // state token -- the ONE bootstrap read a workflow needs before the engine is
 // on the runner (the engine repository is private, and the token that checks it
-// out is itself a stored value). Dependency-free: node:crypto, node:zlib, fetch.
+// out is itself a stored value). Dependency-free: node:crypto, fetch.
 //
 // usage: read-orchestrator-secret.mjs <app> <stage> <name>[,<name>...] --out <dir>
 //        read-orchestrator-secret.mjs <app> <stage> <name,...> --out <dir> --optional
@@ -14,10 +14,9 @@
 import { Buffer } from "node:buffer";
 import { createDecipheriv } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { gunzipSync } from "node:zlib";
 import { join } from "node:path";
 
-const BUCKET = "sst-state";
+const BUCKET = "hq-state";
 
 // The store keeps each engine name under `S` + the name, with `Q` written `QQ`
 // and any character that is not a letter or digit written `Q` + two hex digits
@@ -95,10 +94,7 @@ async function object(kind, of = stage, { missingOk = false } = {}) {
   });
   if (missingOk && response.status === 404) return null;
   if (!response.ok) fail(`${kind} for ${app}/${of}: HTTP ${response.status}`);
-  let bytes = Buffer.from(await response.arrayBuffer());
-  if (bytes.length > 2 && bytes[0] === 0x1f && bytes[1] === 0x8b)
-    bytes = gunzipSync(bytes);
-  return bytes;
+  return Buffer.from(await response.arrayBuffer());
 }
 
 // One sealed map: `secret/<app>/<of>`, opened with that stage's own key.
@@ -106,8 +102,7 @@ async function readSealed(of, { missingOk = false } = {}) {
   const passphrase = await object("passphrase", of, { missingOk });
   if (passphrase === null) return {};
   const key = Buffer.from(passphrase.toString("utf8").trim(), "base64");
-  if (![16, 24, 32].includes(key.length))
-    fail(`the key of ${app}/${of} is not an AES key`);
+  if (key.length !== 32) fail(`the key of ${app}/${of} is not a 32-byte key`);
   const sealed = await object("secret", of, { missingOk });
   if (sealed === null) return {};
   if (sealed.length < 12 + 16)
@@ -115,7 +110,7 @@ async function readSealed(of, { missingOk = false } = {}) {
   const nonce = sealed.subarray(0, 12);
   const tag = sealed.subarray(sealed.length - 16);
   const body = sealed.subarray(12, sealed.length - 16);
-  const decipher = createDecipheriv(`aes-${key.length * 8}-gcm`, key, nonce);
+  const decipher = createDecipheriv("aes-256-gcm", key, nonce);
   decipher.setAuthTag(tag);
   try {
     return JSON.parse(

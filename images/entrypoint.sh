@@ -509,9 +509,20 @@ prepare_caches() {
   [ "$n" -eq 0 ] || log "caches: $n package-manager cache volume(s) under /var/cache/hq"
 }
 
+# prepare_volumes -- a volume the dev-container file asks for arrives empty and root's: it is the developer's.
+prepare_volumes() {
+  local p
+  while IFS= read -r p; do
+    [ -d "$p" ] || continue
+    [ "$(stat -c %u "$p")" != 0 ] || chown "$CFG_REPO_USER:$CFG_REPO_USER" "$p" 2>/dev/null || true
+  done < <(jq -r '.container.volumes // [] | .[].target' "$FACTORY_MANIFEST")
+}
+
 # ── what the developer may do as root: FACTORY_SUDO ─────────────────────────
-# `none` (the DEFAULT, and what a missing or empty variable means, so a setting dropped on
-# its way here fails closed): no sudo rule at all for the developer and no `docker` group.
+# `none` (what a missing or empty variable means, so a setting dropped on its way here fails
+# closed): no sudo rule at all for the developer and no `docker` group. `setup` (what the engine
+# asks for by default) is the same, and the setup commands of the dev-container file may be root
+# (setup_identity).
 # `full`: the developer's user has passwordless `sudo` for everything, which is what a hook
 # that installs a package or a developer who wants a root shell expects, and only a pod
 # that asks for it by name has it. It also means a process running as the developer (a
@@ -560,8 +571,8 @@ factory_sudo_mode() {
   case "$v" in
     full) echo full ;;
     narrow) echo narrow ;;
-    ""|none) echo none ;;
-    *) warn "FACTORY_SUDO='$v' is not full, narrow or none; treating it as narrow"; echo narrow ;;
+    ""|none|setup) echo none ;; # setup: the setup commands alone (setup_identity)
+    *) warn "FACTORY_SUDO='$v' is not full, narrow, setup or none; treating it as narrow"; echo narrow ;;
   esac
 }
 
@@ -738,15 +749,84 @@ factory_hook_env_names() {
   jq -r '.hooks.env // [] | join(",")' "$FACTORY_MANIFEST" 2>/dev/null || true
 }
 
+# What every command of the developer's starts with. Its arguments: a file with an environment to read first (or
+# nothing), the env file, the folder, the command.
+FACTORY_USER_SHELL='
+    shellenv="$1"; envf="$2"; dir="$3"; shift 3
+    if [ -f "$shellenv" ]; then . "$shellenv"; fi
+    if [ -f "$envf" ]; then set -a; . "$envf"; set +a; fi
+    cd "$dir" && eval "$1"'
+
 as_user() {
   local names
   local -a keep=()
   names="$(factory_hook_env_names)"
   [ -z "$names" ] || keep=("--preserve-env=$names")
-  sudo "${keep[@]}" -u "$CFG_REPO_USER" -H bash -c '
-    envf="$1"; dir="$2"; shift 2
-    if [ -f "$envf" ]; then set -a; . "$envf"; set +a; fi
-    cd "$dir" && eval "$1"' _ "$CFG_ENV_PATH" "$CFG_REPO_DIR" "$@"
+  sudo "${keep[@]}" -u "$CFG_REPO_USER" -H bash -c "$FACTORY_USER_SHELL" _ "" "$CFG_ENV_PATH" "$CFG_REPO_DIR" "$@"
+}
+
+# What the image brings along (images built by `hq devcontainer build`): the entrypoints and commands of its
+# Features and of the image it was built from, as the standard's tools would run them, and whose image it is.
+FACTORY_IMAGE_RUNS="${FACTORY_IMAGE_RUNS:-/opt/factory/image-runs.json}"
+
+# ── the setup commands of the dev-container file, and root ──────────────────
+# An editor gives them `sudo`, or root itself where the file or its image is written for root, and installing a
+# package is what they do with it. FACTORY_SUDO=setup (what the engine asks for unless the fleet says otherwise)
+# gives them the same, and nobody else: a terminal and an agent are not started here.
+#
+#   root       the image's user is root (`hq devcontainer build` writes it down): they run as root, in the
+#              developer's home, and what they leave there and in the clone becomes the developer's;
+#   sudo       they run as the developer with the container's own capabilities in the ambient set, which
+#              factory-sudo turns into root for one command. Nothing is gained on the way, so `no-new-privileges`
+#              holds for the whole container, and the set ends with the process that has it;
+#   developer  they run as a terminal does: under narrow and none, and under full, where sudo works for everyone.
+setup_identity() {
+  local mode
+  mode="$(factory_setting FACTORY_SUDO)"
+  case "$mode" in
+    setup | full)
+      if [ -r "$FACTORY_IMAGE_RUNS" ] && jq -e '.root == true' "$FACTORY_IMAGE_RUNS" >/dev/null; then echo root
+      elif [ "$mode" = setup ]; then echo sudo
+      else echo developer; fi ;;
+    *) echo developer ;;
+  esac
+}
+
+# setup_prefix -- SETUP_PREFIX, what follows `sudo` to start a command as setup_identity says.
+setup_prefix() {
+  local held caps="" i
+  case "$1" in
+    root)
+      SETUP_PREFIX=(env "HOME=$CFG_HOME" GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory "GIT_CONFIG_VALUE_0=*") ;;
+    sudo)
+      held=$((16#$(sed -n 's/^CapPrm:[[:space:]]*//p' /proc/self/status)))
+      for ((i = 0; i < 63; i++)); do
+        [ $((held >> i & 1)) = 0 ] || caps="$caps,+cap_$i"
+      done
+      SETUP_PREFIX=(setpriv --reuid "$CFG_REPO_USER" --regid "$CFG_REPO_USER" --init-groups
+        --inh-caps "${caps#,}" --ambient-caps "${caps#,}"
+        env "HOME=$CFG_HOME" "USER=$CFG_REPO_USER" "LOGNAME=$CFG_REPO_USER") ;;
+    *) SETUP_PREFIX=(-u "$CFG_REPO_USER" -H) ;;
+  esac
+}
+
+# as_setup COMMAND -- a setup command, with what shell_env_of_setup read.
+as_setup() {
+  local names
+  local -a keep=()
+  names="$(factory_hook_env_names)"
+  [ -z "$names" ] || keep=("--preserve-env=$names")
+  sudo "${keep[@]}" "${SETUP_PREFIX[@]}" bash -c "$FACTORY_USER_SHELL" _ "$SETUP_SHELL_ENV" "$CFG_ENV_PATH" "$CFG_REPO_DIR" "$@"
+}
+
+# shell_env_of_setup -- SETUP_SHELL_ENV, a file with what a terminal in the clone has in its environment. An
+# image switches its languages on in the shell's own files (mise, rbenv, nvm in ~/.bashrc), so an editor reads
+# them before it runs a file's commands, and so does this. The shell's own output is dropped.
+shell_env_of_setup() {
+  SETUP_SHELL_ENV="$(mktemp)"
+  [ "$1" = root ] || chown "$CFG_REPO_USER" "$SETUP_SHELL_ENV"
+  (cd "$CFG_REPO_DIR" && sudo "${SETUP_PREFIX[@]}" timeout -k 5 30 bash -lic 'export -p > "$1"' _ "$SETUP_SHELL_ENV") </dev/null >/dev/null 2>&1 \
+    || warn "the developer's shell did not start in 30 seconds or failed: the hooks run without what it sets"
 }
 
 # ── sshd + authorized keys ────────────────────────────────────────
@@ -800,6 +880,14 @@ factory_sshd_pod_conf() {
   local hk="$FACTORY_POD_STATE_DIR/hostkeys"
   printf 'HostKey %s/ssh_host_ed25519_key\n' "$hk"
   printf 'HostKey %s/ssh_host_rsa_key\n' "$hk"
+}
+
+# ensure_own_hostkeys -- a standalone container's own host keys. An image built from a repository's own
+# dev-container file carries none (a key in an image is everybody's who can pull it): they are made at the
+# container's first boot, and those that exist stay. A pod member uses the pod's shared ones.
+ensure_own_hostkeys() {
+  [ "${CFG_POD_ROLE:-}" != "repo" ] || return 0
+  ssh-keygen -A >/dev/null || fatal "sshd's host keys could not be made in /etc/ssh"
 }
 
 write_sshd_pod_conf() {
@@ -2020,12 +2108,35 @@ factory_hook_field() {
   esac
 }
 
-# run_hooks LIST-EXPR -- runs every hook of `hooks.<list>` in order. A fatal
+# wait_compose_services -- the containers of the repository's own compose file start beside this one: its
+# commands (a migration, a seed) find them answering. Together they have COMPOSE_WAIT seconds; one that does not
+# answer is said, and the command that needs it says the rest.
+wait_compose_services() {
+  local name port end=$((SECONDS + ${COMPOSE_WAIT:-90}))
+  while IFS=$'\t' read -r name port; do
+    until (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; do
+      [ "$SECONDS" -lt "$end" ] || { warn "the service $name does not answer on $port yet"; break; }
+      sleep 1
+    done
+  done < <(jq -r '.services.compose // [] | .[] | select(.oneshot | not) | . as $s | .ports[] | [$s.name, (. | tostring)] | @tsv' "$FACTORY_MANIFEST")
+}
+
+run_image_entrypoints() {
+  [ -r "$FACTORY_IMAGE_RUNS" ] || return 0
+  local run
+  while IFS= read -r run; do
+    log "  image entrypoint: $run"
+    sh -c "$run" </dev/null || warn "the image's entrypoint '$run' failed (exit $?)"
+  done < <(jq -r '.entrypoints[]' "$FACTORY_IMAGE_RUNS")
+}
+
+# run_hooks LIST-EXPR [FILE] -- runs every hook of `hooks.<list>` in order. A fatal
 # hook that fails ends the provision (a silently half-provisioned
 # container is worse than a refused one); a non-fatal one warns and continues.
 run_hooks() {
-  local list="$1" n i hook run name fatal rc logf slug
-  n="$(jq -r "$list | length" "$FACTORY_MANIFEST")"
+  local list="$1" from="${2:-$FACTORY_MANIFEST}" n i hook run name fatal rc logf slug identity
+  [ -r "$from" ] || return 0
+  n="$(jq -r "$list | length" "$from")"
   [ "$n" -gt 0 ] || return 0
   log "running $n hook(s) from $list"
   if ! mkdir -p "$FACTORY_HOOKS_DIR" 2>/dev/null || [ ! -w "$FACTORY_HOOKS_DIR" ]; then
@@ -2036,21 +2147,24 @@ run_hooks() {
     FACTORY_HOOKS_DIR="$(mktemp -d)"
     FACTORY_HOOKS_REPORT="$FACTORY_HOOKS_DIR/hooks.tsv"
   fi
+  identity="$(setup_identity)"
+  setup_prefix "$identity"
+  shell_env_of_setup "$identity"
   for ((i = 0; i < n; i++)); do
-    hook="$(jq -c "$list[$i]" "$FACTORY_MANIFEST")"
+    hook="$(jq -c "$list[$i]" "$from")"
     run="$(factory_hook_field "$hook" run)"
     name="$(factory_hook_field "$hook" name)"
     fatal="$(factory_hook_field "$hook" fatal)"
     log "  hook: $name"
     # The hook's output still streams to the container log; the tail of it
     # is kept for the report when the hook fails.
-    slug="$(printf '%s' "${list#.hooks.}-$i" | tr -c 'A-Za-z0-9._-' '_')"
+    slug="$(printf '%s' "${2:+image-}${list#.hooks.}-$i" | tr -c 'A-Za-z0-9._-' '_')"
     logf="$FACTORY_HOOKS_DIR/$slug.log"
     # Inside `if`, so `set -e` does not end the script on a failing hook
     # before the status is read (pipefail makes the pipeline's status the
     # hook's; tee never fails on a writable /run).
     rc=0
-    if ! as_user "$run" 2>&1 | tee "$logf"; then rc="${PIPESTATUS[0]}"; fi
+    if ! as_setup "$run" 2>&1 | tee "$logf"; then rc="${PIPESTATUS[0]}"; fi
     if [ "$rc" -eq 0 ]; then
       rm -f "$logf"
       printf '%s\t%s\tok\t0\n' "${list#.hooks.}" "$name" >> "$FACTORY_HOOKS_REPORT"
@@ -2064,6 +2178,9 @@ run_hooks() {
       warn "hook '$name' failed (non-fatal, exit $rc; last $FACTORY_HOOK_LOG_LINES lines in $logf)"
     fi
   done
+  rm -f "$SETUP_SHELL_ENV"
+  # What root left behind is the developer's to change.
+  [ "$identity" != root ] || find "$CFG_HOME" "$CFG_REPO_DIR" -xdev -uid 0 -exec chown -h "$CFG_REPO_USER:$CFG_REPO_USER" {} + || true
 }
 
 # ── local Postgres (services.postgres) ───────────────────────────────────────
@@ -2988,7 +3105,9 @@ main() {
   fi
   ensure_repo_user
   prepare_caches
+  prepare_volumes
   write_ssh_keysource
+  ensure_own_hostkeys
   write_sshd_pod_conf
   prefetch_authorized_keys
   start_sshd
@@ -2999,6 +3118,8 @@ main() {
   clone_repo
   clone_workspaces
   setup_workspaces_root
+  run_image_entrypoints
+  run_hooks '.hooks.postClone' "$FACTORY_IMAGE_RUNS"
   run_hooks '.hooks.postClone'
   setup_postgres
   write_env_file
@@ -3012,6 +3133,8 @@ main() {
     fi
   fi
 
+  wait_compose_services
+  run_hooks '.hooks.provision' "$FACTORY_IMAGE_RUNS"
   run_hooks '.hooks.provision'
   setup_agents
   write_shell_config

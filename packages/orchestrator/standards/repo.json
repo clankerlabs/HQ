@@ -231,6 +231,11 @@
       "default": "",
       "why": "the GitHub environment the jobs that hold REPLICATOR_STATE_TOKEN run in (deploy, infra, drift, previews): keep the token as that environment's secret and limit the environment to the production branch, so no other branch can read it; empty: the token is a repository secret and any branch with write access can read it"
     },
+    "idToken": {
+      "type": "boolean",
+      "default": false,
+      "why": "whether the jobs that run a stage (deploy, infra, drift, previews) may ask GitHub for the run's own identity token: a Terraform folder signs in to its cloud with it (`identity` of terraform(ctx)) instead of a stored key"
+    },
     "hostApp": {
       "type": "string",
       "default": "",

@@ -3,18 +3,21 @@
 {
   /* the prebuilt image */
   "image": "ghcr.io/acme/hello:factory", // repo CI publishes it
-  "forwardPorts": [3000, 5432,],
+  "forwardPorts": [3000, 5432],
   "portsAttributes": {
-    "3000": { "label": "web", },
-    "5432": { "label": "db" }, // trailing comma before a comment, then }
+    "3000": { "label": "web" },
+    "5432": { "label": "db" } // trailing comma before a comment, then }
   },
-  "containerEnv": { "API_URL": "http://localhost:3000/v1", "NOTE": "a // slash and /* stars */ inside a string", },
+  "containerEnv": {
+    "API_URL": "http://localhost:3000/v1",
+    "NOTE": "a // slash and /* stars */ inside a string"
+  },
   "postCreateCommand": ["npm", "ci", "--no-audit", "a b"],
   "customizations": {
     "vscode": { "extensions": ["dbaeumer.vscode-eslint"] },
     "orchestrator": {
       "repo": { "name": "hello" },
-      "ports": { "web": { "public": true, }, },
-    },
-  },
+      "ports": { "web": { "public": true } }
+    }
+  }
 }

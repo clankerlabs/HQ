@@ -320,13 +320,11 @@ describe("through the engine", () => {
       awsSecretsManager: { region: "eu-west-1", prefix: "acme/hosts" },
     },
     state: {
-      provider: "orchestrator",
-      orchestrator: {
-        backend: "s3",
-        region: "eu-west-1",
-        app: "acme-hosts",
-        oidc: { roleArn: "arn:aws:iam::123456789012:role/orchestrator-state" },
-      },
+      backend: "s3",
+      bucket: "acme-state",
+      region: "eu-west-1",
+      app: "acme-hosts",
+      oidc: { roleArn: "arn:aws:iam::123456789012:role/orchestrator-state" },
     },
     machine: { provider: "existing" },
     runtime: "compose",

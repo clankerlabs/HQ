@@ -3,7 +3,7 @@ import { inboxKey } from "../src/host/inbox.machine.js";
 import { seal } from "../src/mail/crypto.js";
 import { expectTable } from "../src/machine/machine-test.js";
 import { fakeDeps } from "./helpers/fake-engine.js";
-import { fakeSecretStore } from "./helpers/fake-store.js";
+import { fakeSecretStore } from "./helpers/fake-infra.js";
 import { exampleHostSpec, TEST_SECRETS } from "./helpers/specs.js";
 
 const no = { refused: "no-transition" } as const;
@@ -61,7 +61,7 @@ describe("the inbox key machine", () => {
 function host() {
   const secrets: Record<string, string> = { ...TEST_SECRETS };
   const fake = fakeSecretStore(secrets);
-  const deps = { ...fakeDeps(), infraRun: fake.run, log: () => {} };
+  const deps = { ...fakeDeps(), infra: fake.io, log: () => {} };
   return { secrets, deps, spec: exampleHostSpec() };
 }
 

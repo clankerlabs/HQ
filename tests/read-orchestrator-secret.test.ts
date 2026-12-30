@@ -3,7 +3,6 @@ import { createCipheriv, randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { gzipSync } from "node:zlib";
 import { pathToFileURL } from "node:url";
 
 /**
@@ -79,28 +78,24 @@ beforeAll(() => {
     [stored("REDIS_URL")]: "redis://example",
     [stored("LOOKS_WRAPPED")]: wrap(LOOKS_WRAPPED),
   };
-  // The engine's home gzips what it writes; the passphrase is the key, base64.
+  // The passphrase is the key, base64.
   const files: Record<string, Buffer> = {
-    [`passphrase/${APP}/${STAGE}`]: gzipSync(
-      Buffer.from(key.toString("base64"), "utf8"),
-    ),
-    [`secret/${APP}/${STAGE}`]: gzipSync(sealedStore(values, key)),
+    [`passphrase/${APP}/${STAGE}`]: Buffer.from(key.toString("base64"), "utf8"),
+    [`secret/${APP}/${STAGE}`]: sealedStore(values, key),
     // An app with app-wide fallback values (`secrets set --all-stages`, kept
     // by the engine as stage `_fallback`, under its own key).
-    [`passphrase/app-fb/_fallback`]: gzipSync(
-      Buffer.from(fbKey.toString("base64"), "utf8"),
+    [`passphrase/app-fb/_fallback`]: Buffer.from(
+      fbKey.toString("base64"),
+      "utf8",
     ),
-    [`secret/app-fb/_fallback`]: gzipSync(
-      sealedStore(
-        { [stored("shared")]: "from-fallback", [stored("both")]: "loses" },
-        fbKey,
-      ),
+    [`secret/app-fb/_fallback`]: sealedStore(
+      { [stored("shared")]: "from-fallback", [stored("both")]: "loses" },
+      fbKey,
     ),
-    [`passphrase/app-fb/prod`]: gzipSync(
-      Buffer.from(key.toString("base64"), "utf8"),
-    ),
-    [`secret/app-fb/prod`]: gzipSync(
-      sealedStore({ [stored("both")]: "from-stage" }, key),
+    [`passphrase/app-fb/prod`]: Buffer.from(key.toString("base64"), "utf8"),
+    [`secret/app-fb/prod`]: sealedStore(
+      { [stored("both")]: "from-stage" },
+      key,
     ),
   };
   const preload = `
@@ -112,7 +107,7 @@ const files = ${JSON.stringify(
 globalThis.fetch = async (url, init) => {
   const auth = (init && init.headers && init.headers.authorization) || "";
   if (auth !== "Bearer ${TOKEN}") return new Response("nope", { status: 403 });
-  const marker = "/accounts/${ACCOUNT}/r2/buckets/sst-state/objects/";
+  const marker = "/accounts/${ACCOUNT}/r2/buckets/hq-state/objects/";
   const at = String(url).indexOf(marker);
   if (at < 0) return new Response("wrong url", { status: 404 });
   const file = files[String(url).slice(at + marker.length)];

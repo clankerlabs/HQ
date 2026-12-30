@@ -64,7 +64,7 @@ const issues = (image: Record<string, unknown>) =>
       ingress: { provider: "none" },
       access: { provider: "none" },
       secrets: { provider: "orchestrator" },
-      state: { provider: "orchestrator", orchestrator: { backend: "file" } },
+      state: { backend: "file" },
       image,
     }).error?.issues ?? []
   ).map((i) => `${i.path.join(".")}: ${i.message}`);
@@ -167,7 +167,6 @@ describe("image.baseRegistry", () => {
             refresh: async () => {},
             destroy: async () => ({ steps: [] }),
             outputs: async () => ({}),
-            hostConfig: async () => undefined,
             export: async () => ({ resources: [] }),
           };
         },
@@ -259,13 +258,13 @@ describe("image.signedBy", () => {
     ).toMatch(/^image\.signedBy: a GitHub repository and the branch/m);
     // A net image or a gateway image from a registry names its signer too: the replica's is never assumed.
     expect(
-      issues({ netImage: "registry.example/acme/factory-base:3" }).join("\n"),
+      issues({ netImage: "registry.example/acme/factory-base:4" }).join("\n"),
     ).toMatch(
-      /^image\.signedBy: `image\.netImage` names a registry image \(registry\.example\/acme\/factory-base:3\)/m,
+      /^image\.signedBy: `image\.netImage` names a registry image \(registry\.example\/acme\/factory-base:4\)/m,
     );
     expect(
       issues({
-        netImage: "registry.example/acme/factory-base:3",
+        netImage: "registry.example/acme/factory-base:4",
         signedBy: "acme/hq@main",
       }),
     ).toEqual([]);

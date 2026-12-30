@@ -2,11 +2,9 @@
 """The `mock-cloud` CI job's helper: seed, shim and inspect a MOCK AWS (moto).
 
 No account and no credential: the endpoint is the mock on this runner
-(AWS_ENDPOINT_URL, AWS_CA_BUNDLE). Three subcommands:
+(AWS_ENDPOINT_URL, AWS_CA_BUNDLE). Two subcommands:
 
   seed      create a hosted zone; print "<zone id> <an image parameter the mock holds> <an image id>"
-  nopolicy  delete the state buckets' policies (the mock evaluates the TLS-only
-            policy the state bootstrap writes as a denial; a real account does not)
   check     print what the mock holds and assert it: EXPECT=present | gone;
             SHAPE=custom for the owner's-own-DNS-module host (nothing declared for the host itself);
             RECORDS="a,b" asserts exactly those A record names (the per-developer program);
@@ -37,16 +35,6 @@ def seed():
         sys.exit("the mock holds no public image parameter")
     image = boto3.client("ec2", **KW).describe_images(Owners=["099720109477"])["Images"][0]["ImageId"]
     print(zone, params[0]["Name"], image)
-
-
-def nopolicy():
-    s3 = boto3.client("s3", **KW)
-    for b in s3.list_buckets()["Buckets"]:
-        try:
-            s3.delete_bucket_policy(Bucket=b["Name"])
-            print("policy removed:", b["Name"])
-        except Exception as e:  # noqa: BLE001 - a bucket without a policy is fine
-            print("no policy on", b["Name"], type(e).__name__)
 
 
 def check():
@@ -123,4 +111,4 @@ def check():
 
 
 if __name__ == "__main__":
-    {"seed": seed, "nopolicy": nopolicy, "check": check}[sys.argv[1]]()
+    {"seed": seed, "check": check}[sys.argv[1]]()

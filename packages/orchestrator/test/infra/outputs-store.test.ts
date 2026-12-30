@@ -1,5 +1,6 @@
+import { accountObjects } from "../../src/infra/state.js";
 import {
-  cloudflareOutputsStore,
+  outputsStore,
   parseStoredOutputs,
   type StoredOutputs,
 } from "../../src/infra/outputs-store.js";
@@ -13,6 +14,9 @@ const doc: StoredOutputs = {
   accountId: ACCOUNT,
   outputs: { publicUrl: "https://api.example.test" },
 };
+
+const store = (f: typeof fetch) =>
+  outputsStore(ACCOUNT, accountObjects(ACCOUNT, TOKEN, f));
 
 interface Call {
   url: string;
@@ -31,7 +35,9 @@ function fakeFetch(answer: (c: Call) => Response): {
       url,
       method: init.method ?? "GET",
       headers: (init.headers ?? {}) as Record<string, string>,
-      ...(typeof init.body === "string" ? { body: init.body } : {}),
+      ...(init.body
+        ? { body: Buffer.from(init.body as Uint8Array).toString() }
+        : {}),
     };
     calls.push(c);
     return answer(c);
@@ -39,18 +45,14 @@ function fakeFetch(answer: (c: Call) => Response): {
   return { fetch: f, calls };
 }
 
-describe("the Cloudflare outputs store", () => {
-  const base = `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/r2/buckets/sst-state/objects/orchestrator-outputs/api/staging`;
+describe("the outputs store over a state home", () => {
+  const base = `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/r2/buckets/hq-state/objects/orchestrator-outputs/api/staging`;
 
   it("writes one JSON object under orchestrator-outputs/<app>/<stage> with the state token", async () => {
     const { fetch, calls } = fakeFetch(
       () => new Response("{}", { status: 200 }),
     );
-    await cloudflareOutputsStore({
-      accountId: ACCOUNT,
-      token: TOKEN,
-      fetch,
-    }).put(doc);
+    await store(fetch).put(doc);
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({ url: base, method: "PUT" });
     expect(calls[0]!.headers.authorization).toBe(`Bearer ${TOKEN}`);
@@ -61,30 +63,14 @@ describe("the Cloudflare outputs store", () => {
     const hit = fakeFetch(
       () => new Response(JSON.stringify(doc), { status: 200 }),
     );
-    expect(
-      await cloudflareOutputsStore({
-        accountId: ACCOUNT,
-        token: TOKEN,
-        fetch: hit.fetch,
-      }).get("api", "staging"),
-    ).toEqual(doc);
+    expect(await store(hit.fetch).get("api", "staging")).toEqual(doc);
     const miss = fakeFetch(() => new Response("{}", { status: 404 }));
-    expect(
-      await cloudflareOutputsStore({
-        accountId: ACCOUNT,
-        token: TOKEN,
-        fetch: miss.fetch,
-      }).get("api", "staging"),
-    ).toBeUndefined();
+    expect(await store(miss.fetch).get("api", "staging")).toBeUndefined();
   });
 
   it("deletes idempotently", async () => {
     const gone = fakeFetch(() => new Response("{}", { status: 404 }));
-    await cloudflareOutputsStore({
-      accountId: ACCOUNT,
-      token: TOKEN,
-      fetch: gone.fetch,
-    }).delete("api", "staging");
+    await store(gone.fetch).delete("api", "staging");
     expect(gone.calls[0]).toMatchObject({ url: base, method: "DELETE" });
   });
 
@@ -98,14 +84,11 @@ describe("the Cloudflare outputs store", () => {
           { status: 403 },
         ),
     );
-    const store = cloudflareOutputsStore({
-      accountId: ACCOUNT,
-      token: TOKEN,
-      fetch,
-    });
-    const err = await store.put(doc).catch((e: Error) => e);
+    const err = await store(fetch)
+      .put(doc)
+      .catch((e: Error) => e);
     expect((err as Error).message).toMatch(
-      /publishing the outputs of api\/staging failed: Cloudflare answered HTTP 403 — Authentication error \(10000\)/,
+      /writing orchestrator-outputs\/api\/staging failed: Cloudflare answered HTTP 403 — Authentication error \(10000\)/,
     );
     expect((err as Error).message).not.toContain(TOKEN);
   });
@@ -115,13 +98,9 @@ describe("the Cloudflare outputs store", () => {
       () =>
         new Response(JSON.stringify({ ...doc, app: "other" }), { status: 200 }),
     );
-    await expect(
-      cloudflareOutputsStore({
-        accountId: ACCOUNT,
-        token: TOKEN,
-        fetch: wrong.fetch,
-      }).get("api", "staging"),
-    ).rejects.toThrow(/says it belongs to other\/staging/);
+    await expect(store(wrong.fetch).get("api", "staging")).rejects.toThrow(
+      /says it belongs to other\/staging/,
+    );
     expect(() => parseStoredOutputs("nope", "api", "staging")).toThrow(
       /not JSON/,
     );

@@ -671,8 +671,12 @@ describe("routes, net.env, Traefik and the card for an isolated member", () => {
     const plain = traefikJoinScript("dev-alice");
     expect(plain).not.toContain("dev-alice_egress");
     const both = traefikJoinScript("dev-alice", ["dev-alice_egress"]);
-    expect(both).toContain("docker network connect 'dev-alice-front'");
-    expect(both).toContain("docker network connect 'dev-alice_egress'");
+    expect(both).toContain(
+      "docker network connect --gw-priority -1 'dev-alice-front'",
+    );
+    expect(both).toContain(
+      "docker network connect --gw-priority -1 'dev-alice_egress'",
+    );
     expect(traefikLeaveScript("dev-alice", ["dev-alice_egress"])).toContain(
       "docker network disconnect -f 'dev-alice_egress'",
     );
@@ -779,7 +783,9 @@ describe("provisionPod / teardownPod with an isolated member", () => {
     expect(compose.services.hello!.network_mode).toBeUndefined();
     expect(compose.services.other!.network_mode).toBe("service:net");
     expect(compose.networks.egress).toMatchObject({ internal: true });
-    expect(script).toContain("docker network connect 'dev-alice_egress'");
+    expect(script).toContain(
+      "docker network connect --gw-priority -1 'dev-alice_egress'",
+    );
     const record = JSON.parse(
       heredocFile(
         script,
@@ -806,7 +812,9 @@ describe("provisionPod / teardownPod with an isolated member", () => {
     );
     const script = findScript(f, "pod-selected=");
     expect(script).not.toContain("FACTORY_POD_JUMP_TARGETS");
-    expect(script).not.toContain("docker network connect 'dev-alice_egress'");
+    expect(script).not.toContain(
+      "docker network connect --gw-priority -1 'dev-alice_egress'",
+    );
   });
 
   it("teardown disconnects Traefik from the egress network too, whatever the record says", async () => {

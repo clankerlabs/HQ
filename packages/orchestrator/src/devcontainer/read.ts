@@ -10,6 +10,8 @@ import {
 } from "../schema/customizations.js";
 import {
   ContainerConfigSchema,
+  RESERVED_ENV,
+  S3_PORT,
   type ContainerConfigInput,
 } from "../schema/container-config.js";
 import {
@@ -17,11 +19,18 @@ import {
   type HostRequirements,
 } from "../schema/host-requirements.js";
 import { SLUG_PATTERN } from "../schema/refs.js";
-import { memberName } from "../schema/fleet.js";
+import { DEFAULT_DEVCONTAINER_PATH, memberName } from "../schema/fleet.js";
+import {
+  readCompose,
+  type ComposeBuild,
+  type ComposeRead,
+  type RepoFiles,
+} from "./compose.js";
+import { readContainer } from "./container.js";
 import { engineRangeProblem } from "../engine-range.js";
 import type { ResolvedManifest } from "../schema/resolved.js";
 import { issuePath } from "../issues.js";
-import { parseJsonc } from "./jsonc.js";
+import { isRecord, parseJsonc } from "./jsonc.js";
 import { BASE_IMAGE_REF } from "../replica.js";
 import {
   featureFlags as engineFeatureFlags,
@@ -29,9 +38,17 @@ import {
   type FeatureName,
 } from "../features/catalog.js";
 import {
+  devImageRef,
+  imageBuildReasons,
+  readOrdinary,
+  type ImageBuild,
+  withService,
+} from "./ordinary.js";
+import {
   applyBestEffort,
   LIFECYCLE_FIELDS,
   LIFECYCLE_TO_HOOKS,
+  inBackground,
   lifecycleHooks,
   type HookInput,
   type LifecycleField,
@@ -56,6 +73,9 @@ import {
  *     `customizations.orchestrator.repo` is the fallback for a standalone
  *     `orchestrator validate`. The name defaults to the URL's last segment.
  *
+ * A file written for an editor is read as it is: `ordinary.ts` fills in what
+ * it leaves open and says whether its image is still to be built.
+ *
  * Errors are collected in order — refusals, the customizations block, the
  * mapping, then the normalized config refinements — and issue paths are
  * translated back into devcontainer.json terms (`env.static.X` →
@@ -68,7 +88,7 @@ const DEFAULT_HOSTNAMES = {
   port: "{port}-{user}-{repo}.{zone}",
 } as const;
 
-interface RepoIdentity {
+export interface RepoIdentity {
   name?: string | undefined;
   url?: string | undefined;
   defaultBranch?: string | undefined;
@@ -83,8 +103,16 @@ export interface ReadDevcontainerOptions {
   access?: z.input<typeof AccessSchema> | undefined;
   /** The fleet entry's identity; wins over `customizations.orchestrator.repo`. */
   repo?: RepoIdentity | undefined;
+  /** The host's `image.namespace`: where the image of a file that has to be built is found (`ordinary.ts`). */
+  imageNamespace?: string | undefined;
+  /** For a sandbox (runtime/in-place): it runs on the machine itself, so the file's image and its compose file are not used. */
+  noImage?: boolean | undefined;
   /** Leave the declared engine range unchecked (`doctor` reports it as a finding of its own). */
   skipEngineRange?: boolean | undefined;
+  /** Where the file is in its repository; its compose files are named from there. Default: the standard's place. */
+  path?: string | undefined;
+  /** The compose files it names, by their path in the repository (`compose.ts`); absent = they are not read here. */
+  files?: RepoFiles | undefined;
   /** The environment the range check reads `ORCHESTRATOR_ENGINE_VERSION` from. Default: the process's. */
   env?: NodeJS.ProcessEnv | undefined;
 }
@@ -95,11 +123,16 @@ interface DevcontainerRead {
   warnings: string[];
   /** The spec's `hostRequirements`, for `validate` to check against the host. */
   hostRequirements?: HostRequirements | undefined;
+  builds?: ImageBuild | undefined;
+  /** The images of its compose file's other services that are built here too. */
+  beside: ComposeBuild[];
 }
 
 export type ReadDevcontainerResult =
   | DevcontainerRead
   | { ok: false; errors: string[]; warnings: string[] };
+
+const runOf = (h: HookInput): string => (typeof h === "string" ? h : h.run);
 
 /** Does this path name a dev-container config file? */
 export function isDevcontainerPath(filePath: string): boolean {
@@ -166,7 +199,28 @@ export function readDevcontainer(
     ...(translated.hostRequirements
       ? { hostRequirements: translated.hostRequirements }
       : {}),
+    ...(translated.builds ? { builds: translated.builds } : {}),
+    beside: translated.beside ?? [],
   };
+}
+
+/**
+ * The ports with a compose file beside the dev container: those the compose file publishes for it when the file
+ * itself forwards none, and `db:5432` is the service's own (`compose.ts` read it), not one of the container's.
+ */
+function withComposePorts(
+  raw: Record<string, unknown>,
+  compose: ComposeRead,
+): Record<string, unknown> {
+  const names = new Set(compose.services.map((s) => s.name));
+  const forwarded = Array.isArray(raw.forwardPorts)
+    ? raw.forwardPorts.filter(
+        (p) => typeof p !== "string" || !names.has(p.split(":")[0]!),
+      )
+    : [];
+  const ports = forwarded.length ? forwarded : compose.ports;
+  const { forwardPorts: _, ...rest } = raw;
+  return ports.length ? { ...rest, forwardPorts: ports } : rest;
 }
 
 // ── the mapping table ───────────────────────────────────────────────────────
@@ -176,19 +230,21 @@ interface TranslatedDevcontainer {
   errors: string[];
   warnings: string[];
   hostRequirements?: HostRequirements | undefined;
+  builds?: ImageBuild | undefined;
+  beside?: ComposeBuild[] | undefined;
 }
 
 function devcontainerToManifestInput(
-  raw: Record<string, unknown>,
+  written: Record<string, unknown>,
   opts: ReadDevcontainerOptions,
 ): TranslatedDevcontainer {
-  const refusals = devcontainerRefusals(raw);
+  const refusals = devcontainerRefusals(written);
   const errors = [...refusals.errors];
   const warnings = [...refusals.warnings];
 
   // ── customizations.orchestrator ──────────────────────────────────────────
   let cn: HqCustomizations = {};
-  const customizations = raw.customizations as
+  const customizations = written.customizations as
     | Record<string, unknown>
     | undefined;
   const picked = pickCustomizations(customizations);
@@ -240,6 +296,48 @@ function devcontainerToManifestInput(
     );
   const defaultBranch = opts.repo?.defaultBranch ?? cn.repo?.defaultBranch;
 
+  // ── the compose file's other services ──────────────────────────────────
+  const devRef = (service?: string): string =>
+    withService(
+      cn.image?.publish ??
+        devImageRef({
+          name: name ?? "repo",
+          url,
+          namespace: opts.imageNamespace,
+        }),
+      service,
+    );
+  const compose =
+    written.dockerComposeFile !== undefined && opts.files && !opts.noImage
+      ? readCompose(written, {
+          file: opts.path ?? DEFAULT_DEVCONTAINER_PATH,
+          files: opts.files,
+          project: name ?? "repo",
+          imageFor: devRef,
+        })
+      : undefined;
+  if (compose) {
+    errors.push(...compose.errors);
+    warnings.push(...compose.warnings);
+  } else if (written.dockerComposeFile !== undefined && opts.noImage)
+    warnings.push(
+      "`dockerComposeFile`: the containers it describes run in a pod, not here",
+    );
+
+  const reasons = opts.noImage ? [] : imageBuildReasons(written);
+
+  // ── what an ordinary file leaves open ──────────────────────────────────
+  const ordinary = readOrdinary(
+    compose ? withComposePorts(written, compose) : written,
+    {
+      name: name ?? "repo",
+      home: `/home/${REPO_USER}`,
+      built: reasons.length > 0,
+    },
+  );
+  const { raw } = ordinary;
+  warnings.push(...ordinary.warnings);
+
   // ── host ───────────────────────────────────────────────────────────────
   if (!opts.hostRef)
     errors.push(
@@ -247,10 +345,16 @@ function devcontainerToManifestInput(
     );
 
   // ── image ──────────────────────────────────────────────────────────────
-  const image = raw.image;
+  const builds = reasons.length
+    ? {
+        reasons,
+        ref: devRef(),
+      }
+    : undefined;
+  const image = opts.noImage ? DEFAULT_BASE_IMAGE : (builds?.ref ?? raw.image);
   if (typeof image !== "string" || image.trim() === "")
     errors.push(
-      "`image` is required: a prebuilt image the repo's own CI publishes (`build` is refused — images are prebuilt)",
+      "the file names no container: it needs an `image`, a `build` or a `dockerComposeFile`",
     );
 
   // ── features → the switches the engine reads ───────────────────────────
@@ -304,10 +408,6 @@ function devcontainerToManifestInput(
   const attrs =
     (raw.portsAttributes as Record<string, { label?: string }> | undefined) ??
     {};
-  if (forwardPorts.length === 0)
-    errors.push(
-      "`forwardPorts` must list at least one port (with its `portsAttributes[<port>].label`): the default port is what `hostnames.default` serves",
-    );
   const labels = new Map<string, number>();
   for (const port of forwardPorts) {
     const label = attrs[String(port)]?.label;
@@ -326,9 +426,13 @@ function devcontainerToManifestInput(
   const anyDefault = Object.values(cn.ports ?? {}).some((p) => p.default);
   const ports: NonNullable<ContainerConfigInput["ports"]> = forwardPorts.map(
     (port, i) => {
-      const label = attrs[String(port)]?.label ?? `port-${port}`;
+      const label = attrs[String(port)]!.label!;
       const c = cn.ports?.[label] ?? {};
-      const entry: (typeof ports)[number] = { port, name: label };
+      const entry: (typeof ports)[number] = {
+        port,
+        name: label,
+        ...(raw.assumed === true ? { assumed: true } : {}),
+      };
       if (c.public !== undefined) entry.public = c.public;
       if (c.default !== undefined) entry.default = c.default;
       else if (!anyDefault && i === 0) entry.default = true;
@@ -346,20 +450,41 @@ function devcontainerToManifestInput(
     },
   );
 
-  // ── env: containerEnv ∪ remoteEnv → env.static ─────────────────────────
-  const stat: Record<string, string> = {};
-  for (const block of ["containerEnv", "remoteEnv"] as const) {
-    const env = (raw[block] as Record<string, string> | undefined) ?? {};
-    for (const [k, v] of Object.entries(env)) {
-      if (k in stat) {
-        errors.push(
-          `\`${k}\` is in both \`containerEnv\` and \`remoteEnv\` — one value per name (the env file is sourced by every shell, so the two blocks are one set here)`,
-        );
-        continue;
-      }
-      stat[k] = v;
-    }
-  }
+  // ── the container's own volumes, limits and options ────────────────────
+  const folder =
+    typeof raw.workspaceFolder === "string"
+      ? raw.workspaceFolder
+      : `/home/${REPO_USER}/${name}`;
+  const own = opts.noImage
+    ? undefined
+    : readContainer(raw, compose?.own, {
+        folder,
+        home: `/home/${REPO_USER}`,
+      });
+  warnings.push(...(own?.warnings ?? []));
+
+  // ── env: containerEnv (`readOrdinary` joined `remoteEnv` to it) → env.static
+  const stat = {
+    ...compose?.env,
+    ...own?.env,
+    ...(raw.containerEnv as Record<string, string> | undefined),
+  };
+
+  // ── the secrets it recommends: each reaches the container when the host's store holds it ──
+  const placed = new Set([
+    ...Object.keys(stat),
+    ...Object.keys(cn.env?.templated ?? {}),
+    ...(cn.env?.secrets ?? []),
+    ...(cn.env?.optionalSecrets ?? []),
+    ...(cn.env?.minted ?? []),
+    ...RESERVED_ENV,
+  ]);
+  const optionalSecrets = [
+    ...(cn.env?.optionalSecrets ?? []),
+    ...Object.keys(isRecord(raw.secrets) ? raw.secrets : {}).filter(
+      (n) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(n) && !placed.has(n),
+    ),
+  ];
 
   // ── lifecycle commands → hooks ─────────────────────────────────────────
   const lists = {} as Record<LifecycleField, LifecycleHooks>;
@@ -368,16 +493,34 @@ function devcontainerToManifestInput(
     errors.push(...lists[field].errors);
   }
   errors.push(...applyBestEffort(cn.lifecycle?.bestEffort ?? [], lists));
-  if (raw.postStartCommand !== undefined) {
-    if (cn.procfile !== undefined)
+  // With no Procfile it runs at every start, after the others. In the background: a dev server is
+  // what it often is, and one that never returns must not hold the container's start.
+  const starts: HookInput[] = [];
+  for (const field of ["postStartCommand", "postAttachCommand"] as const) {
+    if (raw[field] === undefined) continue;
+    if (cn.procfile !== undefined) {
       warnings.push(
-        `\`postStartCommand\` is ignored: \`customizations.${CUSTOMIZATIONS_KEY}.procfile\` (${cn.procfile}) is what \`factory-start\` runs`,
+        `\`${field}\` is ignored: \`customizations.${CUSTOMIZATIONS_KEY}.procfile\` (${cn.procfile}) is what \`factory-start\` runs`,
       );
-    else
-      errors.push(
-        `\`postStartCommand\` has no place in the resolved contract: what starts at boot is the Procfile \`factory-start\` runs — put the command in a Procfile and name it under \`customizations.${CUSTOMIZATIONS_KEY}.procfile\``,
-      );
+      continue;
+    }
+    const start = lifecycleHooks(field, raw[field]);
+    errors.push(...start.errors);
+    starts.push(...start.hooks.map((h) => inBackground(h, field)));
   }
+  // It prepares the machine of whoever opens the file, often by writing a file the others read: here it does
+  // that in the clone, first, and one that finds nothing of that machine's is said and passed over.
+  const first = lifecycleHooks("initializeCommand", raw.initializeCommand);
+  errors.push(...first.errors);
+  const initialize = first.hooks.map((h): HookInput => {
+    const { run, name } =
+      typeof h === "string" ? { run: h, name: undefined } : h;
+    return {
+      name: name ? `initializeCommand: ${name}` : "initializeCommand",
+      run,
+      fatal: false,
+    };
+  });
 
   // ── hostRequirements (checked against the host by validate) ────────────
   let hostRequirements: HostRequirements | undefined;
@@ -386,6 +529,23 @@ function devcontainerToManifestInput(
     if (shape.length) errors.push(...shape);
     else hostRequirements = raw.hostRequirements as HostRequirements;
   }
+
+  // One network: a service of the compose file and a built-in one cannot both have a port.
+  const builtIn: [number, string][] = [
+    ...(cn.services?.postgres
+      ? [[cn.services.postgres.port ?? 5432, "postgres"] as [number, string]]
+      : []),
+    ...(cn.services?.redis
+      ? [6379, 8079].map((p): [number, string] => [p, "redis"])
+      : []),
+    ...(cn.services?.s3 ? [[S3_PORT, "s3"] as [number, string]] : []),
+  ];
+  for (const s of compose?.services ?? [])
+    for (const [port, service] of builtIn)
+      if (s.ports.includes(port))
+        errors.push(
+          `the compose file's service \`${s.name}\` and \`customizations.${CUSTOMIZATIONS_KEY}.services.${service}\` both listen on ${port}: leave one of them out`,
+        );
 
   if (errors.length) return { errors, warnings };
 
@@ -397,10 +557,7 @@ function devcontainerToManifestInput(
       name: name!,
       ...(url !== undefined ? { url } : {}),
       ...(defaultBranch !== undefined ? { defaultBranch } : {}),
-      path:
-        typeof raw.workspaceFolder === "string"
-          ? raw.workspaceFolder
-          : `/home/${REPO_USER}/${name}`,
+      path: folder,
       user: REPO_USER,
     },
     host: { ref: opts.hostRef! },
@@ -424,6 +581,7 @@ function devcontainerToManifestInput(
     },
     ports,
     services: {
+      ...(compose?.services.length ? { compose: compose.services } : {}),
       ...(cn.services?.postgres ? { postgres: cn.services.postgres } : {}),
       ...(cn.services?.redis ? { redis: cn.services.redis } : {}),
       ...(cn.services?.s3 ? { s3: cn.services.s3 } : {}),
@@ -441,16 +599,24 @@ function devcontainerToManifestInput(
       static: stat,
       ...(cn.env?.templated ? { templated: cn.env.templated } : {}),
       ...(cn.env?.secrets ? { secrets: cn.env.secrets } : {}),
-      ...(cn.env?.optionalSecrets
-        ? { optionalSecrets: cn.env.optionalSecrets }
-        : {}),
+      ...(optionalSecrets.length ? { optionalSecrets } : {}),
       ...(cn.env?.minted ? { minted: cn.env.minted } : {}),
       ...(cn.env?.computed ? { computed: cn.env.computed } : {}),
       ...(cn.env?.git ? { git: cn.env.git } : {}),
     },
     hooks: {
-      [LIFECYCLE_TO_HOOKS.onCreateCommand]: hooks("onCreateCommand"),
-      [LIFECYCLE_TO_HOOKS.postCreateCommand]: hooks("postCreateCommand"),
+      [LIFECYCLE_TO_HOOKS.onCreateCommand]: [
+        ...initialize,
+        ...hooks("onCreateCommand"),
+      ],
+      // The standard's order: the content first, once at a creation as at every sync.
+      [LIFECYCLE_TO_HOOKS.postCreateCommand]: [
+        ...hooks("updateContentCommand").filter(
+          (h) => !hooks("postCreateCommand").some((p) => runOf(p) === runOf(h)),
+        ),
+        ...hooks("postCreateCommand"),
+        ...starts,
+      ],
       [LIFECYCLE_TO_HOOKS.updateContentCommand]: hooks("updateContentCommand"),
       ...(cn.hooks?.env ? { env: cn.hooks.env } : {}),
     },
@@ -460,9 +626,17 @@ function devcontainerToManifestInput(
     ...(cn.sync ? { sync: cn.sync } : {}),
     ...(cn.teardown ? { teardown: cn.teardown } : {}),
     ...(cn.egress ? { egress: cn.egress } : {}),
+    ...(own && Object.keys(own.extras).length ? { container: own.extras } : {}),
     ...(cn.cache ? { cache: cn.cache } : {}),
   };
-  return { input, errors, warnings, hostRequirements };
+  return {
+    input,
+    errors,
+    warnings,
+    hostRequirements,
+    builds,
+    beside: compose?.builds,
+  };
 }
 
 /**

@@ -272,10 +272,7 @@ const specInput = (gateway: Record<string, unknown> | undefined) => ({
   dns: { provider: "manual", zones: ["localhost"] },
   access: { provider: "none" },
   secrets: { provider: "orchestrator" },
-  state: {
-    provider: "orchestrator",
-    orchestrator: { backend: "file", app: "local-host" },
-  },
+  state: { backend: "file", app: "local-host" },
   image: { namespace: "localhost/hq" },
   ...(gateway ? { gateway } : {}),
 });

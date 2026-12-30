@@ -49,22 +49,32 @@ export interface PolicyViolation {
   detail?: string;
 }
 
-/** The resource types behind each `protectedKinds` word. */
+/** The resource types behind each `protectedKinds` word: a component's (`cloudflare:index/r2Bucket:R2Bucket`) and a Terraform folder's (`aws_s3_bucket`). */
 const KIND_TYPES: Readonly<
   Record<NonNullable<FleetPolicy["protectedKinds"]>[number], RegExp>
 > = {
-  bucket: /R2Bucket/,
-  database: /(RedisDatabase|neon:|Database|NeonProject)/,
-  dns: /DnsRecord/,
-  site: /(PagesProject|PagesDomain)/,
-  secrets: /SecretsStore/,
-  server: /hcloud:index\/(server|firewall|sshKey):/i,
+  bucket: /R2Bucket|_(bucket|storage_account|storage_container)$/,
+  database:
+    /RedisDatabase|neon:|Database|NeonProject|(^|_)(db|rds|sql|mssql|mysql|postgresql|database|dynamodb|redis|elasticache|docdb|neptune|spanner|bigtable|bigquery|redshift|cosmosdb|mongodbatlas|opensearch|elasticsearch|neon|planetscale)_/,
+  dns: /DnsRecord|_dns_|_(record|record_set|zone)$/,
+  site: /PagesProject|PagesDomain|_pages_(project|domain)$/,
+  secrets:
+    /SecretsStore|_secret(s|_version|manager_secret)?$|_kms_(crypto_)?key$|_key_vault/,
+  server:
+    /hcloud:index\/(server|firewall|sshKey):|(?<!_(db|sql|database|cluster|redis))_(instance|server|droplet|virtual_machine|firewall|ssh_key)$/i,
 };
+/** A disk or a file system a Terraform folder holds: data, and no word of `protectedKinds`. */
+const DISK_TYPES = /_(volume|disk|file_system|filesystem|file_share)$/;
 
 const DESTRUCTIVE = new Set(["delete", "replace", "delete-replaced"]);
-const DATA_TYPES =
-  /(R2Bucket|RedisDatabase|PagesProject|PagesDomain|neon:|Database|Project|SecretsStore)/;
-const DNS_TYPE = /DnsRecord/;
+const DATA_TYPES = [
+  KIND_TYPES.bucket,
+  KIND_TYPES.database,
+  KIND_TYPES.site,
+  KIND_TYPES.secrets,
+  DISK_TYPES,
+  /Project/,
+];
 const DURABLE_WORKER_TYPE = /WorkersScript/;
 
 export function checkPolicy(
@@ -92,15 +102,15 @@ export function checkPolicy(
       v("protected-kind", `${kind} resources are protected by policy`);
       continue;
     }
-    if (allowed.has(name)) continue;
+    if (allowed.has(name) || e.expected) continue;
     if (
       DURABLE_WORKER_TYPE.test(e.type) &&
       name.endsWith(DURABLE_SCRIPT_SUFFIX)
     )
       v("durable-object");
     else if (ctx.protect) v("protected-stage");
-    else if (DNS_TYPE.test(e.type)) v("dns");
-    else if (DATA_TYPES.test(e.type)) v("data-loss");
+    else if (KIND_TYPES.dns.test(e.type)) v("dns");
+    else if (DATA_TYPES.some((t) => t.test(e.type))) v("data-loss");
   }
   return out;
 }

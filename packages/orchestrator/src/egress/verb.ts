@@ -58,7 +58,7 @@ export async function egressHostsVerb(ctx: VerbContext): Promise<number> {
     dockerfiles: readDockerfiles(spec),
     repositories: fleet?.repositories,
     discovers: fleet?.discovers,
-    plugins: readProviderPlugins(spec),
+    plugins: readProviderPlugins(),
   });
   if (flags.json === true)
     io.out(JSON.stringify({ host: spec.id, hosts }, null, 2));

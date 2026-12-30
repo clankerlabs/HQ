@@ -619,7 +619,7 @@ describe("hq host move: a move is between two machines", () => {
       dns: { provider: "manual", zones: ["localhost"] },
       access: { provider: "none" },
       secrets: { provider: "orchestrator" },
-      state: { provider: "orchestrator", orchestrator: { backend: "file" } },
+      state: { backend: "file" },
     });
 
   it("refuses two hosts that are both this machine: they are one Docker daemon", () => {
@@ -665,7 +665,7 @@ describe("hq host move: a gateway on a tailnet is left behind", () => {
       dns: { provider: "manual", zones: ["localhost"] },
       access: { provider: "none" },
       secrets: { provider: "orchestrator" },
-      state: { provider: "orchestrator", orchestrator: { backend: "file" } },
+      state: { backend: "file" },
       gateway: {
         host: `${id}-gateway.tail1234.ts.net`,
         imageTag: "v1.0.0",

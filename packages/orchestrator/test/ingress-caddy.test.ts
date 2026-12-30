@@ -15,7 +15,6 @@ import { renderConverge } from "../src/host/converge.js";
 import { readHostFiles } from "../src/host/files.js";
 import { renderGatewayRoute } from "../src/host/gateway.js";
 import { CADDY_IMAGE, CADDY_IMAGE_PINNED } from "../src/host/layout.js";
-import { hostProviderKeys } from "../src/providers/packages.js";
 import { HostSpecSchema, type HostSpec } from "../src/schema/host.js";
 import { run } from "../src/cli.js";
 import {
@@ -152,7 +151,6 @@ describe("the caddy-direct ingress: provider", () => {
     expect(p.preflightSecrets(caddy)).toEqual([]);
     expect(p.programEnv(caddy, () => undefined)).toEqual({});
     expect(p.publishesNames).toBe(true);
-    expect(hostProviderKeys(caddy)).toEqual(["hcloud"]);
     expect(() => p.checkConverge(caddy, undefined)).not.toThrow();
     expect(() => p.checkConverge(caddy, "tok")).toThrow(
       "ingress is caddy-direct",

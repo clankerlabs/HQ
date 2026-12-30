@@ -40,10 +40,9 @@ describe("machineProvider", () => {
     expect(machineProvider(local).onThisMachine).toBe(true);
   });
 
-  it("the capability flags of every provider agree: a machine handed over or whose firewall the engine owns is one it creates", () => {
+  it("the capability flags of every provider agree: a machine whose firewall the engine owns is one it creates", () => {
     for (const spec of [hetzner, own]) {
       const p = machineProvider(spec);
-      if (p.handedOver) expect(p.createsServer).toBe(true);
       if (p.ownsFirewall) expect(p.createsServer).toBe(true);
       if (p.onThisMachine) expect(p.ownsMachine).toBe(false);
     }
@@ -88,7 +87,7 @@ describe("machineProvider", () => {
       ingress: { provider: "none" },
       access: { provider: "none" },
       secrets: { provider: "orchestrator" },
-      state: { provider: "orchestrator", orchestrator: { backend: "file" } },
+      state: { backend: "file" },
     };
     const docker = HostSpecSchema.parse(base as never);
     const podman = HostSpecSchema.parse({

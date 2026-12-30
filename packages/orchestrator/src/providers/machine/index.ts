@@ -6,10 +6,25 @@ import { HETZNER_SERVER_TYPES } from "./hetzner-sizes.js";
 import type { HostCapacity } from "./capacity.js";
 
 export type { HostCapacity, ServerSize } from "./capacity.js";
-import { AWS_PROVIDER_KEY, AWS_SSH_USER, declareAwsHost } from "./aws.js";
+import { AWS_SSH_USER, declareAwsHost } from "./aws.js";
 import { awsPower } from "./aws-power.js";
 import type { ServerPower } from "./power.js";
-import { declareExecHost } from "./exec.js";
+import {
+  declareHandedOverHost,
+  execAcquire,
+  execDoctor,
+  execList,
+  execRelease,
+  execResolve,
+} from "./exec.js";
+import type { HandOver } from "./hand-over.js";
+import {
+  terraformAcquire,
+  terraformDoctor,
+  terraformList,
+  terraformRelease,
+  terraformResolve,
+} from "../terraform.js";
 import { assertRuntimeBuilt } from "../../runtime/index.js";
 import { declareExistingHost, EXISTING_HOST_BOOTSTRAP } from "./existing.js";
 import {
@@ -33,6 +48,7 @@ const SERVER_HOST_DIR = "/opt/factory";
  *
  * `existing` is two objects: a machine the engine does not create is the
  * one it runs on (`transport.provider: local`) or a server it logs in to (`ssh`), and what the engine may do to it differs.
+ * `terraform` is two for the same reason: a folder the engine applies, or one it only reads.
  */
 export interface MachineProvider {
   readonly id: HostSpec["machine"]["provider"];
@@ -40,7 +56,7 @@ export interface MachineProvider {
   declare(ctx: ProviderContext): { serverIp: pulumi.Output<string> };
   /** The server's address when the SPEC states it (a machine the owner runs); otherwise the stack's `serverIp` output. */
   staticAddress(spec: HostSpec): string | undefined;
-  /** What the provider's cloud API authenticates with, as environment for the infrastructure binary. */
+  /** What the provider's cloud API authenticates with, as environment for the Pulumi CLI. */
   credentialEnv(
     spec: HostSpec,
     get: (ref: string) => string | undefined,
@@ -63,16 +79,15 @@ export interface MachineProvider {
   /** A script to run ahead of the converge body when no cloud-init ran on the host (the owner's own machine), else undefined. */
   firstBootScript(spec: HostSpec): string | undefined;
   /**
-   * A program of the owner's hands the machine over (`exec`): the engine asks it for the machine and its address
-   * before every verb that reaches the machine, `host up` makes it, `host down` gives it back.
+   * Something of the owner's hands the machine over (a program, `exec`; a Terraform folder, `terraform`): the
+   * engine asks it for the machine and its address before every verb that reaches the machine. Absent where the
+   * engine's own stack, or the spec, says where the machine is.
    */
-  readonly handedOver: boolean;
-  /** The engine creates this machine (or a program hands it over, `exec`), so it mints the root keypair for it; false: the owner supplies the key already on their machine. */
+  readonly handOver?: HandOver;
+  /** The engine creates this machine (or has a program or a Terraform folder make it), so it mints the root keypair for it; false: the owner supplies the key already on their machine. */
   readonly createsServer: boolean;
   /** The engine owns this host's cloud firewall: it can say whether 22 still answers, and applies a closed firewall in two steps for a first join. */
   readonly ownsFirewall: boolean;
-  /** The infrastructure provider packages the program initialises for this host (keys of `providerPins`). */
-  providerKeys(spec: HostSpec): string[];
   /** What the size the spec names can hold, when this provider knows it (a spec's own `machine.capacity` wins: schema/host-requirements.ts). */
   capacity(spec: HostSpec): HostCapacity | undefined;
   /** What to say when the capacity is unknown, if this provider has something more useful than the general hint. */
@@ -127,7 +142,6 @@ const hetzner: MachineProvider = {
   ownsMachine: true,
   hostDir: () => SERVER_HOST_DIR,
   webBind: () => undefined,
-  providerKeys: () => ["hcloud"],
   capacity: (spec) => {
     const type = spec.machine.hetzner?.serverType;
     const size = type ? HETZNER_SERVER_TYPES[type] : undefined;
@@ -139,7 +153,6 @@ const hetzner: MachineProvider = {
       : undefined,
   firstBootScript: () => undefined,
   createsServer: true,
-  handedOver: false,
   ownsFirewall: true,
   preflightSecrets: (spec) => [
     {
@@ -184,12 +197,10 @@ const aws: MachineProvider = {
   ownsMachine: true,
   hostDir: () => SERVER_HOST_DIR,
   webBind: () => undefined,
-  providerKeys: () => [AWS_PROVIDER_KEY],
   capacity: () => undefined,
   capacityHint: () => undefined,
   firstBootScript: () => undefined,
   createsServer: true,
-  handedOver: false,
   ownsFirewall: true,
   preflightSecrets: (spec) => {
     const c = spec.machine.aws?.credentialsFrom;
@@ -229,12 +240,10 @@ const existingServer: MachineProvider = {
   ownsMachine: true,
   hostDir: () => SERVER_HOST_DIR,
   webBind: () => undefined,
-  providerKeys: () => [],
   capacity: () => undefined,
   capacityHint: () => undefined,
   firstBootScript: () => EXISTING_HOST_BOOTSTRAP,
   createsServer: false,
-  handedOver: false,
   ownsFirewall: false,
   preflightSecrets: () => [],
   billing: () => NOTHING_BILLED,
@@ -249,19 +258,35 @@ const existingServer: MachineProvider = {
 const exec: MachineProvider = {
   onThisMachine: false,
   id: "exec",
-  declare: (ctx) => declareExecHost(ctx),
+  declare: (ctx) => declareHandedOverHost(ctx),
   staticAddress: () => undefined,
   credentialEnv: () => ({}),
   sshUser: (spec) => spec.transport.ssh?.user ?? "root",
   ownsMachine: true,
   hostDir: () => SERVER_HOST_DIR,
   webBind: () => undefined,
-  providerKeys: () => [],
   firstBootScript: () => EXISTING_HOST_BOOTSTRAP,
   capacity: () => undefined,
   capacityHint: () => undefined,
   createsServer: true,
-  handedOver: true,
+  handOver: {
+    holder: "the program behind machine.exec",
+    whenNone: "`host up` makes it",
+    doctor: execDoctor,
+    acquire: execAcquire,
+    resolve: (ctx) => execResolve(ctx),
+    list: execList,
+    release: execRelease,
+    withoutEnv: (spec) => ({
+      ...spec,
+      machine: {
+        ...spec.machine,
+        ...(spec.machine.exec
+          ? { exec: { ...spec.machine.exec, env: {} } }
+          : {}),
+      },
+    }),
+  },
   ownsFirewall: false,
   preflightSecrets: (spec) =>
     Object.entries(spec.machine.exec?.env ?? {}).map(([name, ref]) => ({
@@ -275,6 +300,61 @@ const exec: MachineProvider = {
   }),
 };
 
+/** What both Terraform machines share (providers/terraform.ts): an address from the folder's state, no resource of the engine's. */
+const terraformFolder = {
+  onThisMachine: false,
+  id: "terraform",
+  declare: (ctx) => declareHandedOverHost(ctx),
+  staticAddress: () => undefined,
+  credentialEnv: () => ({}),
+  sshUser: (spec) => spec.transport.ssh?.user ?? "root",
+  ownsMachine: true,
+  hostDir: () => SERVER_HOST_DIR,
+  webBind: () => undefined,
+  firstBootScript: () => EXISTING_HOST_BOOTSTRAP,
+  capacity: () => undefined,
+  capacityHint: () => undefined,
+  ownsFirewall: false,
+  preflightSecrets: () => [],
+  billing: () => ({
+    kind: "unknown",
+    reason:
+      "the Terraform folder (`machine.terraform.folder`) chooses the machine itself, so the engine cannot name what is billed",
+  }),
+} satisfies Omit<MachineProvider, "createsServer">;
+
+const terraformHandOver: Omit<HandOver, "whenNone"> = {
+  holder: "the Terraform folder of machine.terraform.folder",
+  doctor: terraformDoctor,
+  acquire: terraformAcquire,
+  resolve: terraformResolve,
+  list: terraformList,
+  release: terraformRelease,
+  withoutEnv: (spec) => ({
+    ...spec,
+    terraform: Object.fromEntries(
+      Object.entries(spec.terraform).map(([n, f]) => [n, { ...f, env: {} }]),
+    ),
+  }),
+};
+
+/** `machine.provider: terraform` with `apply: true`: `host up` applies the folder, with a key pair HQ mints, and `host down` destroys it. */
+const terraformApplied: MachineProvider = {
+  ...terraformFolder,
+  createsServer: true,
+  handOver: { ...terraformHandOver, whenNone: "`host up` makes it" },
+};
+
+/** `machine.provider: terraform` as it is by default: HQ reads the address and otherwise treats the server as one the owner already runs. */
+const terraformRead: MachineProvider = {
+  ...terraformFolder,
+  createsServer: false,
+  handOver: {
+    ...terraformHandOver,
+    whenNone: "run `terraform apply` in it first",
+  },
+};
+
 /** `machine.provider: existing` over `transport.provider: local` — the machine the engine runs on (providers/machine/this-machine.ts). */
 const thisMachine: MachineProvider = {
   onThisMachine: true,
@@ -286,19 +366,17 @@ const thisMachine: MachineProvider = {
   ownsMachine: false,
   hostDir: (spec) => localHostDir(spec),
   webBind: (spec) => `${LOCAL_ADDRESS}:${spec.transport.local?.port ?? 80}`,
-  providerKeys: () => [],
   capacity: () => localCapacity(),
   capacityHint: () => undefined,
   firstBootScript: (spec) => localHostCheck(spec.containerEngine),
   createsServer: false,
-  handedOver: false,
   ownsFirewall: false,
   preflightSecrets: () => [],
   billing: () => NOTHING_BILLED,
 };
 
 const SERVERS: Record<
-  Exclude<HostSpec["machine"]["provider"], "existing">,
+  Exclude<HostSpec["machine"]["provider"], "existing" | "terraform">,
   MachineProvider
 > = {
   hetzner,
@@ -309,6 +387,8 @@ const SERVERS: Record<
 export function machineProvider(spec: HostSpec): MachineProvider {
   assertRuntimeBuilt(spec);
   const id = spec.machine.provider;
+  if (id === "terraform")
+    return spec.machine.terraform?.apply ? terraformApplied : terraformRead;
   if (id !== "existing") return SERVERS[id];
   const transport = spec.transport.provider;
   switch (transport) {

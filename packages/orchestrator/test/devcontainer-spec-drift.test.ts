@@ -15,70 +15,59 @@ const byKind = (kind: string) =>
     .sort();
 
 describe("Dev Containers spec fields (schema/customizations.ts SPEC_FIELDS)", () => {
-  it("accepts exactly these (each is mapped by devcontainer/read.ts)", () => {
+  it("maps exactly these (devcontainer/ordinary.ts, devcontainer/read.ts)", () => {
     expect(byKind("accept")).toEqual([
+      "appPort",
+      "build",
+      "capAdd",
       "containerEnv",
       "containerUser",
+      "context",
       "customizations",
+      "dockerComposeFile",
+      "dockerFile",
       "features",
       "forwardPorts",
       "hostRequirements",
       "image",
-      "onCreateCommand",
-      "portsAttributes",
-      "postCreateCommand",
-      "postStartCommand",
-      "remoteEnv",
-      "remoteUser",
-      "updateContentCommand",
-      "workspaceFolder",
-    ]);
-  });
-
-  it("ignores exactly these (editor/tool concerns, dropped silently)", () => {
-    expect(byKind("ignore")).toEqual([
-      "$schema",
-      "name",
-      "otherPortsAttributes",
-      "overrideFeatureInstallOrder",
-      "updateRemoteUserUID",
-    ]);
-  });
-
-  it("warns on exactly these (dropped, but said so)", () => {
-    expect(byKind("warn")).toEqual(["postAttachCommand"]);
-  });
-
-  it("refuses exactly these (container-runtime knobs the prebuilt image owns, build-time fields, compose/secrets forms), each with a reason a person can act on", () => {
-    expect(byKind("refuse")).toEqual([
-      "appPort",
-      "build",
-      "capAdd",
-      "dockerComposeFile",
-      "init",
       "initializeCommand",
       "mounts",
-      "overrideCommand",
+      "onCreateCommand",
+      "portsAttributes",
+      "postAttachCommand",
+      "postCreateCommand",
+      "postStartCommand",
       "privileged",
+      "remoteEnv",
+      "remoteUser",
       "runArgs",
       "runServices",
       "secrets",
       "securityOpt",
       "service",
+      "updateContentCommand",
+      "workspaceFolder",
+    ]);
+  });
+
+  it("drops exactly these in silence: they mean nothing to a pod", () => {
+    expect(byKind("ignore")).toEqual([
+      "$schema",
+      "init",
+      "name",
+      "otherPortsAttributes",
+      "overrideCommand",
+      "overrideFeatureInstallOrder",
       "shutdownAction",
+      "updateRemoteUserUID",
       "userEnvProbe",
       "waitFor",
       "workspaceMount",
     ]);
-    for (const [k, d] of Object.entries(SPEC_FIELDS))
-      if (d.kind === "refuse") {
-        expect(d.reason.length).toBeGreaterThan(20);
-        expect(d.reason).toContain(k);
-      }
   });
 
-  it("every field is in exactly one list (no fifth disposition)", () => {
-    const all = ["accept", "ignore", "warn", "refuse"].flatMap(byKind);
+  it("knows no other kind: none is refused", () => {
+    const all = ["accept", "ignore"].flatMap(byKind);
     expect(all.sort()).toEqual(Object.keys(SPEC_FIELDS).sort());
   });
 });

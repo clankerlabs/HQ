@@ -20,6 +20,9 @@ hq try down --yes            # removes the container with its files, and stops t
 hq try docker/getting-started-app --setup "npm install" --run "SQLITE_DB_LOCATION=/tmp/todo.db node src/index.js" --serves 3000
 ```
 
+A repository with a dev-container file of its own needs no flag: its image is built and its commands run as the file
+says.
+
 Every flag is in [`try`](cli.md#try). It is experimental, and [Known limits](known-limits.md#a-host-on-this-machine) says what a
 host on this machine does not do.
 
@@ -98,12 +101,12 @@ Every shape that signs people in needs a GitHub account: the sign-in is a GitHub
 creates with a single approval in a browser on any device, so it asks you for no key. What
 differs is where the machine runs and what you create to reach it:
 
-| Shape                                   | Accounts besides GitHub                                                            | Credentials you create                                                                                                   | What it gives you                                                                                                                                                                                                                                                           |
-| --------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **This machine** (`--profile docker`)   | None, and no server: the computer you run `hq` on, Linux with the container engine | None for one container of a public repository; with the sign-in, the GitHub App's one approval                           | Names under `localhost` that only this machine reaches, and the images built on it. **Experimental:** one container of a public repository, with no sign-in, is what has run ([`hq try`](#see-it-work-first) does it in one command, [below](#on-this-machine) is by hand). |
-| **Reference** (`--profile hetzner`)     | A cloud server host, a DNS and edge account (one zone), a private network          | Three tokens: the server host's, the edge account's (tunnel, DNS and storage scopes), the private network's OAuth client | No public port; an ssh and mosh address for every pod over your private network; the state in a bucket your CI can open. **The one that has run live: start here.**                                                                                                         |
-| **Your own server** (`--profile ssh`)   | None: any Ubuntu 24.04 VM, on any cloud or in a rack                               | No API token: an ssh key pair, and one wildcard DNS record you write at any DNS host                                     | Web names behind the sign-in and the app, with the host's own certificates. Pods answer on the web; ssh to a pod over a public address is not built yet. Rehearsed from end to end on a virtual machine; no real sign-in yet.                                               |
-| **One cloud account** (`--profile aws`) | One account with the instance, address, DNS zone and state                         | One set of credentials for it                                                                                            | The same web names, with the engine creating the server. Tested under mocks.                                                                                                                                                                                                |
+| Shape                                   | Accounts besides GitHub                                                                                                              | Credentials you create                                                                                                   | What it gives you                                                                                                                                                                                                                                                           |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **This machine** (`--profile docker`)   | None, and no server: the computer you run `hq` on, Linux with the container engine                                                   | None for one container of a public repository; with the sign-in, the GitHub App's one approval                           | Names under `localhost` that only this machine reaches, and the images built on it. **Experimental:** one container of a public repository, with no sign-in, is what has run ([`hq try`](#see-it-work-first) does it in one command, [below](#on-this-machine) is by hand). |
+| **Reference** (`--profile hetzner`)     | A cloud server host, a DNS and edge account (one zone), a private network                                                            | Three tokens: the server host's, the edge account's (tunnel, DNS and storage scopes), the private network's OAuth client | No public port; an ssh and mosh address for every pod over your private network; the state in a bucket your CI can open. **The one that has run live: start here.**                                                                                                         |
+| **Your own server** (`--profile ssh`)   | None: any Ubuntu 24.04 VM, on any cloud or in a rack, or one your [Terraform folder](hosts.md#a-server-from-your-terraform) declares | No API token: an ssh key pair, and one wildcard DNS record you write at any DNS host                                     | Web names behind the sign-in and the app, with the host's own certificates. Pods answer on the web; ssh to a pod over a public address is not built yet. Rehearsed from end to end on a virtual machine; no real sign-in yet.                                               |
+| **One cloud account** (`--profile aws`) | One account with the instance, address, DNS zone and state                                                                           | One set of credentials for it                                                                                            | The same web names, with the engine creating the server. Tested under mocks.                                                                                                                                                                                                |
 
 There is no provider for every cloud: a virtual machine on any other cloud is a
 server you already run, so it is the `ssh` profile. Whichever you pick, `hq init host
@@ -146,7 +149,7 @@ hq container shell --host local --user <your login> --repo ../<repo>/.devcontain
 ```
 
 Without `--gateway` the host file has no sign-in, so nobody signs in and the container clones only a public
-repository. The dev-container file names the image `host images` builds, `localhost/hq/factory-base:3`, and under
+repository. The dev-container file names the image `host images` builds, `localhost/hq/factory-base:4`, and under
 `customizations.orchestrator.repo` the repository's `url` (and its `defaultBranch` when that is not `main`). The
 container clones that branch and runs what its `Procfile.dev` lists, and the default port's health path must answer
 HTTP 200, or the provision fails. When the branch has no `Procfile.dev`, the dev-container file writes one into the
@@ -171,7 +174,7 @@ block is published at
 
 ```jsonc
 {
-  "image": "ghcr.io/acme/hello:dev", // prebuilt by your own CI
+  "image": "ghcr.io/acme/factory-base:4", // your HQ's own image
   "forwardPorts": [3000],
   "portsAttributes": { "3000": { "label": "web" } },
   "postCreateCommand": "pnpm install --frozen-lockfile",
@@ -191,7 +194,9 @@ block is published at
 }
 ```
 
-`image` is required and prebuilt: a server never builds it.
+`image` is prebuilt: a server never builds it. A repository that has a dev-container file for an editor already, with
+its own Dockerfile or image, keeps it: [`hq devcontainer build`](devcontainer.md#the-image-of-a-file-written-for-an-editor)
+makes the image a pod runs.
 `forwardPorts` plus a `label` name the ports; the block says which are
 public, how they are probed, which built-in services to start and which
 secrets to deliver **by name**.
@@ -252,11 +257,8 @@ access:
 secrets:
   provider: orchestrator # your host's own encrypted store, kept beside its state
 state:
-  provider: orchestrator
-  orchestrator: {
-      accountId: "0123456789abcdef0123456789abcdef",
-      app: acme-host,
-    } # your account id at the edge provider
+  accountId: "0123456789abcdef0123456789abcdef" # your account id at the edge provider
+  app: acme-host
 image:
   namespace: ghcr.io/acme # where your HQ's Images workflow pushes (below)
   signedBy: acme/hq@main # your HQ: the repository and branch whose Images workflow signs them (below)
@@ -355,7 +357,7 @@ them in your own registry. A host that comes up before they exist has nothing to
 2. Run the **Images** workflow once, from the default branch. It checks the engine out at that commit, builds both
    images for linux/amd64 and linux/arm64 (each on a runner of its own architecture, `ubuntu-24.04` and
    `ubuntu-24.04-arm`) and pushes them to `ghcr.io/<owner of the HQ>` with the workflow's own token, so there is no
-   secret to add. Each image is one multi-arch image under the exact tag of the release (`v3.0.0`), signed keyless
+   secret to add. Each image is one multi-arch image under the exact tag of the release (`v4.0.0`), signed keyless
    with cosign by the workflow's own identity, and `factory-base` also gets the tag of its major version (`3`), which moves to each new release.
 3. Name the same namespace in the host spec (`image.namespace`, above), and the repository and branch whose workflow signs
    the images (`image.signedBy`): the host runs an image only with that signature.
@@ -365,7 +367,7 @@ them in your own registry. A host that comes up before they exist has nothing to
    (`image.pull.tokenFrom`, a token with `read:packages`; `hq init host --private-images` adds the block). Making a
    package public is your decision, in the package's own settings.
 4. For a repository that builds its own container `FROM` the base image, name the same namespace there
-   (`FROM ghcr.io/acme/factory-base:3`); `hq init devcontainer --image-namespace ghcr.io/acme` writes the
+   (`FROM ghcr.io/acme/factory-base:4`); `hq init devcontainer --image-namespace ghcr.io/acme` writes the
    `image` of a dev-container file that uses the base image as it is.
 
 Later releases are one commit: `hq fleet bump` moves the pin, the same workflow runs on that push and pushes the
@@ -635,11 +637,11 @@ secrets:
 Which ones is the host spec's decision. The workflow's secrets are all
 optional, and a missing one is reported by name.
 
-| `state.provider` / `secrets.provider` | CI secrets you hold                                  | Where the values live                                                              |
-| ------------------------------------- | ---------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `orchestrator` / `orchestrator`       | **`REPLICATOR_STATE_TOKEN`** — one                   | Encrypted in your own account, beside the host's state; the token opens that store |
-| any / `factory-secrets`               | `FACTORY_SECRETS`, ONE JSON object of `name → value` | The JSON secret itself, in your repository settings                                |
-| any / `aws-secrets-manager`           | none of its own: the runner's AWS credentials        | One secret per name in your own account, read with the role the runner assumes     |
+| `secrets.provider`    | CI secrets you hold                                  | Where the values live                                                              |
+| --------------------- | ---------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `orchestrator`        | **`REPLICATOR_STATE_TOKEN`** — one                   | Encrypted in your own account, beside the host's state; the token opens that store |
+| `factory-secrets`     | `FACTORY_SECRETS`, ONE JSON object of `name → value` | The JSON secret itself, in your repository settings                                |
+| `aws-secrets-manager` | none of its own: the runner's AWS credentials        | One secret per name in your own account, read with the role the runner assumes     |
 
 `REPLICATOR_STATE_TOKEN` is an API token for the account that holds your state,
 scoped to it. `hq secrets set NAME` (value on stdin) writes a value into

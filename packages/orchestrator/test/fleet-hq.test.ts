@@ -1315,11 +1315,11 @@ maybe("validate --siblings", () => {
     // What is on disk is what is checked: an edit that is not committed, let alone pushed.
     fs.writeFileSync(
       path.join(tmp, "web", ".devcontainer", "devcontainer.json"),
-      '{ "image": "acme/web" }',
+      '{ "name": "web" }',
     );
     const edited = await validate(file, "--siblings");
     expect(edited.code).toBe(1);
-    expect(edited.err).toContain("`forwardPorts` must list at least one port");
+    expect(edited.err).toContain("the file names no container");
   });
 
   it("an entry that is not checked out is an error that names the place and the verb that fetches it; nothing is fetched", async () => {

@@ -21,7 +21,7 @@ import {
 import { RUNTIME_PROBE } from "../../src/container/verify.js";
 import { crossCheck } from "../../src/validate.js";
 import { fakeFetch, type Call, type Route } from "../helpers/fake-fetch.js";
-import { fakeSecretStore } from "../helpers/fake-store.js";
+import { fakeSecretStore } from "../helpers/fake-infra.js";
 import { fakeGithub, type FakeRepo } from "../helpers/fake-github.js";
 import { loadSpec, REPO_ROOT, TEST_SECRETS } from "../helpers/specs.js";
 import {
@@ -409,7 +409,6 @@ export async function containerFake(opts: FakeOptions = {}): Promise<Fake> {
     up: async () => outputs,
     destroy: async () => ({ steps: [] }),
     outputs: async () => outputs,
-    hostConfig: async () => input.spec.id,
     export: async () => ({ resources: [] }),
   };
 
@@ -426,7 +425,7 @@ export async function containerFake(opts: FakeOptions = {}): Promise<Fake> {
     // Deterministic, and a LEAK CANARY: it must appear in the two 0600 files
     // and nowhere else (never in the compose YAML, never in a log line).
     mintToken: () => "redis-rest-LEAK-CANARY-token",
-    infraRun: fakeSecretStore({ ...CONTAINER_SECRETS }).run,
+    infra: fakeSecretStore({ ...CONTAINER_SECRETS }).io,
     fetch: ff.fetch,
     ssh: {
       run: async (target, script) => {

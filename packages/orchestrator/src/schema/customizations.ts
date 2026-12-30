@@ -161,6 +161,9 @@ export const HqCustomizationsSchema = z
         base: ImageRef.optional().describe(
           `The factory base image \`image\` was built FROM (default \`${BASE_IMAGE_REF}\`). Informational: \`image\` is what runs.`,
         ),
+        publish: ImageRef.optional().describe(
+          "The name `hq devcontainer build` publishes this file's image under, and the pod runs. Default: `<image.namespace>/dev-<repo>:latest` on a host that builds its own images, else `ghcr.io/<owner>/<repo>-dev:latest`. Naming one also says that the image is to be built, for a file whose `image` is a public one.",
+        ),
         pull: ImagePull.optional().describe(IMAGE_PULL_DESCRIPTION),
       })
       .strict()
@@ -235,7 +238,7 @@ export const HqCustomizationsSchema = z
       .strict()
       .optional(),
     procfile: RelativePath.optional().describe(
-      "Procfile whose entries become tmux windows (`factory-start`). Default `Procfile.dev`.",
+      "Procfile whose entries become tmux windows (`factory-start`). `Procfile.dev` when it is left out and the repository has one.",
     ),
     agents: Agents.optional(),
     coordination: Coordination.optional().describe(COORDINATION_DESCRIPTION),
@@ -279,38 +282,33 @@ export const CUSTOMIZATIONS_REFUSED: Readonly<Record<string, string>> = {
   "repo.path":
     "`customizations.orchestrator.repo.path` is refused: it is the spec's `workspaceFolder`",
   "repo.user":
-    "`customizations.orchestrator.repo.user` is refused: it is the spec's `remoteUser` (which must be `developer`)",
+    "`customizations.orchestrator.repo.user` is refused: the user of a pod is always `developer` (`hq devcontainer build` renames the image's own)",
 };
 
-/** A top-level devcontainer.json field the factory cannot honour, and why. */
 /**
  * Every top-level field of the Dev Containers spec, with what the reader
- * does with it. `accept` fields are mapped (`devcontainer/read.ts`);
- * `ignore` fields are editor concerns and are dropped silently; `warn`
- * fields are dropped with a warning (a command nobody will run should not
- * vanish quietly); `refuse` fields fail validation with the reason.
- * Anything NOT in this table is unknown — the spec evolves — and warns.
+ * does with it. `accept` fields are mapped (`devcontainer/ordinary.ts`,
+ * `devcontainer/read.ts`); `ignore` fields mean nothing to a pod and are
+ * dropped silently. None is refused: a file
+ * written for an editor is read as it is. Anything NOT in this table is
+ * unknown — the spec evolves — and warns.
  */
-export type SpecFieldDisposition =
-  | { kind: "accept" }
-  | { kind: "ignore" }
-  | { kind: "warn"; reason: string }
-  | { kind: "refuse"; reason: string };
+export type SpecFieldDisposition = { kind: "accept" } | { kind: "ignore" };
 
 const accept: SpecFieldDisposition = { kind: "accept" };
 const ignore: SpecFieldDisposition = { kind: "ignore" };
-const refuse = (reason: string): SpecFieldDisposition => ({
-  kind: "refuse",
-  reason,
-});
 
 export const SPEC_FIELDS: Readonly<Record<string, SpecFieldDisposition>> = {
   // ── accepted (mapped by the reader) ─────────────────────────────────────
-  $schema: ignore,
-  name: ignore,
   image: accept,
+  build: accept,
+  dockerFile: accept,
+  context: accept,
+  dockerComposeFile: accept,
+  service: accept,
   features: accept,
   forwardPorts: accept,
+  appPort: accept,
   portsAttributes: accept,
   onCreateCommand: accept,
   postCreateCommand: accept,
@@ -323,107 +321,43 @@ export const SPEC_FIELDS: Readonly<Record<string, SpecFieldDisposition>> = {
   workspaceFolder: accept,
   hostRequirements: accept,
   customizations: accept,
-  // ── ignored (editor concerns) ───────────────────────────────────────────
+  // ── ignored (an editor's concerns, or what a pod does anyway) ────────────
+  $schema: ignore,
+  name: ignore,
   otherPortsAttributes: ignore,
   updateRemoteUserUID: ignore,
+  // The image build reads it from the file itself.
   overrideFeatureInstallOrder: ignore,
-  postAttachCommand: {
-    kind: "warn",
-    reason:
-      "`postAttachCommand` is ignored: nothing attaches to an orchestrator-managed container (ssh in and run it, or move it to `postStartCommand`)",
-  },
-  // ── refused (the factory owns the runtime) ──────────────────────────────
-  build: refuse(
-    "`build` is refused: images are prebuilt by the repo's own CI — point `image` at your registry (building on the orchestrator host is a future feature with its own security review)",
-  ),
-  mounts: refuse(
-    "`mounts` is refused: the factory owns the volume layout (the five named volumes are the compose contract), and a bind mount would bypass it",
-  ),
-  workspaceMount: refuse(
-    "`workspaceMount` is refused: the clone lives on the `repo-data` volume at `workspaceFolder`; there is no other mount",
-  ),
-  runArgs: refuse(
-    "`runArgs` is refused: the container is started from the generated compose file, not `docker run`, so there is nowhere raw arguments could go",
-  ),
-  privileged: refuse(
-    "`privileged` is refused: containers run under runc (or sysbox for inner Docker) with `NET_ADMIN` only; inner Docker is the `docker-in-docker` feature, not privilege",
-  ),
-  capAdd: refuse(
-    "`capAdd` is refused: the generated compose adds exactly `NET_ADMIN` (tailscaled); any other capability is a host-security decision the host owner makes",
-  ),
-  securityOpt: refuse(
-    "`securityOpt` is refused: security options are the host owner's; the compose contract sets none",
-  ),
-  init: refuse(
-    "`init` is refused: the image's entrypoint is PID 1 by design — it supervises sshd, tailscaled, Postgres and tmux",
-  ),
-  overrideCommand: refuse(
-    "`overrideCommand` is refused: the entrypoint must run — it is what clones, provisions and starts the Procfile",
-  ),
-  dockerComposeFile: refuse(
-    "`dockerComposeFile` is refused: the factory GENERATES the compose file; a repo-supplied one would bypass the volume, network and route contract",
-  ),
-  service: refuse(
-    "`service` is refused: it names a service in a repo-supplied compose file, and the factory generates its own (`app`)",
-  ),
-  runServices: refuse(
-    "`runServices` is refused: it names services in a repo-supplied compose file, and the factory generates its own",
-  ),
-  appPort: refuse(
-    "`appPort` is refused: ports are published through Traefik routes, never host-mapped — use `forwardPorts` + `portsAttributes[<port>].label`",
-  ),
-  shutdownAction: refuse(
-    "`shutdownAction` is refused: a container's lifetime is the factory's (`teardown` / `purge`), not the editor session's",
-  ),
-  userEnvProbe: refuse(
-    "`userEnvProbe` is refused: every process sources the env file (`env.file`); there is no login-shell probe",
-  ),
-  waitFor: refuse(
-    "`waitFor` is refused: hooks run in order and a failing fatal hook ends the provision; there is nothing to wait for",
-  ),
-  initializeCommand: refuse(
-    "`initializeCommand` is refused: it runs on the machine of whoever opens the container, before the container exists, and nobody opens a pod from their own machine",
-  ),
-  secrets: refuse(
-    "`secrets` is refused: secrets are delivered by NAME from the host's provider — list them under `customizations.orchestrator.env.secrets`",
-  ),
+  // PID 1 is the image's entrypoint, which reaps.
+  init: ignore,
+  overrideCommand: ignore,
+  shutdownAction: ignore,
+  // The hooks always get what the user's login shell sets (the default of the standard).
+  userEnvProbe: ignore,
+  waitFor: ignore,
+  // The clone is on a volume of its own at `workspaceFolder`.
+  workspaceMount: ignore,
+  runServices: accept,
+  initializeCommand: accept,
+  postAttachCommand: accept,
+  secrets: accept,
+  // What of these a pod has and what it does not: `devcontainer/container.ts` says it, value by value.
+  mounts: accept,
+  runArgs: accept,
+  privileged: accept,
+  capAdd: accept,
+  securityOpt: accept,
 };
-
-/** The spec's variable forms in `containerEnv`/`remoteEnv` that have no meaning here. */
-const LOCAL_ENV_VARIABLE = /\$\{localEnv:[^}]*\}/;
-const CONTAINER_ENV_VARIABLE = /\$\{containerEnv:[^}]*\}/;
-
-function envVariableRefusal(
-  block: "containerEnv" | "remoteEnv",
-  name: string,
-  value: string,
-): string | undefined {
-  if (LOCAL_ENV_VARIABLE.test(value))
-    return `\`${block}.${name}\` uses \`\${localEnv:…}\`: nobody opens a pod from their own machine, so there is no environment to read — write the value, or deliver it by name through \`customizations.orchestrator.env.secrets\``;
-  if (CONTAINER_ENV_VARIABLE.test(value))
-    return `\`${block}.${name}\` uses \`\${containerEnv:…}\`: that is an editor-side expansion; every shell sources the env file, so write \`$NAME\` in the command that needs it`;
-  return undefined;
-}
-
-const REMOTE_USER_REFUSAL = (field: string, value: unknown) =>
-  `\`${field}\` must be absent or \`developer\` (got \`${String(value)}\`): the base image's user is fixed, and the volume layout (\`ssh-keys\` at \`/home/developer/.ssh\`) is keyed on it`;
 
 const WORKSPACE_FOLDER_REFUSAL = (value: unknown) =>
   `\`workspaceFolder\` must be an absolute path inside the container (got \`${String(value)}\`); default \`/home/developer/<repo>\``;
-
-const FORWARD_PORT_REFUSAL = (entry: unknown) =>
-  `\`forwardPorts\` entry \`${String(entry)}\` is refused: entries must be port numbers — the \`host:port\` form names a compose service, and the factory runs none`;
-
-const PORT_LABEL_REFUSAL = (port: number) =>
-  `port ${port} has no \`portsAttributes["${port}"].label\`: the label names the port in routes, \`{port:NAME}\` templates and \`customizations.orchestrator.ports\``;
 
 const PORTS_ARRAY_REFUSAL =
   "`customizations.orchestrator.ports` is refused as an array: ports are the spec's `forwardPorts` + `portsAttributes[<port>].label`; here `ports` is keyed by label";
 
 /**
- * The refusals that need nothing but the raw document: the top-level table,
- * the feature allow-list, env variable forms, the user, the folder, the
- * shape of `forwardPorts`, and the misplaced keys inside our block. Pure,
+ * The refusals that need nothing but the raw document: the shape of
+ * `features` and of the env blocks, the folder, and the misplaced keys inside our block. Pure,
  * so `test/customizations.test.ts` can pin every fixture without the reader.
  * Returns `{ errors, warnings }`; `hostRequirements` is checked by the
  * reader once it holds the host spec (`schema/host-requirements.ts`).
@@ -436,15 +370,9 @@ export function devcontainerRefusals(raw: Record<string, unknown>): {
   const warnings: string[] = [];
   const unknown: string[] = [];
 
-  for (const [key, value] of Object.entries(raw)) {
+  for (const key of Object.keys(raw)) {
     const d = SPEC_FIELDS[key];
-    if (!d) {
-      unknown.push(key);
-      continue;
-    }
-    if (d.kind === "refuse") errors.push(d.reason);
-    else if (d.kind === "warn") warnings.push(d.reason);
-    void value;
+    if (!d) unknown.push(key);
   }
   if (unknown.length)
     warnings.push(
@@ -461,19 +389,12 @@ export function devcontainerRefusals(raw: Record<string, unknown>): {
       continue;
     }
     for (const [name, value] of Object.entries(env)) {
-      if (typeof value !== "string") {
+      // `null` is the standard's "unset this one".
+      if (typeof value !== "string" && value !== null)
         errors.push(`\`${block}.${name}\` must be a string`);
-        continue;
-      }
-      const r = envVariableRefusal(block, name, value);
-      if (r) errors.push(r);
     }
   }
 
-  for (const field of ["remoteUser", "containerUser"] as const) {
-    if (raw[field] !== undefined && raw[field] !== "developer")
-      errors.push(REMOTE_USER_REFUSAL(field, raw[field]));
-  }
   if (
     raw.workspaceFolder !== undefined &&
     !(
@@ -482,38 +403,6 @@ export function devcontainerRefusals(raw: Record<string, unknown>): {
     )
   )
     errors.push(WORKSPACE_FOLDER_REFUSAL(raw.workspaceFolder));
-
-  if (raw.forwardPorts !== undefined) {
-    if (!Array.isArray(raw.forwardPorts))
-      errors.push("`forwardPorts` must be an array of port numbers");
-    else {
-      const attrs =
-        typeof raw.portsAttributes === "object" &&
-        raw.portsAttributes !== null &&
-        !Array.isArray(raw.portsAttributes)
-          ? (raw.portsAttributes as Record<string, unknown>)
-          : {};
-      for (const entry of raw.forwardPorts) {
-        if (
-          !(
-            Number.isInteger(entry) &&
-            (entry as number) >= 1 &&
-            (entry as number) <= 65535
-          )
-        ) {
-          errors.push(FORWARD_PORT_REFUSAL(entry));
-          continue;
-        }
-        const a = attrs[String(entry)];
-        const label =
-          typeof a === "object" && a !== null
-            ? (a as Record<string, unknown>).label
-            : undefined;
-        if (typeof label !== "string" || label === "")
-          errors.push(PORT_LABEL_REFUSAL(entry as number));
-      }
-    }
-  }
 
   const customizations = raw.customizations;
   if (customizations !== undefined) {

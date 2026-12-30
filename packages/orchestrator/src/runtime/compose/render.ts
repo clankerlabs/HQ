@@ -1,3 +1,4 @@
+import { ownHosts } from "./own-hosts.js";
 import * as yaml from "yaml";
 import {
   FRONT_LABEL,
@@ -93,7 +94,7 @@ function networks(
 /** The compose keys of one container, each present only when the model has something to say. */
 function keys(c: PodContainer) {
   const own = c.network.mode === "own" ? c.network : undefined;
-  if (c.machineName && !own)
+  if (ownHosts(c).length && !own)
     throw new Error(
       `compose: \`${c.name}\` joins another container's namespace, whose resolver it shares: the machine's name belongs on that one`,
     );
@@ -108,9 +109,11 @@ function keys(c: PodContainer) {
         : {},
     networks: own ? { networks: networks(own) } : {},
     dns: own?.dns ? { dns: [...own.dns] } : {},
-    extraHosts: c.machineName
-      ? { extra_hosts: [`${c.machineName}:host-gateway`] }
+    extraHosts: ownHosts(c).length
+      ? { extra_hosts: ownHosts(c).map(([name, at]) => `${name}:${at}`) }
       : {},
+    user: c.user !== undefined ? { user: c.user } : {},
+    workdir: c.workdir !== undefined ? { working_dir: c.workdir } : {},
     dependsOnMap: c.dependsOn.length
       ? {
           depends_on: Object.fromEntries(
@@ -169,7 +172,12 @@ function keys(c: PodContainer) {
           },
         }
       : {},
-    volumes: c.mounts.length ? { volumes: c.mounts.map(mount) } : {},
+    volumes: {
+      ...(c.mounts.length ? { volumes: c.mounts.map(mount) } : {}),
+      ...(c.tmpfs?.length ? { tmpfs: [...c.tmpfs] } : {}),
+      ...(c.shmMib !== undefined ? { shm_size: byteSize(c.shmMib) } : {}),
+      ...(c.ulimits ? { ulimits: { ...c.ulimits } } : {}),
+    },
   };
 }
 
@@ -223,6 +231,24 @@ function service(c: PodContainer): Record<string, unknown> {
         ...k.sysctls,
         ...k.healthcheck,
         ...k.volumes,
+      };
+    case "service":
+      return {
+        ...k.image,
+        ...k.pull,
+        ...k.restart,
+        ...k.networkMode,
+        ...k.dependsOnMap,
+        ...k.user,
+        ...k.workdir,
+        ...k.entrypoint,
+        ...k.command,
+        ...k.environment,
+        ...k.healthcheck,
+        ...k.volumes,
+        ...k.caps,
+        ...k.securityOpt,
+        ...k.limits,
       };
     case "cache":
     case "cache-rest":

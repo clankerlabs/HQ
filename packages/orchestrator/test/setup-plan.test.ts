@@ -11,7 +11,11 @@ import {
 import { credentialFor } from "../src/setup/credential-catalog.js";
 import { renderSetupPlan, setupPlan } from "../src/setup/plan.js";
 import { fakeDeps } from "./helpers/fake-engine.js";
-import { fakeSecretStore } from "./helpers/fake-store.js";
+import {
+  brokenInfra,
+  fakeInfra,
+  fakeSecretStore,
+} from "./helpers/fake-infra.js";
 
 /**
  * `orchestrator setup plan`: the credentials a host still needs, read from the
@@ -26,6 +30,7 @@ const PROFILES: Record<string, Record<string, unknown>> = {
   ssh: { address: "203.0.113.10", email: "a@b.co" },
   aws: {
     region: "eu-west-1",
+    stateBucket: "acme-hq-state",
     hostedZone: "Z0123456789ABCDEFGHIJ",
     email: "a@b.co",
   },
@@ -57,7 +62,7 @@ function harness(dir: string, store: Record<string, string>) {
   const err: string[] = [];
   const deps = fakeDeps();
   deps.root = dir;
-  deps.infraRun = fakeSecretStore(store).run;
+  deps.infra = fakeSecretStore(store).io;
   const io: Io = {
     out: (s) => out.push(s),
     err: (s) => err.push(s),
@@ -125,7 +130,7 @@ describe("setupPlan", () => {
     const { spec } = write("hetzner", "h1");
     const store: Record<string, string> = {};
     const deps = fakeDeps();
-    deps.infraRun = fakeSecretStore(store).run;
+    deps.infra = fakeSecretStore(store).io;
     const report = await setupPlan(spec, deps);
     expect(report.ok).toBe(false);
     const missing = report.rows
@@ -142,7 +147,7 @@ describe("setupPlan", () => {
     const store: Record<string, string> = {};
     for (const n of hostSecretNames(spec)) store[n] = LEAK;
     const deps = fakeDeps();
-    deps.infraRun = fakeSecretStore(store).run;
+    deps.infra = fakeSecretStore(store).io;
     const report = await setupPlan(spec, deps);
     expect(report.ok).toBe(true);
     expect(report.rows.every((r) => r.state !== "missing" || !r.required)).toBe(
@@ -153,11 +158,7 @@ describe("setupPlan", () => {
   it("an unreadable store is reported, every credential is unknown, and ok is false", async () => {
     const { spec } = write("ssh", "h1");
     const deps = fakeDeps();
-    deps.infraRun = async () => ({
-      code: 1,
-      stdout: "",
-      stderr: "no state token",
-    });
+    deps.infra = brokenInfra("no state token");
     const report = await setupPlan(spec, deps);
     expect(report.storeError).toBeTruthy();
     expect(report.ok).toBe(false);
@@ -178,14 +179,13 @@ describe("a host that reads no stored credential", () => {
   it("never opens the store: nothing is listed, installed or run, so no network is needed", async () => {
     const spec = docker();
     expect(hostSecretNames(spec)).toEqual([]);
-    const ran: string[][] = [];
     const deps = fakeDeps();
-    deps.infraRun = async (args) => {
-      ran.push([...args]);
-      return { code: 1, stdout: "", stderr: "must not be reached" };
-    };
+    const { io, calls } = fakeInfra();
+    const opened = jest.fn(io.secrets.read);
+    deps.infra = { ...io, secrets: { ...io.secrets, read: opened } };
     const report = await setupPlan(spec, deps);
-    expect(ran).toEqual([]);
+    expect(calls).toEqual([]);
+    expect(opened).not.toHaveBeenCalled();
     expect(report).toEqual({ host: "local", rows: [], ok: true });
     expect(renderSetupPlan(report)).toContain("nothing to do");
   });
@@ -193,11 +193,7 @@ describe("a host that reads no stored credential", () => {
   it("is still ok when the store could not be read, because nothing was asked of it", async () => {
     const spec = docker();
     const deps = fakeDeps();
-    deps.infraRun = async () => {
-      throw new Error(
-        "installing the providers failed: network is unreachable",
-      );
-    };
+    deps.infra = brokenInfra("network is unreachable");
     const report = await setupPlan(spec, deps);
     expect(report.storeError).toBeUndefined();
     expect(report.ok).toBe(true);

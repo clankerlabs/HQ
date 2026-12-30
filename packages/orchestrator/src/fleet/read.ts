@@ -1,3 +1,4 @@
+import { loadComposeFiles, localFile } from "../devcontainer/compose.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as yaml from "yaml";
@@ -262,6 +263,8 @@ async function readFleetRepo(
     ) => Promise<string>;
     env: NodeJS.ProcessEnv;
     parseDevcontainer: ParseDevcontainer;
+    /** The host's `image.namespace`. */
+    imageNamespace?: string | undefined;
     /** The fleet's `host:` when it is a ref string (an inline spec has none). */
     hostRef?: string | undefined;
     /** The entry's pod ssh port (a container entry of a POD fleet). */
@@ -347,6 +350,22 @@ async function readFleetRepo(
       );
     }
   }
+  // Its compose files, from where the file itself came from.
+  const files = await loadComposeFiles(text, devcontainerPath, async (p) => {
+    if (local) return localFile(path.join(local.dir!, p));
+    const req = repoFetchRequest(
+      { kind: "repo", owner: id.owner, repo: id.name, ref: sha, path: p },
+      opts.env,
+    );
+    try {
+      return await opts.fetchText(req.url, req.headers);
+    } catch (e) {
+      if (/\b404\b/.test((e as Error).message)) return null;
+      throw new Error(
+        `fleet repo \`${id.slug}\`: \`${p}\`, which its dev-container file names, could not be read (${(e as Error).message})`,
+      );
+    }
+  });
   return {
     kind: "container",
     url: id.url,
@@ -361,9 +380,11 @@ async function readFleetRepo(
         slug: id.slug,
         sha,
         path: devcontainerPath,
+        files,
         access: repo.access,
         url: id.url,
         ...(opts.hostRef !== undefined ? { hostRef: opts.hostRef } : {}),
+        imageNamespace: opts.imageNamespace,
       }),
       repo.allow,
       id.slug,
@@ -455,6 +476,7 @@ export async function readFleet(
         env,
         parseDevcontainer: parse,
         ...(typeof fleet.host === "string" ? { hostRef: fleet.host } : {}),
+        imageNamespace: host.spec.image?.namespace,
         ...(sshPort !== undefined ? { sshPort } : {}),
         ...(sibling !== undefined ? { sibling } : {}),
         ...(isolated ? { isolated } : {}),

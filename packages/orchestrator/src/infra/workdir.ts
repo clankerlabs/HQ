@@ -1,175 +1,53 @@
-import type { StateHome } from "../providers/state/types.js";
-import {
-  AWS_PROVIDER_KEY,
-  AWS_PROVIDER_VERSION,
-} from "../providers/machine/aws.js";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { build } from "esbuild";
+import { cliHome } from "./cli.js";
 
 /**
- * The binary reads its entry file, and keeps its working state, in a folder
- * the ENGINE owns: on the runner, never in an adopter's repository. The entry
- * is rendered here from a template; its `run()` imports a module of ours (the
- * host program) or the repository's own `orchestrator.config.ts`, and calls it with
- * a non-secret JSON input file plus the resolved secrets from the child's
- * environment (`ORCHESTRATOR_PROGRAM_SECRETS`). Nothing secret is ever written to
- * disk by the engine.
+ * The program runs from a folder the ENGINE owns: on the runner, never in an adopter's repository. It is
+ * rendered here: one module of the engine (the host program, a pod's stage) bundled into one file, a
+ * non-secret JSON input beside it, and links to the engine's own provider packages. The resolved secrets
+ * reach it in the child's environment (`SECRETS_ENV`). Nothing secret is ever written to disk by the engine.
  */
+export const SECRETS_ENV = "ORCHESTRATOR_PROGRAM_SECRETS";
+const INPUT_FILE = "input.json";
 
-/** The provider packages the programs use, pinned to the ENGINE's own dependency versions. */
+/** The provider packages a program may import, at the versions the engine depends on. */
 export const PROVIDER_PACKAGES = [
   "@pulumi/cloudflare",
+  "@pulumi/command",
+  "@pulumi/docker",
   "@pulumi/hcloud",
   "@pulumi/random",
   "@upstash/pulumi",
 ] as const;
+const PROGRAM_PACKAGES = ["@pulumi/pulumi", ...PROVIDER_PACKAGES] as const;
 
-/** `providers:` for the entry: `{ cloudflare: "6.19.0", …, "@upstash/pulumi": "0.3.14" }`. */
-export function providerPins(
-  versions: Readonly<Record<string, string>> = engineDependencyVersions(),
-): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const pkg of PROVIDER_PACKAGES) {
-    const v = versions[pkg];
-    if (!v) throw new Error(`the engine does not pin ${pkg}`);
-    const key = pkg.startsWith("@pulumi/") ? pkg.slice("@pulumi/".length) : pkg;
-    out[key] = v.replace(/^[~^]/, "");
-  }
-  return out;
+/** The framework a repository's config and an owner's provider module import: the engine's own copy. */
+const FRAMEWORK_PACKAGE = "@clankerlabs/orchestrator";
+const EXTERNALS = ["@pulumi/*", "@pulumiverse/*", "@upstash/pulumi", "node:*"];
+
+/** Absolute path of the framework's own entry, the alias target. */
+export function frameworkEntry(): string {
+  return path.resolve(__dirname, "..", "index.ts");
 }
 
-/**
- * The compose runtime's providers (`runtime/compose/`): Docker for containers, networks, volumes and
- * images, Command for the host's files and the few steps that are commands by nature. The engine
- * carries their packages (its programs import them), but like a by-token provider they are
- * initialised only for a stage that asks for them, so a host whose runtime declares nothing never
- * starts a Docker client.
- */
-export const RUNTIME_PROVIDER_PACKAGES = [
-  "@pulumi/docker",
-  "@pulumi/command",
-] as const;
-
-function runtimeProviderPins(): Record<string, string> {
-  const versions = engineDependencyVersions();
-  return Object.fromEntries(
-    RUNTIME_PROVIDER_PACKAGES.map((pkg) => {
-      const v = versions[pkg];
-      if (!v) throw new Error(`the engine does not pin ${pkg}`);
-      return [pkg.slice("@pulumi/".length), v.replace(/^[~^]/, "")];
-    }),
-  );
-}
-
-/**
- * Providers a program reaches by TYPE TOKEN, with no SDK dependency in the
- * engine (`providers/raw.ts`), and the runtimes' packages. They are initialised
- * only for a host whose spec asks for them, whatever the state's home: a host
- * that never names AWS must not start resolving AWS credentials because the
- * engine learned a new cloud.
- *
- * A function, not a constant: the engine's own programs are bundled into the
- * binary's config and import this module for the package names, and a pin read
- * from the engine's `package.json` at load time reads the wrong file there.
- */
-export function optionalProviderPins(): Readonly<Record<string, string>> {
-  return {
-    [AWS_PROVIDER_KEY]: AWS_PROVIDER_VERSION,
-    ...importedProviderPins(),
-  };
-}
-
-/**
- * The packages the engine's programs import whatever a spec says: the runtimes' modules are part of every host
- * program, and an import that does not resolve stops the program before it runs. They are installed for every
- * program and initialised only for a stage that asks for them (`optionalProviderPins`).
- */
-export function importedProviderPins(): Readonly<Record<string, string>> {
-  return runtimeProviderPins();
-}
-
-function engineDependencyVersions(): Record<string, string> {
-  const pkg = JSON.parse(
-    fs.readFileSync(path.join(__dirname, "..", "..", "package.json"), "utf8"),
-  ) as { dependencies: Record<string, string> };
-  return pkg.dependencies;
-}
-
-export interface EntryOptions {
-  /** The app name the state is kept under (`<home>/app/<name>/<stage>`). */
-  app: string;
-  home: StateHome;
-  /** Absolute path of the module `run()` imports. */
-  module: string;
-  /** The named export of that module: `(input, secrets, ctx) => outputs`. */
-  exportName: string;
-  /** Absolute path of the non-secret JSON input. */
-  inputFile: string;
-  /** "remove": a resource dropped from the program is deleted (unless it is protected). */
-  removal: "remove" | "retain" | "retain-all";
-  /** What the entry initialises (the binary's `providers`). */
-  providers: Record<string, string>;
-  /** What the install twin installs when it is wider than `providers` (every package a program may import must resolve, but only the ones it uses are initialised). */
-  installProviders?: Record<string, string>;
-}
-
-/** The file the providers are installed with: same app(), a run() that imports nothing. */
-export const INSTALL_CONFIG = "sst.install.config.ts";
-
-/**
- * Installing providers evaluates the whole config, and the bundle hoists the
- * program's provider imports to its top — which cannot resolve until the
- * providers are installed. So the install runs a twin of the entry whose
- * `run()` imports nothing; both sit in one folder and share its state.
- */
-export function renderInstallEntry(
-  o: Pick<
-    EntryOptions,
-    "app" | "home" | "removal" | "providers" | "installProviders"
-  >,
-): string {
-  return `/// <reference path="./.sst/platform/config.d.ts" />
-// Rendered by the replicator engine; installs the pinned providers only.
-export default $config({
-  app() {
-    return {
-      name: ${JSON.stringify(o.app)},
-      home: ${JSON.stringify(o.home)},
-      removal: ${JSON.stringify(o.removal)},
-      providers: ${JSON.stringify(o.installProviders ?? o.providers)},
-    };
-  },
-  async run() {
-    return {};
-  },
-});
-`;
-}
-
-/** The entry file. Deterministic, so a golden test pins it. */
-export function renderEntry(o: EntryOptions): string {
-  const lit = (v: unknown) => JSON.stringify(v);
-  return `/// <reference path="./.sst/platform/config.d.ts" />
-// Rendered by the replicator engine for app ${o.app}; never edited, never committed.
-export default $config({
-  app() {
-    return {
-      name: ${lit(o.app)},
-      home: ${lit(o.home)},
-      removal: ${lit(o.removal)},
-      providers: ${JSON.stringify(o.providers)},
-    };
-  },
-  async run() {
-    const fs = await import("node:fs");
-    const input = JSON.parse(fs.readFileSync(${lit(o.inputFile)}, "utf8"));
-    const secrets = JSON.parse(process.env.ORCHESTRATOR_PROGRAM_SECRETS ?? "{}");
-    const mod = await import(${lit(o.module)});
-    return await mod[${lit(o.exportName)}](input, secrets, { app: $app.name, stage: $app.stage });
-  },
-});
-`;
+/** One file from a module and everything it imports but the provider packages, which stay the engine's. */
+export async function bundleModule(from: string, to: string): Promise<void> {
+  await build({
+    entryPoints: [from],
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    target: "node22",
+    outfile: to,
+    external: EXTERNALS,
+    alias: { [FRAMEWORK_PACKAGE]: frameworkEntry() },
+    logLevel: "silent",
+  });
 }
 
 /**
@@ -178,7 +56,7 @@ export default $config({
  * ends. Never a path another local user could have made first.
  */
 let processBase: string | undefined;
-function privateBase(): string {
+export function privateBase(): string {
   if (processBase !== undefined && fs.existsSync(processBase))
     return processBase;
   const made = fs.mkdtempSync(path.join(os.tmpdir(), "orchestrator-"));
@@ -194,52 +72,38 @@ function privateBase(): string {
   return made;
 }
 
+const WORKDIR_RULE =
+  "the work folder must be a real folder this user made, 0700 (remove it, or set ORCHESTRATOR_WORKDIR)";
+
 /**
- * One level of the work folder: created 0700 when it is not there, and
- * REFUSED when it is there and is not exactly what this process would have
- * made — a symbolic link, a file, a folder another user owns, or one anyone
- * else can write to. The binary executes the entry it finds in these folders,
- * so a folder somebody else prepared is code execution as the caller.
+ * One level of a folder that holds what this user runs or decrypts: created 0700 when it is not there, and
+ * REFUSED when it is there and is a symbolic link, a file, another user's, or writable by anyone else. The
+ * program found in a work folder is run, and a state folder holds the key beside what it opens.
  */
-function privateLevel(dir: string, create: boolean): void {
-  let st: fs.Stats;
+export function privateFolder(dir: string, rule: string): void {
   try {
-    st = fs.lstatSync(dir);
+    fs.mkdirSync(dir, { mode: 0o700 });
+    return;
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-    // The last level is the caller's to make (a folder home never makes the
-    // program's): it sits inside a 0700 parent, so nobody else can reach it.
-    if (!create) return;
-    try {
-      fs.mkdirSync(dir, { mode: 0o700 });
-      return;
-    } catch (m) {
-      if ((m as NodeJS.ErrnoException).code !== "EEXIST") throw m;
-      // Someone made it between the look and the make: judge what is there.
-      st = fs.lstatSync(dir);
-    }
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
   }
-  if (st.isSymbolicLink())
-    throw new Error(
-      `${dir} is a symbolic link: the work folder must be a real folder this user made (remove it, or set ORCHESTRATOR_WORKDIR)`,
-    );
-  if (!st.isDirectory())
-    throw new Error(`${dir} is not a folder (set ORCHESTRATOR_WORKDIR)`);
-  if (typeof process.getuid === "function" && st.uid !== process.getuid())
-    throw new Error(
-      `${dir} is owned by another user: the work folder must be this user's own (set ORCHESTRATOR_WORKDIR)`,
-    );
-  if ((st.mode & 0o022) !== 0)
-    throw new Error(
-      `${dir} is writable by others (mode ${(st.mode & 0o777).toString(8)}): make it 0700 (set ORCHESTRATOR_WORKDIR)`,
-    );
+  const st = fs.lstatSync(dir);
+  const why = st.isSymbolicLink()
+    ? "is a symbolic link"
+    : !st.isDirectory()
+      ? "is not a folder"
+      : typeof process.getuid === "function" && st.uid !== process.getuid()
+        ? "is owned by another user"
+        : (st.mode & 0o022) !== 0
+          ? `is writable by others (mode ${(st.mode & 0o777).toString(8)})`
+          : undefined;
+  if (why) throw new Error(`${dir} ${why}: ${rule}`);
 }
 
 /**
  * The folder for one app + stage: `$ORCHESTRATOR_WORKDIR` (or the runner's temp,
- * or a fresh private folder) / orchestrator / <app> / <stage>. Every level above
- * the stage is made 0700 here, and every level that exists is checked, or
- * refused (`privateLevel`); the base is the
+ * or a fresh private folder) / orchestrator / <app> / <stage>. Every level is made
+ * 0700 here, or checked where it exists (`privateFolder`); the base is the
  * caller's own choice, so it is trusted as given.
  */
 export function workdirFor(
@@ -257,46 +121,180 @@ export function workdirFor(
         `the work folder's name "${level}" must be a single folder name`,
       );
     dir = path.join(dir, level);
-    privateLevel(dir, i < levels.length - 1);
+    // The stage's own folder is the caller's to make: a folder home never makes the program's.
+    if (i < levels.length - 1 || fs.existsSync(dir))
+      privateFolder(dir, WORKDIR_RULE);
   }
   return dir;
 }
 
-/**
- * Write the entry and the input; returns the folder. The input must carry no
- * secret. `inert` writes the import-free entry in place of the program's, for a
- * folder that only runs secret and state verbs: nothing of the program is
- * bundled, so no provider has to be installed or initialised.
- */
-export function prepareWorkdir(
-  dir: string,
-  entry: Omit<EntryOptions, "inputFile">,
-  input: unknown,
-  o: { inert?: boolean } = {},
-): string {
-  fs.mkdirSync(dir, { recursive: true });
-  const inputFile = path.join(dir, "clanker-input.json");
-  fs.writeFileSync(inputFile, JSON.stringify(input, null, 2));
-  fs.writeFileSync(
-    path.join(dir, "sst.config.ts"),
-    o.inert ? renderInstallEntry(entry) : renderEntry({ ...entry, inputFile }),
+/** Where a package of the engine's own is installed. */
+function packageFolder(name: string): string {
+  return path.dirname(require.resolve(`${name}/package.json`));
+}
+
+/** The packages the program may import, by name, linked to the engine's: one copy of each, whoever imports it. */
+function linkPackages(dir: string): void {
+  for (const name of PROGRAM_PACKAGES) {
+    const link = path.join(dir, "node_modules", name);
+    fs.mkdirSync(path.dirname(link), { recursive: true });
+    fs.rmSync(link, { recursive: true, force: true });
+    fs.symlinkSync(packageFolder(name), link, "junction");
+  }
+}
+
+/** `digitalocean` is the vendor's package of that name; a scoped name is the package itself. */
+const packageOf = (name: string) =>
+  name.startsWith("@") ? name : `@pulumi/${name}`;
+
+/** Those of an owner's packages the engine does not carry; one it carries at another version is refused. */
+function addedPackages(
+  providers: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const carried = new Map(
+    PROGRAM_PACKAGES.map((name) => [
+      name as string,
+      (
+        JSON.parse(
+          fs.readFileSync(
+            path.join(packageFolder(name), "package.json"),
+            "utf8",
+          ),
+        ) as { version: string }
+      ).version,
+    ]),
   );
-  fs.writeFileSync(path.join(dir, INSTALL_CONFIG), renderInstallEntry(entry));
-  // A package.json keeps the folder's module resolution its own.
-  const pkg = path.join(dir, "package.json");
-  if (!fs.existsSync(pkg))
-    fs.writeFileSync(
-      pkg,
-      JSON.stringify(
-        { name: "clanker-workdir", private: true, type: "module" },
-        null,
-        2,
-      ),
+  const added: Record<string, string> = {};
+  for (const [name, version] of Object.entries(providers)) {
+    const pkg = packageOf(name);
+    const own = carried.get(pkg);
+    if (own === undefined) added[pkg] = version;
+    else if (own !== version)
+      throw new Error(
+        `providers.${name} is ${version}, but the engine carries ${name} at ${own}: list it at that version, or leave it out`,
+      );
+  }
+  return added;
+}
+
+/**
+ * The packages of an owner's own provider module (the spec's `providers`), each at its exact version, installed
+ * once per machine and set of versions beside the program itself (cli.ts), however many hosts and developers
+ * use them. The engine's packages are given to npm as folders, so an added package resolves the engine's SDK:
+ * two copies of it in one program never meet, and the program would wait for ever.
+ */
+function installPackages(added: Record<string, string>): string {
+  const manifest = JSON.stringify({
+    name: "program",
+    private: true,
+    dependencies: {
+      "@pulumi/pulumi": `file:${packageFolder("@pulumi/pulumi")}`,
+      ...added,
+    },
+    overrides: { "@pulumi/pulumi": "$@pulumi/pulumi" },
+  });
+  const home = cliHome();
+  const into = path.join(
+    home,
+    "packages",
+    createHash("sha256").update(manifest).digest("hex").slice(0, 16),
+  );
+  if (fs.existsSync(into)) return into;
+  fs.mkdirSync(path.dirname(into), { recursive: true, mode: 0o700 });
+  // Installed beside its place and moved there whole: two runs at once never see half of it.
+  const tmp = fs.mkdtempSync(path.join(home, ".new-"));
+  try {
+    fs.writeFileSync(path.join(tmp, "package.json"), manifest);
+    execFileSync(
+      "npm",
+      ["install", "--no-audit", "--no-fund", "--no-package-lock", "--omit=dev"],
+      { cwd: tmp, stdio: ["ignore", "ignore", "inherit"] },
     );
+    linkPackages(tmp);
+    try {
+      fs.renameSync(tmp, into);
+    } catch (e) {
+      if (!fs.existsSync(into)) throw e;
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+  return into;
+}
+
+export interface Program {
+  app: string;
+  stage: string;
+  /** Absolute path of the module that declares the resources. */
+  module: string;
+  /** The named export of that module: `(input, secrets, { app, stage }) => outputs`. */
+  exportName: string;
+  /** Everything the program needs but the secrets. */
+  input: unknown;
+  /** A removal leaves every resource where it is (a protected stage). */
+  retain?: boolean;
+  /** Packages of the owner's own provider module, name to exact version. */
+  providers?: Readonly<Record<string, string>>;
+}
+
+/** A folder for commands that run no program (a state read, an unlock): the app's name and nothing else. */
+export function prepareInert(dir: string, app: string): string {
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, "Pulumi.yaml"),
+    `name: ${app}\nruntime: nodejs\nmain: index.cjs\n`,
+  );
   return dir;
 }
 
-/** Absolute path of one of this package's own modules, for an entry's `module`. */
+/** Write the program and its input into the folder. The input must carry no secret. */
+export async function prepareProgram(dir: string, p: Program): Promise<string> {
+  prepareInert(dir, p.app);
+  fs.writeFileSync(
+    path.join(dir, INPUT_FILE),
+    JSON.stringify(p.input, null, 2),
+  );
+  await bundleModule(p.module, path.join(dir, "program.cjs"));
+  fs.writeFileSync(path.join(dir, "index.cjs"), renderIndex(p));
+  const added = addedPackages(p.providers ?? {});
+  const packages = path.join(dir, "node_modules");
+  fs.rmSync(packages, { recursive: true, force: true });
+  if (Object.keys(added).length)
+    fs.symlinkSync(
+      path.join(installPackages(added), "node_modules"),
+      packages,
+      "junction",
+    );
+  else linkPackages(dir);
+  return dir;
+}
+
+/** The program's first file. Deterministic, so a test pins it. */
+export function renderIndex(
+  p: Pick<Program, "app" | "stage" | "exportName" | "retain">,
+): string {
+  const lit = (v: unknown) => JSON.stringify(v);
+  return `// Rendered by the engine for ${p.app}/${p.stage}; never edited, never committed.
+const fs = require("node:fs");
+const path = require("node:path");
+${
+  p.retain
+    ? `require("@pulumi/pulumi").runtime.registerResourceTransform(({ props, opts }) => ({
+  props,
+  opts: { ...opts, retainOnDelete: opts.retainOnDelete ?? true },
+}));
+`
+    : ""
+}module.exports = () =>
+  require("./program.cjs")[${lit(p.exportName)}](
+    JSON.parse(fs.readFileSync(path.join(__dirname, ${lit(INPUT_FILE)}), "utf8")),
+    JSON.parse(process.env.${SECRETS_ENV} ?? "{}"),
+    { app: ${lit(p.app)}, stage: ${lit(p.stage)} },
+  );
+`;
+}
+
+/** Absolute path of one of this package's own modules, for a program's `module`. */
 export function engineModule(relative: string): string {
   return path.resolve(__dirname, relative);
 }

@@ -62,7 +62,7 @@ export async function whereVerb(ctx: VerbContext): Promise<number> {
       spec,
       sources: readImageSources(replicaRoot()),
       dockerfiles: readDockerfiles(spec),
-      plugins: readProviderPlugins(spec),
+      plugins: readProviderPlugins(),
     });
     hosts = given
       ? { of: given, from: "host-file", list }

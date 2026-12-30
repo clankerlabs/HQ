@@ -37,7 +37,7 @@ import {
  *
  * Never a billed call: the only network reads are a TCP connect to a server you run, one read of the Hetzner
  * API (its locations) and AWS's GetCallerIdentity, which neither vendor charges for. No store is opened (a
- * bucket read is a metered request, and the store on this machine needs the infrastructure binary): the
+ * bucket read is a metered request, and the store on this machine needs the Pulumi CLI): the
  * secret names are checked only where they are already in this process (`secrets.provider: factory-secrets`),
  * and `setup plan` opens the store otherwise. Every probe has 10 seconds.
  */

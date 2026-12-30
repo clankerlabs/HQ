@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import * as crypto from "node:crypto";
 import { shellQuote as q } from "../host/shell.js";
 import type { EngineRelease } from "../engine-pin.js";
+import { DEFAULT_DEVCONTAINER_PATH } from "../schema/fleet.js";
 import { STARTER_SCRIPT } from "../runtime/in-place/render.js";
 
 /**
@@ -82,10 +83,16 @@ export function renderShortScript(o: {
   release: EngineRelease;
   /** `owner/name` on GitHub. */
   repository: string;
+  /** The dev-container file the setup is made from. */
+  devcontainer: string;
   made: Made;
 }): string {
+  const named =
+    o.devcontainer === DEFAULT_DEVCONTAINER_PATH
+      ? ""
+      : ` --devcontainer ${o.devcontainer}`;
   return `#!/usr/bin/env bash
-${FIRST}, from .devcontainer/devcontainer.json.
+${FIRST}, from ${o.devcontainer}.
 # Written by \`hq setup repo\`. It needs git, Node.js 22.18 or newer and root (or sudo), and is for a sandbox or
 # a CI runner, not for your own computer: it installs services on the machine.
 #
@@ -133,10 +140,10 @@ if [ ! -d "$engine" ]; then
 fi
 
 repo="$(cd "$(dirname "$0")/.." && pwd -P)"
-script="$state/setup-$HQ_COMMIT-$(sha256sum < "$repo/.devcontainer/devcontainer.json" | cut -c1-16).sh"
+script="$state/setup-$HQ_COMMIT-$(sha256sum < "$repo/${o.devcontainer}" | cut -c1-16).sh"
 if [ ! -s "$script" ]; then
-  node "$engine/packages/orchestrator/bin/orchestrator.js" setup repo "$repo" --name ${q(o.name)} --print > "$script.$$" ||
-    { rm -f "$script.$$"; die "HQ $HQ_RELEASE does not read .devcontainer/devcontainer.json (the reason is above)"; }
+  node "$engine/packages/orchestrator/bin/orchestrator.js" setup repo "$repo" --name ${q(o.name)}${named} --print > "$script.$$" ||
+    { rm -f "$script.$$"; die "HQ $HQ_RELEASE does not read ${o.devcontainer} (the reason is above)"; }
   mv "$script.$$" "$script"
 fi
 # Read into this shell, so that it finds the repository from this file's place, as the whole script does.

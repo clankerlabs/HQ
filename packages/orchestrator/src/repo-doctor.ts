@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as yaml from "yaml";
+import { devcontainersIn } from "./devcontainer/find.js";
 import type { AppDefinition } from "./index.js";
 import { parseJsonc } from "./devcontainer/jsonc.js";
 import { readDevcontainer } from "./devcontainer/read.js";
@@ -258,7 +259,8 @@ export async function repoDoctor(
     const f = path.join(dir, rel);
     return fs.existsSync(f) ? fs.readFileSync(f, "utf8") : undefined;
   };
-  const devText = read(DEVCONTAINER_FILE);
+  const file = devcontainersIn(dir)[0] ?? DEVCONTAINER_FILE;
+  const devText = read(file);
   const infraText = read(INFRA_FILE);
   const wfDir = path.join(dir, WORKFLOWS_DIR);
   const wfFiles = fs.existsSync(wfDir)
@@ -269,7 +271,7 @@ export async function repoDoctor(
     : [];
 
   const have = [
-    devText !== undefined ? DEVCONTAINER_FILE : undefined,
+    devText !== undefined ? file : undefined,
     infraText !== undefined ? INFRA_FILE : undefined,
   ].filter(Boolean);
   if (have.length === 0) {
@@ -302,18 +304,17 @@ export async function repoDoctor(
     const raw = picked?.value as { engine?: unknown } | undefined;
     devEngine = typeof raw?.engine === "string" ? raw.engine : undefined;
     const r = readDevcontainer(devText, {
-      label: DEVCONTAINER_FILE,
+      label: file,
       hostRef: "./hosts/doctor.yml",
       skipEngineRange: true,
       env,
     });
-    if (!r.ok)
-      out.add("repo", "skew", r.errors.join("; "), [DEVCONTAINER_FILE]);
+    if (!r.ok) out.add("repo", "skew", r.errors.join("; "), [file]);
     else {
       out.add(
         "repo",
         "ok",
-        `${DEVCONTAINER_FILE} reads as a container of ${r.manifest.repo.name}`,
+        `${file} reads as a container of ${r.manifest.repo.name}`,
       );
       devTemplates = [
         r.manifest.hostnames.default,
@@ -374,7 +375,7 @@ export async function repoDoctor(
 
   // ── the engine range ──────────────────────────────────────────────────────
   const ranges: [string, string | undefined][] = [
-    [DEVCONTAINER_FILE, devEngine],
+    [file, devEngine],
     [INFRA_FILE, def?.engine],
   ];
   for (const [file, range] of ranges) {

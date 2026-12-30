@@ -27,7 +27,7 @@ import type { ExpiryStatus } from "./expiry.machine.js";
  * tried again every few seconds until it does; the timer ends when it has stopped the host, or when
  * `expires_at` is gone (`host down`).
  *
- * Only a host that is this machine and keeps its state in the run's folder (`state.orchestrator.backend:
+ * Only a host that is this machine and keeps its state in the run's folder (`state.backend:
  * ephemeral`) carries an expiry (`hasExpiry`): its state ends with it, so the folder the timer reads lives as
  * long as the host does. A developer's pod
  * has no end: at most it sleeps while nobody uses it (container/sleep.ts).
@@ -72,11 +72,10 @@ export const parseTtl = (text: string): number =>
     `a host that should live that long is not an ephemeral host (a host whose state is not \`ephemeral\` has no end of its own)`,
   );
 
-/** Does this host carry an expiry? One that is this machine and whose state ends with the run (`state.orchestrator.backend: ephemeral`). */
+/** Does this host carry an expiry? One that is this machine and whose state ends with the run (`state.backend: ephemeral`). */
 export function hasExpiry(spec: HostSpec): boolean {
   return (
-    spec.transport.provider === "local" &&
-    spec.state.orchestrator?.backend === "ephemeral"
+    spec.transport.provider === "local" && spec.state.backend === "ephemeral"
   );
 }
 

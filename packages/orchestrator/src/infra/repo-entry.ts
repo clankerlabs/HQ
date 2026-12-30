@@ -55,7 +55,8 @@ export async function orchestratorRepo(
         opts: { ...args.opts, import: id } as pulumi.ResourceOptions,
       };
     });
-  const mod = (await import(input.configModule)) as { default: AppDefinition };
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const mod = require(input.configModule) as { default: AppDefinition };
   const def = mod.default;
   // The other apps' plain outputs the engine resolved for `dependsOn` (never a secret).
   const cross = JSON.parse(process.env[CROSS_OUTPUTS_ENV] ?? "{}") as Record<
@@ -66,13 +67,12 @@ export async function orchestratorRepo(
   // A preview stage holds nothing that outlives it: whatever a component marked
   // protected or retained, the resource is removed with the stage.
   if (run.preview) registerPreviewTransform();
-  const out = (await def.run(run)) ?? {};
+  const out = (await def.run!(run)) ?? {};
   const { [ENV_OUTPUT]: environment, ...outputs } = out as Record<
     string,
     unknown
   >;
-  // The reserved `__env`: the infrastructure binary drops `_`-prefixed outputs
-  // from its outputs file, so the program itself writes the environment, to
+  // The reserved `__env`: the program itself writes the environment, to
   // the 0600 file the engine names, once every value has resolved. The file is
   // the only place it goes; the returned outputs never carry it.
   const file = process.env[ENV_FILE_VARIABLE];

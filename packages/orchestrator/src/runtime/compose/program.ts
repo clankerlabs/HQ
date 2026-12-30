@@ -9,7 +9,9 @@ import type {
   PodMount,
   PodNetwork,
 } from "../../pod/model.js";
+import { JOIN_NETWORK } from "./engine.js";
 import { capabilityNames, pidsLimitCommand } from "./host.js";
+import { ownHosts } from "./own-hosts.js";
 
 /**
  * THE COMPOSE RUNTIME's PROGRAM: the portable pod model (`pod/model.ts`) as resources of the
@@ -210,8 +212,7 @@ export function declarePod(
         new command.local.Command(
           `${name}-traefik`,
           {
-            create:
-              'docker network connect "$NET" "$TRAEFIK" 2>/dev/null || docker inspect -f "{{json .NetworkSettings.Networks}}" "$TRAEFIK" | grep -q "\\"$NET\\""',
+            create: `${JOIN_NETWORK} "$NET" "$TRAEFIK" 2>/dev/null || docker inspect -f "{{json .NetworkSettings.Networks}}" "$TRAEFIK" | grep -q "\\"$NET\\""`,
             delete:
               'docker network disconnect -f "$NET" "$TRAEFIK" 2>/dev/null || true',
             environment: { NET: network.name, TRAEFIK: input.traefik },
@@ -223,8 +224,9 @@ export function declarePod(
 
   const images = new Map<string, pulumi.Input<string>>();
   const imageOf = (c: PodContainer): pulumi.Input<string> => {
-    // Built on this machine: never pulled, the name is the image.
-    if (c.pull === "never") return c.image;
+    // Built on this machine: never pulled. Its id is read at every preview, so a rebuilt image makes the container anew.
+    if (c.pull === "never")
+      return docker.getRemoteImageOutput({ name: c.image }).id;
     let ref = images.get(c.image);
     if (!ref) {
       // `pull: always`, as Compose's `pull_policy` was: the registry's digest of the reference is read at
@@ -268,7 +270,8 @@ export function declarePod(
         throw new Error(
           `pod ${project}: ${c.name} joins ${c.network.owner}'s namespace, which is not declared before it`,
         );
-      networkMode = pulumi.interpolate`container:${owner.name}`;
+      // By its id, as Docker reads it back: a new owner is a new namespace, so what joined the old one is made anew.
+      networkMode = pulumi.interpolate`container:${owner.id}`;
       after.push(owner);
     }
     const container = new docker.Container(
@@ -296,8 +299,14 @@ export function declarePod(
                 };
               }),
               ...(own.dns ? { dns: [...own.dns] } : {}),
+              // The machine itself, by Docker's own word for its address (a proxy on its loopback).
+              ...(ownHosts(c).length
+                ? { hosts: ownHosts(c).map(([host, ip]) => ({ host, ip })) }
+                : {}),
             }
           : {}),
+        ...(c.user !== undefined ? { user: c.user } : {}),
+        ...(c.workdir !== undefined ? { workingDir: c.workdir } : {}),
         ...(c.entrypoint ? { entrypoints: [...c.entrypoint] } : {}),
         ...(c.command ? { command: [...c.command] } : {}),
         envs: secret ? pulumi.secret(envs) : envs,
@@ -329,6 +338,25 @@ export function declarePod(
             }
           : {}),
         ...(Object.keys(c.sysctls).length ? { sysctls: { ...c.sysctls } } : {}),
+        ...(c.tmpfs?.length
+          ? {
+              tmpfs: Object.fromEntries(
+                c.tmpfs.map((t) => {
+                  const [path = "", options = ""] = t.split(":");
+                  return [path, options];
+                }),
+              ),
+            }
+          : {}),
+        ...(c.shmMib !== undefined ? { shmSize: c.shmMib } : {}),
+        ...(c.ulimits
+          ? {
+              ulimits: Object.entries(c.ulimits).map(([limit, l]) => ({
+                name: limit,
+                ...l,
+              })),
+            }
+          : {}),
         ...(c.health
           ? {
               healthcheck: {

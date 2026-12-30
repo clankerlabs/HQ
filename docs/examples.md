@@ -8,7 +8,7 @@ description: Complete, tested files you can start from, for a static site, a Wor
 This page has three sets of examples: the environment files below, [host specs](#host-specs), and [worked host and gateway setups for a team](#teams-and-gateways).
 
 Each environment example is a whole repository root in miniature: the environments file, the list of secrets it
-reads and the files its kind adds. They are exactly what `hq init --profile <name>` writes
+reads and the files its kind adds. The ones with a profile are exactly what `hq init --profile <name>` writes
 (see [The command line](cli.md#init)), and a test keeps them that way: every example is read the
 same offline way a new repository is, built with its secrets in a dry run, and checked by `orchestrator
 doctor`, so none of them can go stale unnoticed.
@@ -20,6 +20,7 @@ The files are in the repository under `examples/infra/`.
 | `static-site`     | `static-site`     | A static site on its own staging and production names: the site's project and domain in `orchestrator.config.ts`, how the built site is published in its `static` block, and an empty `secrets` block to fill in when it needs one. |
 | `worker`          | `worker`          | An edge Worker with a text variable, a secret and a domain per stage. `worker/index.mjs` is uploaded as it is. `sessionKey` is generated on the runner; `zoneId` is a setting you give in a private values file.                    |
 | `site-and-worker` | `site-and-worker` | Both in one file: the site on the apex, the Worker on its `api` name, one set of stages, one `secrets` block.                                                                                                                       |
+| `terraform`       |                   | A Terraform folder of the app's own, with a workspace per stage and per pull request, keyless sign-in to the cloud, and a database address handed to the app.                                                                       |
 
 Start from one:
 
@@ -63,6 +64,7 @@ Each file under `examples/.hq/hosts/` is a whole host spec you can copy to `.hq/
 | `acme.yml`         | The generic starting point, with its `gateway:` block                                                                              |
 | `vendor-free.yml`  | A host that names no vendor: your own VM, its own certificates, names you write by hand, the state in a folder                     |
 | `caddy-direct.yml` | `vendor-free.yml` with certificates obtained the first time a name is visited                                                      |
+| `terraform.yml`    | A server that a Terraform folder of yours declares (`machine.provider: terraform`)                                                 |
 | `exec.yml`         | A machine a program of yours hands over, such as a server from a pool (`machine.provider: exec`)                                   |
 | `custom.yml`       | A DNS host the engine does not ship (`dns.provider: custom`), written by a module of your own, on a server you already run         |
 

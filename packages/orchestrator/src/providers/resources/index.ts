@@ -30,7 +30,7 @@ export function resourceSecretRefs(spec: HostSpec): string[] {
   ]);
 }
 
-/** What the program's resource providers authenticate with, as environment for the infrastructure binary. */
+/** What the program's resource providers authenticate with, as environment for the Pulumi CLI. */
 export function resourcesProgramEnv(
   spec: HostSpec,
   get: (ref: string) => string | undefined,

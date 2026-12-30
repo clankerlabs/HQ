@@ -98,7 +98,9 @@ export async function installMocks(
                 name: args.inputs.name,
                 sha256Digest: `sha256:digest-of(${String(args.inputs.name)})`,
               }
-            : {},
+            : args.token === "docker:index/getRemoteImage:getRemoteImage"
+              ? { id: `sha256:id-of(${String(args.inputs.name)})` }
+              : {},
     },
     project,
     stack,

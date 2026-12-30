@@ -66,7 +66,7 @@ export function composeHostFacts(
 }
 
 /**
- * The runtime's resources are made by the infrastructure binary in THIS process, as the user who runs
+ * The runtime's resources are made by the Pulumi CLI in THIS process, as the user who runs
  * the verbs: the Docker socket, the host's folder and every `docker` command of a Command resource.
  * `transport.local.runAs: root` exists for a user who cannot use Docker (the scripts go through
  * `sudo -n`), and nothing of a stage runs under sudo. So such a host is refused unless this process is

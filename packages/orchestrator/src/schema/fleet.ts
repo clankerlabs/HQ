@@ -323,7 +323,7 @@ const PodTailscale = z
   .prefault({});
 
 /** `pod.sudo`: what a member's developer user may do as root. */
-const PodSudo = z.enum(["full", "narrow", "none"]);
+const PodSudo = z.enum(["full", "narrow", "setup", "none"]);
 type PodSudo = z.infer<typeof PodSudo>;
 /** `pod.tailnet`: whether a member's processes may open NEW connections to the tailnet. */
 const PodTailnet = z.enum(["deny", "allow"]);
@@ -404,7 +404,7 @@ export const PodSchema = z
       "A ceiling on each member container: processes (always, default 4096), memory and cpus (when named; a host that is this machine requires both, because its pods share the owner's computer).",
     ),
     sudo: PodSudo.optional().describe(
-      "What a member's developer user may do as root. `none` (the default): no sudo at all, no docker group, and no process may gain privileges through a setuid program (`no-new-privileges`). A coding agent runs as that user, so `none` is what keeps a prompt-injected agent from becoming root in its container. `narrow`: only the few commands the pod itself offers. `full`: passwordless sudo for everything; a fleet whose hooks or tools need root says so by name.",
+      "What may run as root in a member's container. `setup` (the default): the setup commands of the repository's dev-container file, as in an editor (`sudo` works in them, and a file written for `root` runs them as root); terminals and agents have no sudo and no docker group, and no process may gain privileges through a setuid program (`no-new-privileges`). `none`: not even those commands, so an agent that edits a setup script cannot use it to become root at the next start. `narrow`: only the few commands the pod itself offers. `full`: passwordless sudo for everything.",
     ),
     tailnet: PodTailnet.optional().describe(
       "`deny` (the default): a process of a member cannot open a NEW connection to the tailnet (your laptop, the host, other pods); replies to what reaches the pod (ssh, mosh, a dev server) still pass. `allow` restores the open tailnet.",

@@ -31,7 +31,7 @@ const thisMachine = (over: Record<string, unknown> = {}): HostSpec =>
     ingress: { provider: "none" },
     access: { provider: "none" },
     secrets: { provider: "orchestrator" },
-    state: { provider: "orchestrator", orchestrator: { backend: "file" } },
+    state: { backend: "file" },
     image: { namespace: "localhost/hq" },
     ...over,
   } as HostSpecInput);

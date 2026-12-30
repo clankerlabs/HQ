@@ -3,13 +3,13 @@
 name: dev-alice
 services:
   net:
-    image: ghcr.io/clankerlabs/factory-base:3
+    image: ghcr.io/clankerlabs/factory-base:4
     pull_policy: always
     restart: unless-stopped
     environment:
       FACTORY_POD_ROLE: net
       FACTORY_POD_FILE: /opt/factory/pod.json
-      FACTORY_SUDO: none
+      FACTORY_SUDO: setup
       FACTORY_TAILNET: deny
     env_file:
       - /opt/factory/containers/dev-alice/net.env
@@ -73,7 +73,7 @@ services:
       FACTORY_POD_ROLE: repo
       FACTORY_POD_FILE: /opt/factory/pod.json
       FACTORY_SSH_PORT: "2201"
-      FACTORY_SUDO: none
+      FACTORY_SUDO: setup
       FACTORY_TAILNET: deny
     env_file:
       - /opt/factory/containers/dev-alice/web/compose.env
@@ -127,7 +127,7 @@ services:
       FACTORY_POD_ROLE: repo
       FACTORY_POD_FILE: /opt/factory/pod.json
       FACTORY_SSH_PORT: "2202"
-      FACTORY_SUDO: none
+      FACTORY_SUDO: setup
       FACTORY_TAILNET: deny
     env_file:
       - /opt/factory/containers/dev-alice/lab/compose.env

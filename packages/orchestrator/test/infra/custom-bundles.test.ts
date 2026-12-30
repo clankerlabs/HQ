@@ -2,88 +2,69 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as yaml from "yaml";
-import { REPO_ROOT } from "../helpers/specs.js";
+import { freshSpec, REPO_ROOT } from "../helpers/specs.js";
 import { dnsProvider } from "../../src/providers/dns/index.js";
-import { hostProviderKeys } from "../../src/providers/packages.js";
+import { stateFor } from "../../src/infra/state.js";
 import { HostSpecSchema } from "../../src/schema/host.js";
 import { orchestratorAutomation } from "../../src/infra/automation.js";
-import type { SstRunner } from "../../src/infra/driver.js";
+import { fakeInfra } from "../helpers/fake-infra.js";
 
 /**
- * A provider module of the owner's own, on the binary's side: the engine
- * bundles the real file beside the entry, links the pinned provider packages,
- * names the bundle in the program's input and initialises the spec's packages.
- * (The module's behaviour inside the program: `custom-provider.test.ts`; the
- * whole path with the real binary: a test against a mock cloud.)
+ * A provider module of the owner's own: the engine bundles the real file beside the program, over the engine's
+ * own provider packages, and names the bundle in the program's input. (The module's behaviour inside the
+ * program: `custom-provider.test.ts`.)
  */
-describe("the binary's side: bundling a real module beside the entry", () => {
+describe("bundling a real module beside the program", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "custom-auto-"));
-  const run: SstRunner = async () => ({ code: 0, stdout: "[]", stderr: "" });
+  const PROGRAM = path.join(__dirname, "fixtures", "program.ts");
   const moduleFile = path.join(
     REPO_ROOT,
     "examples",
     "providers",
     "host-provider.ts",
   );
-  const open = (extraProviders: Record<string, string>, stage: string) =>
-    orchestratorAutomation({ run, providers: { hcloud: "1.32.1" } }).open({
-      stackName: `acme-hosts/${stage}`,
+  const open = (
+    stage: string,
+    bundles: { dns: string },
+    providers?: Record<string, string>,
+  ) =>
+    orchestratorAutomation({ io: fakeInfra().io }).open({
       envVars: { ORCHESTRATOR_WORKDIR: tmp },
       entry: {
         app: "acme-hosts",
         stage,
-        home: "local",
-        module: "/m.ts",
-        exportName: "x",
+        state: stateFor(freshSpec(), {}),
+        module: PROGRAM,
+        exportName: "program",
         input: { spec: { id: stage } },
         secrets: {},
-        providerKeys: Object.keys(extraProviders),
-        extraProviders,
-        bundles: { dns: moduleFile },
+        ...(providers ? { providers } : {}),
+        bundles,
       },
     });
 
-  it("writes the bundles, links the pinned packages, names them in the input and initialises the spec's packages", async () => {
-    await open({ examplecloud: "1.2.3" }, "one");
+  it("writes the bundle and names it in the input", async () => {
+    await open("one", { dns: moduleFile });
     const dir = path.join(tmp, "orchestrator", "acme-hosts", "one");
-    const bundle = fs.readFileSync(path.join(dir, "custom-dns.mjs"), "utf8");
-    // The provider package stays external; the engine's types are erased.
-    expect(bundle).toMatch(/from "@pulumi\/aws"/);
+    const bundle = fs.readFileSync(path.join(dir, "custom-dns.cjs"), "utf8");
+    // The provider package stays the program's; the engine's types are erased.
+    expect(bundle).toMatch(/require\("@pulumi\/aws"\)/);
     expect(bundle).not.toContain("@clankerlabs/orchestrator");
-    expect(fs.existsSync(path.join(dir, "custom-machine.mjs"))).toBe(false);
-    expect(fs.readlinkSync(path.join(dir, "node_modules"))).toBe(
-      path.join(".sst", "platform", "node_modules"),
-    );
-    const input = JSON.parse(
-      fs.readFileSync(path.join(dir, "clanker-input.json"), "utf8"),
-    );
-    expect(input).toEqual({
+    expect(fs.existsSync(path.join(dir, "custom-machine.cjs"))).toBe(false);
+    expect(
+      JSON.parse(fs.readFileSync(path.join(dir, "input.json"), "utf8")),
+    ).toEqual({
       spec: { id: "one" },
-      customModules: { dns: path.join(dir, "custom-dns.mjs") },
+      customModules: { dns: path.join(dir, "custom-dns.cjs") },
     });
-    const entry = fs.readFileSync(path.join(dir, "sst.config.ts"), "utf8");
-    expect(entry).toContain('providers: {"examplecloud":"1.2.3"}');
   });
 
   it("a package the engine carries must be at the engine's version; a missing module is named", async () => {
-    await expect(open({ aws: "6.0.0" }, "two")).rejects.toThrow(
-      /the engine carries aws at 7\.20\.0/,
-    );
-    await expect(open({ aws: "7.20.0" }, "three")).resolves.toBeDefined();
     await expect(
-      orchestratorAutomation({ run }).open({
-        stackName: "acme-hosts/four",
-        envVars: { ORCHESTRATOR_WORKDIR: tmp },
-        entry: {
-          app: "acme-hosts",
-          stage: "four",
-          home: "local",
-          module: "/m.ts",
-          exportName: "x",
-          input: {},
-          bundles: { dns: "/nowhere/provider.ts" },
-        },
-      }),
+      open("two", { dns: moduleFile }, { hcloud: "1.0.0" }),
+    ).rejects.toThrow(/the engine carries hcloud at 1\.\d+\.\d+/);
+    await expect(
+      open("three", { dns: "/nowhere/provider.ts" }),
     ).rejects.toThrow(/does not exist/);
   });
 
@@ -98,6 +79,5 @@ describe("the binary's side: bundling a real module beside the entry", () => {
     );
     expect(example.providers).toEqual({ aws: "7.20.0" });
     expect(dnsProvider(example).podRecords(example)).toBe("program");
-    expect(hostProviderKeys(example)).toEqual(["aws"]);
   });
 });

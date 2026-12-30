@@ -24,7 +24,9 @@ describe("orchestrator.app", () => {
   it("refuses no stages, a bad stage name and a missing run", () => {
     expect(() => def({ stages: {} })).toThrow(/at least one stage/);
     expect(() => def({ stages: { Prod: {} } })).toThrow(/stage `Prod`/);
-    expect(() => def({ run: undefined })).toThrow(/run\(ctx\) is required/);
+    expect(() => def({ run: undefined })).toThrow(
+      /run\(ctx\) or by terraform\(ctx\)/,
+    );
   });
 });
 

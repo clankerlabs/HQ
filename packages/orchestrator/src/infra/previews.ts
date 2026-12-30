@@ -1,6 +1,7 @@
 import type { AppDefinition } from "../index.js";
 import { isPreviewStage, previewTtlMs } from "../index.js";
-import { listStages, type StateLister } from "./state-list.js";
+import type { StateObjects } from "../providers/state/objects.js";
+import { listStages } from "./state-list.js";
 
 /**
  * Preview expiry (docs/environments.md, "Preview expiry"). A preview stage is
@@ -38,7 +39,8 @@ export interface PreviewReport {
 
 export async function listPreviews(
   def: AppDefinition,
-  lister: StateLister,
+  objects: Pick<StateObjects, "list">,
+  accountId: string,
   now: Date,
 ): Promise<PreviewReport> {
   if (!def.preview)
@@ -48,7 +50,7 @@ export async function listPreviews(
   const ttlMs = previewTtlMs(def);
   const previews: PreviewRow[] = [];
   const kept: string[] = [];
-  for (const { stage, lastModified } of await listStages(lister, def.name)) {
+  for (const { stage, lastModified } of await listStages(objects, def.name)) {
     // `isPreviewStage` is the one definition of "a preview": the pattern makes
     // it and the app does not list it as a stage of its own. A protected stage
     // is a listed one, so it can never be here.
@@ -67,7 +69,7 @@ export async function listPreviews(
   }
   return {
     app: def.name,
-    accountId: lister.accountId,
+    accountId,
     pattern: def.preview.pattern,
     ttl: def.preview.ttl ?? "7d",
     now: now.toISOString(),

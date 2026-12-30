@@ -1,19 +1,24 @@
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import * as yaml from "yaml";
+import { devcontainersIn } from "../devcontainer/find.js";
 import { cloneFailed, fleetClone, renderClone } from "../fleet/clone.js";
 import { FLEET_DIR, FLEET_FILE, fleetFileIn } from "../fleet/fleet-file.js";
-import { loadHqFleet, type HqFleet } from "../fleet/list.js";
+import { devcontainerOf, loadHqFleet, type HqFleet } from "../fleet/list.js";
 import { parseFleetText } from "../fleet/read.js";
 import { initFleet, type InitFleetOptions } from "../init-fleet.js";
 import { ENGINE_VERSION } from "../engine-range.js";
 import { fleetInitOptions } from "../init-verbs.js";
 import { REPLICA, replicaRoot } from "../replica.js";
 import { spliceEntry, unifiedDiff } from "../repo-new.js";
-import { DEVCONTAINER_PATH } from "../runtime/in-place/model.js";
 import { ANTIGRAVITY_FILE } from "../runtime/in-place/render.js";
 import { sandboxSetupVerb } from "../runtime/in-place/verb.js";
-import { memberName, normaliseRepoUrl } from "../schema/fleet.js";
+import {
+  DEFAULT_DEVCONTAINER_PATH,
+  memberName,
+  normaliseRepoUrl,
+} from "../schema/fleet.js";
 import { GITHUB_REPO_PATTERN } from "../schema/refs.js";
 import { emit, UsageError, type VerbContext } from "../verb-io.js";
 
@@ -24,8 +29,9 @@ import { emit, UsageError, type VerbContext } from "../verb-io.js";
  *
  *   1. the fleet file: written when there is none; else each `--repo` it does not list is added to it
  *   2. the checkouts: what is missing is cloned next to the HQ
- *   3. the siblings' skills, linked into the HQ
- *   4. the sandbox script, rendered for all of them
+ *   3. where a repository keeps its dev-container file elsewhere than the default place, the fleet file says so
+ *   4. the siblings' skills, linked into the HQ
+ *   5. the sandbox script, rendered for all of them
  *
  * Bare, it shows the fleet file and writes nothing. Run again, it goes on from what is there: a clone
  * that failed is tried again, and what is done stays done. It names no server: `setup host` adds that.
@@ -34,7 +40,12 @@ import { emit, UsageError, type VerbContext } from "../verb-io.js";
 const SCRIPT = `${FLEET_DIR}/sandbox-setup.sh`;
 
 interface Step {
-  step: "fleet file" | "checkouts" | "skills" | "sandbox script";
+  step:
+    | "fleet file"
+    | "checkouts"
+    | "dev containers"
+    | "skills"
+    | "sandbox script";
   state: "done" | "planned" | "kept" | "failed";
   detail: string;
 }
@@ -97,14 +108,66 @@ function withRepos(
   return errors.length > 0 ? { errors } : { text: out, added };
 }
 
+/** The container entries whose file is not where the fleet file says, each with the files its checkout has. */
+const missing = ({ fleet, rows }: HqFleet) =>
+  rows
+    .filter((r) => r.present && r.kind === "container")
+    .map((row) => ({
+      row,
+      file: devcontainerOf(fleet, row.slug),
+      there: devcontainersIn(row.dir),
+    }))
+    .filter(
+      ({ row, file }) =>
+        file !== null && !fs.existsSync(path.join(row.dir, file)),
+    );
+
+/**
+ * The fleet text with `devcontainer:` in each entry whose repository keeps its one dev-container file elsewhere
+ * than the default place. An entry that already says where is a person's, and stays.
+ */
+function withDevcontainers(
+  loaded: HqFleet,
+  text: string,
+): { text: string; said: string[] } {
+  const said: string[] = [];
+  let out = text;
+  for (const { row, file: expected, there } of missing(loaded)) {
+    if (expected !== DEFAULT_DEVCONTAINER_PATH) continue;
+    const repos = yaml.parseDocument(out).get("repos", true);
+    const entry = yaml.isSeq(repos)
+      ? repos.items.find(
+          (i) =>
+            yaml.isMap(i) &&
+            normaliseRepoUrl(String(i.get("url")))?.slug === row.slug,
+        )
+      : undefined;
+    if (!yaml.isMap(entry) || entry.flow === true || entry.has("devcontainer"))
+      continue;
+    // `.devcontainer.json` wins over the named ones; several named ones are a person's choice.
+    const file =
+      there.length === 1 || there[0] === ".devcontainer.json"
+        ? there[0]
+        : undefined;
+    const url = entry.get("url", true);
+    if (file === undefined || !yaml.isNode(url) || !url.range) continue;
+    const start = entry.range![0];
+    const keys = " ".repeat(start - (out.lastIndexOf("\n", start - 1) + 1));
+    const end = out.indexOf("\n", url.range[1]);
+    const at = end === -1 ? out.length : end;
+    out = `${out.slice(0, at)}\n${keys}devcontainer: ${file}${out.slice(at)}`;
+    said.push(`${row.name} uses its ${file}`);
+  }
+  return { text: out, said };
+}
+
 /** The first `next` line of a run that is done: a repository without a dev-container file, else the step up. */
 function nextOf(fleet: HqFleet): string {
-  const bare = fleet.rows.filter(
-    (r) =>
-      r.kind === "container" &&
-      r.present &&
-      !fs.existsSync(path.join(r.dir, DEVCONTAINER_PATH)),
-  );
+  const without = missing(fleet);
+  const several = without.find((m) => m.there.length > 0);
+  if (several)
+    return `say which dev-container file ${several.row.name} uses: \`devcontainer: <path>\` in its entry of ${FLEET_FILE}, one of ${several.there.join(", ")}, then run this again`;
+  const bare = without.map((m) => m.row);
   if (bare.length > 0)
     return `say what ${bare.map((r) => r.name).join(", ")} need${bare.length === 1 ? "s" : ""} to run: ${bare.map((r) => `hq setup repo ${r.path} --write`).join(", then ")}, then run this again`;
   return "commit .hq/ and start every session in the HQ: it sees all of them. For a pod that stays up: hq setup host";
@@ -191,6 +254,12 @@ async function runSetupFleet(
         detail: "clone what is missing next to the HQ",
       },
       {
+        step: "dev containers",
+        state: "planned",
+        detail:
+          "find each repository's dev-container file, wherever it keeps it",
+      },
+      {
         step: "skills",
         state: "planned",
         detail: "link the repositories' skills into the HQ",
@@ -236,7 +305,22 @@ async function runSetupFleet(
   loaded = load();
   if (loaded.status !== "ok") return refuse(["the fleet file changed"]);
 
-  // 3. The siblings' skills: the `hq` command's own verb, where that command is beside the engine.
+  // 3. Where each repository keeps its dev-container file.
+  const placed = withDevcontainers(loaded.value, fs.readFileSync(file, "utf8"));
+  if (placed.said.length > 0) {
+    changed = true;
+    fs.writeFileSync(`${file}.setup.tmp`, placed.text);
+    fs.renameSync(`${file}.setup.tmp`, file);
+    report.steps.push({
+      step: "dev containers",
+      state: "done",
+      detail: placed.said.join("\n"),
+    });
+    loaded = load();
+    if (loaded.status !== "ok") return refuse(["the fleet file changed"]);
+  }
+
+  // 4. The siblings' skills: the `hq` command's own verb, where that command is beside the engine.
   const command = path.join(replicaRoot(), "packages", "hq", "bin", "hq.mjs");
   if (fs.existsSync(command)) {
     const r = spawnSync(process.execPath, [command, "skills", "sync"], {
@@ -254,7 +338,7 @@ async function runSetupFleet(
     });
   }
 
-  // 4. The sandbox script, and Antigravity's file where the HQ has one.
+  // 5. The sandbox script, and Antigravity's file where the HQ has one.
   const script = path.join(hq, "sandbox-setup.sh");
   const adapter = path.join(path.dirname(hq), ANTIGRAVITY_FILE);
   const said: string[] = [];

@@ -5,17 +5,16 @@ import { RawResource } from "../raw.js";
 import { firewallRules, type FirewallRule } from "./firewall.js";
 
 /**
- * The AWS provider version: the one the infrastructure binary's own platform
- * carries. Naming another would install a second copy beside it.
+ * The AWS provider version. The engine names it on every AWS resource, because
+ * it depends on no AWS package that would say it.
  */
 export const AWS_PROVIDER_VERSION = "7.20.0";
-export const AWS_PROVIDER_KEY = "aws";
 
 /**
  * Ubuntu 24.04 (the release the converge targets) from the vendor's PUBLIC
  * parameter, so no image id is pinned per region. It is looked up when the
  * program runs; a newer image behind it never touches a running host
- * (`adoptedIgnores`: `ami`).
+ * (`ignoredInputs`: `ami`).
  */
 export function awsUbuntuParameter(architecture: "amd64" | "arm64"): string {
   return `/aws/service/canonical/ubuntu/server/24.04/stable/current/${architecture}/hvm/ebs-gp3/ami-id`;

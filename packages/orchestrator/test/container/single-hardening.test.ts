@@ -29,7 +29,7 @@ describe("a single container's flags", () => {
     return doc.services as Record<string, Record<string, unknown>>;
   };
 
-  it("drops every capability but the tailnet device's and the member list, with a process cap and sudo kept", async () => {
+  it("drops every capability but the tailnet device's and the member list, with a process cap and nothing gained", async () => {
     const app = (await build()).app!;
     expect(app.cap_drop).toEqual(["ALL"]);
     expect(app.cap_add).toEqual(
@@ -38,8 +38,10 @@ describe("a single container's flags", () => {
     for (const never of ["SYS_ADMIN", "MKNOD", "SETFCAP", "SETPCAP"])
       expect(app.cap_add).not.toContain(never);
     expect(app.pids_limit).toBe(4096);
-    // sudo (setuid) must keep working in a single container.
-    expect(app.security_opt).toBeUndefined();
+    expect(app.security_opt).toEqual(["no-new-privileges:true"]);
+    expect((app.environment as Record<string, string>).FACTORY_SUDO).toBe(
+      "setup",
+    );
     expect(app.devices).toEqual(["/dev/net/tun:/dev/net/tun"]);
   });
 

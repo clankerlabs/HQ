@@ -4,7 +4,6 @@ import { freshSpec, TEST_SECRETS } from "./helpers/specs.js";
 import { buildContext } from "../src/providers/context.js";
 import { dnsProvider } from "../src/providers/dns/index.js";
 import { podRecordName } from "../src/providers/dns/cloudflare.js";
-import { RESOURCE_CLOUDFLARE_TOKEN } from "../src/providers/dns/resource-token.js";
 import { reconcilePodProgram } from "../src/providers/dns/pod-program.js";
 import type { Step } from "../src/host/dns-gate.js";
 import type {
@@ -26,7 +25,6 @@ const spec = HostSpecSchema.parse({
   dns: { ...base.dns, records: "program" },
 });
 const TAG = "managed-by=factory/acme-hel1";
-const TOKEN = TEST_SECRETS["cloudflareApiKey"]!;
 const TARGET = {
   type: "CNAME" as const,
   content: "tid-1.cfargotunnel.com",
@@ -71,7 +69,6 @@ function fakeAutomation(o: { held?: string[]; steps?: Step[] }) {
       return { steps: [] };
     },
     outputs: async () => ({}),
-    hostConfig: async () => undefined,
     export: async () => ({
       resources: (o.held ?? []).map((n) => ({
         urn: `urn:pulumi:dev-alice::acme-hosts-pods::cloudflare:index/dnsRecord:DnsRecord::${n}`,
@@ -162,7 +159,7 @@ describe("the developer's program", () => {
   });
 });
 
-describe("moving a developer from API-written records to their own program", () => {
+describe("a developer's names in a program of their own", () => {
   const request = (
     automation: Automation,
     fetch: ReturnType<typeof fakeFetch>["fetch"],
@@ -193,73 +190,6 @@ describe("moving a developer from API-written records to their own program", () 
     comment: TAG,
   });
 
-  it("first run: the API-written records under the names are deleted, then the program creates them", async () => {
-    const a = fakeAutomation({ steps: [step("create", A), step("create", B)] });
-    const { fetch, calls } = fakeFetch([
-      zones,
-      listing({ [A]: [ours(A, "rec-a")], [B]: [ours(B, "rec-b")] }),
-      writes,
-    ]);
-    const order: string[] = [];
-    const wrapped: Automation = {
-      open: async (args) => {
-        const h = await a.automation.open(args);
-        return {
-          ...h,
-          up: async () => {
-            order.push(`up after ${mutations(calls).length} deletes`);
-            return h.up();
-          },
-        };
-      },
-    };
-    const r = await reconcilePodProgram(request(wrapped, fetch, [A, B]));
-    expect(mutations(calls).sort()).toEqual([
-      "DELETE zid/dns_records/rec-a",
-      "DELETE zid/dns_records/rec-b",
-    ]);
-    // The old records are gone BEFORE the apply that creates the new ones.
-    expect(order).toEqual(["up after 2 deletes"]);
-    expect(r.created.sort()).toEqual([B, A].sort());
-
-    const open = a.opened[0]!;
-    expect(open.stackName).toBe("acme-hosts-pods/dev-alice");
-    expect(open.entry).toMatchObject({
-      app: "acme-hosts-pods",
-      stage: "dev-alice",
-      home: "cloudflare",
-      exportName: "orchestratorPodDns",
-      providerKeys: ["cloudflare"],
-      // The DNS token, for a provider of its own; nothing else of the host's.
-      secrets: { [RESOURCE_CLOUDFLARE_TOKEN]: TOKEN },
-    });
-    expect(open.entry.input).toMatchObject({
-      zone: "acme.example",
-      names: [A, B],
-      target: TARGET,
-      zoneIds: { "acme.example": "zid" },
-    });
-    // The state home keeps its own token in the environment.
-    expect(open.envVars["CLOUDFLARE_API_TOKEN"]).toBe("state-token");
-    expect(JSON.stringify(open.entry.secrets)).not.toContain("PRIVATE KEY");
-  });
-
-  it("a record that is not this host's is left alone and named", async () => {
-    const a = fakeAutomation({ steps: [step("create", A)] });
-    const { fetch, calls } = fakeFetch([
-      zones,
-      listing({ [A]: [{ ...ours(A, "x"), comment: "someone else's" }] }),
-      writes,
-    ]);
-    const lines: string[] = [];
-    await reconcilePodProgram({
-      ...request(a.automation, fetch, [A]),
-      log: (l) => lines.push(l),
-    });
-    expect(mutations(calls)).toEqual([]);
-    expect(lines.join("\n")).toContain("is not this host's record");
-  });
-
   it("later runs: nothing to create means no API delete and no apply", async () => {
     const a = fakeAutomation({ held: [podRecordName(A)] });
     const { fetch, calls } = fakeFetch([zones, listing({}), writes]);
@@ -269,7 +199,7 @@ describe("moving a developer from API-written records to their own program", () 
     expect(r.unchanged).toEqual([A]);
   });
 
-  it("a departed name leaves by the apply; one the API way wrote is removed too", async () => {
+  it("a departed name leaves by the apply", async () => {
     const a = fakeAutomation({
       held: [podRecordName(A), podRecordName(B)],
       steps: [step("delete", B)],
@@ -284,11 +214,11 @@ describe("moving a developer from API-written records to their own program", () 
       request(a.automation, fetch, [A], [B, gone]),
     );
     expect(a.ops).toEqual(["preview", "up"]);
-    expect(mutations(calls)).toEqual(["DELETE zid/dns_records/rec-old"]);
+    expect(mutations(calls)).toEqual([]);
     expect(r.deleted).toEqual([B]);
   });
 
-  it("a teardown removes the program's records, and an unmoved developer's API-written ones", async () => {
+  it("a teardown removes the program's records", async () => {
     const moved = fakeAutomation({ held: [podRecordName(A)] });
     const none = fakeFetch([zones, listing({}), writes]);
     const r = await reconcilePodProgram(
@@ -296,18 +226,5 @@ describe("moving a developer from API-written records to their own program", () 
     );
     expect(moved.ops).toEqual(["destroy"]);
     expect(r.deleted).toEqual([A]);
-
-    const unmoved = fakeAutomation({});
-    const old = fakeFetch([
-      zones,
-      listing({ [A]: [ours(A, "rec-a")] }),
-      writes,
-    ]);
-    const r2 = await reconcilePodProgram(
-      request(unmoved.automation, old.fetch, [], [A]),
-    );
-    expect(unmoved.ops).toEqual([]);
-    expect(mutations(old.calls)).toEqual(["DELETE zid/dns_records/rec-a"]);
-    expect(r2.deleted).toEqual([A]);
   });
 });

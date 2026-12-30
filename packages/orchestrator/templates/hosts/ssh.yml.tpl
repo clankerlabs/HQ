@@ -4,6 +4,7 @@
 # and configures it. Nothing here names a vendor or needs a vendor's token.
 #
 # What you provide:
+%%?terraform%%#   - the Terraform folder named below, applied: one of its outputs is the server;
 #   - an Ubuntu 24.04 server reachable over ssh as `transport.ssh.user` (root,
 #     or a user with passwordless sudo), whose own firewall allows TCP/22, 80
 #     and 443;
@@ -12,10 +13,21 @@
 id: %%id%%
 namePrefix: %%id%%
 
-# The engine creates nothing (`existing`), runs pods with Compose on the
-# server's Docker, and reaches it over ssh.
+%%?noTerraform%%# The engine creates nothing (`existing`), runs pods with Compose on the
+%%?noTerraform%%# server's Docker, and reaches it over ssh.
+%%?terraform%%# Your Terraform folder declares the server. You apply it; the engine reads one
+%%?terraform%%# output, runs pods with Compose on the server's Docker, and reaches it over ssh.
+%%?terraform%%terraform:
+%%?terraform%%  # The folder you run `apply` in, from this file's folder.
+%%?terraform%%  infra: { dir: %%terraformDir%% }
+%%?terraform%%
 machine:
-  provider: existing
+%%?noTerraform%%  provider: existing
+%%?terraform%%  provider: terraform
+%%?terraform%%  terraform:
+%%?terraform%%    folder: infra
+%%?terraform%%    # The output that holds the server's address.
+%%?terraform%%    addressOutput: %%terraformOutput%%
   firewall:
     # You confirm that sshd answers on the public address; your own firewall
     # is what actually opens it.
@@ -26,7 +38,7 @@ runtime: compose
 transport:
   provider: ssh
   ssh:
-    address: %%address%%
+%%?address%%    address: %%address%%
     user: %%sshUser%%
     keyFrom:
       privateKey: secret:hostSshPrivateKey
@@ -52,17 +64,17 @@ secrets:
   provider: orchestrator
 
 state:
-  provider: orchestrator
-  orchestrator:
-%%?stateFile%%    # A folder on the machine that runs the verbs ($XDG_DATA_HOME/hq/state): back
-%%?stateFile%%    # it up, and `hq state move` it to a bucket when a second machine or a CI
-%%?stateFile%%    # runner must open it.
-%%?stateFile%%    backend: file
-%%?stateS3%%    backend: s3
-%%?stateS3%%    region: %%region%%
-%%?stateR2%%    backend: r2
-%%?stateR2%%    accountId: %%account%%
-    app: %%app%%
+%%?stateFile%%  # A folder on the machine that runs the verbs ($XDG_DATA_HOME/hq/state): back
+%%?stateFile%%  # it up, and `hq state move` it to a bucket when a second machine or a CI
+%%?stateFile%%  # runner must open it.
+%%?stateFile%%  backend: file
+%%?stateS3%%  backend: s3
+%%?stateS3%%  region: %%region%%
+%%?stateS3%%  # Yours alone among all of S3's buckets; the first write makes it.
+%%?stateS3%%  bucket: %%stateBucket%%
+%%?stateR2%%  backend: r2
+%%?stateR2%%  accountId: %%account%%
+  app: %%app%%
 %%?gateway%%
 %%?gateway%%# The sign-in and the pods' coordination server, run on this host. The
 %%?gateway%%# GitHub App it acts as is created by `hq setup github-app`.

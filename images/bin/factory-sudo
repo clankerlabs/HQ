@@ -1,0 +1,73 @@
+#!/bin/bash
+# factory-sudo -- `sudo` as a dev-container file's setup commands find it (/usr/local/bin/sudo).
+#
+# Under FACTORY_SUDO=setup no process of the container may gain a privilege (`no-new-privileges`), so the real
+# sudo, a setuid program, does nothing for anyone. The entrypoint starts the setup commands with the container's
+# own capabilities instead (`setup_prefix`), and this uses them: nothing is gained, it only changes the user. A
+# terminal or an agent holds none, so for them, as for root, it is the real sudo that answers.
+set -eu
+
+# may_change_user -- this process, not root, holds CAP_SETUID (bit 7) in its ambient set.
+may_change_user() {
+  local held
+  held="$(sed -n 's/^CapAmb:[[:space:]]*//p' /proc/self/status 2>/dev/null || true)"
+  [ "$(id -u)" != 0 ] && [ $((16#${held:-0} >> 7 & 1)) = 1 ]
+}
+
+run_as() {
+  local user=root group="" shell="" login="" keep_home="" flags flag value entry name uid gid home program command
+  local -a vars=() drop=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --) shift; break ;;
+      --user=*) user="${1#*=}" ;;
+      --group=*) group="${1#*=}" ;;
+      --user | --group | --prompt | --chdir)
+        case "$1" in --user) user="$2" ;; --group) group="$2" ;; --chdir) cd "$2" ;; esac
+        shift ;;
+      --chdir=*) cd "${1#*=}" ;;
+      --login) login=1 ;;
+      --shell) shell=1 ;;
+      --preserve-env*) keep_home=1 ;;
+      --validate | --list | --remove-timestamp) exit 0 ;;
+      --*) ;; # --non-interactive, --stdin, --set-home: nothing asks here
+      -?*)
+        flags="${1#-}"
+        while [ -n "$flags" ]; do
+          flag="${flags%"${flags#?}"}"; flags="${flags#?}"
+          case "$flag" in
+            u | g | p | C | D | h | R | T | r | t)
+              value="$flags"; flags=""
+              if [ -z "$value" ]; then value="$2"; shift; fi
+              case "$flag" in u) user="$value" ;; g) group="$value" ;; D) cd "$value" ;; esac ;;
+            i) login=1 ;;
+            s) shell=1 ;;
+            E) keep_home=1 ;;
+            v | l | K) exit 0 ;;
+          esac
+        done ;;
+      *) break ;;
+    esac
+    shift
+  done
+  while [[ "${1:-}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; do vars+=("$1"); shift; done
+
+  entry="$(getent passwd "${user#\#}")" || { echo "sudo: unknown user: $user" >&2; exit 1; }
+  IFS=: read -r name _ uid gid _ home program <<< "$entry"
+  [ -n "$keep_home" ] || vars=("HOME=$home" "${vars[@]}")
+  [ "$uid" = 0 ] || drop=(--inh-caps=-all --ambient-caps=-all)
+  if [ -n "$login$shell" ]; then
+    program="${program:-/bin/sh}"
+    command=""
+    [ $# -eq 0 ] || command="$(printf '%q ' "$@")"
+    set -- "$program" ${login:+-l} ${command:+-c "$command"}
+    [ -z "$login" ] || cd "$home"
+  fi
+  [ $# -gt 0 ] || { echo "usage: sudo [options] command" >&2; exit 1; }
+  exec setpriv --reuid "$uid" --regid "${group:-$gid}" --init-groups "${drop[@]}" \
+    env "USER=$name" "LOGNAME=$name" "SUDO_USER=$(id -un)" "SUDO_UID=$(id -u)" "SUDO_GID=$(id -g)" \
+    "PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin" "${vars[@]}" "$@"
+}
+
+[ -n "${FACTORY_ENTRYPOINT_SOURCED:-}" ] && return 0
+if may_change_user; then run_as "$@"; else exec /usr/bin/sudo "$@"; fi

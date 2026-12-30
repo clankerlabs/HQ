@@ -74,6 +74,13 @@ export function requiredSecrets(
     add(ref, why, "host");
   for (const { ref, why } of accessProvider(host).preflightSecrets(host))
     add(ref, why, "host");
+  for (const [folder, { env }] of Object.entries(host.terraform))
+    for (const [name, ref] of Object.entries(env))
+      add(
+        ref,
+        `read by Terraform (\`terraform.${folder}\`) as ${name}`,
+        "host",
+      );
   add(
     host.image?.pull?.tokenFrom,
     "pulls the factory-base image when the images your host pulls are private",

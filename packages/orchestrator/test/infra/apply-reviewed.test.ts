@@ -3,13 +3,13 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { run, type Io } from "../../src/cli.js";
 import { initRepo } from "../../src/init.js";
-import type { SstRunner } from "../../src/infra/driver.js";
 import { planDigest } from "../../src/infra/plan-digest.js";
+import { fakeInfra, previewed } from "../helpers/fake-infra.js";
 
 /**
  * Apply what was reviewed: `infra diff` prints the digest of its steps and
  * `infra deploy --approve <digest>` applies only a plan that still has it. The
- * binary is a fake: which commands ran is what the tests read.
+ * program is a fake: which commands ran is what the tests read.
  */
 const ACCOUNT = "1234567890abcdef1234567890abcdef";
 const URN = "urn:pulumi:staging::shop::cloudflare:index/r2Bucket:R2Bucket";
@@ -29,7 +29,7 @@ const STEPS = [
 ];
 const DIGEST = planDigest(STEPS, { stage: "staging", app: "shop" });
 
-function harness(steps: unknown[]) {
+function harness(steps: Parameters<typeof previewed>[0]) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "reviewed-"));
   const r = initRepo({
     dir,
@@ -40,14 +40,12 @@ function harness(steps: unknown[]) {
     profile: "static-site",
   });
   if (!r.ok) throw new Error(r.errors.join("; "));
-  const calls: string[] = [];
-  const runner: SstRunner = async (args) => {
-    calls.push(args.join(" "));
-    return {
-      code: 0,
-      stderr: "",
-      stdout: args[0] === "diff" ? JSON.stringify(steps) : "",
-    };
+  const { io: infra, calls: ran } = fakeInfra({
+    answer: (c) => (c.args[0] === "preview" ? previewed(steps) : undefined),
+  });
+  const calls = {
+    all: () => ran.map((c) => c.args.join(" ")),
+    applied: () => ran.filter((c) => c.args[0] === "up"),
   };
   const out: string[] = [];
   const err: string[] = [];
@@ -59,7 +57,7 @@ function harness(steps: unknown[]) {
       ORCHESTRATOR_STATE_ACCOUNT: ACCOUNT,
       ORCHESTRATOR_WORKDIR: fs.mkdtempSync(path.join(os.tmpdir(), "wd-")),
     },
-    infraRun: runner,
+    infra,
     // The outputs are published to the state account: an accepting fake of it.
     fetch: (async () =>
       new Response(JSON.stringify({ success: true, result: {} }), {
@@ -106,7 +104,7 @@ describe("infra deploy --approve", () => {
   it("applies nothing and exits 1 when the plan is not the approved one", async () => {
     const h = harness(STEPS);
     expect(await h.verb("deploy", "--approve", "0123456789abcdef")).toBe(1);
-    expect(h.calls.filter((c) => c.startsWith("deploy"))).toEqual([]);
+    expect(h.calls.applied()).toEqual([]);
     const text = h.err.join("\n");
     expect(text).toContain(
       `error: the plan changed since it was approved (approved 0123456789abcdef, now ${DIGEST})`,
@@ -117,19 +115,19 @@ describe("infra deploy --approve", () => {
   it("applies the plan whose digest it was given", async () => {
     const h = harness(STEPS);
     expect(await h.verb("deploy", "--approve", DIGEST)).toBe(0);
-    expect(h.calls.filter((c) => c.startsWith("deploy"))).toHaveLength(1);
+    expect(h.calls.applied()).toHaveLength(1);
   });
 
   it("applies as before without it", async () => {
     const h = harness(STEPS);
     expect(await h.verb("deploy")).toBe(0);
-    expect(h.calls.filter((c) => c.startsWith("deploy"))).toHaveLength(1);
+    expect(h.calls.applied()).toHaveLength(1);
   });
 
   it("refuses a stale digest for an empty plan too", async () => {
     const h = harness([]);
     expect(await h.verb("deploy", "--approve", DIGEST)).toBe(1);
-    expect(h.calls.filter((c) => c.startsWith("deploy"))).toEqual([]);
+    expect(h.calls.applied()).toEqual([]);
     expect(h.err.join("\n")).toContain("no steps");
   });
 
@@ -137,7 +135,7 @@ describe("infra deploy --approve", () => {
     for (const verb of ["diff", "remove", "drift"]) {
       const h = harness(STEPS);
       expect(await h.verb(verb, "--approve", DIGEST)).not.toBe(0);
-      expect(h.calls).toEqual([]);
+      expect(h.calls.all()).toEqual([]);
       expect(h.err.join("\n")).toContain("approve");
     }
   });

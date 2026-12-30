@@ -40,7 +40,13 @@
       "type": "object",
       "properties": {
         "base": {
-          "description": "The factory base image `image` was built FROM (default `ghcr.io/clankerlabs/factory-base:3`). Informational: `image` is what runs.",
+          "description": "The factory base image `image` was built FROM (default `ghcr.io/clankerlabs/factory-base:4`). Informational: `image` is what runs.",
+          "type": "string",
+          "maxLength": 512,
+          "pattern": "^(?:[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?::[0-9]{1,5})?\\/)?[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:\\/[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(?:@sha256:[0-9a-f]{64})?$"
+        },
+        "publish": {
+          "description": "The name `hq devcontainer build` publishes this file's image under, and the pod runs. Default: `<image.namespace>/dev-<repo>:latest` on a host that builds its own images, else `ghcr.io/<owner>/<repo>-dev:latest`. Naming one also says that the image is to be built, for a file whose `image` is a public one.",
           "type": "string",
           "maxLength": 512,
           "pattern": "^(?:[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?::[0-9]{1,5})?\\/)?[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:\\/[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(?:@sha256:[0-9a-f]{64})?$"
@@ -543,7 +549,7 @@
       "additionalProperties": false
     },
     "procfile": {
-      "description": "Procfile whose entries become tmux windows (`factory-start`). Default `Procfile.dev`.",
+      "description": "Procfile whose entries become tmux windows (`factory-start`). `Procfile.dev` when it is left out and the repository has one.",
       "type": "string",
       "minLength": 1,
       "maxLength": 512,

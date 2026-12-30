@@ -54,7 +54,7 @@ import type { PodInput, VerbInput } from "./lifecycle.js";
  *
  * THE FORMAT is the gateway backup's (host/archive-wire.ts): one gzip tar, its SHA-256 and length
  * beside it, at most 256 MiB, never logged. It is kept in the host's STATE HOME, beside the
- * infrastructure binary's own objects, under a kind the binary never reads:
+ * infrastructure program's own objects, under a kind it never reads:
  * `hq-checkpoints/<login>/<id>.tar.gz`, and `<id>.json` (what it holds, its sum: what `list`
  * reads). A host whose state is in the same home (the same Cloudflare account's bucket, or the
  * same folder) can restore it; a checkpoint goes back only to the pod of the person it was taken
@@ -541,9 +541,9 @@ export async function listCheckpoints(
   store: StateObjects,
   user: string,
 ): Promise<CheckpointMeta[]> {
-  const keys = (await store.list(prefixOf(user))).filter((k) =>
-    k.endsWith(".json"),
-  );
+  const keys = (await store.list(prefixOf(user)))
+    .map((o) => o.key)
+    .filter((k) => k.endsWith(".json"));
   const out: CheckpointMeta[] = [];
   for (const k of keys) {
     const bytes = await store.get(k);

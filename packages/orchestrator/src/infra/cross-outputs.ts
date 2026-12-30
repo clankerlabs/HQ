@@ -97,7 +97,7 @@ export interface PublishInput {
   app: string;
   stage: string;
   accountId: string;
-  /** What `run()` returned (the engine's `readOutputs`, already without the binary's `_` keys). */
+  /** What `run()` returned (the driver's outputs, already without the `_` keys). */
   outputs: Record<string, unknown>;
   /** The stored credentials: values (never to appear in an output) and names (never to BE an output). */
   credentials: readonly { name: string; value: string }[];

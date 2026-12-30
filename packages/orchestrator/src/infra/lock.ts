@@ -7,7 +7,7 @@
  * error has always said to run `orchestrator infra unlock`; this module is why
  * that verb exists and what makes the message exact.
  *
- * The lock is the infrastructure binary's own: the engine never moves it, it
+ * The lock is the infrastructure program's own: the engine never moves it, it
  * only READS a failed command's text, so this is a classification and not a
  * machine of ours:
  *
@@ -30,7 +30,7 @@ export interface LockReading {
   ageMs?: number;
 }
 
-/** A line of the binary's lock error, or of its reworded form (`orchestrator infra unlock`). */
+/** A line of the program's lock error, or of its reworded form (`orchestrator infra unlock`). */
 const LOCK_ERROR =
   /\b(?:currently |is )?locked by\b|\b(?:stack|state|app|stage) is (?:currently )?locked\b|\block\(s\)|\binfra unlock\b|\block file\b/i;
 
@@ -57,18 +57,14 @@ function parseTime(raw: string): number | undefined {
  * is judged by it; one that names none is HELD, because only a person can say
  * no run is active.
  */
-export function classifyLock(
-  text: string,
-  now: Date,
-  timeoutMs: number = LOCK_TIMEOUT_MS,
-): LockReading {
+export function classifyLock(text: string, now: Date): LockReading {
   if (!LOCK_ERROR.test(text)) return { state: "FREE" };
   const times = (text.match(TIMESTAMP) ?? [])
     .map(parseTime)
     .filter((t): t is number => t !== undefined);
   if (!times.length) return { state: "HELD" };
   const ageMs = Math.max(0, now.getTime() - Math.min(...times));
-  return { state: ageMs > timeoutMs ? "STALE" : "HELD", ageMs };
+  return { state: ageMs > LOCK_TIMEOUT_MS ? "STALE" : "HELD", ageMs };
 }
 
 function humanAge(ms: number): string {

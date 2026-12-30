@@ -23,6 +23,8 @@ ignoredBuiltDependencies:
 # past it; `node scripts/audit.mjs` is what shows which advisories remain.
 # better-auth is NOT here: it is a direct dependency of packages/common, pinned there.
 overrides:
+  # One copy for every provider package: two in one program never answer each other.
+  "@pulumi/pulumi": 3.283.0
   "zod@>=4 <4.6.6": 4.6.7
   "undici@<6.29.1": 6.29.1
   "ip-address@<10.7.4": 10.7.6
@@ -30,7 +32,7 @@ overrides:
   "minimatch@>=7 <11.0.1": 11.0.9
   "handlebars@<4.7.10": 4.7.10
   "cross-spawn@>=7.0.0 <7.1.1": 7.1.1
-  "tar@>=7.5.22 <8.0.0": 8.0.4
+  "tar@>=7.5.22 <8.2.3": 8.2.3
   "http-cache-semantics@<4.3.0": 4.3.0
 
 # The registry occasionally drops a connection mid-install: retry with a generous

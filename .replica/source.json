@@ -1,7 +1,7 @@
 {
   "source": {
-    "tag": "v3.17.1",
-    "committedAt": "2026-12-29T20:57:51Z"
+    "tag": "v4.0.0",
+    "committedAt": "2026-12-30T13:26:40Z"
   },
-  "manifestSha256": "64dfcee60b833c2287c3f9079d322ba68fff7f83386c84a8ee02869b63e81ecf"
+  "manifestSha256": "dae53ad2b0e830e8112c4159a0aae545afd2f47e6830e6546abc9698793047a3"
 }

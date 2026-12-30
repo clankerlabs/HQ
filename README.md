@@ -74,6 +74,25 @@ When you need more, each step is one command, and `hq status` says which one you
 
 The whole path: [From one repository to your team](docs/growing.md).
 
+## Bring the setup you have
+
+HQ works from the files your team already keeps, and leaves them as they are.
+
+- **Dev containers.** A repository's own dev-container file makes its pods: an image, a `Dockerfile`, Features, or a Compose
+  file with its database and workers. `hq setup` finds the file in any of the places the specification names, so the one
+  your editor opens today is the one your pods run ([docs/devcontainer.md](docs/devcontainer.md)).
+- **Terraform for staging and production.** Name the folder of each stage in `orchestrator.config.ts`. HQ shows the plan, applies
+  exactly the plan you read, and tells you when something drifted
+  ([docs/environments.md](docs/environments.md#your-own-terraform)).
+- **Terraform for the server.** Point HQ at the folder you run `terraform apply` in, or `tofu apply`. It reads your server's address from an
+  output and sets the server up over `ssh`. Your state and your backend stay where they are, and other outputs, such as a
+  database's address, reach your pods as secrets ([docs/hosts.md](docs/hosts.md#a-server-from-your-terraform)).
+
+```sh
+hq devcontainer build        # the image your dev-container file describes, built as your pods get it
+hq setup host --profile ssh  # finds your Terraform folder; --terraform <folder> names it
+```
+
 ## Tell your agent to set it up
 
 Every step of setting up HQ is a command, so your coding agent can do all of it. Paste this into the agent you
@@ -114,7 +133,7 @@ and the agent checks the result.
 - **A gateway and a web app you can change.** The gateway with its sign-in, and the web app in front of it. The
   source is here (`apps/gateway`, `apps/client`): change the app in your copy to make it yours.
 - **Your cloud, your rules.** The machine, ingress, DNS, access, secrets and state each take a provider: a
-  Hetzner or AWS server, or a machine you already own. Mix them, or swap one later, without touching the
+  Hetzner or AWS server, one from your Terraform, or a machine you already own. Mix them, or swap one later, without touching the
   repositories.
 - **A control plane you can read.** A reusable GitHub Actions workflow that runs in your own repository with
   your own credentials. The state lives in a backend you choose.
@@ -188,7 +207,7 @@ Every feature, by what you use it for.
 **For one repository, or several**
 
 - **One script for cloud agent sessions.** `hq setup repo` finds the package manager, the database and the services, and
-  writes one script that sets a sandbox up. `--remove` takes it all out again ([docs/growing.md](docs/growing.md)).
+  writes one script that sets a sandbox up. A dev-container file you have is used as it is. `--remove` takes it all out again ([docs/growing.md](docs/growing.md)).
 - **Any sandbox.** The same script runs in Claude Code on the web, Codex cloud, a locked-down CI or a plain virtual machine
   ([docs/sandboxes.md](docs/sandboxes.md)).
 - **One session over all your repositories**, with one set of rules and skills for every agent tool, and `hq change` for a
@@ -200,14 +219,14 @@ Every feature, by what you use it for.
 **Pods and servers**
 
 - **A pod for each person**, from each repository's own dev-container file, with its databases and services
-  ([docs/devcontainer.md](docs/devcontainer.md)).
+  ([docs/devcontainer.md](docs/devcontainer.md)). A Compose file's other services come with it.
 - **Open it your way:** `ssh`, your editor or ADE, a browser, a phone ([docs/ade.md](docs/ade.md)).
 - **A public address for what you build**, behind the GitHub sign-in, switched between repositories with one tap.
 - **Pods that sleep.** A pod nobody uses frees its memory, and wakes when somebody comes back
   ([docs/fleet.md](docs/fleet.md#pods-that-sleep)).
 - **A fleet by rule.** List repositories by a pattern instead of one by one, and say who may hold each
   ([docs/fleet.md](docs/fleet.md)).
-- **Your choice of server:** Hetzner, AWS, or one you own, with a money ceiling for the machines HQ
+- **Your choice of server:** Hetzner, AWS, one your Terraform declares, or one you own, with a money ceiling for the machines HQ
   creates ([docs/hosts.md](docs/hosts.md)).
 - **Copies you can take back.** Back up and restore the gateway, save a container as a checkpoint, and move a host with
   `hq host move` ([docs/moving-hosts.md](docs/moving-hosts.md)).
@@ -314,9 +333,9 @@ Then, in your HQ:
 
 1. **Describe the host.** `hq setup host --profile <docker|ssh|hetzner|aws>` writes the host file and the fleet file
    (`.hq/hosts/<id>.yml`, `.hq/factory.yml`), says which credentials are missing and shows the plan for your yes. The host
-   is Docker on this machine, a server you have, or a server HQ creates in your account
+   is Docker on this machine, a server you have or your Terraform declares, or a server HQ creates in your account
    ([docs/hosts.md](docs/hosts.md), [docs/fleet.md](docs/fleet.md)).
-2. **Describe each repository** in its own `.devcontainer/devcontainer.json`. The file `hq setup repo` writes is the
+2. **Describe each repository** in its own dev-container file, the one it has or a new one. The file `hq setup repo` writes is the
    same one ([docs/devcontainer.md](docs/devcontainer.md)).
 3. **Build your images.** Your HQ builds the two images a host runs in your own account, with its `Images`
    workflow, into your own registry, private by default
@@ -350,7 +369,7 @@ HQ stands on other open source projects. These four do the most of the work:
 | -------------------------------------------------------- | ------------------------------------------------------------------- | ---------- |
 | [Vercel Board](https://github.com/vercel/board)          | The boards where people and agents post and hand out tasks          | Apache-2.0 |
 | [workerd](https://github.com/cloudflare/workerd)         | The runtime of the gateway, on your own server                      | Apache-2.0 |
-| [SST](https://github.com/anomalyco/sst)                  | Creates and updates the infrastructure your host and stages declare | MIT        |
+| [Pulumi](https://github.com/pulumi/pulumi)               | Creates and updates the infrastructure your host and stages declare | Apache-2.0 |
 | [Executor](https://github.com/UsefulSoftwareCo/executor) | The optional tools server: connected accounts and automations       | MIT        |
 
 Thank you to the people who make them. Each project belongs to its own authors, and none of them endorses HQ.

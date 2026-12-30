@@ -81,7 +81,13 @@ runs:
         fi
         [ -f "$CONFIG" ] || { echo "::error::$CONFIG is not in the caller's checkout"; exit 1; }
         args=(infra previews --config "$CONFIG")
-        if [ "$REMOVE" = true ]; then args+=(--remove --yes); fi
+        if [ "$REMOVE" = true ]; then
+          args+=(--remove --yes)
+          # Previews that are a Terraform folder are removed with the program and the version that folder pins.
+          node "$FACTORY_BIN" infra stage --config "$CONFIG" --pull-request 1 > "$RUNNER_TEMP/stage.json"
+          bin="$("$FACTORY_ROOT/.github/scripts/stage-terraform.sh" "$RUNNER_TEMP/stage.json")"
+          PATH="${bin:+$bin:}$PATH"
+        fi
         echo "+ orchestrator ${args[*]}"
         node "$FACTORY_BIN" "${args[@]}" | tee "$RUNNER_TEMP/previews.txt"
 

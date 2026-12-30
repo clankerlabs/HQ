@@ -49,7 +49,13 @@ import { requiredSecrets } from "../schema/preflight.js";
 import type { HostSpec } from "../schema/host.js";
 import { appCallbackUrl } from "../setup/github-app.js";
 import { setupPlan } from "../setup/plan.js";
-import { hostUp, openState, secretsProvider, withHostShell } from "./engine.js";
+import {
+  hostUp,
+  openState,
+  secretsProvider,
+  secretStoreOf,
+  withHostShell,
+} from "./engine.js";
 import { readGatewayOptions } from "./gateway-options.js";
 import {
   GATEWAY_DATA_MAX_BYTES,
@@ -893,7 +899,8 @@ export function realMoveSteps(o: RealMoveOptions): MoveSteps {
     const problems: string[] = [];
     const srcState = await openState(from, deps);
     const dstState = await openState(to, deps);
-    const src = secretsProvider(from, deps, srcState);
+    // What a Terraform folder answers for is not the store's to copy.
+    const src = secretStoreOf(from, deps, srcState);
     const dst = secretsProvider(to, deps, dstState);
     const heldSrc = new Set(await src.list());
     const heldDst = new Set(await dst.list());
@@ -1326,7 +1333,7 @@ export function realMoveSteps(o: RealMoveOptions): MoveSteps {
 
     async handover(_plan, rec) {
       const state = await openState(to, deps);
-      const outputs = rootOutputs(await infraForHost(to, state).exportState());
+      const outputs = rootOutputs(await infraForHost(state).exportState());
       return handoverLines({
         from,
         to,

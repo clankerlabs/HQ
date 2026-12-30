@@ -1,8 +1,8 @@
+import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { run } from "../../src/cli.js";
-import type { SstRunner } from "../../src/infra/driver.js";
-import { encodeSecretName } from "../../src/infra/names.js";
+import { fakeSecretStore } from "../helpers/fake-infra.js";
 import {
   inspectWorkers,
   renderWorkerInspection,
@@ -256,20 +256,10 @@ describe("infra worker inspect (the verb)", () => {
     cloudflareApiToken: TOKEN,
     cloudflareAccountId: ACCOUNT,
   };
-  const infraRun: SstRunner = async (args) => {
-    if (args[0] === "secret" && args[1] === "list")
-      return {
-        code: 0,
-        stderr: "",
-        stdout: `# fixture-app/staging\n${Object.entries(stored)
-          .map(([k, v]) => `${encodeSecretName(k)}=${v}`)
-          .join("\n")}\n`,
-      };
-    return { code: 0, stdout: "", stderr: "" };
-  };
+  const infra = fakeSecretStore(stored).io;
   const env = {
     REPLICATOR_STATE_TOKEN: "state-token-value",
-    ORCHESTRATOR_WORKDIR: os.tmpdir(),
+    ORCHESTRATOR_WORKDIR: fs.mkdtempSync(path.join(os.tmpdir(), "wd-")),
   };
   const drive = async (extra: string[], cf = cloudflare()) => {
     const out: string[] = [];
@@ -290,7 +280,7 @@ describe("infra worker inspect (the verb)", () => {
         err: (s) => err.push(s),
         env,
         fetch: cf.fetch,
-        infraRun,
+        infra,
       },
     );
     return { code, out: out.join("\n"), err: err.join("\n"), cf };
@@ -365,7 +355,7 @@ describe("infra worker inspect (the verb)", () => {
         "--stage",
         "staging",
       ],
-      { out: (s) => out.push(s), err: (s) => err.push(s), env, infraRun },
+      { out: (s) => out.push(s), err: (s) => err.push(s), env, infra },
     );
     expect(code).toBe(2);
     expect(err.join("\n")).toContain("infra worker inspect");

@@ -138,10 +138,8 @@ access:
 secrets:
   provider: orchestrator
 state:
-  provider: orchestrator
-  orchestrator:
-    accountId: 0123456789abcdef0123456789abcdef
-    app: acme-hosts # the team's own stack of state
+  accountId: 0123456789abcdef0123456789abcdef
+  app: acme-hosts # the team's own stack of state
 gateway:
   host: api.acme.example.dev # the team's own gateway name
   imageTag: "v3.0.0"
@@ -160,7 +158,7 @@ team's own account values. Everything marked above must differ. Five things carr
   gets `dev-alice-acme` and `dev-alice-beta`, never one pod that both teams rewrite.
 - **The gateway's name and the app's zone** (`gateway.host`, the first of `dns.zones`). The two sign-ins
   would otherwise meet on one name.
-- **The host** (`id`, `namePrefix`, `state.orchestrator.app`). One host belongs to one fleet.
+- **The host** (`id`, `namePrefix`, `state.app`). One host belongs to one fleet.
 - **The tailnet's tags and group** (`access.tailscale`). They let the policy say who reaches which pods.
 - **The gateway's place in the bucket** (`gateway.cluster`). Each gateway has its own prefix and its own
   key, so one bucket serves both.
@@ -442,7 +440,7 @@ Every clash it finds:
 | Tailnet device name     | Put the team in `pod.tailscale.hostname`                        |
 | Public name in one zone | Put the team in the template, or give the teams different zones |
 | Gateway origin          | Give each gateway its own `gateway.host` and its own first zone |
-| State stack             | Give each team its own host `id` or `state.orchestrator.app`    |
+| State stack             | Give each team its own host `id` or `state.app`                 |
 | Host name               | Give each team's host its own `id`                              |
 | Cloud resource prefix   | Give each team's host its own `namePrefix`                      |
 | Gateway cluster prefix  | Give each team its own prefix in the bucket                     |
@@ -459,7 +457,7 @@ error: teams acme/.hq/factory.yml and beta/.hq/factory.yml both name the group g
 ```
 
 The check takes the fleets to share one tailnet. It takes them to share a cloud account unless a spec says
-otherwise: a state kept in another account, another region or another `state.orchestrator.app`, or a zone of its
+otherwise: a state kept in another account, another region or another `state.app`, or a zone of its
 own, is not shared.
 
 ## Keeping teams apart
@@ -494,7 +492,7 @@ tailnet are the whole fleet's, and a pod's public name is open to everyone the g
 
 - Each team has its own `.hq/factory.yml` and host spec.
 - `pod.hostnames.default`, `pod.hostnames.port` and `pod.tailscale.hostname` carry the team's name.
-- `gateway.host`, the first of `dns.zones`, `id`, `namePrefix` and `state.orchestrator.app` differ between teams.
+- `gateway.host`, the first of `dns.zones`, `id`, `namePrefix` and `state.app` differ between teams.
 - `access.tailscale` names a `tag`, a `podTag` and a `group` for each team.
 - Each cluster has its own prefix and its own `keyFrom`, and the key is 32 bytes or more.
 - `hq validate acme/.hq/factory.yml --against beta/.hq/factory.yml` prints `no collisions` and exits `0`.

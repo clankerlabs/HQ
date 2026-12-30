@@ -48,7 +48,7 @@ terminates its own certificates and takes names you write by hand needs none
 | **or** an Ubuntu 24.04 VM you already run, with root ssh                                                     | Set up over ssh; with the tunnel, outbound UDP/7844 is the only network requirement                                                                                                                                                                                              | `machine.provider: existing`, `transport.ssh.address`                             |
 | **Either** a private network + a client for it (scopes `auth_keys` write, `devices` write) and an access tag | Pods AND the host join your private network; engineers reach pods there, and the control plane reaches the host there (ephemeral runner keys). The tag must be allowed to reach itself on 22                                                                                     | `access.provider: tailscale`                                                      |
 | **or** nothing — no private network                                                                          | ssh on the host's public address: one public TCP port. You write `machine.firewall.ssh: true` yourself                                                                                                                                                                           | `access.provider: none`                                                           |
-| A token at your DNS and edge account, which also opens the state bucket                                      | The orchestrator keeps its state, and the secrets stored beside it, in a bucket in **your** account (the default for new hosts); your CI needs only that one token (`REPLICATOR_STATE_TOKEN`)                                                                                    | `state.provider: orchestrator`, `secrets.provider: orchestrator`                  |
+| A token at your DNS and edge account, which also opens the state bucket                                      | The orchestrator keeps its state, and the secrets stored beside it, in a bucket in **your** account (the default for new hosts); your CI needs only that one token (`REPLICATOR_STATE_TOKEN`)                                                                                    | `state.backend: r2`, `secrets.provider: orchestrator`                             |
 | A repository access token                                                                                    | None: `access.github.org` is checked with the GitHub App (Organization "Members: read"), clones and fetches use the same App through the broker, and pushes use each developer's own credential                                                                                  | `gatewayAppId`, `gatewayAppPrivateKey`                                            |
 | A GitHub App for the fleet's repositories + a GitHub sign-in app                                             | The sign-in every public pod name is behind: a pod with a public port needs the `gateway:` block (`validate` refuses it otherwise unless the port says `auth: none`). The sign-in app's device flow is optional; without it people sign in with a GitHub token they already have | `gateway.appFrom`, `gateway.githubClientIdFrom`, `gateway.githubClientSecretFrom` |
 | A static-site project at your edge provider, serving `app.<zone>`                                            | The web app the sign-in sends people to (quickstart, "4. The app"). Without it, a pod's public names refuse everyone                                                                                                                                                             | the app project and its `API_ORIGIN` variable                                     |
@@ -121,8 +121,8 @@ The project publishes no image. Your HQ builds `factory-base` and `factory-gatew
 the commit your repository pins, with its own `Images` workflow ([the pipeline](standard.md#the-pipeline)), and
 pushes them to a registry namespace of yours, private unless you change the package. So what a pod runs is the
 sources you pinned and read, built in your account, and the registry that holds them is yours: it sees every
-pull, and nobody else does. Two tags need care. The exact tag (`v3.0.0`) is never moved. The float your HQ
-keeps for the base image (`:1`) follows the newest release of the `1` line your HQ has built, so a pod built
+pull, and nobody else does. Two tags need care. The exact tag (`v4.0.0`) is never moved. The float your HQ
+keeps for the base image (`:4`) follows the newest release of the `4` line your HQ has built, so a pod built
 tomorrow runs what your HQ built last, with no commit in a repository that names the float. To fix what runs,
 name an exact tag or a digest (`<your namespace>/factory-base@sha256:…`) in the `image` of your
 `devcontainer.json`, and move it on purpose ([Known limits](known-limits.md)).
@@ -164,7 +164,7 @@ payload:
 | #   | Crossing                                                                | Direction                     | Initiated by             | Payload                                                                                                  |
 | --- | ----------------------------------------------------------------------- | ----------------------------- | ------------------------ | -------------------------------------------------------------------------------------------------------- |
 | 1   | Workflow + engine checkout                                              | project → your runner         | your `workflow_dispatch` | Source at the SHA you pinned. Contains no credential                                                     |
-| 2   | Base image pull                                                         | your registry → your host     | your runner              | `<your namespace>/factory-base:3`, a tag your HQ moves, or a digest you name; built in your account      |
+| 2   | Base image pull                                                         | your registry → your host     | your runner              | `<your namespace>/factory-base:4`, a tag your HQ moves, or a digest you name; built in your account      |
 | 3   | Cloud API calls (machine, DNS and edge, private network, state backend) | your runner → your accounts   | your runner              | Resource declarations under your tokens                                                                  |
 | 4   | ssh setup                                                               | your runner → your host       | your runner              | The tunnel credential, the join key, pod definitions, the env files — the coordination server's included |
 | 5   | Job summary                                                             | your runner → your repository | your runner              | Hostnames, onboarding card. Never a secret value                                                         |
@@ -371,8 +371,10 @@ flowchart LR
   anyone -- "cloud firewall: no open TCP port" --x hostssh
 ```
 
-- It cannot become root when `pod.sudo` is `none`, and no program can raise its
-  privileges. Every container drops all capabilities but the few it needs, and every
+- It has no `sudo`, and no program can raise its privileges, unless `pod.sudo` is `narrow` or `full`.
+  The [setup commands of the dev-container file](devcontainer.md#sudo-and-root) may be root in the
+  container, so an agent that edits a setup script can become root there at the next start;
+  `pod.sudo: none` closes that too. Every container drops all capabilities but the few it needs, and every
   service has a process cap (`pod.limits` adds memory and processors).
 - It cannot reach another developer's pod: each pod has a network of its own, and the
   only other thing on it is the reverse proxy, which lets a request through after the
@@ -403,7 +405,8 @@ flowchart LR
   own["this developer's pod<br/>its files and ports"]
   others["other pods, the host"]
   p -- "pod.sudo: full, asked for by name" --> root
-  p -- "pod.sudo: none (the default), no new privileges" --x root
+  p -- "pod.sudo: setup (the default): a setup script it edits, at the next start" --> root
+  p -- "pod.sudo: none, no new privileges" --x root
   root -- "a kernel or engine flaw" --> host
   p --> own
   p -- "a network per pod, the host's table" --x others

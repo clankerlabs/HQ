@@ -125,6 +125,7 @@ describe("generated compose (legacy NAMES, never legacy state)", () => {
     expect(doc.services.app.environment).toEqual({
       FACTORY_MANIFEST: "/opt/factory/manifest.json",
       FACTORY_ENV_FILE: "/opt/factory/env",
+      FACTORY_SUDO: "setup",
       FACTORY_USER: "${FACTORY_USER:-}",
       TAILSCALE_AUTH_KEY: "${TAILSCALE_AUTH_KEY:-}",
       FACTORY_BROKER_SECRET: "${FACTORY_BROKER_SECRET:-}",
@@ -184,7 +185,7 @@ describe("generated compose (legacy NAMES, never legacy state)", () => {
         reservedNames: [],
       }),
     );
-    expect(mdoc.services.app.image).toBe("ghcr.io/clankerlabs/factory-base:3");
+    expect(mdoc.services.app.image).toBe("ghcr.io/clankerlabs/factory-base:4");
     expect(mdoc.services.app.runtime).toBeUndefined();
   });
 });
@@ -365,7 +366,7 @@ describe("the pod compose", () => {
     const { input } = alicePod();
     const doc = podComposeDocument({
       ...input,
-      netImage: "localhost/hq/factory-base:3",
+      netImage: "localhost/hq/factory-base:4",
     }) as { services: Record<string, Service> };
     expect(doc.services.net!.pull_policy).toBe("never");
     expect(doc.services.hello!.pull_policy).toBe("always");
@@ -389,13 +390,13 @@ describe("the pod compose", () => {
     ]);
     const net = doc.services.net!;
     expect(net).toMatchObject({
-      image: "ghcr.io/clankerlabs/factory-base:3",
+      image: "ghcr.io/clankerlabs/factory-base:4",
       pull_policy: "always",
       restart: "unless-stopped",
       environment: {
         FACTORY_POD_ROLE: "net",
         FACTORY_POD_FILE: "/opt/factory/pod.json",
-        FACTORY_SUDO: "none",
+        FACTORY_SUDO: "setup",
         FACTORY_TAILNET: "deny",
       },
       env_file: ["/opt/factory/containers/dev-alice/net.env"],
@@ -418,7 +419,7 @@ describe("the pod compose", () => {
         retries: 36,
       },
     });
-    expect(POD_NET_IMAGE).toBe("ghcr.io/clankerlabs/factory-base:3");
+    expect(POD_NET_IMAGE).toBe("ghcr.io/clankerlabs/factory-base:4");
     expect(net.volumes).toEqual([
       "tailscale-state:/var/lib/tailscale",
       "pod-state:/opt/factory/pod/state",
@@ -459,10 +460,10 @@ describe("the pod compose", () => {
     // A mirrored base image is an explicit override, per pod.
     const mirrored = podComposeDocument({
       ...input,
-      netImage: "registry.acme.example/factory-base:3",
+      netImage: "registry.acme.example/factory-base:4",
     }) as { services: Record<string, Service> };
     expect(mirrored.services.net!.image).toBe(
-      "registry.acme.example/factory-base:3",
+      "registry.acme.example/factory-base:4",
     );
   });
 
@@ -484,7 +485,7 @@ describe("the pod compose", () => {
         FACTORY_POD_FILE: "/opt/factory/pod.json",
         FACTORY_SSH_PORT: String(m.sshPort),
         // pod.sudo and pod.tailnet, resolved (the defaults here).
-        FACTORY_SUDO: "none",
+        FACTORY_SUDO: "setup",
         FACTORY_TAILNET: "deny",
       });
       expect(s.env_file).toEqual([
@@ -493,7 +494,7 @@ describe("the pod compose", () => {
       for (const k of ["networks", "devices", "runtime"])
         expect(s[k]).toBeUndefined();
       // Every capability dropped, the few a root entrypoint needs added back,
-      // and never the network ones (net's alone). sudo stays usable by default.
+      // and never the network ones (net's alone).
       expect(s.cap_drop).toEqual(["ALL"]);
       expect(s.cap_add).not.toContain("NET_ADMIN");
       expect(s.cap_add).not.toContain("NET_RAW");
@@ -501,7 +502,7 @@ describe("the pod compose", () => {
       expect(s.cap_add).toEqual(
         expect.arrayContaining(["CHOWN", "SETUID", "SETGID", "SYS_CHROOT"]),
       );
-      // pod.sudo is none by default: no process may gain privileges.
+      // pod.sudo is setup by default: no process may gain privileges.
       expect(s.security_opt).toEqual(["no-new-privileges:true"]);
       // A process cap always; memory and cpu only when the fleet names them.
       expect(s.pids_limit).toBe(4096);

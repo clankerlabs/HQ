@@ -33,10 +33,10 @@ export function experimentalHostNotes(host: HostSpec, where = ""): string[] {
   }
   if (host.containerEngine === "podman")
     out.push(`\`containerEngine: podman\`${at} ${SAYS}`);
-  const state = host.state.orchestrator;
+  const state = host.state;
   if (state?.backend === "s3")
     out.push(
-      `\`state.orchestrator.backend: s3\`${state.oidc ? " with `oidc`" : ""}${at} ${SAYS}`,
+      `\`state.backend: s3\`${state.oidc ? " with `oidc`" : ""}${at} ${SAYS}`,
     );
   if (host.gateway?.remote === true)
     out.push(`\`gateway.remote\`${at} ${SAYS}`);

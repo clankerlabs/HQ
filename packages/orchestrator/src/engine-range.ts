@@ -13,7 +13,7 @@
  */
 
 /** The version of the engine that is running. The release commit sets it to its tag (docs/releasing.md); `ORCHESTRATOR_ENGINE_VERSION` overrides it for a test or a dry run. */
-export const ENGINE_VERSION = "3.17.1";
+export const ENGINE_VERSION = "4.0.0";
 
 export interface Version {
   major: number;

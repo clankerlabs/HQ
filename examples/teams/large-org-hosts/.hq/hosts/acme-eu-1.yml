@@ -47,10 +47,8 @@ secrets:
   provider: orchestrator
 
 state:
-  provider: orchestrator
-  orchestrator:
-    accountId: 0123456789abcdef0123456789abcdef
-    app: acme-hosts
+  accountId: 0123456789abcdef0123456789abcdef
+  app: acme-hosts
 
 # What one host holds. At most 24 pods, and the pods' memory ceilings may add up
 # to four times the host's memory (24 pods at 2.5 GiB is 60 GiB, under the
@@ -65,7 +63,7 @@ pods:
 # carry this block, the same on each.
 gateway:
   host: api.example.dev
-  imageTag: "v3.17.1"
+  imageTag: "v4.0.0"
   appFrom: {}
   githubOrg: acme
   # One board for each team. The board is for the team: nobody outside it sees

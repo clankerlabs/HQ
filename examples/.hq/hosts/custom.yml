@@ -60,7 +60,5 @@ secrets:
   provider: orchestrator
 
 state:
-  provider: orchestrator
-  orchestrator:
-    backend: file
-    app: acme-custom-host
+  backend: file
+  app: acme-custom-host

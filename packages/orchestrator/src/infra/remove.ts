@@ -7,7 +7,7 @@ import type { ExportedState } from "./driver.js";
 import { checkPolicy, renderViolations } from "./policy.js";
 import type { RepoInfra } from "./repo.js";
 import type { FleetPolicy } from "../schema/fleet.js";
-import { urnLogicalName } from "../host/engine.js";
+import { isInfrastructure, urnLogicalName } from "../host/engine.js";
 import { emptyPagesProject } from "../providers/resources/empty-pages.js";
 import { programEnv } from "./repo.js";
 import { STATE_TOKEN_ENV } from "./state.js";
@@ -25,10 +25,7 @@ type Resource = ExportedState["resources"][number];
 /** What exists at a provider: not the stack, a component or a provider's own entry. */
 function realResources(state: ExportedState): Resource[] {
   return state.resources.filter(
-    (r) =>
-      r.custom !== false &&
-      !r.type.startsWith("pulumi:pulumi:") &&
-      !r.type.startsWith("pulumi:providers:"),
+    (r) => r.custom !== false && !isInfrastructure(r.type),
   );
 }
 
@@ -117,7 +114,7 @@ async function deleteSecrets(
   log: (line: string) => void,
 ): Promise<void> {
   const names = await infra.driver.listStageSecretNames();
-  for (const name of names) await infra.driver.removeSecret(name);
+  await infra.driver.removeSecrets(names);
   log(
     `deleted ${names.length} stored secret(s) of ${infra.definition.name}/${infra.stage}`,
   );

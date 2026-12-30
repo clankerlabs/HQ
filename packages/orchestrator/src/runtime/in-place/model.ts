@@ -1,3 +1,4 @@
+import { BUILD_KEYS } from "../../devcontainer/ordinary.js";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -38,9 +39,6 @@ import { inPlaceHow } from "./features.js";
  *
  * Pure but for the Feature folders it embeds (read from the engine's checkout, `root`).
  */
-
-/** Where a repository declares its container. */
-export const DEVCONTAINER_PATH = ".devcontainer/devcontainer.json";
 
 interface InPlaceHook {
   /** The command, run in the repository with the env file sourced. */
@@ -138,8 +136,11 @@ export interface EmbeddedFile {
 }
 
 export interface InPlaceModel {
-  /** One repository on its own (`setup repo`): there is no HQ, and the script sets up the folder it is in. */
-  alone: boolean;
+  /**
+   * One repository on its own (`setup repo`), by its dev-container file: there is no HQ, and the script sets up
+   * the folder it is in.
+   */
+  alone?: string;
   repos: InPlaceRepo[];
   /** In install order. */
   steps: InPlaceFeatureStep[];
@@ -173,7 +174,7 @@ const ALONE_LIMITS: readonly string[] = [
 
 export interface BuildInPlaceInput {
   /** One repository on its own, with no HQ; and what of its file a sandbox does not do, for the script's head. */
-  alone?: { notDone: readonly string[] };
+  alone?: { devcontainer: string; notDone: readonly string[] };
   /** The folder of the HQ repository (the one holding `.hq/`): every repository's path is relative to it. */
   hqRoot: string;
   /** The checkouts to set up (the fleet's, without the HQ's own). */
@@ -312,7 +313,7 @@ export function buildInPlaceModel(input: BuildInPlaceInput): InPlaceModel {
     );
 
   const repos: InPlaceRepo[] = [];
-  const asked: { repo: string; request: FeatureRequest }[] = [];
+  const asked: { repo: string; label: string; request: FeatureRequest }[] = [];
   const problems: string[] = [];
   let postgres: InPlacePostgres | undefined;
   let redis: InPlaceRedis | undefined;
@@ -365,28 +366,27 @@ export function buildInPlaceModel(input: BuildInPlaceInput): InPlaceModel {
         serviceMinted: [],
         hooks: { postClone: [], provision: [] },
         notDone: [
-          `${t.name}: no ${DEVCONTAINER_PATH}, so it is cloned and nothing else is done for it`,
+          `${t.name}: no ${t.devcontainer ?? "dev-container file"}, so it is cloned and nothing else is done for it`,
         ],
       });
       continue;
     }
-    const label = `${t.name}/${DEVCONTAINER_PATH}`;
+    const label = `${t.name}/${t.devcontainer}`;
     const read = readDevcontainer(text, {
       label,
       hostRef: "./hosts/in-place.yml",
       repo: { name: t.name, url: t.url },
       env: input.env,
+      noImage: true,
     });
     if (!read.ok) {
       problems.push(...read.errors.map((e) => `${label}: ${e}`));
       continue;
     }
     const m = read.manifest;
-    const { features, errors } = parseFeatures(
-      (parseJsonc(text) as Record<string, unknown>).features,
-    );
-    problems.push(...errors.map((e) => `${label}: ${e}`));
-    for (const f of features) asked.push({ repo: t.name, request: f });
+    const file = parseJsonc(text) as Record<string, unknown>;
+    const { features, others } = parseFeatures(file.features);
+    for (const f of features) asked.push({ repo: t.name, label, request: f });
     const envFile = m.env.file;
     if (path.posix.isAbsolute(envFile) || envFile.split("/").includes(".."))
       problems.push(`${label}: \`env.file\` stays inside the repository`);
@@ -403,7 +403,18 @@ export function buildInPlaceModel(input: BuildInPlaceInput): InPlaceModel {
     ])
       if (!ENV_NAME.test(n))
         problems.push(`${label}: \`${n}\` is not an environment variable name`);
-    const notDone: string[] = [];
+    // What a file written for an editor asks of an image or of the opener's machine: a sandbox has neither.
+    const notDone: string[] = [
+      ...BUILD_KEYS.filter((k) => file[k] !== undefined).map(
+        (k) =>
+          `${t.name}: \`${k}\` is not run in a sandbox: for a tool it installs, name a Feature or add a \`postCreateCommand\``,
+      ),
+      ...others.map(
+        (id) =>
+          `${t.name}: ${id} is not installed in a sandbox: it is not a Feature the engine ships`,
+      ),
+      ...read.warnings.map((w) => `${t.name}: ${w}`),
+    ];
     const templated: [string, string][] = [];
     const unwritten: string[] = [];
     for (const [name, template] of Object.entries(m.env.templated)) {
@@ -504,12 +515,12 @@ export function buildInPlaceModel(input: BuildInPlaceInput): InPlaceModel {
     FeatureName,
     { request: FeatureRequest; words: string[]; by: string[] }
   >();
-  for (const { repo, request } of asked) {
+  for (const { repo, label, request } of asked) {
     let words: string[];
     try {
       words = optionWords(manifests[request.name]!, request);
     } catch (e) {
-      problems.push(`${repo}/${DEVCONTAINER_PATH}: ${(e as Error).message}`);
+      problems.push(`${label}: ${(e as Error).message}`);
       continue;
     }
     const earlier = requested.get(request.name);
@@ -578,7 +589,7 @@ export function buildInPlaceModel(input: BuildInPlaceInput): InPlaceModel {
     ...repos.flatMap((r) => r.notDone),
   ];
   return {
-    alone: input.alone !== undefined,
+    ...(input.alone ? { alone: input.alone.devcontainer } : {}),
     repos,
     steps,
     skipped,

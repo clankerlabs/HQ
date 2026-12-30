@@ -47,7 +47,6 @@ describe("every listing is by name or paged to its end", () => {
       "ci/audit.ts",
       "fleet/discover.ts",
       "fleet/team-membership.ts",
-      "infra/state-list.ts",
       "infra/state.ts",
       "providers/resources/empty-pages.ts",
       "providers/state/objects.ts",

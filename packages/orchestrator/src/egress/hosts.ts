@@ -7,10 +7,8 @@ import type { Fleet } from "../schema/fleet.js";
 import { machineBuildArgs, machineImages } from "../host/images.js";
 import { COSIGN_IMAGE, SIGNATURE_EGRESS_HOSTS } from "../host/signed-images.js";
 import { TRAEFIK_IMAGE_PINNED } from "../host/layout.js";
-import {
-  PROVIDER_PACKAGES,
-  RUNTIME_PROVIDER_PACKAGES,
-} from "../infra/workdir.js";
+import { CLI_RELEASES } from "../infra/cli.js";
+import { PROVIDER_PACKAGES } from "../infra/workdir.js";
 import {
   REDIS_IMAGE,
   REDIS_REST_IMAGE,
@@ -20,7 +18,6 @@ import {
 import { accessProvider } from "../providers/access/index.js";
 import { machineProvider } from "../providers/machine/index.js";
 import { ingressProvider } from "../providers/ingress/index.js";
-import { runtimeOf } from "../runtime/index.js";
 import { hostGatewayImage, hostNetImage, replicaRoot } from "../replica.js";
 import type { HostSpec } from "../schema/host.js";
 import { isMachineImage, registryHost } from "../schema/safe.js";
@@ -50,7 +47,7 @@ import {
  *     and, on a server the engine owns, the pin file's server downloads (the apt repositories it
  *     installs Docker and Tailscale from, sysbox) with their redirects; each seam states its own
  *     (`reaches`), as the ingress states its `images`;
- *   - the engine's: where the infrastructure binary fetches the provider plugins it runs;
+ *   - the engine's: where the infrastructure program fetches the provider plugins it runs;
  *   - the machine's: what its provider downloads and pulls (the kind binary and node image).
  *
  * Not listed: the APIs of the host's cloud accounts (the engine calls them from where it runs), the
@@ -108,7 +105,7 @@ export function dockerfileBaseImages(
   return out;
 }
 
-/** Where the infrastructure binary fetches a provider plugin from, as `package.json` `pulumi` says. */
+/** Where the infrastructure program fetches a provider plugin from, as `package.json` `pulumi` says. */
 export interface ProviderPlugin {
   /** The engine's dependency (`@pulumi/cloudflare`). */
   name: string;
@@ -116,24 +113,12 @@ export interface ProviderPlugin {
   server?: string | undefined;
 }
 
-/** Pulumi's own plugin server: every provider plugin that names no server of its own comes from it. */
+/** A provider plugin that names no server of its own comes from its GitHub release, or from here where that has none. */
 const PULUMI_PLUGIN_HOST = "get.pulumi.com";
 
-/**
- * The engine's provider plugins, read from the packages it depends on; with a host, also its runtime's
- * (Docker and Command where the host's stages declare its containers), and Docker and Command for a host
- * on this machine (its images' stage).
- */
-export function readProviderPlugins(spec?: HostSpec): ProviderPlugin[] {
-  const local = spec !== undefined && machineProvider(spec).onThisMachine;
-  const names = [
-    ...new Set([
-      ...PROVIDER_PACKAGES,
-      ...(spec ? runtimeOf(spec).providerPackages(spec) : []),
-      ...(local ? RUNTIME_PROVIDER_PACKAGES : []),
-    ]),
-  ];
-  return names.map((name) => {
+/** The engine's provider plugins, read from the packages it depends on: a program is given all of them. */
+export function readProviderPlugins(): ProviderPlugin[] {
+  return PROVIDER_PACKAGES.map((name) => {
     const pkg = JSON.parse(
       fs.readFileSync(require.resolve(`${name}/package.json`), "utf8"),
     ) as { pulumi?: { pluginDownloadURL?: string } };
@@ -307,11 +292,16 @@ export function egressHosts(input: EgressInput): EgressHost[] {
       addUrl(url, `${IMAGE_SOURCES_FILE}: ${why}`);
 
   // The engine itself.
+  addUrl(CLI_RELEASES, "the engine: the infrastructure program it runs");
+  add("release-assets.githubusercontent.com", "where that release is served");
   for (const plugin of input.plugins) {
     const why = `the engine: the provider plugin of ${plugin.name}`;
     if (plugin.server)
       addUrl(plugin.server.replace(/^github:\/\//, "https://"), why);
-    else add(PULUMI_PLUGIN_HOST, why);
+    else {
+      add("api.github.com", why);
+      add(PULUMI_PLUGIN_HOST, why);
+    }
   }
 
   return [...hosts.entries()]

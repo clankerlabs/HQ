@@ -13,7 +13,7 @@ export interface SigV4Credentials {
   sessionToken?: string | undefined;
 }
 
-const hex = (data: string | Buffer) =>
+const hex = (data: string | Uint8Array) =>
   createHash("sha256").update(data).digest("hex");
 const hmac = (key: string | Buffer, data: string) =>
   createHmac("sha256", key).update(data).digest();
@@ -39,7 +39,7 @@ export function signV4(o: {
   method: string;
   url: string;
   headers: Record<string, string>;
-  body: string;
+  body: string | Uint8Array;
   region: string;
   service: string;
   credentials: SigV4Credentials;

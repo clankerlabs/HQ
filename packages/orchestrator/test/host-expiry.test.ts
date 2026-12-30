@@ -45,7 +45,7 @@ const specOf = (): HostSpec =>
     ingress: { provider: "none" },
     access: { provider: "none" },
     secrets: { provider: "orchestrator" },
-    state: { provider: "orchestrator", orchestrator: { backend: "file" } },
+    state: { backend: "file" },
   } as never);
 
 describe("--ttl", () => {
@@ -360,7 +360,7 @@ const realDocker = (() => {
       ingress: { provider: "none" },
       access: { provider: "none" },
       secrets: { provider: "orchestrator" },
-      state: { provider: "orchestrator", orchestrator: { backend: "file" } },
+      state: { backend: "file" },
     } as never);
     const saved = process.env.XDG_DATA_HOME;
 

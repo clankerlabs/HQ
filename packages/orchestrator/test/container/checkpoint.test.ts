@@ -77,7 +77,7 @@ const thisMachine = (): HostSpec =>
     access: { provider: "none" },
     dns: { provider: "manual", zones: ["localhost"] },
     secrets: { provider: "orchestrator" },
-    state: { provider: "orchestrator", orchestrator: { backend: "file" } },
+    state: { backend: "file" },
   });
 
 function podOn(host: HostSpec, entry?: string): PodInput {
@@ -132,7 +132,7 @@ function fakeRunner(answer: (script: string) => string): SshRunner & {
 /** What the checkpoint script prints for `archive`. */
 function sent(archive: Buffer, extra = ""): string {
   const b64 = (archive.toString("base64").match(/.{1,76}/g) ?? []).join("\n");
-  return `${extra}@@HQ-IMAGE@@ localhost/hq/factory-base:3
+  return `${extra}@@HQ-IMAGE@@ localhost/hq/factory-base:4
 @@HQ-HOLDS@@ 3 1 10240 20480 40960
 @@HQ-SHA256@@ ${sha256(archive)} ${archive.length}
 @@HQ-ARCHIVE-BEGIN@@
@@ -150,7 +150,7 @@ function meta(over: Partial<CheckpointMeta> = {}): CheckpointMeta {
     project: SUBJECT.project,
     container: SUBJECT.container,
     repo: SUBJECT.repo,
-    image: "localhost/hq/factory-base:3",
+    image: "localhost/hq/factory-base:4",
     createdAt: "2026-12-18T00:15:00.000Z",
     archive: { sha256: "", bytes: 0 },
     holds: { changed: 3, deleted: 1, changes: 1, clone: 2, database: 3 },
@@ -180,7 +180,7 @@ const stateEnv = (dir: string): NodeJS.ProcessEnv => ({
   XDG_DATA_HOME: dir,
   XDG_CONFIG_HOME: path.join(dir, "config"),
 });
-/** The folder of the binary's own state inside that home: where the objects are. */
+/** The folder of the state inside that home: where the objects are. */
 const stateFolderOf = (dir: string): string =>
   stateFor(thisMachine(), stateEnv(dir)).backendUrl.replace(/^file:\/\//, "");
 beforeEach(() => {
@@ -321,7 +321,7 @@ describe("the host scripts", () => {
     const r = restoreScript({
       subject: SUBJECT,
       id: "alice-hello-20261218t001500z",
-      base: "localhost/hq/factory-base:3",
+      base: "localhost/hq/factory-base:4",
       archive,
     });
     const sum = r.indexOf(`${sha256(archive)} ${archive.length}`);
@@ -463,7 +463,7 @@ describe("taking one: what the host sends", () => {
       c,
     );
     expect(r.archive.equals(archive)).toBe(true);
-    expect(r.image).toBe("localhost/hq/factory-base:3");
+    expect(r.image).toBe("localhost/hq/factory-base:4");
     expect(r.holds).toEqual({
       changed: 3,
       deleted: 1,
@@ -574,17 +574,19 @@ describe("the state home", () => {
     ).rejects.toThrow(/not a checkpoint id/);
   });
 
-  it("a host's state in a folder keeps them there; one in AWS keeps none", () => {
+  it("they are kept beside the host's state: in its folder, or in its bucket", () => {
     const file = stateFor(thisMachine(), stateEnv(tmp));
     expect(file.objects({}).where).toBe(stateFolderOf(tmp));
     const aws = HostSpecSchema.parse({
       ...yaml.parse(yaml.stringify(thisMachine())),
       state: {
-        provider: "orchestrator",
-        orchestrator: { backend: "s3", region: "eu-west-1", app: "x" },
+        backend: "s3",
+        region: "eu-west-1",
+        bucket: "acme-state",
+        app: "x",
       },
     });
-    expect(() => stateFor(aws, {}).objects({})).toThrow(/kept in AWS/);
+    expect(stateFor(aws, {}).objects({}).where).toContain("acme-state");
   });
 
   it("refuses a new checkpoint at the cap, before anything on the host is stopped", async () => {

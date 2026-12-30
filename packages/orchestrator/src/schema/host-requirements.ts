@@ -126,8 +126,8 @@ export function checkHostRequirements(
   const warnings: string[] = [];
 
   if (req.gpu === true || (typeof req.gpu === "object" && req.gpu !== null))
-    errors.push(
-      `\`hostRequirements.gpu\` is refused: the factory's machine providers have no GPU hosts (\`"optional"\` is accepted and ignored)`,
+    warnings.push(
+      "`hostRequirements.gpu`: a container is given no GPU, so what needs one runs without it or not at all",
     );
 
   const wants = {

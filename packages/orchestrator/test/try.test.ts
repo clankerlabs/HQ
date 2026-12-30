@@ -52,6 +52,7 @@ function harness(
   };
   const world: TryWorld = {
     images: verb("host images"),
+    build: verb("devcontainer build"),
     up: verb("host up"),
     provision: verb("container provision"),
     shell: verb("container shell"),
@@ -106,6 +107,71 @@ describe("hq try", () => {
     expect(said).toContain("hq try down --yes");
     // What the verbs say is kept back while they succeed.
     expect(said).not.toContain("says something");
+  });
+
+  it("a repository with a dev-container file of its own is cloned, built and run as the file says; `--run` says otherwise", async () => {
+    const h = harness();
+    const exec: TryWorld["exec"] = async (cmd, args) => {
+      const at = args.indexOf("clone");
+      if (at >= 0) {
+        const to = path.join(args.at(-1)!, ".devcontainer");
+        fs.mkdirSync(to, { recursive: true });
+        fs.writeFileSync(
+          path.join(to, "devcontainer.json"),
+          `{ // an editor's file
+            "build": { "dockerfile": "Dockerfile" }, "forwardPorts": [8000] }`,
+        );
+        return ok();
+      }
+      return h.world.exec(cmd, args, {} as never);
+    };
+    const world = { ...h.world, exec };
+    expect(await tryVerb(h.ctx(["acme/shop"]), world)).toBe(0);
+    expect(h.ran.map((r) => r.verb)).toEqual([
+      "host images",
+      "devcontainer build",
+      "host up",
+      "container provision",
+    ]);
+    const text = JSON.parse(
+      fs.readFileSync(h.ran.at(-1)!.flags.repo as string, "utf8"),
+    );
+    expect(text.forwardPorts).toEqual([8000]);
+    expect(text.customizations.orchestrator.image.publish).toMatch(
+      /^localhost\/hq\/dev-/,
+    );
+    h.ran.length = 0;
+    await tryVerb(
+      h.ctx(["acme/shop"], { run: "npm start", serves: "3000" }),
+      world,
+    );
+    expect(h.ran.map((r) => r.verb)).not.toContain("devcontainer build");
+  });
+
+  it("a compose file of the repository is read from the clone", async () => {
+    const h = harness();
+    const exec: TryWorld["exec"] = async (cmd, args) => {
+      if (args.indexOf("clone") < 0)
+        return h.world.exec(cmd, args, {} as never);
+      const to = path.join(args.at(-1)!, ".devcontainer");
+      fs.mkdirSync(to, { recursive: true });
+      fs.writeFileSync(
+        path.join(to, "devcontainer.json"),
+        `{ "dockerComposeFile": "compose.yml", "service": "app", "forwardPorts": [8000] }`,
+      );
+      fs.writeFileSync(
+        path.join(to, "compose.yml"),
+        "services:\n  app: { build: . }\n  db: { image: postgres }\n",
+      );
+      return ok();
+    };
+    expect(await tryVerb(h.ctx(["acme/shop"]), { ...h.world, exec })).toBe(0);
+    const at = h.ran.at(-1)!.flags.repo as string;
+    const written = JSON.parse(fs.readFileSync(at, "utf8"));
+    const [compose] = written.dockerComposeFile;
+    expect(
+      fs.readFileSync(path.join(path.dirname(at), compose), "utf8"),
+    ).toContain("image: postgres");
   });
 
   it("starts an app of any public repository, with its own port, and quotes the command", async () => {

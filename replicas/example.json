@@ -74,7 +74,6 @@
         "sha256": "42a8af5aab5958b8fa98a667ae9e2a8ed7a25f20d0ca99ad2357688c4d471e98",
         "paths": [
           "packages/orchestrator/src/infra/automation.ts",
-          "packages/orchestrator/src/infra/drift.ts",
           "packages/orchestrator/test/compute-components.test.ts",
           "packages/orchestrator/test/infra/drift.test.ts",
           "packages/orchestrator/test/worker.test.ts"

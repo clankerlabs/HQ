@@ -3,7 +3,6 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { run } from "../../src/cli.js";
 import type { HostEngineDeps } from "../../src/host/engine.js";
-import type { SstRunner } from "../../src/infra/driver.js";
 import { REPO_ROOT } from "../helpers/specs.js";
 
 /**
@@ -11,37 +10,6 @@ import { REPO_ROOT } from "../helpers/specs.js";
  * and imported at another with the key handed over as a variable by name, names and counts
  * printed, never a value or the identity.
  */
-
-const APP = "local-host";
-
-function binary(): SstRunner {
-  return async (args, o) => {
-    const stage = args[args.indexOf("--stage") + 1]!;
-    const dir = path.join(o.env.XDG_CONFIG_HOME!, "sst", "state");
-    const file = path.join(dir, "secret", APP, `${stage}.json`);
-    const read = (): Record<string, string> =>
-      fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
-    if (args[0] === "secret" && args[1] === "set") {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(
-        file,
-        JSON.stringify({ ...read(), [args[2]!]: o.input ?? "" }),
-      );
-      fs.mkdirSync(path.join(dir, "passphrase", APP), { recursive: true });
-      fs.writeFileSync(path.join(dir, "passphrase", APP, `${stage}.json`), "p");
-    }
-    if (args[0] === "secret" && args[1] === "list")
-      return {
-        code: 0,
-        stderr: "",
-        stdout: [
-          `# ${APP}/${stage}`,
-          ...Object.entries(read()).map(([k, v]) => `${k}=${v}`),
-        ].join("\n"),
-      };
-    return { code: 0, stdout: "", stderr: "" };
-  };
-}
 
 function place(extra: NodeJS.ProcessEnv = {}) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "state-verbs-"));
@@ -68,7 +36,6 @@ function place(extra: NodeJS.ProcessEnv = {}) {
     engineDeps: {
       env,
       root,
-      infraRun: binary(),
       fetch: async () => {
         throw new Error("no network");
       },
@@ -186,7 +153,7 @@ describe("hq state", () => {
     ]);
     expect(r.err).toContain("--identity <file> or --identity-env <NAME>");
     r = await usage(["state", "move", "--host", "local", "--to", "s3"]);
-    expect(r.err).toContain("an AWS state is not moved yet");
+    expect(r.err).toContain("needs --region <region> and --state-bucket");
     r = await usage(["state", "move", "--host", "local", "--to", "r2"]);
     expect(r.err).toContain("needs --account <id>");
     r = await usage(["state"]);

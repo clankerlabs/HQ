@@ -5,7 +5,7 @@ import { sharedMasker } from "../providers/secrets/mask.js";
  * The reserved program output `__env`: the environment a stage's application
  * needs (database address, keys it generated, names), a flat record of strings.
  * It may hold secrets, so it is NEVER printed and never reaches the plain
- * outputs: the binary drops `_`-prefixed outputs from its outputs file, so the
+ * outputs: the driver drops `_`-prefixed outputs, so the
  * program (`repo-entry.ts`) writes it to a 0600 file in the work folder, the
  * engine reads and removes that file, and the only way out is a 0600 file the
  * caller names (`infra deploy --env-out`), whose values are masked first.

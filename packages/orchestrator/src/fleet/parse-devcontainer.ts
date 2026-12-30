@@ -1,7 +1,9 @@
 import type { Access } from "../schema/access.js";
 import type { ResolvedManifest } from "../schema/resolved.js";
 import type { HostRequirements } from "../schema/host-requirements.js";
+import type { ImageBuild } from "../devcontainer/ordinary.js";
 import { readDevcontainer } from "../devcontainer/read.js";
+import type { RepoFiles } from "../devcontainer/compose.js";
 import { parseJsonc } from "../devcontainer/jsonc.js";
 import { pickCustomizations } from "../schema/customizations.js";
 import { FLEET_FILE } from "./fleet-file.js";
@@ -35,6 +37,10 @@ interface DevcontainerParseInput {
   url?: string | undefined;
   /** The fleet's `host:` when it is a ref string. */
   hostRef?: string | undefined;
+  /** The compose files it names, with what they read (`devcontainer/compose.ts`), by their path in the repository. */
+  files?: RepoFiles | undefined;
+  /** The host's `image.namespace` (where the image of a file that has to be built is found). */
+  imageNamespace?: string | undefined;
 }
 
 const INLINE_HOST_REF = `./${FLEET_FILE}`;
@@ -46,6 +52,8 @@ export type DevcontainerParseResult =
       manifest: ResolvedManifest;
       warnings: string[];
       hostRequirements?: HostRequirements | undefined;
+      /** Set when the image is one `hq devcontainer build` makes. */
+      builds?: ImageBuild | undefined;
     }
   /** The file was read but does not resolve; every message names the repo. */
   | { status: "invalid"; errors: string[]; warnings: string[] };
@@ -93,6 +101,9 @@ export const parseDevcontainer: ParseDevcontainer = (input) => {
     hostRef: input.hostRef ?? INLINE_HOST_REF,
     ...(input.access ? { access: input.access } : {}),
     ...(input.url ? { repo: { url: input.url } } : {}),
+    path: input.path,
+    files: input.files,
+    imageNamespace: input.imageNamespace,
   });
   if (!r.ok)
     return { status: "invalid", errors: r.errors, warnings: r.warnings };
@@ -101,5 +112,6 @@ export const parseDevcontainer: ParseDevcontainer = (input) => {
     manifest: r.manifest,
     warnings: r.warnings,
     ...(r.hostRequirements ? { hostRequirements: r.hostRequirements } : {}),
+    ...(r.builds ? { builds: r.builds } : {}),
   };
 };

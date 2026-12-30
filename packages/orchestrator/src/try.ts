@@ -1,8 +1,16 @@
+import { devImageRef } from "./devcontainer/ordinary.js";
+import { CUSTOMIZATIONS_KEY } from "./schema/customizations.js";
+import { loadComposeFiles } from "./devcontainer/compose.js";
 import * as fs from "node:fs";
 import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
-import { readDevcontainer } from "./devcontainer/read.js";
+import { findDevcontainer } from "./devcontainer/build.js";
+import { parseJsonc } from "./devcontainer/jsonc.js";
+import {
+  readDevcontainer,
+  type ReadDevcontainerResult,
+} from "./devcontainer/read.js";
 import { initHost } from "./init-host.js";
 import { slugOf } from "./init.js";
 import { execProgram, type ReadinessProbes } from "./readiness.js";
@@ -22,7 +30,8 @@ import {
  * It adds no way of its own to run anything. It writes the two files a person would write (the host file
  * of `init host --profile docker` and a dev-container file for one public repository) in a folder of its
  * own, `$XDG_DATA_HOME/hq/try`, and runs the verbs of the quickstart on them: `host images`, `host up`,
- * `container provision`. `try shell` and `try down` are `container shell`, and `container purge` with
+ * `container provision`. A repository that has a dev-container file of its own is taken as that file says
+ * (with `devcontainer build` for its image), unless `--run` says how to start it. `try shell` and `try down` are `container shell`, and `container purge` with
  * `host down`, on the same two files. No repository and no HQ is touched.
  */
 
@@ -38,6 +47,7 @@ const DISK_GIB = 15;
 /** The engine's verbs this one runs, and what it asks the machine; tests inject fakes. */
 export interface TryWorld {
   images: VerbHandler;
+  build: VerbHandler;
   up: VerbHandler;
   provision: VerbHandler;
   shell: VerbHandler;
@@ -56,8 +66,11 @@ function realWorld(io: Io): TryWorld {
   const host = require("./host/verbs.js") as typeof import("./host/verbs.js");
   const container =
     require("./container/verbs.js") as typeof import("./container/verbs.js");
+  const devcontainer =
+    require("./devcontainer/verb.js") as typeof import("./devcontainer/verb.js");
   return {
     images: host.hostImagesVerb,
+    build: (ctx) => devcontainer.devcontainerBuildVerb(ctx),
     up: host.hostUpVerb,
     provision: container.containerProvisionVerb,
     shell: container.containerShellVerb,
@@ -98,6 +111,8 @@ function layout(env: NodeJS.ProcessEnv) {
     dir,
     spec: path.join(dir, "hosts", `${HOST}.yml`),
     file: (slug: string) => path.join(repos, slug, "devcontainer.json"),
+    /** The repository as it is on GitHub, for its own dev-container file and the image that describes. */
+    clone: (slug: string) => path.join(repos, slug, slug),
     /** The repositories a trial was started for, by slug. */
     slugs: (): string[] =>
       fs.existsSync(repos) ? fs.readdirSync(repos).sort() : [],
@@ -145,6 +160,108 @@ export function tryDevcontainer(w: Wanted): string {
     null,
     2,
   )}\n`;
+}
+
+/** What the trial adds to a repository's own dev-container file: where the repository is, and that its ports are open on this machine. */
+async function ownDevcontainer(
+  raw: Record<string, unknown>,
+  w: Pick<Wanted, "repo" | "slug" | "branch"> & {
+    /** The folder this file is written to, and the one theirs is in. */
+    folder: string;
+    theirs: string;
+  },
+): Promise<{ text: string; read: ReadDevcontainerResult }> {
+  const customizations = (raw.customizations ?? {}) as Record<string, unknown>;
+  const ours = (customizations[CUSTOMIZATIONS_KEY] ?? {}) as Record<
+    string,
+    Record<string, unknown>
+  >;
+  const write = (more: Record<string, unknown>): string =>
+    `${JSON.stringify(
+      {
+        ...raw,
+        // From the trial's own folder, where this file is written.
+        ...(raw.dockerComposeFile !== undefined
+          ? {
+              dockerComposeFile: [raw.dockerComposeFile]
+                .flat()
+                .map((p) =>
+                  path.relative(w.folder, path.join(w.theirs, String(p))),
+                ),
+            }
+          : {}),
+        customizations: {
+          ...customizations,
+          [CUSTOMIZATIONS_KEY]: {
+            ...ours,
+            $schema: schemaId("devcontainer-customizations.v1.json"),
+            repo: { name: w.slug, url: w.repo.url, defaultBranch: w.branch },
+            hostnames: { default: "{user}-{repo}.{zone}" },
+            // Built here, under this machine's name for it.
+            image: { ...ours.image, publish: devImageRef({ name: w.slug }) },
+            ...more,
+          },
+        },
+      },
+      null,
+      2,
+    )}\n`;
+  const read = async (text: string): Promise<ReadDevcontainerResult> =>
+    readDevcontainer(text, {
+      label: `${w.repo.slug}'s dev-container file`,
+      path: path.join(w.folder, "devcontainer.json"),
+      files: await loadComposeFiles(
+        text,
+        path.join(w.folder, "devcontainer.json"),
+      ),
+      hostRef: `./hosts/${HOST}.yml`,
+    });
+  const first = await read(write({}));
+  if (!first.ok) return { text: "", read: first };
+  const theirs = (ours.ports ?? {}) as Record<string, object>;
+  const text = write({
+    ports: Object.fromEntries(
+      first.manifest.ports.map((p) => [
+        p.name,
+        { ...theirs[p.name], public: true, default: p.default },
+      ]),
+    ),
+  });
+  return { text, read: await read(text) };
+}
+
+/** The dev-container file the repository has, if it has one, from a clone of its default branch. */
+async function theirDevcontainer(
+  world: TryWorld,
+  repo: RepoIdentity,
+  clone: string,
+): Promise<{ raw: Record<string, unknown>; folder: string } | undefined> {
+  fs.rmSync(clone, { recursive: true, force: true });
+  fs.mkdirSync(path.dirname(clone), { recursive: true });
+  const r = await world.exec(
+    "env",
+    [
+      "GIT_TERMINAL_PROMPT=0",
+      ...["git", "-c", "credential.helper=", "clone", "--quiet"],
+      ...["--depth", "1", repo.url, clone],
+    ],
+    600_000,
+  );
+  if (r.code !== 0)
+    throw new Error(
+      `${repo.url} could not be cloned${r.err.trim() ? ` (git: ${r.err.trim().split("\n")[0]})` : ""}`,
+    );
+  if (!fs.existsSync(clone)) return undefined;
+  let file: string;
+  try {
+    file = findDevcontainer(clone).file;
+  } catch {
+    return undefined;
+  }
+  return {
+    raw: parseJsonc(fs.readFileSync(file, "utf8")) as Record<string, unknown>,
+    folder: path.dirname(file),
+  };
 }
 
 /** The default branch of a public repository, asked with no credential; or why there is none. */
@@ -206,6 +323,7 @@ async function step(
   title: string,
   verb: VerbHandler,
   flags: VerbContext["flags"],
+  args: string[] = [],
 ): Promise<boolean> {
   io.out(title);
   const said: string[] = [];
@@ -219,7 +337,7 @@ async function step(
   let code: number;
   try {
     code = await verb({
-      args: [],
+      args,
       flags,
       argv: [],
       io: { ...io, out: say, err: say },
@@ -315,18 +433,38 @@ export async function tryVerb(
   const found = await defaultBranch(world, repo);
   if ("error" in found) return refuse(found.error);
 
-  const text = tryDevcontainer({
-    repo,
-    slug,
-    branch: found.branch,
-    setup: flagString(flags, "setup"),
-    run: run ?? `python3 -m http.server ${DEFAULT_PORT}`,
-    serves: serves ?? DEFAULT_PORT,
-  });
-  const read = readDevcontainer(text, {
-    label: file,
-    hostRef: `./hosts/${HOST}.yml`,
-  });
+  const setup = flagString(flags, "setup");
+  const clone = at.clone(slug);
+  const theirs =
+    run === undefined && setup === undefined
+      ? await theirDevcontainer(world, repo, clone)
+      : undefined;
+  const generic = (): { text: string; read: ReadDevcontainerResult } => {
+    const text = tryDevcontainer({
+      repo,
+      slug,
+      branch: found.branch,
+      setup,
+      run: run ?? `python3 -m http.server ${DEFAULT_PORT}`,
+      serves: serves ?? DEFAULT_PORT,
+    });
+    return {
+      text,
+      read: readDevcontainer(text, {
+        label: file,
+        hostRef: `./hosts/${HOST}.yml`,
+      }),
+    };
+  };
+  const { text, read } = theirs
+    ? await ownDevcontainer(theirs.raw, {
+        repo,
+        slug,
+        branch: found.branch,
+        folder: path.dirname(file),
+        theirs: theirs.folder,
+      })
+    : generic();
   if (!read.ok) return refuse(read.errors.join("\n"));
 
   if (process.platform !== "linux")
@@ -366,26 +504,46 @@ export async function tryVerb(
 
   const verbose = flags.verbose === true;
   const one = { host: at.spec, user: USER, repo: file };
+  const steps = theirs ? 4 : 3;
   io.out(`HQ on this machine: ${repo.slug}, no server and no account.\n`);
+  if (theirs) {
+    io.out(`It has a dev-container file, which is used as it is.`);
+    for (const w of read.warnings) io.out(`  ${w}`);
+  }
   const ok =
     (await step(
       io,
       world,
       verbose,
       built.code === 0
-        ? "1/3 The developer image"
-        : "1/3 Build the developer image (10 to 15 minutes, the first time only)",
+        ? `1/${steps} The developer image`
+        : `1/${steps} Build the developer image (10 to 15 minutes, the first time only)`,
       world.images,
       { host: at.spec },
     )) &&
-    (await step(io, world, verbose, "2/3 Start HQ on this machine", world.up, {
-      host: at.spec,
-    })) &&
+    (!theirs ||
+      (await step(
+        io,
+        world,
+        verbose,
+        `2/4 Build ${repo.slug}'s own image, and add HQ to it`,
+        world.build,
+        { host: at.spec, tag: devImageRef({ name: slug }) },
+        [clone],
+      ))) &&
     (await step(
       io,
       world,
       verbose,
-      `3/3 Make a container for ${repo.slug}`,
+      `${steps - 1}/${steps} Start HQ on this machine`,
+      world.up,
+      { host: at.spec },
+    )) &&
+    (await step(
+      io,
+      world,
+      verbose,
+      `${steps}/${steps} Make a container for ${repo.slug}`,
       world.provision,
       one,
     ));

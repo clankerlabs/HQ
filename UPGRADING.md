@@ -27,6 +27,27 @@ the engine, the image sources, the actions) are the ones a release changes. Keep
 `.devcontainer/`, `orchestrator.config.ts`) out of the orchestrator's directories so a merge never
 has to touch them.
 
+## 4.0.0: your own Terraform and dev container files
+
+- **Your own Terraform runs your stages.** Return a Terraform folder from `terraform(ctx)` in `orchestrator.config.ts`, and `hq infra`
+  shows its plan, applies exactly that plan, reports drift and removes previews. Each stage has a state of its own
+  ([Environments](docs/environments.md#your-own-terraform)).
+- **Your own Terraform makes the server.** Name the folder under `terraform` in the host file, and HQ reads the server's address from an
+  output. Other outputs reach your pods as secrets ([Hosts](docs/hosts.md#a-server-from-your-terraform)).
+- **A dev container file you already have makes your pods.** `hq devcontainer build` builds its image, Features, `Dockerfile` or
+  Compose file included, on any Linux image with a package manager such as `apt`, `apk` or `dnf`. Its volumes, its run options and
+  every one of its setup steps are read ([Dev containers](docs/devcontainer.md#the-image-of-a-file-written-for-an-editor)).
+- **Setup commands can use `sudo` inside their own container**; terminals and agents cannot. That is `pod.sudo: setup`, the new
+  default. Set `none` to keep it off ([Dev containers](docs/devcontainer.md)).
+- **The host file** writes the state's settings directly under `state` (`backend`, `accountId`, `app`), as
+  [`examples/.hq/hosts`](examples/.hq/hosts) shows for each profile.
+- **The images** are `v4.0.0`, and the base image's float is `factory-base:4`. Run your **Images** workflow, then move
+  `gateway.imageTag` and the `image` of your dev container files.
+- **Sysbox 0.7.2** fixes CVE-2026-138002. A host set up with `--sysbox` gets it at its next converge with that flag. While
+  containers run on the older one, the converge leaves it and names them: remove those containers (their volumes stay), converge
+  again, and provision them.
+- **Docker 28 or newer** runs a host on your own machine. A server HQ sets up has it.
+
 ## 3.17.1: a pod behind its own proxy reaches the gateway
 
 Only a pod with `egress.proxy` turned on is affected, since 3.3.0. Its agents stayed offline in the app and git got no

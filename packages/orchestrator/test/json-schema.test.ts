@@ -196,7 +196,12 @@ describe("schemas/factory-fleet.v1.json", () => {
     );
     expect(pod.properties.default.type).toBe("string");
     // Hardening (2026-12): all three optional, closed value sets, no silent default in the file.
-    expect(pod.properties.sudo.enum).toEqual(["full", "narrow", "none"]);
+    expect(pod.properties.sudo.enum).toEqual([
+      "full",
+      "narrow",
+      "setup",
+      "none",
+    ]);
     expect(pod.properties.tailnet.enum).toEqual(["deny", "allow"]);
     expect(pod.properties.limits.additionalProperties).toBe(false);
     expect(Object.keys(pod.properties.limits.properties).sort()).toEqual([

@@ -86,22 +86,23 @@ describe("which `features` a dev-container file may name", () => {
     expect(featureFlags([])).toEqual({ innerDocker: false, mosh: false });
   });
 
-  it("refuses a Feature the engine does not ship, options that are not an object, and one Feature named twice", () => {
+  it("names the Features that are not the engine's, and refuses options that are not an object, and one Feature named twice", () => {
     const r = parseFeatures({
       "ghcr.io/devcontainers/features/node:1": {},
       [MOSH]: "yes",
       "ghcr.io/a/features/codex:1": {},
       "ghcr.io/b/features/codex:2": {},
     });
-    expect(r.errors).toHaveLength(3);
-    expect(r.errors[0]).toContain(
-      "`ghcr.io/devcontainers/features/node:1` is refused",
-    );
-    expect(r.errors[0]).toContain(FEATURE_NAMES.join(", "));
-    expect(r.errors[1]).toContain("takes an object of options");
-    expect(r.errors[2]).toContain("are the same Feature (codex)");
+    expect(r.others).toEqual(["ghcr.io/devcontainers/features/node:1"]);
+    expect(r.errors).toHaveLength(2);
+    expect(r.errors[0]).toContain("takes an object of options");
+    expect(r.errors[1]).toContain("are the same Feature (codex)");
     expect(parseFeatures([]).errors[0]).toContain("must be an object");
-    expect(parseFeatures(undefined)).toEqual({ features: [], errors: [] });
+    expect(parseFeatures(undefined)).toEqual({
+      features: [],
+      others: [],
+      errors: [],
+    });
   });
 });
 

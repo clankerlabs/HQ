@@ -164,20 +164,15 @@ export function describeCollision(c: Collision): string {
 
 /** Where a host's state lives: two hosts with equal homes read and write one bucket (or one folder). */
 function stateHome(spec: HostSpec): string {
-  const r = spec.state.orchestrator;
-  switch (r?.backend ?? "r2") {
+  const r = spec.state;
+  switch (r.backend) {
     case "file":
       return "this machine";
     case "s3":
-      return `s3 ${r?.region ?? ""}`;
+      return `s3 ${r.region ?? ""}`;
     default:
-      return `r2 account ${r?.accountId ?? ""}`;
+      return `r2 account ${r.accountId ?? ""}`;
   }
-}
-
-/** The app a host's stack is kept under (`<app>/<host id>`). */
-function stateApp(spec: HostSpec): string {
-  return spec.state.orchestrator?.app ?? "orchestrator-host";
 }
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -298,7 +293,7 @@ function comparePair(a: FleetFacts, b: FleetFacts): Collision[] {
         const hb = b.hosts.find(
           (h) =>
             stateHome(h.spec) === stateHome(ha.spec) &&
-            stateApp(h.spec) === stateApp(ha.spec),
+            h.spec.state.app === ha.spec.state.app,
         );
         if (!hb) continue;
         out.push({
@@ -313,7 +308,7 @@ function comparePair(a: FleetFacts, b: FleetFacts): Collision[] {
             field: "pod.hostnames.default",
             value: b.pod.hostnames.default,
           },
-          detail: `both name a person's pod \`${project(a)}\`, the stage \`${podApp(stateApp(ha.spec))}/${project(a)}\` in the state of ${stateHome(ha.spec)}: a login in both teams would hold one pod record that two teams' provisions rewrite.`,
+          detail: `both name a person's pod \`${project(a)}\`, the stage \`${podApp(ha.spec.state.app)}/${project(a)}\` in the state of ${stateHome(ha.spec)}: a login in both teams would hold one pod record that two teams' provisions rewrite.`,
           fix: "Put each team's own literal in the template, for example `dev-{user}-acme.{zone}`.",
         });
         break;
@@ -365,8 +360,8 @@ function comparePair(a: FleetFacts, b: FleetFacts): Collision[] {
   // Hosts: the state stack, the host's name, the cloud resource names, the cluster.
   for (const ha of a.hosts) {
     for (const hb of b.hosts) {
-      const stackA = `${stateApp(ha.spec)}/${ha.spec.id}`;
-      const stackB = `${stateApp(hb.spec)}/${hb.spec.id}`;
+      const stackA = `${ha.spec.state.app}/${ha.spec.id}`;
+      const stackB = `${hb.spec.state.app}/${hb.spec.id}`;
       const sameStack =
         stackA === stackB && stateHome(ha.spec) === stateHome(hb.spec);
       if (sameStack)
@@ -374,16 +369,16 @@ function comparePair(a: FleetFacts, b: FleetFacts): Collision[] {
           kind: "state-stack",
           a: {
             file: ha.file,
-            field: "state.orchestrator.app and id",
+            field: "state.app and id",
             value: stackA,
           },
           b: {
             file: hb.file,
-            field: "state.orchestrator.app and id",
+            field: "state.app and id",
             value: stackB,
           },
           detail: `both fleets run on the host \`${ha.spec.id}\` in the state of ${stateHome(ha.spec)}: one host is one fleet's, and a converge from the other would rewrite its stack and its stored secrets.`,
-          fix: "Give the second team its own host spec (its own `id`), or its own `state.orchestrator.app`.",
+          fix: "Give the second team its own host spec (its own `id`), or its own `state.app`.",
         });
       else if (same(ha.spec.id, hb.spec.id))
         out.push({

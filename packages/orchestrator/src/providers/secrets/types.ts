@@ -1,9 +1,9 @@
 /**
  * The SECRETS seam. A host spec names credentials only as `secret:NAME`
  * (schema/refs.ts); a `SecretsProvider` turns a list of NAMES into values
- * ON THE RUNNER, once, before the infrastructure binary runs. The values then reach:
+ * ON THE RUNNER, once, before the Pulumi CLI runs. The values then reach:
  *
- *   - the cloud providers as PROCESS ENVIRONMENT of the binary's child
+ *   - the cloud providers as PROCESS ENVIRONMENT of the program's child
  *     (`HCLOUD_TOKEN`, `CLOUDFLARE_API_TOKEN`, `UPSTASH_*`), or the program
  *     as `ORCHESTRATOR_PROGRAM_SECRETS` for an explicit provider — never a
  *     `secure:` blob in a committed file;

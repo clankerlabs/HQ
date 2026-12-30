@@ -1,5 +1,4 @@
 import type { SecretMeta } from "../providers/secrets/types.js";
-import type { InfraDriver } from "./driver.js";
 import { decodeSecretName, encodeSecretName } from "./names.js";
 
 /**
@@ -10,7 +9,7 @@ import { decodeSecretName, encodeSecretName } from "./names.js";
  * The store holds one string per name and nothing beside it (no tags, no version times), so the
  * record is a SECOND ENTRY of the same encrypted store, under a name no engine name can have: every
  * encoded engine name starts with `S` (names.ts), a record's starts with `Meta`. No new service, no
- * new credential. It is written right after the value, in the same place (the stage's own values or
+ * new credential. It is written with the value, in one write and in the same place (the stage's own values or
  * the app-wide fallback), so a read of the store (`listSecrets`) returns both and the stage's own
  * wins over the fallback for the record as it does for the value.
  *
@@ -38,7 +37,7 @@ export function byFromEnv(env: NodeJS.ProcessEnv): string {
 }
 
 /** The record's text for a write now. Exactly three fields: nothing derived from the value can be added here. */
-function metaText(o: {
+export function metaText(o: {
   source: string;
   env: NodeJS.ProcessEnv;
   now: Date;
@@ -88,36 +87,4 @@ export function metasOf(
 export function ageDays(storedAt: string, now: Date): number {
   const ms = now.getTime() - Date.parse(storedAt);
   return ms <= 0 ? 0 : Math.floor(ms / 86_400_000);
-}
-
-/** Write `name`'s record beside its value (same stage, or the fallback). The caller has stored the value already. */
-export async function recordStored(
-  driver: InfraDriver,
-  name: string,
-  o: {
-    source: string;
-    env: NodeJS.ProcessEnv;
-    now: Date;
-    fallback?: boolean;
-  },
-): Promise<void> {
-  await driver.setSecret(metaStoredName(name), metaText(o), {
-    ...(o.fallback ? { fallback: true } : {}),
-  });
-}
-
-/** `recordStored`, where a failed record write is a warning (the value is stored and stays so), never the value. */
-export async function recordStoredOrWarn(
-  driver: InfraDriver,
-  name: string,
-  o: Parameters<typeof recordStored>[2],
-  warn: (line: string) => void,
-): Promise<void> {
-  try {
-    await recordStored(driver, name, o);
-  } catch {
-    warn(
-      `warning: could not record when ${name} was stored (the value is stored)`,
-    );
-  }
 }

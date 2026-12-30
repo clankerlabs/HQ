@@ -1,6 +1,10 @@
 ### the check ahead of the converge
 # container engine: podman (the host spec's containerEngine). The scripts speak the Docker CLI, which Podman's is.
-docker() { command podman "$@"; }
+docker() {
+  # Podman publishes a port on no one network, so it has no gateway priority to give.
+  case "${1:-} ${2:-} ${3:-}" in "network connect --gw-priority") shift 4; set -- network connect "$@" ;; esac
+  command podman "$@"
+}
 export -f docker
 export PODMAN_COMPOSE_WARNING_LOGS=false
 
@@ -20,7 +24,11 @@ fi
 
 ### the probe
 # container engine: podman (the host spec's containerEngine). The scripts speak the Docker CLI, which Podman's is.
-docker() { command podman "$@"; }
+docker() {
+  # Podman publishes a port on no one network, so it has no gateway priority to give.
+  case "${1:-} ${2:-} ${3:-}" in "network connect --gw-priority") shift 4; set -- network connect "$@" ;; esac
+  command podman "$@"
+}
 export -f docker
 export PODMAN_COMPOSE_WARNING_LOGS=false
 echo "engine=podman"
@@ -39,13 +47,21 @@ echo "port-start=$(cat /proc/sys/net/ipv4/ip_unprivileged_port_start 2>/dev/null
 
 ### the free disk
 # container engine: podman (the host spec's containerEngine). The scripts speak the Docker CLI, which Podman's is.
-docker() { command podman "$@"; }
+docker() {
+  # Podman publishes a port on no one network, so it has no gateway priority to give.
+  case "${1:-} ${2:-} ${3:-}" in "network connect --gw-priority") shift 4; set -- network connect "$@" ;; esac
+  command podman "$@"
+}
 export -f docker
 export PODMAN_COMPOSE_WARNING_LOGS=false
 ROOT=$(docker info -f '{{.Store.GraphRoot}}' 2>/dev/null || echo /var/lib/containers/storage); free=$(df -BG --output=avail "$ROOT" 2>/dev/null | tail -1 | tr -dc 0-9); [ -z "$free" ] || echo "disk-free-gib=$free"
 ### the volumes' usage
 # container engine: podman (the host spec's containerEngine). The scripts speak the Docker CLI, which Podman's is.
-docker() { command podman "$@"; }
+docker() {
+  # Podman publishes a port on no one network, so it has no gateway priority to give.
+  case "${1:-} ${2:-} ${3:-}" in "network connect --gw-priority") shift 4; set -- network connect "$@" ;; esac
+  command podman "$@"
+}
 export -f docker
 export PODMAN_COMPOSE_WARNING_LOGS=false
 ROOT=$(docker info -f '{{.Store.GraphRoot}}' 2>/dev/null || echo /var/lib/containers/storage); free=$(df -BG --output=avail "$ROOT" 2>/dev/null | tail -1 | tr -dc 0-9); [ -z "$free" ] || echo "disk-free-gib=$free"
@@ -59,7 +75,11 @@ echo "disk-done=1"
 
 ### host down
 # container engine: podman (the host spec's containerEngine). The scripts speak the Docker CLI, which Podman's is.
-docker() { command podman "$@"; }
+docker() {
+  # Podman publishes a port on no one network, so it has no gateway priority to give.
+  case "${1:-} ${2:-} ${3:-}" in "network connect --gw-priority") shift 4; set -- network connect "$@" ;; esac
+  command podman "$@"
+}
 export -f docker
 export PODMAN_COMPOSE_WARNING_LOGS=false
 set -eu
@@ -91,25 +111,41 @@ echo "host down: the gateway and Traefik are stopped; images and $DIR are kept"
 
 ### a project's front network members
 # container engine: podman (the host spec's containerEngine). The scripts speak the Docker CLI, which Podman's is.
-docker() { command podman "$@"; }
+docker() {
+  # Podman publishes a port on no one network, so it has no gateway priority to give.
+  case "${1:-} ${2:-} ${3:-}" in "network connect --gw-priority") shift 4; set -- network connect "$@" ;; esac
+  command podman "$@"
+}
 export -f docker
 export PODMAN_COMPOSE_WARNING_LOGS=false
 echo "endpoints=$(docker ps --filter network='front' --format '{{.Names}}' 2>/dev/null | tr '\n' ' ' || true)"
 ### the default network's gateway
 # container engine: podman (the host spec's containerEngine). The scripts speak the Docker CLI, which Podman's is.
-docker() { command podman "$@"; }
+docker() {
+  # Podman publishes a port on no one network, so it has no gateway priority to give.
+  case "${1:-} ${2:-} ${3:-}" in "network connect --gw-priority") shift 4; set -- network connect "$@" ;; esac
+  command podman "$@"
+}
 export -f docker
 export PODMAN_COMPOSE_WARNING_LOGS=false
 docker network inspect podman --format '{{range .Subnets}}{{.Gateway}}{{end}}' 2>/dev/null | head -n 1 || true
 ### the user-id remapping
 # container engine: podman (the host spec's containerEngine). The scripts speak the Docker CLI, which Podman's is.
-docker() { command podman "$@"; }
+docker() {
+  # Podman publishes a port on no one network, so it has no gateway priority to give.
+  case "${1:-} ${2:-} ${3:-}" in "network connect --gw-priority") shift 4; set -- network connect "$@" ;; esac
+  command podman "$@"
+}
 export -f docker
 export PODMAN_COMPOSE_WARNING_LOGS=false
 echo off
 ### the machine's proxy on its loopback
 # container engine: podman (the host spec's containerEngine). The scripts speak the Docker CLI, which Podman's is.
-docker() { command podman "$@"; }
+docker() {
+  # Podman publishes a port on no one network, so it has no gateway priority to give.
+  case "${1:-} ${2:-} ${3:-}" in "network connect --gw-priority") shift 4; set -- network connect "$@" ;; esac
+  command podman "$@"
+}
 export -f docker
 export PODMAN_COMPOSE_WARNING_LOGS=false
 # The machine's egress (pod/egress.ts): its proxy's variables and a copy of its CA.

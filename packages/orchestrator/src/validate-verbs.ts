@@ -9,8 +9,10 @@ import {
 import { renderDiscoveryLine } from "./fleet/discover.js";
 import { FLEET_FILE, resolveFleetFile } from "./fleet/fleet-file.js";
 import { stateBackend } from "./host/engine.js";
+import { specDirOf } from "./providers/custom.js";
+import { terraformPrograms } from "./providers/terraform.js";
 import { validateFile } from "./validate.js";
-import { containerDeps, hostOption } from "./verb-deps.js";
+import { containerDeps, engineDeps, hostOption } from "./verb-deps.js";
 import { flagString, flagValues, type VerbContext } from "./verb-io.js";
 
 /** `orchestrator validate`: a fleet file or a dev-container file; with `--against`, several teams' fleet files. */
@@ -65,6 +67,13 @@ export async function validateVerb(ctx: VerbContext): Promise<number> {
                 backendUrl: state.backendUrl,
               }
             : null,
+          // What the workflow installs before the verb.
+          terraform: report.host
+            ? terraformPrograms(
+                report.host,
+                specDirOf(report.host, engineDeps(io).root),
+              )
+            : [],
           ...(report.kind === "fleet"
             ? {
                 repos: report.repos ?? [],

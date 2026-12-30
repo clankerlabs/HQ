@@ -28,9 +28,10 @@
     },
     {
       "id": "ssh",
-      "summary": "a server you already have, reached over ssh (or one a program of yours hands over, `machine.provider: exec`)",
+      "summary": "a server you already have, reached over ssh (or one from your Terraform folder, `machine.provider: terraform`, or from a program of yours, `exec`)",
       "machine": [
         "existing",
+        "terraform",
         "exec"
       ],
       "runtime": "compose",

@@ -16,7 +16,7 @@ release is valid against every later one of the same major version, and anything
 
 - **The fleet file.** `.hq/factory.yml`, version 1: its keys, their meaning and their defaults
   ([Fleet](fleet.md)). Its schema is `schemas/factory-fleet.v1.json`.
-- **The host spec.** `.hq/hosts/<name>.yml`: its keys, their meaning and their defaults ([Hosts](hosts.md)). Version 3 changed its shape ([below](#breaking-changes-by-major-version)).
+- **The host spec.** `.hq/hosts/<name>.yml`: its keys, their meaning and their defaults ([Hosts](hosts.md)). Versions 3 and 4 changed its shape ([below](#breaking-changes-by-major-version)).
 - **The command line.** Every `hq` verb in [the CLI page](cli.md), its flags and its exit codes, except the
   `hq replicator` verbs, which are [experimental](#experimental).
 - **The standard-set format.** The shape of a set of rules and templates a repository's standard is read
@@ -39,47 +39,49 @@ the real service is still to come. **Rehearsed** means a full run on a real Ubun
 `init host` to `host down`, with stand-ins for what a person brings: a test certificate authority, a local DNS server and
 a GitHub App key that belongs to no App. Where the record does not say which, the table claims the weakest one.
 
-| Capability              | Provider or feature                                       | Status                                                                      |
-| ----------------------- | --------------------------------------------------------- | --------------------------------------------------------------------------- |
-| Machine (`machine`)     | `hetzner`                                                 | run live                                                                    |
-|                         | `aws`                                                     | covered by tests                                                            |
-|                         | `existing` (a server you run, or this machine)            | rehearsed (a server over ssh), **experimental**                             |
-|                         | `exec` (a program of yours hands over the machine)        | covered by tests, **experimental**                                          |
-| Runtime (`runtime`)     | `compose`                                                 | run live                                                                    |
-|                         | `containerEngine: docker`                                 | run live                                                                    |
-|                         | `containerEngine: podman` (this machine)                  | covered by tests, **experimental**                                          |
-|                         | `in-place`                                                | no profile runs it: refused                                                 |
-| Transport (`transport`) | `ssh`                                                     | run live                                                                    |
-|                         | `local` (the machine `hq` runs on)                        | covered by tests, **experimental**                                          |
-| Ingress (`ingress`)     | `cloudflare-tunnel`                                       | run live                                                                    |
-|                         | `direct`                                                  | rehearsed                                                                   |
-|                         | `caddy-direct`                                            | covered by tests, **experimental**                                          |
-|                         | `tailnet` (this machine's gateway on your tailnet)        | covered by tests, **experimental**                                          |
-|                         | `none`                                                    | covered by tests                                                            |
-| DNS (`dns`)             | `cloudflare`                                              | run live                                                                    |
-|                         | `route53`, `manual`, `custom` (a module of your own)      | covered by tests                                                            |
-| Access (`access`)       | `tailscale`                                               | run live                                                                    |
-|                         | `none` (no network of the host's)                         | rehearsed                                                                   |
-| Secrets (`secrets`)     | `orchestrator` (the store beside the state)               | run live                                                                    |
-|                         | `factory-secrets`                                         | covered by tests                                                            |
-|                         | `aws-secrets-manager`                                     | covered by tests, **experimental**                                          |
-| State (`state`)         | `orchestrator`, `backend: r2`                             | run live                                                                    |
-|                         | `orchestrator`, `backend: file`                           | covered by tests                                                            |
-|                         | `orchestrator`, `backend: s3`, with or without `oidc`     | covered by tests, **experimental**                                          |
-| Pods                    | a pod, its egress proxy and its hardening                 | run live                                                                    |
-|                         | host admission (`pods`) and the bounded fleet sync        | run live                                                                    |
-|                         | `pod.isolated`                                            | covered by tests, **experimental**                                          |
-| Several hosts           | `hosts`, `place` and `gateway.remote`                     | covered by tests, **experimental**                                          |
-| Gateways and peers      | `gateway.identity`, `gateway.peers`, `gateway.boardPeers` | covered by tests, **experimental**                                          |
-| The gateway             | on a host, behind the host's proxy, brokering git tokens  | run live                                                                    |
-|                         | sign-in, boards, `gateway.app.serve: host`                | covered by tests; the services start and answer over https in the rehearsal |
-| Repository environments | `cloudflare`, `hetzner` and `neon` stages                 | run live                                                                    |
-|                         | host `resources`: `r2` buckets and `upstash` databases    | covered by tests                                                            |
-|                         | static-site publishing (`static`)                         | covered by tests                                                            |
-|                         | the mail service (`MailService`, `MailClient`)            | covered by tests                                                            |
-| One cloud account       | `machine: aws` with `dns: route53`                        | covered by tests                                                            |
-| Images                  | `factory-base`, `factory-gateway`, built by your HQ       | covered by tests                                                            |
-| Replicas                | the `replicas` block and the `hq replicator` verbs        | covered by tests, **experimental**                                          |
+| Capability              | Provider or feature                                        | Status                                                                      |
+| ----------------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Machine (`machine`)     | `hetzner`                                                  | run live                                                                    |
+|                         | `aws`                                                      | covered by tests                                                            |
+|                         | `existing` (a server you run, or this machine)             | rehearsed (a server over ssh), **experimental**                             |
+|                         | `terraform` (a Terraform folder of yours holds the server) | run live                                                                    |
+|                         | `exec` (a program of yours hands over the machine)         | covered by tests, **experimental**                                          |
+| Runtime (`runtime`)     | `compose`                                                  | run live                                                                    |
+|                         | `containerEngine: docker`                                  | run live                                                                    |
+|                         | `containerEngine: podman` (this machine)                   | covered by tests, **experimental**                                          |
+|                         | `in-place`                                                 | no profile runs it: refused                                                 |
+| Transport (`transport`) | `ssh`                                                      | run live                                                                    |
+|                         | `local` (the machine `hq` runs on)                         | covered by tests, **experimental**                                          |
+| Ingress (`ingress`)     | `cloudflare-tunnel`                                        | run live                                                                    |
+|                         | `direct`                                                   | rehearsed                                                                   |
+|                         | `caddy-direct`                                             | covered by tests, **experimental**                                          |
+|                         | `tailnet` (this machine's gateway on your tailnet)         | covered by tests, **experimental**                                          |
+|                         | `none`                                                     | covered by tests                                                            |
+| DNS (`dns`)             | `cloudflare`                                               | run live                                                                    |
+|                         | `route53`, `manual`, `custom` (a module of your own)       | covered by tests                                                            |
+| Access (`access`)       | `tailscale`                                                | run live                                                                    |
+|                         | `none` (no network of the host's)                          | rehearsed                                                                   |
+| Secrets (`secrets`)     | `orchestrator` (the store beside the state)                | run live                                                                    |
+|                         | `factory-secrets`                                          | covered by tests                                                            |
+|                         | `aws-secrets-manager`                                      | covered by tests, **experimental**                                          |
+| State (`state`)         | `orchestrator`, `backend: r2`                              | run live                                                                    |
+|                         | `orchestrator`, `backend: file`                            | covered by tests                                                            |
+|                         | `orchestrator`, `backend: s3`, with or without `oidc`      | covered by tests, **experimental**                                          |
+| Pods                    | a pod, its egress proxy and its hardening                  | run live                                                                    |
+|                         | host admission (`pods`) and the bounded fleet sync         | run live                                                                    |
+|                         | `pod.isolated`                                             | covered by tests, **experimental**                                          |
+| Several hosts           | `hosts`, `place` and `gateway.remote`                      | covered by tests, **experimental**                                          |
+| Gateways and peers      | `gateway.identity`, `gateway.peers`, `gateway.boardPeers`  | covered by tests, **experimental**                                          |
+| The gateway             | on a host, behind the host's proxy, brokering git tokens   | run live                                                                    |
+|                         | sign-in, boards, `gateway.app.serve: host`                 | covered by tests; the services start and answer over https in the rehearsal |
+| Repository environments | `cloudflare`, `hetzner` and `neon` stages                  | run live                                                                    |
+|                         | host `resources`: `r2` buckets and `upstash` databases     | covered by tests                                                            |
+|                         | a Terraform folder per stage (`terraform`)                 | run live                                                                    |
+|                         | static-site publishing (`static`)                          | covered by tests                                                            |
+|                         | the mail service (`MailService`, `MailClient`)             | covered by tests                                                            |
+| One cloud account       | `machine: aws` with `dns: route53`                         | covered by tests                                                            |
+| Images                  | `factory-base`, `factory-gateway`, built by your HQ        | covered by tests                                                            |
+| Replicas                | the `replicas` block and the `hq replicator` verbs         | covered by tests, **experimental**                                          |
 
 A row labelled **experimental** is on the list below. A label comes off with the live run that proves it, and
 the other rows that are covered by tests are the next ones to run live.
@@ -93,7 +95,7 @@ has, and they may change or be removed in any minor release. The list is:
 - `gateway.remote`;
 - `gateway.identity`, `gateway.peers` and `gateway.boardPeers` (gateways that talk to each other);
 - `pod.isolated`;
-- the S3 state backend (`state.orchestrator.backend: s3`, with or without `oidc`), and the
+- the S3 state backend (`state.backend: s3`, with or without `oidc`), and the
   `aws-secrets-manager` secrets provider;
 - the `caddy-direct` ingress provider;
 - the `tailnet` ingress provider: the gateway and the app of a host that is this machine, on your tailnet over
@@ -101,6 +103,8 @@ has, and they may change or be removed in any minor release. The list is:
   app and run `hq login --server` against it;
 - the `existing` machine provider: a server you already run, or this machine. A server over ssh is rehearsed; the label
   stays until a person's own server has run with a real certificate authority and a real GitHub sign-in;
+- `secrets.terraform`: outputs of a Terraform folder as secrets
+- `hq devcontainer build`, and the other services of a dev-container file's Compose file
 - the `exec` machine provider: a program of yours hands over the machine
   ([protocol](hosts.md#a-machine-a-program-hands-over));
 - the `local` transport: a host that is the machine `hq` runs on. The engine's CI stands
@@ -131,8 +135,10 @@ An experimental feature has no such period. When it changes or goes, the changel
 A change to what this page calls stable is made only in a new major version, is refused with the new name in its
 message (no alias is kept), and is listed here with the steps in [UPGRADING.md](../UPGRADING.md).
 
+- **4.0.0, the host spec.** `state` holds its own settings (`backend`, `accountId`, `app`), and `terraform` names the
+  Terraform folders that `machine` and `secrets` read.
 - **3.0.0, the host spec.** `compute` is replaced by `machine`, `runtime` and `transport`; the profile `own-server`
-  is `ssh`; `state.orchestrator.backend` is `file`, `s3`, `r2` or `ephemeral` (the old `local`, `aws` and
+  is `ssh`; `state.backend` is `file`, `s3`, `r2` or `ephemeral` (the old `local`, `aws` and
   `cloudflare` are refused); `machine.provider: custom` is `exec`; `access.provider: ssh-direct` is `none`. The
   command line loses `host up --ephemeral` (an `ephemeral` state backend with `host up --ttl` replaces it).
   In a dev-container file, `customizations.orchestrator.features` is refused: a tool is a Dev Container Feature

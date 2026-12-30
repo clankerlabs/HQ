@@ -15,6 +15,7 @@ import {
   REDIS_SERVICE,
   S3_SERVICE,
   wantsRedisRest,
+  composeServiceKey,
 } from "../pod/build.js";
 import { POD_STATE_DIR } from "./env.js";
 import { frontNetwork, TRAEFIK_CONTAINER } from "./front-network.js";
@@ -1565,6 +1566,11 @@ export async function verifyPod(c: {
       const svc = `${m.plan.service}-${S3_SERVICE}`;
       joined.push({ container: `${pod.project}-${svc}-1`, service: svc });
     }
+    for (const s of m.manifest.services.compose ?? []) {
+      if (s.oneshot) continue;
+      const svc = composeServiceKey(s.name, `${m.plan.service}-`);
+      joined.push({ container: `${pod.project}-${svc}-1`, service: svc });
+    }
   }
   const containers = joined.map((j) => j.container);
   const serviceOf = new Map(joined.map((j) => [j.container, j.service]));
@@ -1805,7 +1811,7 @@ export async function verifyPod(c: {
 
   // 4c. The posture the fleet asked for, proved as each member's developer.
   const wantTailnet = pod.tailnet === "deny";
-  const wantSudo = pod.sudo === "none";
+  const wantSudo = pod.sudo === "none" || pod.sudo === "setup";
   // The host's own addresses are refused from every container whatever the
   // fleet says (the host table and the pod's network are not options), so
   // this block always runs; the proxy's positive is one allowed name.
@@ -1856,7 +1862,7 @@ export async function verifyPod(c: {
       .map((p) => p.service);
     if (root.length)
       throw new VerifyError(
-        `pod ${pod.project}: pod.sudo is none, but ${root.join(", ")} ran \`sudo -n true\` as its developer user`,
+        `pod ${pod.project}: pod.sudo is ${pod.sudo}, but ${root.join(", ")} ran \`sudo -n true\` as its developer user`,
       );
     const reachable = posture.reach
       .filter((p) => p.result === "reachable")

@@ -53,7 +53,7 @@ const tailnetHost = (over: Record<string, unknown> = {}) =>
     dns: { provider: "manual", zones: ["localhost"] },
     access: { provider: "none" },
     secrets: { provider: "orchestrator" },
-    state: { provider: "orchestrator", orchestrator: { backend: "file" } },
+    state: { backend: "file" },
     gateway: { host: NAME, imageTag: "v1.0.0", app: { serve: "host" } },
     ...over,
   } as HostSpecInput);

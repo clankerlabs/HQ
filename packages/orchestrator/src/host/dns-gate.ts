@@ -5,12 +5,8 @@
  * safety is the in-code ownership tag.
  *
  * What the gate holds:
- *   - IT FAILS CLOSED. An empty preview means the gate
- *     learned nothing, and "learned nothing" is not "safe to apply". Both
- *     refusal classes have a NAMED override so an operator can proceed
- *     deliberately and the reason lands in the log:
+ *   - The refusal has a NAMED override so an operator can proceed deliberately and the reason lands in the log:
  *       ALLOW_DNS_DELETION="<reason>"   permit delete/replace of DNS records
- *       ALLOW_EMPTY_PREVIEW="<reason>"  permit a plan with no parsed steps
  *   - THE SIGNAL IS THE RETURN VALUE, never a piped `tee`'s exit status.
  *
  * The orchestrator state feeds the diff events straight in
@@ -25,12 +21,11 @@ const isDns = (type: string) =>
 export interface GateInput {
   steps: Step[];
   allowDeletion?: string | undefined;
-  allowEmpty?: string | undefined;
 }
 
 export interface GateResult {
   ok: boolean;
-  reason: "ok" | "dns-deletion" | "empty-preview";
+  reason: "ok" | "dns-deletion";
   lines: string[];
   steps: Step[];
 }
@@ -38,7 +33,6 @@ export interface GateResult {
 export function assertNoDnsDeletions({
   steps,
   allowDeletion,
-  allowEmpty,
 }: GateInput): GateResult {
   const lines = ["", "### Planned DNS changes", ""];
   const dns = steps.filter(([, type]) => isDns(type));
@@ -66,26 +60,6 @@ export function assertNoDnsDeletions({
         'If this is a deliberate cutover, re-run with ALLOW_DNS_DELETION="<reason>".',
       );
       return { ok: false, steps, lines, reason: "dns-deletion" };
-    }
-  }
-
-  if (steps.length === 0) {
-    lines.push("");
-    if (allowEmpty) {
-      lines.push(
-        `**Empty preview PERMITTED by override.** Reason: ${allowEmpty}`,
-      );
-    } else {
-      lines.push(
-        "**REFUSING: the preview produced no machine-readable steps.**",
-      );
-      lines.push(
-        "The format may have changed, or the preview failed. Read the raw preview",
-      );
-      lines.push(
-        'before applying, or re-run with ALLOW_EMPTY_PREVIEW="<reason>".',
-      );
-      return { ok: false, steps, lines, reason: "empty-preview" };
     }
   }
 

@@ -43,7 +43,7 @@ export async function setupPlan(
     (n) => !required.includes(n),
   );
   // A host that reads no stored credential has nothing to look up: the store is not opened, because
-  // opening it can need the network (the binary fetches its own tools on first use) and "nothing to do"
+  // opening it can need the network (a bucket) and "nothing to do"
   // must be the answer on a machine with none.
   let held: Set<string> | undefined = new Set();
   let storeError: string | undefined;

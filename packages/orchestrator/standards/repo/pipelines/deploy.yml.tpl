@@ -31,6 +31,10 @@ on:
         description: "Resources this release may delete or replace, comma-separated."
         required: false
         default: ""
+      plan_digest:
+        description: "Apply only the plan with this digest, as infra.yml's diff printed it."
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -92,6 +96,7 @@ jobs:
 %%?environment%%    environment: %%environment%%
     permissions:
       contents: read
+%%?stageIdentity%%      id-token: write
     env:
       ACTION: ${{ github.ref == 'refs/heads/%%productionBranch%%' && 'release' || 'preview' }}
       STAGE: ${{ inputs.stage || '%%stage%%' }}
@@ -164,6 +169,7 @@ jobs:
           state-account: %%stateAccount%%
           allow-destroy: ${{ inputs.allow_destroy }}
           imports: ${{ inputs.imports }}
+          approve: ${{ inputs.plan_digest }}
           write-outputs: "true"
 
       - name: Name the static canonical URL (a preview's alias on the stage's project)

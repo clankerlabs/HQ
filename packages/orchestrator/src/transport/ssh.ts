@@ -1,8 +1,8 @@
+import { lineBuffer } from "../lines.js";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { spawn } from "node:child_process";
-import { StringDecoder } from "node:string_decoder";
 import { sharedMasker } from "../providers/secrets/mask.js";
 import { SSH_ADDRESS_PATTERN, SSH_LOGIN_PATTERN } from "../schema/refs.js";
 import {
@@ -256,25 +256,8 @@ export function spawnScript(
       const masked = sharedMasker.mask(line);
       if (masked) log(masked);
     };
-    const lineBuffer = () => {
-      let pending = "";
-      const decoder = new StringDecoder("utf8");
-      return {
-        push(chunk: Buffer) {
-          pending += decoder.write(chunk);
-          const lines = pending.split("\n");
-          pending = lines.pop() ?? "";
-          for (const line of lines) emit(line);
-        },
-        end() {
-          pending += decoder.end();
-          if (pending) emit(pending);
-          pending = "";
-        },
-      };
-    };
-    const out = lineBuffer();
-    const err = lineBuffer();
+    const out = lineBuffer(emit);
+    const err = lineBuffer(emit);
     child.stdout.on("data", (c: Buffer) => {
       output += c.toString("utf8");
       out.push(c);

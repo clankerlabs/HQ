@@ -158,7 +158,7 @@ describe("the files", () => {
     );
     expect(r.text).toMatch(/never in a conversation: STRIPE_KEY/);
     expect(get(SCRIPT)).toContain(
-      "#   - ghcr.io/other/features/thing:1 is not installed",
+      "ghcr.io/other/features/thing:1 is not installed",
     );
   });
 
@@ -180,11 +180,11 @@ describe("the files", () => {
       0,
       expect.stringContaining("`build` is not run in a sandbox"),
     ]);
-    expect(r.text).toMatch(/not set in a sandbox: HOST_HOME/);
+    expect(r.text).toMatch(/containerEnv\.HOST_HOME` is not set/);
     const script = get(SCRIPT);
     expect(script).toContain("echo ready");
     expect(script).toContain("TZ");
-    expect(script).not.toContain("localEnv:");
+    expect(script).not.toContain("localEnv:HOME");
   });
 
   it("the hook is added to a settings file and nothing else in it moves; one it cannot write back is left", async () => {
@@ -238,5 +238,42 @@ describe("the files", () => {
     put(CONTAINER, '{ "customizations": { "orchestrator": { "nope": 1 } } }');
     expect((await setup("--write")).code).toBe(1);
     expect(has(SCRIPT)).toBe(false);
+  });
+});
+
+describe("a dev-container file that is there", () => {
+  const IMAGE = '{ "image": "mcr.microsoft.com/devcontainers/base" }\n';
+  const LOOSE = ".devcontainer.json";
+
+  it("is used where it is: no second one, and the script and the check read that file", async () => {
+    put(LOOSE, IMAGE);
+    const r = await setup("--write", ...WHOLE);
+    expect(r.code).toBe(0);
+    expect(r.text).toContain(`found:\n  ${LOOSE}, which says what it needs`);
+    expect(has(CONTAINER)).toBe(false);
+    expect(get(LOOSE)).toBe(IMAGE);
+    expect(get(SCRIPT)).toContain(`for this repository, from ${LOOSE}:`);
+    expect(get(".github/workflows/sandbox-setup.yml")).toContain(
+      `- "${LOOSE}"`,
+    );
+    expect((await setup("--write", ...WHOLE)).text).toMatch(/nothing to write/);
+  });
+
+  it("one of several is named by the person, among the ones that are there", async () => {
+    const [go, node] = ["go", "node"].map(
+      (n) => `.devcontainer/${n}/devcontainer.json`,
+    ) as [string, string];
+    put(go, IMAGE);
+    put(node, IMAGE);
+    const refused = await setup();
+    expect(refused.code).toBe(1);
+    expect(refused.text).toMatch(/several dev-container files: .*go.*node/);
+    expect(refused.text).toMatch(/--devcontainer <path>/);
+    expect((await setup("--devcontainer", "package.json")).code).toBe(1);
+    expect((await setup("--devcontainer", node, "--write")).code).toBe(0);
+    expect(get(SCRIPT)).toContain(node);
+    expect((await setup("--devcontainer", node, "--print")).text).toContain(
+      `from ${node}`,
+    );
   });
 });

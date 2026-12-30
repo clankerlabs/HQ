@@ -16,7 +16,7 @@ import {
   removePod,
 } from "../src/runtime/compose/stage.js";
 import { HostSpecSchema, type HostSpecInput } from "../src/schema/host.js";
-import { fakeSecretStore } from "./helpers/fake-store.js";
+import { fakeSecretStore } from "./helpers/fake-infra.js";
 import { REPO_ROOT } from "./helpers/specs.js";
 import { hermeticStateEnv } from "./helpers/state-env.js";
 
@@ -38,7 +38,7 @@ const thisMachine = (over: Record<string, unknown> = {}) =>
     ingress: { provider: "none" },
     access: { provider: "none" },
     secrets: { provider: "orchestrator" },
-    state: { provider: "orchestrator", orchestrator: { backend: "file" } },
+    state: { backend: "file" },
     ...over,
   } as HostSpecInput);
 
@@ -104,7 +104,6 @@ function fakeAutomation(held: Record<string, ExportedResource[]>) {
           return { steps: [] };
         },
         outputs: async () => ({}),
-        hostConfig: async () => undefined,
         export: async () => {
           calls.push({ stage, op: "export" });
           return { resources };
@@ -125,7 +124,7 @@ const stageDeps = (held: Record<string, ExportedResource[]>) => {
       automation: fake.automation,
       env: { ...STATE_ENV },
       // The host's own secret store, empty: the providers are not installed and nothing is dialled (this lane has no network).
-      infraRun: fakeSecretStore({}).run,
+      infra: fakeSecretStore({}).io,
       fetch: async () => {
         throw new Error("no network in this test");
       },
@@ -281,7 +280,7 @@ describe("container provision", () => {
 describe("host down on a machine whose runtime is declared as stage resources", () => {
   const imagesStage = "local-images";
   const images = [
-    res(imagesStage, "docker:index/image:Image", "localhost/hq/factory-base:3"),
+    res(imagesStage, "docker:index/image:Image", "localhost/hq/factory-base:4"),
   ];
   const engineDeps = (
     containers: string,
@@ -338,7 +337,7 @@ describe("host down on a machine whose runtime is declared as stage resources", 
     };
     const steps = await hostDown(thisMachine(), deps, { dryRun: true });
     expect(steps.map(describeStep)).toEqual([
-      "keep image localhost/hq/factory-base:3",
+      "keep image localhost/hq/factory-base:4",
       "delete container traefik",
       "delete network traefik-public",
     ]);
@@ -393,7 +392,7 @@ describe("host down on a machine whose runtime is declared as stage resources", 
     const t = stageDeps({ [imagesStage]: images });
     const steps = await removeImages(thisMachine(), t.deps);
     expect(steps.map(describeStep)).toEqual([
-      "keep image localhost/hq/factory-base:3",
+      "keep image localhost/hq/factory-base:4",
     ]);
     expect(t.calls.map((c) => c.op)).toEqual(["open", "export", "destroy"]);
   });

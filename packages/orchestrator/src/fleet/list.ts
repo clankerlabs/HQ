@@ -2,7 +2,6 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
   isWorkspaceEntry,
-  DEFAULT_DEVCONTAINER_PATH,
   memberName,
   normaliseRepoUrl,
   type Fleet,
@@ -91,6 +90,7 @@ export function loadHqFleet(
     const id = normaliseRepoUrl(repo.url)!;
     const dir = entryDir(hq, repo);
     const present = isCheckout(dir);
+    const devcontainer = devcontainerOf(fleet, id.slug);
     return {
       name: memberName(repo.url),
       slug: id.slug,
@@ -110,12 +110,24 @@ export function loadHqFleet(
         : [],
       agent: fleet.agents ? (repo.agent ?? fleet.agents.default) : null,
       ...(repo.skills ? { skills: repo.skills } : {}),
-      env: present
-        ? envOf(dir, { name: memberName(repo.url), url: id.url })
-        : null,
+      env:
+        present && devcontainer !== null
+          ? envOf(path.join(dir, devcontainer), {
+              name: memberName(repo.url),
+              url: id.url,
+            })
+          : null,
     };
   });
   return { status: "ok", value: { fleet, hq, rows } };
+}
+
+/** The dev-container file an entry's container is made from, relative to its checkout; null for a clone-only entry. */
+export function devcontainerOf(fleet: Fleet, slug: string): string | null {
+  const path = fleet.repos.find(
+    (r) => normaliseRepoUrl(r.url)?.slug === slug,
+  )?.devcontainer;
+  return typeof path === "string" ? path : null;
 }
 
 /**
@@ -124,10 +136,9 @@ export function loadHqFleet(
  * the identity is the entry's and the host a placeholder, since only `env` is read.
  */
 function envOf(
-  dir: string,
+  file: string,
   repo: { name: string; url: string },
 ): FleetListRow["env"] {
-  const file = path.join(dir, DEFAULT_DEVCONTAINER_PATH);
   if (!fs.existsSync(file)) return null;
   const read = readDevcontainer(fs.readFileSync(file, "utf8"), {
     label: file,
@@ -221,6 +232,8 @@ export interface FleetTarget {
   path: string;
   /** The same place, absolute. */
   dir: string;
+  /** The entry's dev-container file, relative to `dir`; `null` for a clone-only entry and for the HQ. */
+  devcontainer: string | null;
   hq: boolean;
   present: boolean;
   /** `repos[].agent`, when the entry names one. */
@@ -257,6 +270,7 @@ export function selectTargets(
     name: r.name,
     path: r.path,
     dir: r.dir,
+    devcontainer: devcontainerOf(loaded.fleet, r.slug),
     hq: r.hq,
     present: r.present,
     agent: loaded.fleet.repos.find(
@@ -271,6 +285,7 @@ export function selectTargets(
       name: path.basename(hqRepoDir(loaded.hq.root)),
       path: hqRelative(loaded.hq.root, hqRepoDir(loaded.hq.root)),
       dir: hqRepoDir(loaded.hq.root),
+      devcontainer: null,
       hq: true,
       present: isCheckout(hqRepoDir(loaded.hq.root)),
       agent: undefined,

@@ -36,7 +36,9 @@
         "openssl",
         "script",
         "podman",
-        "shellcheck"
+        "terraform",
+        "shellcheck",
+        "setpriv"
       ]
     },
     "packages/common": {

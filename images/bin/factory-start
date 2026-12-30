@@ -276,7 +276,10 @@ factory_agent_trees() {
 
 [ -n "${FACTORY_ENTRYPOINT_SOURCED:-}" ] && return 0
 
-[ -f "$PROCFILE" ] || { echo "factory-start: Procfile not found at $PROCFILE (services.procfile)" >&2; exit 1; }
+# `Procfile.dev` is the name looked for when the file names none: a repository without one starts its
+# processes from its own hooks (`postStartCommand`), and has no windows. A name that was given must be there.
+if [ ! -f "$PROCFILE" ] && [ "$PROCFILE" = "$REPO_DIR/Procfile.dev" ]; then PROCFILE=/dev/null; fi
+[ -r "$PROCFILE" ] && [ ! -d "$PROCFILE" ] || { echo "factory-start: Procfile not found at $PROCFILE (services.procfile)" >&2; exit 1; }
 
 started=0
 ensure_session() { # NAME DIR -- a detached session whose first window is a free shell IN that directory

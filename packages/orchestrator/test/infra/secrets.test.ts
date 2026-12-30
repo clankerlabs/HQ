@@ -3,7 +3,8 @@ import {
   unwrapValue,
   wrapValue,
 } from "../../src/infra/secrets.js";
-import { InfraDriver, type SstRunner } from "../../src/infra/driver.js";
+import { InfraDriver } from "../../src/infra/driver.js";
+import { fakeInfra, memorySecrets } from "../helpers/fake-infra.js";
 import { MissingSecretsError } from "../../src/providers/secrets/types.js";
 
 describe("single-line secret values", () => {
@@ -22,46 +23,33 @@ describe("single-line secret values", () => {
 
 describe("OrchestratorSecrets", () => {
   function make(store: Record<string, string>) {
-    const sets: { args: readonly string[]; input?: string | undefined }[] = [];
-    const run: SstRunner = async (args, o) => {
-      if (args[0] === "secret" && args[1] === "list")
-        return {
-          code: 0,
-          stderr: "",
-          stdout: [
-            "# app/stage",
-            ...Object.entries(store).map(([k, v]) => `${k}=${v}`),
-          ].join("\n"),
-        };
-      if (args[0] === "secret" && args[1] === "set") {
-        sets.push({ args, input: o.input });
-        store[args[2]!] = o.input ?? "";
-      }
-      return { code: 0, stdout: "", stderr: "" };
-    };
+    const values = memorySecrets({ s: store });
     const driver = new InfraDriver({
-      cwd: require("node:os").tmpdir(),
+      app: "app",
       stage: "s",
+      cwd: "/nowhere",
       env: {},
-      run,
+      state: {
+        engine: async () => ({ url: "file:///nowhere", env: {} }),
+        objects: () => {
+          throw new Error("not asked");
+        },
+      },
+      io: fakeInfra({ secrets: values }).io,
     });
-    // pretend the providers are installed
-    (driver as unknown as { installed: boolean }).installed = true;
     return {
       secrets: new OrchestratorSecrets(driver, "test store"),
-      sets,
-      store,
+      stored: () => values.stages.s!,
     };
   }
 
   it("round-trips names, multi-line values and values with spaces and equals signs", async () => {
-    const { secrets, sets } = make({});
+    const { secrets, stored } = make({});
     const key =
       "-----BEGIN OPENSSH PRIVATE KEY-----\nQUJD=\n-----END OPENSSH PRIVATE KEY-----\n";
     await secrets.set("hostSshPrivateKey", key);
     await secrets.set("REDIS_URL", " https://x.example/?a=b ");
-    expect(sets[0]!.args[2]).toBe("ShostSshPrivateKey");
-    expect(sets[0]!.input).not.toMatch(/\n/);
+    expect(stored().ShostSshPrivateKey).toMatch(/^b64:/);
     expect(await secrets.resolve(["hostSshPrivateKey", "REDIS_URL"])).toEqual({
       hostSshPrivateKey: key,
       REDIS_URL: " https://x.example/?a=b ",

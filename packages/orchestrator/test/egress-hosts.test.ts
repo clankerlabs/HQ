@@ -64,21 +64,30 @@ const input = (
 
 const names = (i: EgressInput) => egressHosts(i).map((h) => h.host);
 
-describe("the engine's plugins on a host whose stages declare its containers", () => {
-  it("adds the Docker and Command providers' plugins, from Pulumi's plugin server", () => {
-    const { spec } = liveRunHost();
-    const plugins = readProviderPlugins(spec).map((p) => p.name);
-    expect(plugins).toEqual(
-      expect.arrayContaining(["@pulumi/docker", "@pulumi/command"]),
+describe("the engine's plugins", () => {
+  it("are those of every provider package a program is given, Docker and Command among them", () => {
+    const why = egressHosts(input(liveRunHost().spec)).find(
+      (h) => h.host === "get.pulumi.com",
+    )!.why;
+    for (const name of ["cloudflare", "command", "docker", "hcloud", "random"])
+      expect(why).toContain(
+        `the engine: the provider plugin of @pulumi/${name}`,
+      );
+  });
+});
+
+describe("the engine's infrastructure program", () => {
+  it("is fetched from its release, served from GitHub's assets", () => {
+    const why = (host: string) =>
+      egressHosts(input(liveRunHost().spec, { plugins: [] })).find(
+        (h) => h.host === host,
+      )?.why;
+    expect(why("github.com")).toContain(
+      "the engine: the infrastructure program it runs",
     );
-    expect(readProviderPlugins().map((p) => p.name)).not.toContain(
-      "@pulumi/docker",
+    expect(why("release-assets.githubusercontent.com")).toContain(
+      "where that release is served",
     );
-    const why = egressHosts(
-      input(spec, { plugins: readProviderPlugins(spec) }),
-    ).find((h) => h.host === "get.pulumi.com")!.why;
-    expect(why).toContain("the engine: the provider plugin of @pulumi/docker");
-    expect(why).toContain("the engine: the provider plugin of @pulumi/command");
   });
 });
 

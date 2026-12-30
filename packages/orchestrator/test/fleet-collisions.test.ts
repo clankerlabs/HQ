@@ -102,12 +102,9 @@ describe("pod project name", () => {
   it("is not a clash on two different state accounts", () => {
     const other = teamHost("beta", {
       state: {
-        provider: "orchestrator",
-        orchestrator: {
-          backend: "r2",
-          accountId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          app: "acme-hosts",
-        },
+        backend: "r2",
+        accountId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        app: "acme-hosts",
       },
     });
     const found = findCollisions([
@@ -119,10 +116,7 @@ describe("pod project name", () => {
 
   it("is not a clash under two different state apps", () => {
     const other = teamHost("beta", {
-      state: {
-        ...acmeHost().state,
-        orchestrator: { ...acmeHost().state.orchestrator!, app: "beta-hosts" },
-      },
+      state: { ...acmeHost().state, app: "beta-hosts" },
     });
     const found = findCollisions([
       podTeam("acme", { default: "dev-{user}.{zone}" }),
@@ -322,7 +316,7 @@ describe("the orchestrator state and the host's names", () => {
     expect(found).toHaveLength(1);
     expect(found[0]!.a).toMatchObject({
       file: "hosts/acme.yml",
-      field: "state.orchestrator.app and id",
+      field: "state.app and id",
       value: "acme-hosts/acme-hel1",
     });
     expect(found[0]!.b.file).toBe("shared/host.yml");
@@ -333,12 +327,9 @@ describe("the orchestrator state and the host's names", () => {
     const b = teamHost("beta", {
       id: "dev-hel1",
       state: {
-        provider: "orchestrator",
-        orchestrator: {
-          backend: "r2",
-          accountId: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-          app: "acme-hosts",
-        },
+        backend: "r2",
+        accountId: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        app: "acme-hosts",
       },
     });
     const found = findCollisions([

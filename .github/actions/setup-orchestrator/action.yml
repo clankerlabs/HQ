@@ -6,8 +6,8 @@ description: >-
   and FACTORY_BIN (packages/orchestrator/bin/orchestrator.js) for every later step. Used by orchestrator-deploy.yml (the reusable workflow), ci.yml,
   release.yml and deploy.yml — the single install site.
 
-# NO PULUMI CLI: the infrastructure binary the engine drives carries its own
-# (infra/driver.ts); nothing here installs one, and
+# NO INFRASTRUCTURE CLI: the engine fetches the one it drives itself, at its own exact
+# version (infra/cli.ts); nothing here installs one, and
 # tests/workflow-tool-pinning.test.ts refuses a workflow that does.
 #
 # Where the engine comes from: `github.action_path` is
@@ -117,15 +117,12 @@ runs:
         cache: ${{ steps.root.outputs.cache }}
         cache-dependency-path: ${{ steps.root.outputs.lockfile }}
 
-    - name: Turn the infrastructure binary's telemetry off
-      # The engine sets these on every spawn too (infra/driver.ts); this is
+    - name: Turn telemetry off
+      # The engine sets this on every spawn too (infra/driver.ts); this is
       # the runner-wide default, so nothing a step runs can report home.
       shell: bash
       run: |
-        {
-          echo "SST_TELEMETRY_DISABLED=1"
-          echo "DO_NOT_TRACK=1"
-        } >> "$GITHUB_ENV"
+        echo "DO_NOT_TRACK=1" >> "$GITHUB_ENV"
 
     - name: Install the engine (pnpm install --frozen-lockfile)
       shell: bash

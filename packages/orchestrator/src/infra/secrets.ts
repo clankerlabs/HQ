@@ -5,7 +5,7 @@ import {
 } from "../providers/secrets/types.js";
 import type { InfraDriver } from "./driver.js";
 import { decodeSecretName, encodeSecretName } from "./names.js";
-import { metaStoredName, metasOf, recordStoredOrWarn } from "./secret-meta.js";
+import { metaStoredName, metasOf, metaText } from "./secret-meta.js";
 
 /**
  * The store prints a stage's secrets as `NAME=value` lines, so a value that
@@ -27,6 +27,18 @@ export function unwrapValue(stored: string): string {
     : stored;
 }
 
+/** A value and its record (infra/secret-meta.ts) as the store holds them, for one write. */
+export function storedSecret(
+  name: string,
+  value: string,
+  record: { source: string; env: NodeJS.ProcessEnv; now: Date },
+): Record<string, string> {
+  return {
+    [encodeSecretName(name)]: wrapValue(value),
+    [metaStoredName(name)]: metaText(record),
+  };
+}
+
 /**
  * `secrets.provider: orchestrator` — the host's secrets in the encrypted store
  * kept beside its state (one map per stage). The engine's names are mapped to
@@ -39,11 +51,10 @@ export class OrchestratorSecrets implements SecretsProvider {
   constructor(
     private readonly driver: InfraDriver,
     private readonly where: string,
-    /** What the record of a write is made from: who runs the engine (the environment), the clock, where a warning goes. */
+    /** What the record of a write is made from: who runs the engine (the environment) and the clock. */
     private readonly record: {
       env?: NodeJS.ProcessEnv;
       now?: () => Date;
-      log?: (line: string) => void;
     } = {},
   ) {}
 
@@ -71,30 +82,21 @@ export class OrchestratorSecrets implements SecretsProvider {
     return out;
   }
 
-  /**
-   * Store the value, then its record (infra/secret-meta.ts). A record that cannot be written does not undo the
-   * value: the write is reported, without the value, and the name reads as "unknown age" until it is stored again.
-   */
   async set(name: string, value: string, source = "engine"): Promise<void> {
-    await this.driver.setSecret(encodeSecretName(name), wrapValue(value));
-    await recordStoredOrWarn(
-      this.driver,
-      name,
-      {
+    await this.driver.setSecrets(
+      storedSecret(name, value, {
         source,
         env: this.record.env ?? process.env,
         now: (this.record.now ?? (() => new Date()))(),
-      },
-      this.record.log ?? (() => {}),
+      }),
     );
   }
 
-  /** The value, then its record when it has one. */
   async remove(name: string): Promise<void> {
-    const record = metaStoredName(name);
-    const recorded = record in (await this.driver.listSecrets());
-    await this.driver.removeSecret(encodeSecretName(name));
-    if (recorded) await this.driver.removeSecret(record);
+    await this.driver.removeSecrets([
+      encodeSecretName(name),
+      metaStoredName(name),
+    ]);
   }
 
   async meta(): Promise<Record<string, SecretMeta>> {

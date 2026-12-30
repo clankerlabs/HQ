@@ -46,10 +46,8 @@ secrets:
   provider: orchestrator
 
 state:
-  provider: orchestrator
-  orchestrator:
-    accountId: 0123456789abcdef0123456789abcdef
-    app: acme-host
+  accountId: 0123456789abcdef0123456789abcdef
+  app: acme-host
 
 # At most 16 pods; their memory ceilings (16 x 4.5 GiB = 72 GiB) may add up to
 # five times the host's memory (80 GiB). A new pod past either number, or on a
@@ -61,7 +59,7 @@ pods:
 
 gateway:
   host: api.example.dev
-  imageTag: "v3.17.1"
+  imageTag: "v4.0.0"
   appFrom: {}
   # A person in any one of these organisations may sign in. The GitHub App
   # must be installed on both, with the organisation permission "Members: read".

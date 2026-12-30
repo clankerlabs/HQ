@@ -75,7 +75,7 @@ async function secretsSchemaVerb(
     stage: a.stage,
     env: io.env,
     log: (l) => io.out(l),
-    ...(io.infraRun ? { run: io.infraRun } : {}),
+    ...(io.infra ? { io: io.infra } : {}),
   });
   const app = infra.definition.name;
 
@@ -117,7 +117,6 @@ async function secretsSchemaVerb(
     record: {
       env: io.env,
       now: (io.now ?? (() => new Date()))(),
-      warn: io.out,
     },
   });
   for (const s of r.set) io.out(`set      ${s.name} (${s.from})`);

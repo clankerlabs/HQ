@@ -65,6 +65,108 @@ A stored value that is only a setting, such as an account id, a project name or 
 hostname, can be named in `plain: ["accountId"]` on the app; the output check skips just
 those names, so addresses built from them may be returned.
 
+## Your own Terraform
+
+An app that already has a Terraform folder keeps it. Give `terraform` instead of `run`, and the same commands plan,
+deploy, check and remove each stage with it:
+
+```ts
+export default orchestrator.app({
+  name: "shop",
+  stages: { staging: {}, production: {} },
+  secrets: { databasePassword: { generate: "random-base64url-32" } },
+  terraform: (ctx) => ({
+    dir: "infra", // the folder, from the repository's root
+    workspace: ctx.stage,
+    variables: { database_password: ctx.secret("databasePassword") },
+  }),
+});
+```
+
+Nothing in the folder is written for HQ. Its state stays in its own backend, and HQ runs the program the folder is
+for, `terraform` or `tofu`, at the version it pins. A complete example is `examples/infra/terraform`.
+
+### Telling the stages apart
+
+Use whatever your folder uses already. The function returns what one stage needs:
+
+| Your Terraform has           | Return                                                       |
+| ---------------------------- | ------------------------------------------------------------ |
+| a folder for each stage      | `dir: "infra/" + ctx.stage`                                  |
+| one folder, a backend each   | `dir: "infra", backendConfig: [ctx.stage + ".s3.tfbackend"]` |
+| one folder, a workspace each | `dir: "infra", workspace: ctx.stage` (made when missing)     |
+| a variable file for each     | any of these, with `varFiles: [ctx.stage + ".tfvars"]`       |
+
+Two stages that would open the same state are refused when the file is read, before anything runs, because each would
+plan to undo the other. Give `production` a folder or a backend of its own when it has its own cloud account.
+
+A large system is better as several apps than as one big state: a config file for each folder (`--config
+network.config.ts`), with [`dependsOn`](#reading-another-apps-outputs) for the values one reads from another. Each then
+plans in seconds and is deployed on its own.
+
+### What each command does
+
+- `hq infra diff` runs `terraform plan`, shows it, checks it against [the policy](#what-a-deploy-may-delete) and prints its
+  digest.
+- `hq infra deploy` plans, checks, and applies that saved plan. With `--approve <digest>` it applies only the plan you
+  [reviewed](#apply-what-was-reviewed).
+- `hq infra drift` reports what changed outside Terraform and what a deploy would do about it. Where Terraform says "No changes",
+  there is no drift. It writes nothing, not even the state.
+- `hq infra remove` runs `terraform plan -destroy`, applies it, checks that the state is empty and deletes the stage's workspace. A
+  resource with `prevent_destroy` stops it: take that out first. So does a bucket that is not empty, unless the folder
+  sets `force_destroy`.
+- `hq infra unlock` clears the lock a killed run left behind.
+
+To take over a resource that exists already, write an `import` block in the folder.
+
+### Signing in to the cloud
+
+Terraform sees `PATH`, `HOME` and the few names a program needs, and otherwise only what you name:
+
+- `identity` is for a workflow, with no key stored anywhere. HQ asks the runner for the run's own token for
+  `audience`, writes it to a private file and names that file in `variable`. Your cloud trusts the repository and gives a
+  short-lived sign-in. The [rendered workflows](standard.md#the-pipeline) need `idToken: true`.
+- `env` takes stored values, for a provider that knows only keys: `env: { CLOUDFLARE_API_TOKEN: ctx.secret("apiToken") }`.
+- `passEnv` hands on a sign-in that is already there, such as `AWS_PROFILE` on your own machine.
+
+```ts
+identity: { audience: "sts.amazonaws.com", variable: "AWS_WEB_IDENTITY_TOKEN_FILE" },
+env: { AWS_ROLE_ARN: "arn:aws:iam::123456789012:role/shop-" + ctx.stage },
+passEnv: ["AWS_PROFILE"],
+```
+
+### Outputs
+
+The folder's outputs are the stage's outputs, and other apps can read them. An output marked `sensitive` is left out.
+Name the ones your app needs in `appEnv`, and `hq infra deploy --env-out .env` writes them to a private file:
+
+```ts
+appEnv: { DATABASE_URL: "database_url" },
+```
+
+A pod can read the same outputs as [secrets of its host](hosts.md#outputs-as-secrets).
+
+### What a deploy may delete
+
+The policy is the one for every stage ([Running it](#running-it)): nothing is deleted on a protected stage, and
+databases, buckets, disks, stored secrets and DNS records are deleted on no stage, unless you name the resource by its
+address: `--allow-destroy 'aws_db_instance.main'`. HQ knows these kinds by the providers' own type names.
+
+Some resources are replaced by design at each release. List their types or addresses in `replaceable`:
+
+```ts
+replaceable: ["aws_ecs_task_definition"],
+```
+
+That covers a replacement, never a delete. Of the host owner's `policy:` block, `protectedKinds` and `maxStages` hold for a
+Terraform folder too. `allowedRegions` and `requiredLabels` read HQ's own components only.
+
+### In a workflow
+
+The [rendered workflows](#running-it-from-a-workflow) install the program at the version the folder pins
+(`.terraform-version`, `.opentofu-version` or an exact `required_version`) and stop when it pins none. The state has to be in
+a remote backend there, because a runner is thrown away after the run.
+
 ## Previews
 
 A pull request can have an environment of its own. Declare the pattern once, next to
@@ -100,7 +202,8 @@ one per pull request. A preview:
 Closing the pull request removes it; the lifetime is what removes a preview whose pull request
 closed without anything noticing.
 `hq infra stage --config <file> --stage <name>` prints what a name is (a listed stage or
-a preview, and whether it is protected) without opening any state.
+a preview, and whether it is protected) without opening any state. `--pull-request 12` in place of `--stage` asks for
+that pull request's preview.
 
 The [release pipeline](release-pipeline.md) deploys a preview when you dispatch it for a stage
 such as `pr-12` and removes it when you dispatch the removal; a pull request itself never starts
@@ -432,8 +535,8 @@ before.
 
 The digest covers the stage, the app and, for every step in order, its operation, its resource
 type, its name and the names of the properties it changes. It never covers a value: a changed
-secret or setting that leaves the steps alone does not change it, and the digest reveals no value. A workflow that calls `orchestrator-deploy.yml` can pass it as the optional input
-`plan_digest` of `infra-deploy`.
+secret or setting that leaves the steps alone does not change it, and the digest reveals no value. In a workflow it is the input
+`plan_digest`, of the rendered `deploy.yml` and of `infra-deploy` in `orchestrator-deploy.yml`.
 
 ## Declaring the secrets
 

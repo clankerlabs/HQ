@@ -115,6 +115,7 @@ describe("the profile table", () => {
       aws: {
         zone: "dev.example.com",
         region: "eu-west-1",
+        stateBucket: "acme-hq-state",
         hostedZone: "Z0123456789ABCDEFGHIJ",
         email: "a@example.com",
       },

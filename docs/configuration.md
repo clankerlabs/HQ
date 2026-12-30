@@ -26,16 +26,17 @@ the framework, so the repository installs nothing.
 
 ## `orchestrator.app({ … })`
 
-| Option      | Type                        | Required | Meaning                                                                                                                                                            |
-| ----------- | --------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `name`      | string                      | yes      | Lowercase letters, digits and dashes, at most 40, starting with a letter. The state is kept under it: never change it after the first deploy.                      |
-| `stages`    | `{ [stage]: StageOptions }` | yes      | The environments, at least one. A stage name follows the same rule as `name`.                                                                                      |
-| `run`       | `(ctx) => outputs`          | yes      | Builds one stage's resources and returns its outputs (names and addresses, never a secret). May be async.                                                          |
-| `engine`    | string                      | no       | The engine versions this file was written for (`>=1.25.0 <2.0.0`). An engine outside the range refuses the file. A repository without one gets a `doctor` warning. |
-| `state`     | `{ accountId?: string }`    | no       | The account that holds the state and the stored secrets, 32 hex characters. It must equal the account the runner's token belongs to.                               |
-| `preview`   | `PreviewOptions`            | no       | One environment per pull request. Absent: no previews.                                                                                                             |
-| `plain`     | string[]                    | no       | Stored values that are settings, not credentials (a zone id, an account id). The output check skips these names.                                                   |
-| `dependsOn` | `OutputRef[]`               | no       | The other apps' outputs this one reads with `ctx.output`.                                                                                                          |
+| Option      | Type                        | Required            | Meaning                                                                                                                                                            |
+| ----------- | --------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `name`      | string                      | yes                 | Lowercase letters, digits and dashes, at most 40, starting with a letter. The state is kept under it: never change it after the first deploy.                      |
+| `stages`    | `{ [stage]: StageOptions }` | yes                 | The environments, at least one. A stage name follows the same rule as `name`.                                                                                      |
+| `run`       | `(ctx) => outputs`          | this or `terraform` | Builds one stage's resources and returns its outputs (names and addresses, never a secret). May be async.                                                          |
+| `terraform` | `(ctx) => TerraformStage`   | this or `run`       | Runs one stage's Terraform folder ([below](#terraform)).                                                                                                           |
+| `engine`    | string                      | no                  | The engine versions this file was written for (`>=1.25.0 <2.0.0`). An engine outside the range refuses the file. A repository without one gets a `doctor` warning. |
+| `state`     | `{ accountId?: string }`    | no                  | The account that holds the state and the stored secrets, 32 hex characters. It must equal the account the runner's token belongs to.                               |
+| `preview`   | `PreviewOptions`            | no                  | One environment per pull request. Absent: no previews.                                                                                                             |
+| `plain`     | string[]                    | no                  | Stored values that are settings, not credentials (a zone id, an account id). The output check skips these names.                                                   |
+| `dependsOn` | `OutputRef[]`               | no                  | The other apps' outputs this one reads with `ctx.output`.                                                                                                          |
 
 ## Stages
 
@@ -44,6 +45,25 @@ the framework, so the repository installs nothing.
 | Option    | Type    | Default                               | Meaning                                                                                                                                               |
 | --------- | ------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `protect` | boolean | `true` for `production`, else `false` | Keep this stage's data (buckets, databases, sites) when the program drops it. Only [removing the stage](environments.md#removing-a-stage) deletes it. |
+
+## `terraform`
+
+What the function returns for one stage. The guide is [Your own Terraform](environments.md#your-own-terraform).
+
+| Option          | Type                     | Meaning                                                                                              |
+| --------------- | ------------------------ | ---------------------------------------------------------------------------------------------------- |
+| `dir`           | string                   | Required. The folder, from the repository's root.                                                    |
+| `workspace`     | string                   | The stage's workspace. Made when it is missing, and deleted with the stage.                          |
+| `backendConfig` | string[]                 | What `terraform init -backend-config` takes: files read from `dir`, or `key=value`.                  |
+| `varFiles`      | string[]                 | Variable files, read from `dir`, in order.                                                           |
+| `variables`     | object                   | Variables by name, over every file. A value may be a secret: they reach Terraform in a private file. |
+| `env`           | object                   | Environment variables for Terraform and its providers.                                               |
+| `passEnv`       | string[]                 | Names of environment variables handed on from whoever runs `hq`.                                     |
+| `identity`      | `{ audience, variable }` | In a workflow: the run's own identity token for `audience`, in a private file that `variable` names. |
+| `appEnv`        | object                   | What `--env-out` writes: the variable's name, and the output it holds.                               |
+| `replaceable`   | string[]                 | Resource types or addresses a deploy may replace without naming them. Never a delete.                |
+
+Two stages may not open the same state: `dir`, `backendConfig` and `workspace` together have to differ.
 
 ## Previews
 

@@ -47,10 +47,8 @@ secrets:
   provider: orchestrator
 
 state:
-  provider: orchestrator
-  orchestrator:
-    accountId: 0123456789abcdef0123456789abcdef
-    app: beta-hosts # own: the team's own stack of state
+  accountId: 0123456789abcdef0123456789abcdef
+  app: beta-hosts # own: the team's own stack of state
 
 # About eight people a team: at most 8 pods, and their memory ceilings
 # (8 x 3.5 GiB = 28 GiB) may add up to four times the host's 8 GiB.
@@ -61,7 +59,7 @@ pods:
 
 gateway:
   host: api.beta.example.dev # own: the team's own gateway name
-  imageTag: "v3.17.1"
+  imageTag: "v4.0.0"
   appFrom: {}
   githubOrg: beta
   cluster:

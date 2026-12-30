@@ -23,7 +23,7 @@ const thisMachine = (over: Record<string, unknown> = {}): HostSpecInput =>
     ingress: { provider: "none" },
     access: { provider: "none" },
     secrets: { provider: "orchestrator" },
-    state: { provider: "orchestrator", orchestrator: { backend: "file" } },
+    state: { backend: "file" },
     ...over,
   }) as HostSpecInput;
 
@@ -89,7 +89,7 @@ describe("a host that is this machine", () => {
     }
   });
 
-  it("refuses an ingress that serves the web from this machine's own ports, and a removed access", () => {
+  it("refuses an ingress that serves the web from this machine's own ports", () => {
     expect(
       issues(
         thisMachine({
@@ -100,17 +100,6 @@ describe("a host that is this machine", () => {
       ),
     ).toContainEqual(
       expect.stringMatching(/^ingress\.provider: .*opens no port/),
-    );
-    expect(
-      issues(
-        thisMachine({
-          access: { provider: "local" },
-        }),
-      ),
-    ).toContainEqual(
-      expect.stringMatching(
-        /^access\.provider: `access\.provider: local` is gone: .*`transport\.provider` \(`local`\)/,
-      ),
     );
   });
 

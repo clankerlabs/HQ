@@ -56,7 +56,7 @@ export async function doctorVerb(ctx: VerbContext): Promise<number> {
                       stage: doctorStage,
                       env: io.env,
                       log: () => {},
-                      ...(io.infraRun ? { run: io.infraRun } : {}),
+                      ...(io.infra ? { io: io.infra } : {}),
                     }),
                   ),
               }

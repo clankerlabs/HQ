@@ -22,7 +22,7 @@ has nothing to pull.
 **Seed the secrets.**
 
 A host keeps its secrets in the orchestrator's own encrypted store, beside its state, in a bucket in your own
-account (`state.provider: orchestrator` and `secrets.provider: orchestrator`, [host specs](hosts.md#secrets)).
+account (`secrets.provider: orchestrator`, [host specs](hosts.md#secrets)).
 Nothing is committed to any repository. The host spec names every credential as `secret:NAME`, and the engine
 reads the whole set from the store on the runner. One credential opens the store: `REPLICATOR_STATE_TOKEN`, a
 token scoped to the account that holds the state bucket. Treat it as the root credential of the host, because
@@ -51,7 +51,7 @@ What to set for a host on the default path (machine, edge and private network fr
 | `gatewayAppId`, `gatewayAppPrivateKey`                 | yes, with a `gateway:` block              | The GitHub App: its App ID, and its private key as the `.pem` file on standard input                                                                                           |
 | `gatewayBridgeSecret`                                  | yes, with a `gateway:` block              | The key every pod's broker capability is signed under. Mint it: `hq secrets rotate GATEWAY_BROKER_SECRET --host <id> --yes`                                                    |
 | `gatewayGithubClientId`, `gatewayGithubClientSecret`   | optional, stored by `hq setup github-app` | The OAuth app for sign-in, stored with the App's own values: the client id for the device flow, the secret for the browser app; unset, people sign in with a GitHub token only |
-| `gatewayConnectKey`                                    | optional                                  | Only for Connect from the app; `hq host up` makes it for a host with `gateway.tools`. Generate it: `hq secrets rotate GATEWAY_CONNECT_KEY --host <id> --yes`                                                                          |
+| `gatewayConnectKey`                                    | optional                                  | Only for Connect from the app; `hq host up` makes it for a host with `gateway.tools`. Generate it: `hq secrets rotate GATEWAY_CONNECT_KEY --host <id> --yes`                   |
 | `gatewayEdgeSecret`                                    | optional                                  | Only for the per-visitor web sign-in limit. Generate it: `hq secrets rotate GATEWAY_EDGE_SECRET --host <id> --yes`; the app's Pages project holds the same value               |
 | `hostSshPrivateKey`, `hostSshPublicKey`                | minted by `host up`                       | The host's root key. The first `host up` mints the pair on the runner and stores both halves                                                                                   |
 

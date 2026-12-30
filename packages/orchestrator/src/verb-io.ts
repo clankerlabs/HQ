@@ -2,7 +2,7 @@ import type { ContainerDeps } from "./container/deps.js";
 import type { RunOne } from "./fleet/runner.js";
 import type { HostEngineDeps } from "./host/engine.js";
 import type { TailscaleCli } from "./host/tailnet.js";
-import type { SstRunner } from "./infra/driver.js";
+import type { InfraIo } from "./infra/driver.js";
 import type { ReadinessProbes } from "./readiness.js";
 import type { WhereProbes } from "./where.js";
 
@@ -30,7 +30,7 @@ export interface Io {
   /** The probes of `where` (tests inject fakes; the CLI binds the real ones). */
   where?: WhereProbes;
   /** The `infra` verbs' process runner (tests; the CLI binds the real one). */
-  infraRun?: SstRunner;
+  infra?: InfraIo;
   /** The HTTP client of the verbs that ask Cloudflare or GitHub directly (`infra token-check`, `previews`, `ci audit`; tests inject a fake). */
   fetch?: typeof fetch;
   /** The clock `infra previews` and `fleet run` take times from (tests). */

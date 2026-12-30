@@ -1,5 +1,9 @@
 import { FRONT_LABEL, TRAEFIK_CONTAINER } from "../container/front-network.js";
-import { sysboxRefusal, usernsProbe } from "../runtime/compose/engine.js";
+import {
+  JOIN_NETWORK,
+  sysboxRefusal,
+  usernsProbe,
+} from "../runtime/compose/engine.js";
 import {
   machineEgressScript,
   type ProvisionMachineEgress,
@@ -494,7 +498,7 @@ for n in $(docker network ls --filter label=${FRONT_LABEL}=1 --format '{{.Name}}
   case " $traefik_nets " in
     *" $n "*) ;;
     *)
-      docker network connect "$n" ${TRAEFIK_CONTAINER} \
+      ${JOIN_NETWORK} "$n" ${TRAEFIK_CONTAINER} \
         || { echo "::error::traefik could not join $n" >&2; exit 1; }
       ;;
   esac
@@ -1027,8 +1031,13 @@ export function renderSysboxInstall(): string {
 # ── sysbox-runc (opt-in) ──────────────────────────────────────────────────────
 SYSBOX_VERSION=${shellQuote(SYSBOX.version)}
 has_sysbox() { docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -q 'sysbox-runc'; }
-if has_sysbox; then
+SYSBOX_HAS=$(dpkg-query -W -f '\${Version}' sysbox-ce 2>/dev/null || true)
+SYSBOX_USERS=$(docker ps -aq | xargs -r docker inspect --format '{{.HostConfig.Runtime}} {{.Name}}' | sed -n 's/^sysbox-runc //p' | tr '\n' ' ')
+if has_sysbox && [ "\${SYSBOX_HAS%%-*}" = "$SYSBOX_VERSION" ]; then
   echo "sysbox-runc: already registered"
+elif has_sysbox && [ -n "$SYSBOX_USERS" ]; then
+  # The package replaces the daemons those containers' files go through.
+  echo "::warning::sysbox-runc is \${SYSBOX_HAS:-another version}, not $SYSBOX_VERSION, and these containers run under it: $SYSBOX_USERS- remove them (their volumes stay), converge again, and provision them"
 else
   . /etc/os-release
   # Sysbox needs Ubuntu 24.04 on kernel >= 6.8 to run without shiftfs; below

@@ -12,11 +12,10 @@ import {
   AWS_PROVIDER_VERSION,
   securityGroupIngress,
 } from "../src/providers/machine/aws.js";
-import { hostProviderKeys } from "../src/providers/packages.js";
 import { programLogicalNames } from "../src/host/layout.js";
 import { HostSpecSchema, type HostSpecInput } from "../src/schema/host.js";
 import { requiredSecrets } from "../src/schema/preflight.js";
-import { adoptedIgnores } from "../src/infra/host-entry.js";
+import { ignoredInputs } from "../src/providers/ignored-inputs.js";
 import { stateFor } from "../src/infra/state.js";
 
 /**
@@ -42,8 +41,10 @@ const awsInput = (over: Record<string, unknown> = {}): HostSpecInput =>
       route53: { hostedZoneId: "Z0123456789ABCDEFGHIJ" },
     },
     state: {
-      provider: "orchestrator",
-      orchestrator: { backend: "s3", region: "eu-west-1", app: "acme-hosts" },
+      backend: "s3",
+      region: "eu-west-1",
+      bucket: "acme-state",
+      app: "acme-hosts",
     },
     ...over,
   }) as HostSpecInput;
@@ -103,9 +104,8 @@ describe("the aws machine provider", () => {
     ).toEqual(["secret:awsAccessKeyId", "secret:awsSecretAccessKey"]);
   });
 
-  it("initialises the aws provider and nothing of another vendor", () => {
-    expect(hostProviderKeys(aws)).toEqual(["aws"]);
-    expect(stateFor(aws, {}).home).toBe("aws");
+  it("keeps its state in the owner's own bucket", () => {
+    expect(stateFor(aws, {}).backend).toBe("s3");
   });
 
   it("turns the shared firewall rules into security-group rules", () => {
@@ -161,7 +161,7 @@ describe("the aws machine provider", () => {
   });
 
   it("a running instance is never replaced for its first-boot script or a newer image", () => {
-    expect(adoptedIgnores("aws:ec2/instance:Instance")).toEqual([
+    expect(ignoredInputs("aws:ec2/instance:Instance")).toEqual([
       "userData",
       "ami",
     ]);
@@ -347,8 +347,10 @@ describe("schema refusals", () => {
       issues(
         awsInput({
           state: {
-            provider: "orchestrator",
-            orchestrator: { backend: "s3", region: "us-east-1", app: "a" },
+            backend: "s3",
+            region: "us-east-1",
+            bucket: "acme-state",
+            app: "a",
           },
         }),
       ).join("\n"),

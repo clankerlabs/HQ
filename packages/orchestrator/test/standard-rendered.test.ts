@@ -1249,6 +1249,29 @@ describe("the engine's pipeline templates", () => {
     });
   });
 
+  it("the jobs that run a stage ask for the run's identity only with `idToken`", () => {
+    const asks = (more: Record<string, string | boolean>) => {
+      const { dir, paths } = renderAll({
+        engineRef: COMMIT,
+        deploy: true,
+        drift: true,
+        previews: true,
+        ...more,
+      });
+      return paths.filter((p) =>
+        /^ {6}id-token: write$/m.test(
+          fs.readFileSync(path.join(dir, p), "utf8"),
+        ),
+      );
+    };
+    expect(asks({})).toEqual([]);
+    expect(asks({ idToken: true }).sort()).toEqual(
+      ["deploy", "drift", "infra", "previews"].map(
+        (f) => `.github/workflows/${f}.yml`,
+      ),
+    );
+  });
+
   it("images.yml renders only when `images` is on, and beside any other file the repository asks for", () => {
     const paths = (declared: Record<string, string | boolean>) =>
       renderAll({ engineRef: COMMIT, ...declared }).paths;

@@ -50,7 +50,5 @@ secrets:
   provider: orchestrator
 
 state:
-  provider: orchestrator
-  orchestrator:
-    backend: file
-    app: acme-exec-host
+  backend: file
+  app: acme-exec-host

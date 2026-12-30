@@ -1,3 +1,4 @@
+import { loadComposeFiles } from "./devcontainer/compose.js";
 import { usesPrivateNetwork } from "./providers/access/index.js";
 import { dnsProvider } from "./providers/dns/index.js";
 import * as fs from "node:fs";
@@ -48,6 +49,8 @@ import {
   readDevcontainer,
   type ReadDevcontainerOptions,
 } from "./devcontainer/read.js";
+import { repositoryOf } from "./devcontainer/repository.js";
+import type { ImageBuild } from "./devcontainer/ordinary.js";
 import {
   checkHostRequirements,
   sumPod,
@@ -340,17 +343,33 @@ export async function validateDevcontainerText(
     label: opts.label,
     hostRef: devcontainerHostRef(opts),
     ...(opts.access !== undefined ? { access: opts.access } : {}),
-    ...(opts.repo !== undefined ? { repo: opts.repo } : {}),
+    ...(opts.repo !== undefined
+      ? { repo: opts.repo }
+      : typeof source === "string" && isDevcontainerPath(opts.label)
+        ? { repo: repositoryOf(opts.label, source) }
+        : {}),
+    ...(typeof source === "string"
+      ? { path: opts.label, files: await loadComposeFiles(source, opts.label) }
+      : {}),
+    imageNamespace: opts.hostSpec?.spec.image?.namespace,
   });
   if (!read.ok)
     return { ok: false, errors: read.errors, warnings: read.warnings };
   const req = read.hostRequirements;
-  return finishWithHost(
+  const report = await finishWithHost(
     read.manifest,
     [...read.warnings],
     opts,
     req ? (host) => checkHostRequirements(req, host) : undefined,
   );
+  return read.builds
+    ? { ...report, notes: [builtImageNote(read.builds)] }
+    : report;
+}
+
+/** What `validate` says of a file whose image is still to be built. */
+function builtImageNote(b: ImageBuild): string {
+  return `it runs \`${b.ref}\`, which \`hq devcontainer build\` makes: ${b.reasons.join("; ")}`;
 }
 
 // ── the fleet file (version: 1) ──────────────────────────────────────────
@@ -384,7 +403,7 @@ export interface FleetValidationReport {
   ok: boolean;
   errors: string[];
   warnings: string[];
-  /** As `ValidationReport.notes`: the experimental keys the fleet file and its hosts use. */
+  /** As `ValidationReport.notes`: the images still to be built, and the experimental keys the fleet file and its hosts use. */
   notes?: string[];
   fleet?: Fleet;
   host?: HostSpec;
@@ -480,6 +499,7 @@ export async function validateFleetText(
       ok: reports.every((r) => r.ok) && shared.length === 0,
       errors: [...reports.flatMap((r, i) => named(r, i, r.errors)), ...shared],
       warnings: reports.flatMap((r, i) => named(r, i, r.warnings)),
+      notes: reports.flatMap((r, i) => named(r, i, r.notes ?? [])),
       fleet: multi,
       hosts,
     };
@@ -679,6 +699,13 @@ async function validateFleetParsed(
     skipped: read.skipped,
     read,
     ...(read.discovery ? { discovery: read.discovery } : {}),
+    notes: read.repos.flatMap((r) =>
+      r.kind === "container" &&
+      r.devcontainer.status === "resolved" &&
+      r.devcontainer.builds
+        ? [`${r.slug}: ${builtImageNote(r.devcontainer.builds)}`]
+        : [],
+    ),
   };
 }
 
@@ -774,6 +801,7 @@ function podCrossCheck(
   const zone = host.dns.zones[0]!;
   const names = new Map<string, string>(); // service/workspace name → slug
   const ports = new Map<number, string>(); // port number → slug
+  const composePorts = new Map<number, string>(); // the ones a compose file's service listens on
   const sshPorts = new Map<number, string>();
   const publicPortNames = new Map<string, string>(); // port NAME → slug
   // `portScope: member`: a port NAME is per member and the hostname is what
@@ -933,6 +961,21 @@ function podCrossCheck(
       else sshPorts.set(r.sshPort, r.slug);
     }
 
+    // What its compose file's services listen on, in the network every member shares.
+    const beside = new Set((m.services.compose ?? []).flatMap((s) => s.ports));
+    if (!isolated)
+      for (const port of beside) {
+        const other = ports.get(port);
+        if (other)
+          errors.push(
+            `${r.slug}: a service of its compose file listens on ${port}, which ${other} uses too — the members of a pod share one network namespace: give it another port, or give one of the two repositories \`pod.isolated: true\``,
+          );
+        else {
+          ports.set(port, r.slug);
+          composePorts.set(port, r.slug);
+        }
+      }
+
     for (const p of m.ports) {
       if (isolated) {
         // Its own namespace: only its own sshd can collide with a port.
@@ -941,8 +984,9 @@ function podCrossCheck(
             `${r.slug}: port ${p.port} (\`${p.name}\`) is this member's own ssh port — pin \`pod.sshPort\` elsewhere`,
           );
       } else {
+        if (p.assumed) continue;
         const other = ports.get(p.port);
-        if (other)
+        if (other && !(other === r.slug && beside.has(p.port)))
           errors.push(
             `${r.slug}: port ${p.port} (\`${p.name}\`) is also declared by ${other} — the members of a pod share one network namespace, so every declared port number must be unique across the fleet (public, path-routed and private alike)`,
           );
@@ -951,7 +995,7 @@ function podCrossCheck(
         // namespace; an app port on it is EADDRINUSE at first start — unless
         // it is THE port that publishes this member's own object store.
         const fixed = POD_FIXED_PORTS[p.port];
-        if (fixed && m.services.s3?.public !== p.name)
+        if (fixed && m.services.s3?.public !== p.name && !beside.has(p.port))
           errors.push(
             `${r.slug}: port ${p.port} (\`${p.name}\`) is ${fixed} — the members of a pod share one network namespace; declare another port`,
           );
@@ -982,6 +1026,19 @@ function podCrossCheck(
   }
 
   // Cross-member checks, once everything is collected.
+  for (const [port, slug] of composePorts) {
+    const by =
+      postgres.get(port)?.[0] ??
+      (port === 6379 || port === 8079
+        ? redis[0]
+        : port === 9000
+          ? s3[0]
+          : undefined);
+    if (by)
+      errors.push(
+        `${slug}: a service of its compose file listens on ${port}, and so does a built-in service of ${by} — one network namespace, so one of the two has to move or go`,
+      );
+  }
   for (const [port, slug] of ports) {
     const holder = sshPorts.get(port);
     if (holder)
@@ -1076,7 +1133,8 @@ export type FileValidationReport =
 
 /** The notes of a fleet report: its own keys, then each host's (named when there are several). */
 function fleetNotes(report: FleetValidationReport): string[] {
-  const out = report.fleet ? experimentalFleetNotes(report.fleet) : [];
+  const out = [...(report.notes ?? [])];
+  if (report.fleet) out.push(...experimentalFleetNotes(report.fleet));
   if (report.hosts)
     for (const [name, host] of Object.entries(report.hosts))
       out.push(...experimentalHostNotes(host, name));
@@ -1117,7 +1175,10 @@ export async function validateFile(
     return {
       kind: "devcontainer",
       ...report,
-      notes: report.host ? experimentalHostNotes(report.host) : [],
+      notes: [
+        ...(report.notes ?? []),
+        ...(report.host ? experimentalHostNotes(report.host) : []),
+      ],
     };
   }
   let raw: unknown;

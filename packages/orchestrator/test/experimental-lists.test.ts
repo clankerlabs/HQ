@@ -67,7 +67,7 @@ describe("the experimental list", () => {
   );
 
   it("names the S3 state backend with and without oidc, as `orchestrator validate` does", () => {
-    const aws = { backend: "s3", region: "eu-west-1" };
+    const aws = { backend: "s3", region: "eu-west-1", bucket: "acme-state" };
     const host = (oidc: boolean) =>
       ({
         machine: { provider: "hetzner" },
@@ -76,13 +76,13 @@ describe("the experimental list", () => {
         ingress: { provider: "cloudflare-tunnel" },
         access: { provider: "tailscale" },
         secrets: { provider: "orchestrator" },
-        state: { orchestrator: oidc ? { ...aws, oidc: {} } : aws },
+        state: oidc ? { ...aws, oidc: {} } : aws,
       }) as never;
     expect(experimentalHostNotes(host(false)).join("\n")).toContain(
-      "state.orchestrator.backend: s3",
+      "state.backend: s3",
     );
     expect(experimentalHostNotes(host(true)).join("\n")).toContain(
-      "state.orchestrator.backend: s3",
+      "state.backend: s3",
     );
     // So neither list may say that only the `oidc` form is experimental.
     expect(stability).not.toMatch(/backend: s3`,?\s*with `oidc`/);

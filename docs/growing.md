@@ -31,7 +31,7 @@ hq setup repo --write
 
 It reads what the repository says about itself (its lockfile, its dependencies, a compose file) and writes:
 
-- `.devcontainer/devcontainer.json`, only when there is none. It is the standard file, and a pod is made from the same one in
+- `.devcontainer/devcontainer.json`, only when the repository has no dev-container file. One you have is used where it is, unchanged. It is the standard file, and a pod is made from the same one in
   step 3.
 - `.devcontainer/sandbox-setup.sh`, the script that sets a sandbox up from that file. It is short enough to read before you
   merge it: it names one release of HQ by its commit, gets exactly that commit and runs it. A second run changes nothing.
@@ -83,7 +83,7 @@ hq setup fleet --repo <owner/name> --repo <owner/name> --users <your login> --wr
 In a fresh copy the first command installs the HQ's packages by itself (it needs `pnpm`).
 With `--write` it writes the fleet file, clones what is missing next to the HQ, links the repositories' skills and renders one
 sandbox script for all of them. Run it again with another `--repo` to add one; a step that failed is tried again and the
-rest stays as it is. The dev-container files of step 1 are used as they are, and the fleet file names no server yet.
+rest stays as it is. The repositories' own dev-container files are used as they are, wherever each keeps its own, and the fleet file names no server yet.
 
 Start your sessions in the HQ from now on. The repository's own script stays, for a session that selects that repository
 only.
@@ -98,6 +98,9 @@ the engine makes the second place beside the first.
 hq profiles                          # the kinds of server
 hq setup host --profile <name>       # writes the host file, says what is missing, then shows the plan
 ```
+
+A server that your Terraform declares works too: with `--profile ssh` and no `--address`, HQ finds the folder in your checkouts and reads the
+address from its output ([how](hosts.md#a-server-from-your-terraform)).
 
 It is one run that goes on from where it stopped: run it again after each thing it asks for. It creates nothing until you approve the
 plan it shows ([`setup host`](cli.md#setup-host)). To see a pod before you open an account anywhere, use `--profile docker`, on a

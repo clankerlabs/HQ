@@ -116,6 +116,7 @@ export const ENGINE_VERBS = [
   "gateway",
   "egress",
   "features",
+  "devcontainer",
   "sandbox",
   "tailnet",
   "container",

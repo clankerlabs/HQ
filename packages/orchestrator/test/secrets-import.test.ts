@@ -8,9 +8,8 @@ import {
   parseEnvFile,
   upperSnake,
 } from "../src/secrets-import.js";
-import { decodeSecretName } from "../src/infra/names.js";
 import { fakeDeps } from "./helpers/fake-engine.js";
-import { fakeSecretStore } from "./helpers/fake-store.js";
+import { fakeSecretStore } from "./helpers/fake-infra.js";
 import { REPO_ROOT, TEST_SECRETS } from "./helpers/specs.js";
 import { hostSecretNames, loadHostSpec } from "../src/host/engine.js";
 
@@ -27,15 +26,9 @@ function harness(store: Record<string, string>) {
   const out: string[] = [];
   const err: string[] = [];
   const logs: string[] = [];
-  const inputs: (string | undefined)[] = [];
   const deps = fakeDeps();
   const fake = fakeSecretStore(store);
-  deps.infraRun = async (args, opts) => {
-    // The values sent; the record of when each was stored (a `Meta…` entry, infra/secret-meta.ts) holds no value.
-    if (args[1] === "set" && !args[2]!.startsWith("Meta"))
-      inputs.push(opts.input);
-    return fake.run(args, opts);
-  };
+  deps.infra = fake.io;
   deps.log = (l) => logs.push(l);
   const io: Io = {
     out: (s) => out.push(s),
@@ -52,7 +45,7 @@ function harness(store: Record<string, string>) {
   };
   const importFrom = (f: string, ...more: string[]) =>
     run(["secrets", "import", "--host", HOST, "--env-file", f, ...more], io);
-  return { out, err, logs, inputs, fake, store, file, importFrom, deps };
+  return { out, err, logs, fake, store, file, importFrom, deps };
 }
 
 describe("parsing", () => {
@@ -123,7 +116,7 @@ describe("secrets import", () => {
     expect(h.store["gatewayBridgeSecret"]).toBe(
       TEST_SECRETS["gatewayBridgeSecret"],
     );
-    expect(h.inputs.sort()).toEqual([CF, HZ].sort());
+    expect(h.fake.writes.map((w) => w.value).sort()).toEqual([CF, HZ].sort());
     const text = h.out.join("\n");
     expect(text).toContain(
       "stored cloudflareApiKey (from CLOUDFLARE_API_TOKEN)",
@@ -135,13 +128,12 @@ describe("secrets import", () => {
       ...h.out,
       ...h.err,
       ...h.logs,
-      ...h.fake.calls.map((c) => c.join(" ")),
+      ...h.fake.calls.map((c) => c.args.join(" ")),
     ]) {
       expect(line).not.toContain(CF);
       expect(line).not.toContain(HZ);
     }
-    const sets = h.fake.calls.filter((c) => c[1] === "set");
-    expect(sets.map((c) => decodeSecretName(c[2]!)).sort()).toEqual([
+    expect(h.fake.writes.map((w) => w.name).sort()).toEqual([
       "cloudflareApiKey",
       "hetznerToken",
     ]);
@@ -156,7 +148,7 @@ describe("secrets import", () => {
     expect(
       await h.importFrom(f, "--dry-run", "--map", "cloudflareApiKey=MY_CF"),
     ).toBe(1);
-    expect(h.inputs).toEqual([]);
+    expect(h.fake.writes.map((w) => w.value)).toEqual([]);
     expect(h.store["cloudflareApiKey"]).toBeUndefined();
     expect(h.out.join("\n")).toContain(
       "would store cloudflareApiKey (from MY_CF)",
@@ -183,7 +175,7 @@ describe("secrets import", () => {
     expect(await h.importFrom(h.file("A=1"), "--map", "nope")).toBe(2);
     expect(await h.importFrom(h.file("A=1", 0o640))).toBe(1);
     expect(h.err.join("\n")).toMatch(/chmod 600/);
-    expect(h.inputs).toEqual([]);
+    expect(h.fake.writes.map((w) => w.value)).toEqual([]);
   });
 
   it("--from-env says that a session token makes the AWS keys temporary", async () => {

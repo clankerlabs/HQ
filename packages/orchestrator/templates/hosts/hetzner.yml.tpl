@@ -49,12 +49,10 @@ secrets:
   provider: orchestrator
 
 state:
-  provider: orchestrator
-  orchestrator:
-    # A bucket in the Cloudflare account above.
-    backend: r2
-    accountId: %%account%%
-    app: %%app%%
+  # A bucket in the Cloudflare account above.
+  backend: r2
+  accountId: %%account%%
+  app: %%app%%
 %%?gateway%%
 %%?gateway%%# The sign-in and the pods' coordination server, run on this host. The
 %%?gateway%%# GitHub App it acts as is created by `hq setup github-app`.

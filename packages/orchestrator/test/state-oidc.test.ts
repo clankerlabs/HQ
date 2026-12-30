@@ -1,3 +1,4 @@
+import { brokenInfra } from "./helpers/fake-infra.js";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -17,7 +18,7 @@ import { fakeFetch, type Route } from "./helpers/fake-fetch.js";
 import { freshSpec, REPO_ROOT } from "./helpers/specs.js";
 
 /**
- * `state.orchestrator.oidc` — the AWS state home opened with a role the runner
+ * `state.oidc` — the AWS state home opened with a role the runner
  * assumes through its identity token, so no key is held anywhere. The token
  * service and the runner's token endpoint are faked; whether a real role's
  * trust policy accepts the token is what only a real account can say.
@@ -31,13 +32,11 @@ const awsInput = (
   ({
     ...base,
     state: {
-      provider: "orchestrator",
-      orchestrator: {
-        backend: "s3",
-        region: "eu-west-1",
-        app: "acme-hosts",
-        ...(oidc === null ? {} : { oidc }),
-      },
+      backend: "s3",
+      bucket: "acme-state",
+      region: "eu-west-1",
+      app: "acme-hosts",
+      ...(oidc === null ? {} : { oidc }),
     },
     ...over,
   }) as HostSpecInput;
@@ -74,7 +73,7 @@ const sts = (
 
 beforeEach(() => clearOidcSessions());
 
-describe("state.orchestrator.oidc: the schema", () => {
+describe("state.oidc: the schema", () => {
   const messages = (input: HostSpecInput) => {
     const r = HostSpecSchema.safeParse(input);
     return r.success ? [] : r.error.issues.map((i) => i.message);
@@ -82,34 +81,31 @@ describe("state.orchestrator.oidc: the schema", () => {
 
   it("accepts a role on the aws home, defaults the audience, and keeps every other spec as it was", () => {
     const spec = HostSpecSchema.parse(awsInput());
-    expect(spec.state.orchestrator?.oidc).toEqual({
+    expect(spec.state.oidc).toEqual({
       roleArn: ROLE,
       audience: "sts.amazonaws.com",
     });
     // No `oidc` key appears on a spec that did not write one.
-    expect(freshSpec().state.orchestrator).not.toHaveProperty("oidc");
-    expect(
-      HostSpecSchema.parse(awsInput(null)).state.orchestrator,
-    ).not.toHaveProperty("oidc");
+    expect(freshSpec().state).not.toHaveProperty("oidc");
+    expect(HostSpecSchema.parse(awsInput(null)).state).not.toHaveProperty(
+      "oidc",
+    );
   });
 
   it("refuses it on any home but aws", () => {
     const cloudflare = awsInput();
     cloudflare.state = {
-      provider: "orchestrator",
-      orchestrator: {
-        backend: "r2",
-        accountId: "1234567890abcdef1234567890abcdef",
-        oidc: { roleArn: ROLE },
-      },
+      backend: "r2",
+      accountId: "1234567890abcdef1234567890abcdef",
+      oidc: { roleArn: ROLE },
     } as never;
     expect(messages(cloudflare).join("\n")).toContain(
-      "`state.orchestrator.oidc` assumes an AWS role: it belongs to `state.orchestrator.backend: s3`",
+      "`state.oidc` assumes an AWS role: it belongs to `state.backend: s3`",
     );
     const local = awsInput();
     local.state = {
-      provider: "orchestrator",
-      orchestrator: { backend: "file", oidc: { roleArn: ROLE } },
+      backend: "file",
+      oidc: { roleArn: ROLE },
     } as never;
     expect(messages(local).join("\n")).toContain("belongs to");
   });
@@ -344,8 +340,7 @@ describe("the aws state home with a role", () => {
 
   it("hands the binary the session triple and the region, only once the role has been assumed", async () => {
     const state = stateFor(spec, GITHUB_ENV);
-    expect(state.home).toBe("aws");
-    expect(state.backendUrl).toBe("aws://eu-west-1");
+    expect(state.backendUrl).toBe("s3://acme-state?region=eu-west-1");
     expect(() => state.env()).toThrow(/has not been assumed yet/);
 
     const f = fakeFetch([idToken, sts()]);
@@ -377,10 +372,7 @@ describe("the aws state home with a role", () => {
 
   it("host up refuses a local state on a GitHub-hosted runner, where it would be created empty and thrown away", async () => {
     const local = freshSpec({
-      state: {
-        provider: "orchestrator",
-        orchestrator: { backend: "file", app: "acme-hosts" },
-      },
+      state: { backend: "file", app: "acme-hosts" },
     } as never);
     const deps = (env: NodeJS.ProcessEnv) =>
       ({ env, fetch: fakeFetch([]).fetch }) as never;
@@ -429,10 +421,7 @@ describe("the aws state home with a role", () => {
     const withBackend = (backend: "file" | "ephemeral") =>
       ({
         ...machine,
-        state: {
-          ...machine.state,
-          orchestrator: { ...machine.state.orchestrator, backend },
-        },
+        state: { ...machine.state, backend },
       }) as never;
     const hostedEnv = (dir: string) => ({
       GITHUB_ACTIONS: "true",
@@ -457,9 +446,7 @@ describe("the aws state home with a role", () => {
         },
         fetch: fakeFetch([]).fetch,
         log: () => {},
-        infraRun: async () => {
-          throw new Error("stack opened");
-        },
+        infra: brokenInfra("stack opened"),
         automation: {
           open: async () => {
             throw new Error("stack opened");
@@ -555,9 +542,9 @@ describe("the aws state home with a role", () => {
         specFile,
       );
       const raw = yaml.parse(fs.readFileSync(specFile, "utf8")) as {
-        state: { orchestrator: { backend: string } };
+        state: { backend: string };
       };
-      raw.state.orchestrator.backend = "ephemeral";
+      raw.state.backend = "ephemeral";
       ephemeralFile = path.join(tmp, "ephemeral.yml");
       fs.writeFileSync(ephemeralFile, yaml.stringify(raw));
     });
@@ -623,9 +610,7 @@ describe("the aws state home with a role", () => {
         fetch: fakeFetch([]).fetch,
         log: () => {},
         ssh: { run: async () => "", waitReady: async () => {} },
-        infraRun: async () => {
-          throw new Error("stack opened");
-        },
+        infra: brokenInfra("stack opened"),
         automation: {
           open: async () => {
             throw new Error("stack opened");
@@ -641,10 +626,7 @@ describe("the aws state home with a role", () => {
 
   it("host down refuses the same state: a removal from an empty state reports success and removes nothing", async () => {
     const local = freshSpec({
-      state: {
-        provider: "orchestrator",
-        orchestrator: { backend: "file", app: "acme-hosts" },
-      },
+      state: { backend: "file", app: "acme-hosts" },
     } as never);
     const hosted = {
       env: { GITHUB_ACTIONS: "true" },

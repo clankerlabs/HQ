@@ -1,3 +1,4 @@
+import { withTerraformOutputs } from "../providers/secrets/terraform-outputs.js";
 import { usesPrivateNetwork } from "../providers/access/index.js";
 import {
   CUSTOM_NAME_PREFIX,
@@ -35,11 +36,6 @@ import {
 } from "./host-firewall.js";
 import { machineProvider } from "../providers/machine/index.js";
 import {
-  execAcquire,
-  execDoctor,
-  execList,
-  execRelease,
-  execResolve,
   sameIdentity,
   type ExecContext,
   type ExecIdentity,
@@ -114,7 +110,6 @@ import {
 import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.js";
 import { ingressProvider } from "../providers/ingress/index.js";
 import { dnsProvider } from "../providers/dns/index.js";
-import { hostProviderKeys } from "../providers/packages.js";
 import {
   mintHostAuthKey,
   mintRunnerAuthKey,
@@ -149,7 +144,7 @@ import {
 } from "../runtime/compose/host-spec.js";
 import { composeHostNames } from "../runtime/compose/names.js";
 import { removeImages } from "../runtime/compose/stage.js";
-import type { StateBackend, StateHome } from "../providers/state/types.js";
+import type { StateBackend } from "../providers/state/types.js";
 import {
   infraForHost,
   orchestratorAutomation,
@@ -161,7 +156,7 @@ import {
 import { programEnv, splitProgramEnv } from "../providers/program-env.js";
 import { resourceSecretRefs } from "../providers/resources/index.js";
 import { engineModule } from "../infra/workdir.js";
-import type { SstRunner } from "../infra/driver.js";
+import type { InfraIo } from "../infra/driver.js";
 import { FactorySecrets } from "../providers/secrets/factory-secrets.js";
 import {
   AwsSecretsManager,
@@ -195,7 +190,7 @@ import type { ContainerEngineId } from "../schema/host.js";
 /**
  * The HOST ENGINE — `orchestrator host up|down|converge`, `orchestrator resources
  * destroy`, `orchestrator secrets set`. Drives the program (program.ts) through
- * the infrastructure binary (infra/driver.ts) against the orchestrator state,
+ * the Pulumi CLI (infra/driver.ts) against the orchestrator state,
  * then does the RUNNER-side half that is deliberately not infrastructure:
  * fetch the tunnel token, mint a Tailscale key, converge over SSH, prune
  * stale devices.
@@ -210,12 +205,6 @@ export interface StackHandle {
   preview(): Promise<{
     steps: Step[];
     summary: Record<string, number>;
-    /**
-     * The diff was READ and holds no change (as opposed to output nothing
-     * could be read from, which is what the gate's empty-preview refusal is
-     * for). An unchanged host is the normal second run of every verb.
-     */
-    unchanged?: boolean;
   }>;
   up(): Promise<Record<string, unknown>>;
   /**
@@ -225,8 +214,6 @@ export interface StackHandle {
   refresh?(): Promise<void>;
   destroy(opts?: { previewOnly?: boolean }): Promise<{ steps: Step[] }>;
   outputs(): Promise<Record<string, unknown>>;
-  /** The host id the stack is kept for, if it records one. */
-  hostConfig(): Promise<string | undefined>;
   /**
    * The state's resources only (urn + type). Read BEFORE any program runs so
    * `assertStackOwned` can refuse a stack that is not this program's.
@@ -240,10 +227,9 @@ export interface ExportedResource {
 }
 
 export interface OpenStackArgs {
-  stackName: string;
   envVars: NodeJS.ProcessEnv;
   /**
-   * The binary runs the program in its own process, so it cannot take a
+   * The program runs in a process of its own, so it cannot take a
    * closure: this names the module, the non-secret input and the resolved
    * secrets instead (infra/automation.ts).
    */
@@ -253,19 +239,14 @@ export interface OpenStackArgs {
 interface StackEntry {
   app: string;
   stage: string;
-  home: StateHome;
+  /** Where the stage's state is. */
+  state: StateBackend;
   module: string;
   exportName: string;
   input: unknown;
   secrets?: Record<string, string>;
-  /** Provider keys (of `providerPins`) to initialise; absent: every pinned provider. */
-  providerKeys?: string[];
-  /** By-token providers the spec uses (`optionalProviderPins`): initialised even when `providerKeys` is absent. */
-  optionalProviderKeys?: string[];
-  /** Provider packages of the owner's own module (the spec's `providers`): installed, and initialised with the rest. */
-  extraProviders?: Readonly<Record<string, string>>;
-  /** Every stage of this app shares ONE work folder (providers installed once): for an app with a stage per developer, opened one at a time. */
-  sharedWorkdir?: boolean;
+  /** The packages of the owner's own provider module (the spec's `providers`), name to exact version. */
+  providers?: Readonly<Record<string, string>>;
   /** The owner's own provider modules to bundle beside the entry, by kind; the entry's input gains `customModules`. */
   bundles?: Partial<Record<"dns", string>>;
 }
@@ -279,8 +260,8 @@ export interface HostEngineDeps {
   fetch: FetchLike;
   ssh: SshRunner;
   automation: Automation;
-  /** The infrastructure binary's runner (infra/driver.ts); absent, the real one. Tests inject a fake. */
-  infraRun?: SstRunner;
+  /** The infrastructure's own seams (infra/driver.ts); absent, the real ones. Tests inject fakes. */
+  infra?: InfraIo;
   /**
    * Mints the host root keypair on the runner (`ssh-keygen -t ed25519`) —
    * reached only by `host up` / `plan host` when the secrets provider holds
@@ -349,10 +330,10 @@ export function stateBackend(
 }
 
 /**
- * The state backend, ready to hand the binary its environment: `stateBackend`
+ * The state backend, ready to open: `stateBackend`
  * plus the backend's asynchronous setup (an AWS home that opens with a role
  * swaps the runner's identity token for short-lived credentials here). Every
- * verb that is about to run the binary or read the secrets store opens its
+ * verb that is about to run the program or read the secrets store opens its
  * state through this; `stateBackend` alone is for the non-secret facts (name,
  * URL) a summary prints.
  */
@@ -365,18 +346,36 @@ export async function openState(
   return state;
 }
 
+type SecretsDeps = Pick<HostEngineDeps, "env" | "infra" | "fetch"> &
+  Partial<Pick<HostEngineDeps, "now" | "log">>;
+
+/** Where every `secret:NAME` of the host comes from: its store, and the Terraform outputs it names. */
 export function secretsProvider(
   spec: HostSpec,
-  deps: Pick<HostEngineDeps, "env" | "infraRun" | "fetch"> &
-    Partial<Pick<HostEngineDeps, "now" | "log">>,
+  deps: SecretsDeps & Pick<HostEngineDeps, "root">,
+  state: StateBackend,
+): SecretsProvider {
+  const store = secretStoreOf(spec, deps, state);
+  return Object.keys(spec.secrets.terraform).length > 0
+    ? withTerraformOutputs(store, spec, {
+        cwd: specDirOf(spec, deps.root),
+        log: deps.log ?? (() => {}),
+        env: deps.env,
+      })
+    : store;
+}
+
+/** The store alone: what a move or a transfer of the host's own values reads and writes. */
+export function secretStoreOf(
+  spec: HostSpec,
+  deps: SecretsDeps,
   state: StateBackend,
 ): SecretsProvider {
   switch (spec.secrets.provider) {
     case "orchestrator":
       return orchestratorSecretsFor(
-        spec,
         state,
-        { ...(deps.infraRun ? { run: deps.infraRun } : {}) },
+        { ...(deps.infra ? { io: deps.infra } : {}) },
         {
           env: deps.env,
           ...(deps.now ? { now: deps.now } : {}),
@@ -510,7 +509,7 @@ async function resolveHostSecrets(
 // ── Stack ────────────────────────────────────────────────────────────────────
 
 export interface OpenedStack {
-  /** `machine.provider: exec`: the machine the program holds for this host now; absent when it holds none. */
+  /** A handed-over machine (`exec`, `terraform`): the one held for this host now; absent when there is none. */
   machine?: ExecMachine;
   stack: StackHandle;
   state: StateBackend;
@@ -521,8 +520,8 @@ export interface OpenedStack {
 }
 
 /**
- * What a program that hands over the host's machine (`machine.provider: exec`) is called with: the spec's
- * own folder for a relative program path, the secrets this run resolved (its `env` and the public key).
+ * What the holder of a handed-over machine (providers/machine/hand-over.ts) is called with: the spec's own
+ * folder for a relative path, the secrets this run resolved (its `env` and the public key).
  */
 function execContextOf(
   spec: HostSpec,
@@ -538,10 +537,10 @@ function execContextOf(
 }
 
 /**
- * The machine of a host a program hands over, asked for before the host's program runs and before any verb
- * that reaches it. `host up` (`acquire`) makes it, after the program's own `doctor` has said it can reach what
+ * The machine of a host that is handed over, asked for before the host's program runs and before any verb
+ * that reaches it. `host up` (`acquire`) makes it, after the holder's own `doctor` has said it can reach what
  * it manages; every other verb reads it as it is now (`resolve`), because its address can change, and a
- * machine the program does not hold is none: nothing here creates one. Nothing for any other machine.
+ * machine it does not hold is none: nothing here creates one. Nothing for any other machine.
  */
 async function settleMachine(
   spec: HostSpec,
@@ -549,21 +548,22 @@ async function settleMachine(
   secrets: Readonly<Record<string, string>>,
   acquire: boolean,
 ): Promise<ExecMachine | undefined> {
-  if (!machineProvider(spec).handedOver) return undefined;
+  const { handOver } = machineProvider(spec);
+  if (!handOver) return undefined;
   const ctx = execContextOf(spec, deps, secrets);
   if (!acquire) {
-    const found = await execResolve(ctx);
+    const found = await handOver.resolve(ctx);
     if (!found)
       deps.log(
-        `host ${spec.id}: the program behind machine.exec holds no machine for this host (\`host up\` makes it)`,
+        `host ${spec.id}: ${handOver.holder} holds no machine for this host (${handOver.whenNone})`,
       );
     return found;
   }
-  const ready = await execDoctor(ctx);
+  const ready = await handOver.doctor(ctx);
   deps.log(
-    `host ${spec.id}: the program behind machine.exec is ready${ready.message ? `: ${ready.message}` : ""}`,
+    `host ${spec.id}: ${handOver.holder} is ready${ready.message ? `: ${ready.message}` : ""}`,
   );
-  const machine = await execAcquire(ctx);
+  const machine = await handOver.acquire(ctx);
   deps.log(
     `host ${spec.id}: machine ${machine.identity.cloudId} at ${machine.address}${machine.created ? " (made by this call)" : ""}`,
   );
@@ -597,35 +597,37 @@ export async function openHostStack(
     state.env(),
   );
   const envVars = split.envVars;
-  // The program behind `machine.exec` is called with its own credential; the stack's program never uses it.
-  const programOnly = new Set(
-    Object.values(spec.machine.exec?.env ?? {}).map(secretName),
+  // Whatever hands the machine over is called with its own credential; the stack's program is given only what
+  // another part of the host reads too (one cloud token may serve both).
+  const { handOver, preflightSecrets } = machineProvider(spec);
+  const shared = handOver
+    ? hostSecretNames(handOver.withoutEnv(spec)).concat(
+        optionalHostSecretNames(handOver.withoutEnv(spec)),
+      )
+    : [];
+  const holderOnly = new Set(
+    (handOver ? preflightSecrets(spec) : [])
+      .flatMap((s) => (s.ref ? [secretName(s.ref)] : []))
+      .filter((n) => !shared.includes(n)),
   );
   const entrySecrets: Record<string, string> = {
     ...Object.fromEntries(
-      Object.entries(secrets).filter(([n]) => !programOnly.has(n)),
+      Object.entries(secrets).filter(([n]) => !holderOnly.has(n)),
     ),
     ...split.secrets,
   };
   const stack = await deps.automation.open({
-    stackName: state.stackName,
     envVars,
     entry: {
       app: state.app,
       stage: state.stage,
-      home: state.home,
+      state,
       module: engineModule("../infra/host-entry.ts"),
       exportName: "orchestratorHost",
-      // A home other than the live host's bucket has no state to disturb, so it
-      // initialises only what the spec uses; the Cloudflare bucket home keeps
-      // every pinned provider (a live host's checkpoint holds them all).
-      ...(state.home !== "cloudflare"
-        ? { providerKeys: hostProviderKeys(spec) }
-        : { optionalProviderKeys: hostProviderKeys(spec) }),
       // The owner's own provider modules and the packages they use.
       ...(usesCustomProvider(spec)
         ? {
-            extraProviders: spec.providers,
+            providers: spec.providers,
             bundles: Object.fromEntries(
               Object.entries(customModules(spec)).map(([kind, module]) => [
                 kind,
@@ -648,19 +650,11 @@ export async function openHostStack(
       secrets: entrySecrets,
     },
   });
-  const configured = await stack.hostConfig();
-  if (configured !== undefined && configured !== spec.id) {
-    throw new Error(
-      `stack ${state.stackName} is kept for host \`${configured}\` but the spec is \`${spec.id}\` — a stack is one host's state`,
-    );
-  }
   const exported = await stack.export();
   assertStackOwned(spec, state.stackName, exported);
   return {
-    // The state keeps the address of the last apply; the program says where the machine is now.
-    stack: machineProvider(spec).handedOver
-      ? withMachineAddress(stack, machine)
-      : stack,
+    // The state keeps the address of the last apply; its holder says where the machine is now.
+    stack: handOver ? withMachineAddress(stack, machine) : stack,
     state,
     secrets,
     provider,
@@ -670,7 +664,7 @@ export async function openHostStack(
 }
 
 /**
- * The state's outputs of a host whose machine a program hands over, with `serverIp` as the program says it is
+ * The state's outputs of a host whose machine is handed over, with `serverIp` as its holder says it is
  * now: for the verbs that read the checkpoint and never open the host's program (`host diagnostics`, `host trust`).
  */
 async function outputsWithMachine(
@@ -680,7 +674,7 @@ async function outputsWithMachine(
   outputs: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
   const seam = machineProvider(spec);
-  if (!seam.handedOver) return outputs;
+  if (!seam.handOver) return outputs;
   const names = seam
     .preflightSecrets(spec)
     .flatMap((s) => (s.ref ? [secretName(s.ref)] : []));
@@ -693,7 +687,7 @@ async function outputsWithMachine(
   return { ...outputs, serverIp: found?.address ?? "" };
 }
 
-/** The stack as the verbs read it: its `serverIp` is the machine's address as the program says it is now, empty when it holds none. */
+/** The stack as the verbs read it: its `serverIp` is the machine's address as its holder says it is now, empty when it holds none. */
 function withMachineAddress(
   stack: StackHandle,
   machine: ExecMachine | undefined,
@@ -753,11 +747,16 @@ export async function tailnetPolicyOf(
   });
 }
 
-/** Resource types every stack carries regardless of program: the stack itself and providers. */
-const STACK_INFRASTRUCTURE_TYPE = /^pulumi:(pulumi:Stack|providers:)/;
+/** What every stack carries regardless of program: the stack itself and its providers. */
+export const isInfrastructure = (type: string): boolean =>
+  /^pulumi:(pulumi:Stack|providers:)/.test(type);
 
-/** The logical name is the URN's last `::` segment (`urn:pulumi:<stack>::<project>::<type>::<name>`). */
+/** Before the address of a resource a Terraform folder holds: a key in it may hold any text (`web["a::b"]`). */
+export const TERRAFORM_URN = "terraform::";
+
+/** The logical name is the URN's last `::` segment (`urn:pulumi:<stack>::<project>::<type>::<name>`), or the whole Terraform address. */
 export function urnLogicalName(urn: string): string {
+  if (urn.startsWith(TERRAFORM_URN)) return urn.slice(TERRAFORM_URN.length);
   return urn.slice(urn.lastIndexOf("::") + 2);
 }
 
@@ -785,7 +784,7 @@ export function assertStackOwned(
   // named `custom-…`; no other spec may.
   const custom = usesCustomProvider(spec);
   const foreign = exported.resources.filter((r) => {
-    if (STACK_INFRASTRUCTURE_TYPE.test(r.type)) return false;
+    if (isInfrastructure(r.type)) return false;
     const name = urnLogicalName(r.urn);
     return !ours.has(name) && !(custom && name.startsWith(CUSTOM_NAME_PREFIX));
   });
@@ -805,13 +804,10 @@ export async function gatedPreview(
   stack: StackHandle,
   deps: HostEngineDeps,
 ): Promise<Step[]> {
-  const { steps, unchanged } = await stack.preview();
+  const { steps } = await stack.preview();
   const gate = assertNoDnsDeletions({
     steps,
     allowDeletion: deps.env.ALLOW_DNS_DELETION,
-    allowEmpty:
-      deps.env.ALLOW_EMPTY_PREVIEW ??
-      (unchanged ? "the diff was read and nothing changes" : undefined),
   });
   for (const l of gate.lines) deps.log(l);
   if (!gate.ok) throw new Error(`DNS gate refused: ${gate.reason}`);
@@ -1660,7 +1656,7 @@ export async function hostUp(
   run.fire("open");
   await mintToolsSecrets(spec, deps, "host up");
   const opened = await openHostStack(spec, deps, { acquire: true });
-  // A machine the program made in this call has a ssh host key the engine has never seen.
+  // A machine made in this call has a ssh host key the engine has never seen.
   const madeMachine = opened.machine?.created === true;
   // Recorded NOW, before anything that can fail: `acquire` answers `created` once, and a run that dies in the
   // preview or the DNS gate would otherwise leave the old key refusing the new machine for good.
@@ -1799,7 +1795,7 @@ function withRekey(
   if (!createsOrReplacesServer(steps) && !madeMachine) return opts;
   deps.log(
     madeMachine
-      ? "host up: the program made this machine in this call — its host key is recorded in place of any earlier one"
+      ? "host up: this machine was made in this call — its host key is recorded in place of any earlier one"
       : "host up: this apply creates or replaces the server — its host key is recorded in place of any earlier one",
   );
   return { ...opts, rekeyHostKey: true };
@@ -2053,8 +2049,8 @@ export async function withHostShell<T>(
   fn: (target: SshTarget) => Promise<T>,
 ): Promise<T> {
   const state = await openState(spec, deps);
-  const driver = infraForHost(spec, state, {
-    ...(deps.infraRun ? { run: deps.infraRun } : {}),
+  const driver = infraForHost(state, {
+    ...(deps.infra ? { io: deps.infra } : {}),
   });
   const exported = await driver.exportState();
   assertStackOwned(spec, state.stackName, {
@@ -2143,8 +2139,8 @@ export async function hostTrust(
       `host ${spec.id}: this host is the machine the engine runs on, reached with no ssh, so it has no host key to trust`,
     );
   const state = await openState(spec, deps);
-  const driver = infraForHost(spec, state, {
-    ...(deps.infraRun ? { run: deps.infraRun } : {}),
+  const driver = infraForHost(state, {
+    ...(deps.infra ? { io: deps.infra } : {}),
   });
   const exported = await driver.exportState();
   assertStackOwned(spec, state.stackName, {
@@ -2351,11 +2347,12 @@ export async function hostDown(
     }
   }
   const opened = await openHostStack(spec, deps);
-  // The machine a program handed over is the program's to remove, after the stack: the host's own records
+  // A machine that was handed over is its holder's to remove, after the stack: the host's own records
   // and resources are gone first, so nothing still points at it. Only this host's machines are listed.
-  const machines = machineProvider(spec).handedOver
-    ? await execList(execContextOf(spec, deps, opened.secrets))
-    : [];
+  const machines =
+    (await machineProvider(spec).handOver?.list(
+      execContextOf(spec, deps, opened.secrets),
+    )) ?? [];
   if (opts.dryRun === true) {
     run.fire("preview");
     return [
@@ -2404,7 +2401,7 @@ export async function hostDown(
   }
 }
 
-/** A machine a program holds, as a step of `host down`: `delete machine <its id>`. */
+/** A handed-over machine, as a step of `host down`: `delete machine <its id>`. */
 function machineStep(identity: ExecIdentity): Step {
   return [
     "delete",
@@ -2414,7 +2411,7 @@ function machineStep(identity: ExecIdentity): Step {
 }
 
 /**
- * Give back every machine of this host the program holds, each by its full identity as the program listed
+ * Give back every machine of this host its holder lists, each by its full identity as it was listed
  * it, and then ask again: an inventory that still shows one is a removal that did not happen, and the verb
  * says so rather than reporting the host gone. A run that stopped half way is safe to run again.
  */
@@ -2424,21 +2421,22 @@ async function releaseMachines(
   secrets: Readonly<Record<string, string>>,
   machines: readonly ExecIdentity[],
 ): Promise<void> {
-  if (!machineProvider(spec).handedOver) return;
+  const { handOver } = machineProvider(spec);
+  if (!handOver) return;
   const ctx = execContextOf(spec, deps, secrets);
   // Asked again first: a retry of a removal that stopped half way must not release what is already gone.
-  const held = await execList(ctx);
+  const held = await handOver.list(ctx);
   for (const identity of machines) {
     if (!held.some((h) => sameIdentity(h, identity))) continue;
-    await execRelease(ctx, identity);
+    await handOver.release(ctx, identity);
     deps.log(
       `host down ${spec.id}: released machine ${identity.cloudId} (${identity.name})`,
     );
   }
-  const left = await execList(ctx);
+  const left = await handOver.list(ctx);
   if (left.length)
     throw new ActionNeededError(
-      `host down ${spec.id}: the program behind machine.exec still lists ${left.length} machine(s) of this host after the release: ${left.map((m) => m.cloudId).join(", ")} — the host is not down; run \`host down\` again, or release them in the program's own system`,
+      `host down ${spec.id}: ${handOver.holder} still lists ${left.length} machine(s) of this host after the release: ${left.map((m) => m.cloudId).join(", ")} — the host is not down; run \`host down\` again, or remove them there yourself`,
     );
 }
 

@@ -107,7 +107,7 @@ and nothing else. To remove one, take the login out of the list and run `hq host
 | Key                                                                     | What it does here                                                                                                     |
 | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `pod.hostnames.default`, `pod.hostnames.port`, `pod.tailscale.hostname` | Carry the team's name, so Alice's two pods never collide.                                                             |
-| `id`, `namePrefix`, `state.orchestrator.app`                            | One host belongs to one fleet; the server, key and firewall names and the state stack are the team's own.             |
+| `id`, `namePrefix`, `state.app`                                         | One host belongs to one fleet; the server, key and firewall names and the state stack are the team's own.             |
 | `gateway.host`, the first of `dns.zones`                                | The gateway's name and the app's origin (`https://app.<first zone>`): one sign-in each.                               |
 | `access.tailscale.tag`, `podTag`, `group`                               | The tailnet's own tags and group for each team, so the policy can say who reaches which pods.                         |
 | `gateway.cluster.bucket`, `keyFrom`                                     | One bucket for both; each gateway has its own place in it (the gateway's name is the prefix) and its own 32-byte key. |

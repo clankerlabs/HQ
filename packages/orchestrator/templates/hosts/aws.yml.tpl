@@ -52,11 +52,11 @@ secrets:
   provider: orchestrator
 
 state:
-  provider: orchestrator
-  orchestrator:
-    backend: s3
-    region: %%region%%
-    app: %%app%%
+  backend: s3
+  region: %%region%%
+  # Yours alone among all of S3's buckets; the first write makes it.
+  bucket: %%stateBucket%%
+  app: %%app%%
 %%?gateway%%
 %%?gateway%%# The sign-in and the pods' coordination server, run on this host. The
 %%?gateway%%# GitHub App it acts as is created by `hq setup github-app`.

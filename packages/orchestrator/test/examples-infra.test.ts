@@ -1,7 +1,8 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { makeContext, REPO_ROOT_ENV } from "../src/index.js";
+import { describeTerraform, makeContext, REPO_ROOT_ENV } from "../src/index.js";
+import { readTerraformFolder } from "../src/providers/terraform-folder.js";
 import { run, type Io } from "../src/cli.js";
 import { defaultEngineRange, initRepo, type InitProfile } from "../src/init.js";
 import {
@@ -9,8 +10,8 @@ import {
   loadDefinition,
   openRepoInfra,
 } from "../src/infra/repo.js";
-import type { SstRunner } from "../src/infra/driver.js";
-import { encodeSecretName } from "../src/infra/names.js";
+import type { InfraIo } from "../src/infra/driver.js";
+import { fakeSecretStore } from "./helpers/fake-infra.js";
 import { assertNoSecretOutputs } from "../src/infra/policy.js";
 import { declaredSecrets } from "../src/infra/secrets-schema.js";
 import { repoDoctor } from "../src/repo-doctor.js";
@@ -47,18 +48,9 @@ async function declared(dir: string) {
   return l.schema.secrets;
 }
 
-function runner(held: readonly string[]): SstRunner {
-  return async (args) => ({
-    code: 0,
-    stderr: "",
-    stdout:
-      args[0] === "secret" && args[1] === "list"
-        ? `# app/stage\n${held.map((n) => `${encodeSecretName(n)}=value-of-${n}`).join("\n")}\n`
-        : args[0] === "diff"
-          ? "[]"
-          : "",
-  });
-}
+/** The infrastructure's seams, with a value stored for each of these names. */
+const holding = (held: readonly string[]): InfraIo =>
+  fakeSecretStore(Object.fromEntries(held.map((n) => [n, `value-of-${n}`]))).io;
 
 const env = () => ({
   REPLICATOR_STATE_TOKEN: "token-value",
@@ -67,7 +59,23 @@ const env = () => ({
 });
 
 describe("examples/infra", () => {
-  it("has one directory per profile, each with a README", () => {
+  it("terraform/ is read, keeps its stages apart and says which program it needs", async () => {
+    const dir = path.join(EXAMPLES, "terraform");
+    const def = await loadDefinition(path.join(dir, "orchestrator.config.ts"));
+    for (const stage of ["staging", "production", "pr-1"]) {
+      const t = describeTerraform(def, stage)!;
+      expect(t.workspace).toBe(stage);
+      expect(readTerraformFolder(path.join(dir, t.dir))).toMatchObject({
+        command: "terraform",
+        version: expect.stringMatching(/^\d+\.\d+\.\d+$/),
+        outputs: ["uploads", ...Object.values(t.appEnv!)],
+      });
+      for (const f of t.varFiles!)
+        expect(fs.existsSync(path.join(dir, t.dir, f))).toBe(true);
+    }
+  });
+
+  it("has one directory per profile and one for Terraform, each with a README", () => {
     expect(
       fs
         .readdirSync(EXAMPLES)
@@ -77,8 +85,8 @@ describe("examples/infra", () => {
             fs.statSync(path.join(EXAMPLES, f)).isDirectory(),
         )
         .sort(),
-    ).toEqual(PROFILES.map(([p]) => p).sort());
-    for (const [p] of PROFILES)
+    ).toEqual([...PROFILES.map(([p]) => p), "terraform"].sort());
+    for (const p of [...PROFILES.map(([p]) => p), "terraform"])
       expect(fs.existsSync(path.join(EXAMPLES, p, "README.md"))).toBe(true);
   });
 
@@ -131,7 +139,7 @@ describe("examples/infra", () => {
           config,
           stage,
           env: env(),
-          run: runner((await declared(dir)).map((s) => s.name)),
+          io: holding((await declared(dir)).map((s) => s.name)),
         });
         expect(infra.definition.name).toBe(name);
         expect(infra.protect).toBe(stage === "production");
@@ -151,7 +159,7 @@ describe("examples/infra", () => {
         for (const stage of ["staging", "production"]) {
           const { outputs, run: r } = await runProgram(
             async () =>
-              ((await def.run(makeContext(def, stage, secrets))) ??
+              ((await def.run!(makeContext(def, stage, secrets))) ??
                 {}) as Record<string, unknown>,
           );
           const types = r.resources.map((x) => x.type);
@@ -188,7 +196,7 @@ describe("examples/infra", () => {
           out: () => undefined,
           err: (s) => err.push(s),
           env: env(),
-          infraRun: runner(held),
+          infra: holding(held),
         };
         const code = await run(
           ["infra", "diff", "--config", config, "--stage", "staging"],

@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { parseFleetText } from "../src/fleet/read.js";
 import { placementTeamsFor } from "../src/fleet/team-membership.js";
 import { fakeFetch, type Route } from "./helpers/fake-fetch.js";
-import { fakeSecretStore } from "./helpers/fake-store.js";
+import { fakeSecretStore } from "./helpers/fake-infra.js";
 
 /**
  * `placementTeamsFor` WITHOUT an injected token source: the App's id and key
@@ -100,7 +100,8 @@ function source(dir: string, store: Record<string, string>) {
       deps: {
         env: { REPLICATOR_STATE_TOKEN: "state-x" } as NodeJS.ProcessEnv,
         fetch: f.fetch,
-        infraRun: infra.run,
+        infra: infra.io,
+        root: dir,
       },
       baseDir: dir,
       label: "factory.yml",

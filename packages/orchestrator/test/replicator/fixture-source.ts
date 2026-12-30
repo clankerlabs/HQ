@@ -60,8 +60,7 @@ ingress:
 dns:
   zones: [initech.net]
 state:
-  orchestrator:
-    app: initech-state
+  app: initech-state
 gateway:
   host: api.initech.net
 `,

@@ -44,7 +44,5 @@ secrets:
   provider: orchestrator
 
 state:
-  provider: orchestrator
-  orchestrator:
-    backend: file
-    app: cd-host
+  backend: file
+  app: cd-host

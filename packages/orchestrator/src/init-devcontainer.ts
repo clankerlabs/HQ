@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { devcontainersIn } from "./devcontainer/find.js";
 import { readDevcontainer } from "./devcontainer/read.js";
 import { baseImageRef, docsPage, schemaId } from "./replica.js";
 import { isEngineRange } from "./engine-range.js";
@@ -164,9 +165,10 @@ export function initDevcontainer(
   if (errors.length) return fail();
 
   const file = path.join(dir, DEVCONTAINER_FILE);
-  if (fs.existsSync(file)) {
+  const there = devcontainersIn(dir);
+  if (there.length > 0) {
     errors.push(
-      `refusing to overwrite: ${DEVCONTAINER_FILE} already exists in ${dir}. Nothing was written; edit it by hand.`,
+      `refusing to overwrite: ${there.join(", ")} already exists in ${dir}. Nothing was written; edit it by hand.`,
     );
     return fail();
   }

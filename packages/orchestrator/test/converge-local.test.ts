@@ -23,7 +23,7 @@ const thisMachine = (over: Record<string, unknown> = {}) =>
     ingress: { provider: "none" },
     access: { provider: "none" },
     secrets: { provider: "orchestrator" },
-    state: { provider: "orchestrator", orchestrator: { backend: "file" } },
+    state: { backend: "file" },
     ...over,
   } as HostSpecInput);
 
@@ -126,7 +126,7 @@ describe("the converge of a machine the engine does not own", () => {
       dns: { provider: "cloudflare", zones: ["acme.example"] },
       access: { provider: "none" },
       secrets: { provider: "orchestrator" },
-      state: { provider: "orchestrator", orchestrator: { backend: "file" } },
+      state: { backend: "file" },
     });
     expect(r.error?.issues.map((i) => i.path.join("."))).toEqual([
       "transport.local.port",

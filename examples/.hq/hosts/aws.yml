@@ -52,11 +52,11 @@ secrets:
   provider: orchestrator
 
 state:
-  provider: orchestrator
-  orchestrator:
-    backend: s3
-    region: eu-west-1
-    app: acme-aws-host
+  backend: s3
+  region: eu-west-1
+  # Yours alone among all of S3's buckets; the first write makes it.
+  bucket: acme-hq-state
+  app: acme-aws-host
 
 image:
   # The registry namespace of the images this host pulls: the one your own image pipeline pushes to.

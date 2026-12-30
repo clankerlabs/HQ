@@ -148,7 +148,7 @@ runs:
         if [ -n "$ALLOW_DESTROY" ]; then
           [ "$ACTION" = release ] || { echo "::error::allow_destroy is only accepted with release"; exit 1; }
           case "$ALLOW_DESTROY" in
-            *[!A-Za-z0-9_,.:-]*) echo "::error::allow_destroy is a comma-separated list of resource names (got '$ALLOW_DESTROY')"; exit 1 ;;
+            *[!][A-Za-z0-9_,.:\"-]*) echo "::error::allow_destroy is a comma-separated list of resource names (got '$ALLOW_DESTROY')"; exit 1 ;;
           esac
         fi
         if [ -n "$IMPORTS" ]; then
@@ -181,6 +181,16 @@ runs:
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `kind=${r.kind}\nprotect=${r.protect}\n`);
           console.log(`${r.app}/${r.stage}: ${r.kind}${r.protect ? ", protected" : ""}`);
         ' "$RUNNER_TEMP/stage.json"
+
+    - name: Install the stage's Terraform
+      # A stage that is a Terraform folder: the program it is written for, at the exact version it pins,
+      # checked against its vendor's signature. A preview applies no infrastructure.
+      if: inputs.action != 'preview'
+      shell: bash
+      run: |
+        set -euo pipefail
+        bin="$("$FACTORY_ROOT/.github/scripts/stage-terraform.sh" "$RUNNER_TEMP/stage.json")"
+        if [ -n "$bin" ]; then echo "$bin" >> "$GITHUB_PATH"; fi
 
     - name: Check the preview's stage
       # A preview applies no infrastructure, so its stage is the listed one that

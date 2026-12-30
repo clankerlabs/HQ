@@ -46,16 +46,14 @@ secrets:
   provider: orchestrator
 
 state:
-  provider: orchestrator
-  orchestrator:
-    accountId: 0123456789abcdef0123456789abcdef
-    app: acme-host
+  accountId: 0123456789abcdef0123456789abcdef
+  app: acme-host
 
 # The coordination server: sign-in, the boards, the broker the pods get git
 # credentials from. One gateway for the whole team.
 gateway:
   host: api.example.dev
-  imageTag: "v3.17.1"
+  imageTag: "v4.0.0"
   appFrom: {}
   # An extra gate: only active members of this organisation sign in.
   githubOrg: acme

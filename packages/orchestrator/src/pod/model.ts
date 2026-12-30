@@ -86,6 +86,7 @@ export type ContainerNetwork =
  *   - `net`: a pod's namespace owner (the tailnet device, the front door, the select loop);
  *   - `member`: a repository's dev environment in a pod;
  *   - `cache`, `cache-rest`, `store`, `store-init`: a member's `services.redis` / `services.s3`;
+ *   - `service`: another container of a repository's own compose file;
  *   - `egress`: the pod's egress proxy.
  */
 type ContainerRole =
@@ -96,6 +97,7 @@ type ContainerRole =
   | "cache-rest"
   | "store"
   | "store-init"
+  | "service"
   | "egress";
 
 export interface PodLimits {
@@ -161,11 +163,21 @@ export interface PodContainer {
    * joins another's namespace shares that one's resolver, so only a namespace owner has it.
    */
   machineName?: string | undefined;
+  /** Names that resolve to loopback in the container's namespace: the compose services that joined it. Only an owner has them. */
+  loopbackNames?: string[] | undefined;
+  /** Runs as this user, in this folder, in place of the image's own. */
+  user?: string | undefined;
+  workdir?: string | undefined;
   /** Host devices passed through (`/dev/net/tun`). */
   devices: string[];
   sysctls: Record<string, string>;
   health?: PodHealth | undefined;
   mounts: PodMount[];
+  /** Folders in memory: `/path`, or `/path:size=64m`. */
+  tmpfs?: string[] | undefined;
+  /** The size of `/dev/shm`; absent = the runtime's default. */
+  shmMib?: number | undefined;
+  ulimits?: Record<string, { soft: number; hard: number }> | undefined;
   /** For `app` and `member`. */
   dev?: DevFacts | undefined;
 }

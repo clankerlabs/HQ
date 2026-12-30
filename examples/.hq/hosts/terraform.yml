@@ -1,0 +1,61 @@
+# A server your own Terraform folder declares. HQ runs `terraform` in the folder,
+# reads the server's address from one output, logs in over ssh and does the rest
+# exactly as for a server you already have (profile `ssh`).
+id: acme-terraform
+namePrefix: acme-terraform
+
+terraform:
+  # The folder you run `terraform apply` in, from this file's folder, under a name of your choice.
+  infra:
+    dir: ../../terraform
+    # What the folder's backend and providers sign in with, from the host's own secret store:
+    # env:
+    #   AWS_ACCESS_KEY_ID: secret:awsAccessKeyId
+    #   AWS_SECRET_ACCESS_KEY: secret:awsSecretAccessKey
+
+machine:
+  provider: terraform
+  terraform:
+    folder: infra
+    # The output that holds the server's address.
+    addressOutput: server_ip
+    # You apply the folder and HQ only reads it. With `apply: true` HQ applies it on `host up` (handing
+    # the host's public key to the variable `ssh_public_key`) and DESTROYS it on `host down`.
+    apply: false
+  firewall:
+    # You confirm that sshd answers on the public address: the folder's own firewall opens it.
+    ssh: true
+
+runtime: compose
+
+transport:
+  provider: ssh
+  ssh:
+    # The login the key below works for: root, or a user with passwordless sudo.
+    user: root
+    keyFrom:
+      privateKey: secret:hostSshPrivateKey
+      publicKey: secret:hostSshPublicKey
+
+ingress:
+  provider: direct
+  tls:
+    email: ops@example.com
+
+dns:
+  # Nothing is written for you: one wildcard record at the machine's address covers every name.
+  provider: manual
+  zones: [dev.example.com]
+
+access:
+  provider: none
+
+secrets:
+  provider: orchestrator
+  # What the folder makes for your apps reaches a container as a secret, by the name a repository asks for:
+  # terraform:
+  #   DATABASE_URL: infra.database_url
+
+state:
+  backend: file
+  app: acme-terraform-host

@@ -59,16 +59,14 @@ secrets:
   provider: orchestrator
 
 state:
-  provider: orchestrator
-  orchestrator:
-%%?stateFile%%    # A folder of this machine ($XDG_DATA_HOME/hq/state): back it up, and carry
-%%?stateFile%%    # it to another place with `hq state export` (docs/state.md).
-%%?stateFile%%    backend: file
-%%?stateEphemeral%%    # This machine is thrown away with the host on it (a CI runner, an agent's
-%%?stateEphemeral%%    # sandbox): the state lives in its runtime folder and ends with it, unless
-%%?stateEphemeral%%    # `hq state export` takes it along (docs/state.md).
-%%?stateEphemeral%%    backend: ephemeral
-    app: %%app%%
+%%?stateFile%%  # A folder of this machine ($XDG_DATA_HOME/hq/state): back it up, and carry
+%%?stateFile%%  # it to another place with `hq state export` (docs/state.md).
+%%?stateFile%%  backend: file
+%%?stateEphemeral%%  # This machine is thrown away with the host on it (a CI runner, an agent's
+%%?stateEphemeral%%  # sandbox): the state lives in its runtime folder and ends with it, unless
+%%?stateEphemeral%%  # `hq state export` takes it along (docs/state.md).
+%%?stateEphemeral%%  backend: ephemeral
+  app: %%app%%
 %%?gateway%%
 %%?gateway%%# The sign-in and the pods' coordination server. The GitHub App it acts as is
 %%?gateway%%# created by `hq setup github-app`; it is what gives a pod git access.

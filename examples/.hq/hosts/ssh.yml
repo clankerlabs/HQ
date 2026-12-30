@@ -52,13 +52,11 @@ secrets:
   provider: orchestrator
 
 state:
-  provider: orchestrator
-  orchestrator:
-    # A folder on the machine that runs the verbs ($XDG_DATA_HOME/hq/state): back
-    # it up, and `hq state move` it to a bucket when a second machine or a CI
-    # runner must open it.
-    backend: file
-    app: acme-own-host
+  # A folder on the machine that runs the verbs ($XDG_DATA_HOME/hq/state): back
+  # it up, and `hq state move` it to a bucket when a second machine or a CI
+  # runner must open it.
+  backend: file
+  app: acme-own-host
 
 image:
   # The registry namespace of the images this host pulls: the one your own image pipeline pushes to.

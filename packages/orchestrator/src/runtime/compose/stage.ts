@@ -1,3 +1,4 @@
+import { isInfrastructure, urnLogicalName } from "../../host/engine.js";
 import type {
   Automation,
   ExportedResource,
@@ -38,10 +39,6 @@ export interface RuntimeStageDeps {
   log: (line: string) => void;
 }
 
-const PROVIDERS = ["docker", "command"];
-const INFRASTRUCTURE = /^pulumi:(pulumi:Stack|providers:)/;
-const logical = (urn: string): string => urn.slice(urn.lastIndexOf("::") + 2);
-
 async function openStage(
   spec: HostSpec,
   deps: RuntimeStageDeps,
@@ -54,17 +51,13 @@ async function openStage(
   const base = stateFor(spec, deps.env);
   await base.prepare?.({ fetch: deps.fetch });
   return deps.automation.open({
-    stackName: `${base.app}/${stage}`,
     envVars: base.env(),
     entry: {
       app: base.app,
       stage,
-      home: base.home,
+      state: base,
       module: engineModule("../runtime/compose/entry.ts"),
       exportName,
-      // A stage per pod, opened one after another in a process: one install for all.
-      sharedWorkdir: true,
-      providerKeys: PROVIDERS,
       input,
       secrets,
     },
@@ -77,14 +70,14 @@ export function removalSteps(
   kept: (r: ExportedResource) => boolean,
 ): Step[] {
   return resources
-    .filter((r) => !INFRASTRUCTURE.test(r.type))
+    .filter((r) => !isInfrastructure(r.type))
     .map((r): Step => [kept(r) ? "keep" : "delete", r.type, r.urn]);
 }
 
 /** One step as a person reads it: `delete container alice-hello-app-1`. */
 export function describeStep([op, type, urn]: Step): string {
   const kind = (/:([A-Za-z]+)$/.exec(type)?.[1] ?? type).toLowerCase();
-  return `${op} ${kind} ${logical(urn)}`;
+  return `${op} ${kind} ${urnLogicalName(urn)}`;
 }
 
 const isVolume = (r: ExportedResource) =>
@@ -92,7 +85,7 @@ const isVolume = (r: ExportedResource) =>
 
 /** A cache volume the pod shares with others: never removed with the pod (`CACHE_VOLUME_PREFIX`). */
 const isSharedVolume = (r: ExportedResource) =>
-  isVolume(r) && logical(r.urn).startsWith(CACHE_VOLUME_PREFIX);
+  isVolume(r) && urnLogicalName(r.urn).startsWith(CACHE_VOLUME_PREFIX);
 
 export interface ApplyPodRequest {
   model: PodModel;
@@ -165,7 +158,7 @@ export async function removePod(
       const prefix = `${project}_`;
       const volumes = held
         .filter((r) => isVolume(r) && !isSharedVolume(r))
-        .map((r) => logical(r.urn))
+        .map((r) => urnLogicalName(r.urn))
         .filter((n) => n.startsWith(prefix))
         .map((n) => n.slice(prefix.length));
       const only: PodStageInput = {

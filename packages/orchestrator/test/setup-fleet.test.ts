@@ -190,3 +190,46 @@ describe("the rules of the verbs (docs/cli.md)", () => {
     expect(VERBS["setup host"]!.options).toHaveProperty("approve");
   });
 });
+
+describe("setup fleet: where a repository keeps its dev-container file", () => {
+  const put = (repository: string, rel: string) => {
+    const file = path.join(tmp, repository, rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(
+      file,
+      '{ "image": "mcr.microsoft.com/devcontainers/base" }\n',
+    );
+  };
+
+  it("writes the place into the entry, keeps every other line, and changes nothing the second time", async () => {
+    put("api", ".devcontainer.json");
+    put("web", ".devcontainer/node/devcontainer.json");
+    const r = await setup(...TWO, "--write");
+    expect(r.text).toContain("api uses its .devcontainer.json");
+    const text = fs.readFileSync(FILE(), "utf8");
+    const { fleet } = parseFleetText(text, "factory.yml");
+    expect(fleet!.repos.map((x) => x.devcontainer)).toEqual([
+      ".devcontainer.json",
+      ".devcontainer/node/devcontainer.json",
+    ]);
+    expect(text).toContain("# ");
+    expect(r.text).toMatch(/next: commit \.hq\//);
+    // The sandbox script is made from the same files.
+    const script = path.join(hq, ".hq", "sandbox-setup.sh");
+    expect(fs.readFileSync(script, "utf8")).not.toMatch(
+      /so it is cloned and nothing else/,
+    );
+    await setup(...TWO, "--write");
+    expect(fs.readFileSync(FILE(), "utf8")).toBe(text);
+  });
+
+  it("several named files are a person's choice: it lists them and writes none", async () => {
+    put("api", ".devcontainer/go/devcontainer.json");
+    put("api", ".devcontainer/node/devcontainer.json");
+    const r = await setup(...TWO, "--write");
+    expect(r.text).toMatch(
+      /next: say which dev-container file api uses: .*go\/devcontainer\.json, .*node\/devcontainer\.json/,
+    );
+    expect(fs.readFileSync(FILE(), "utf8")).not.toContain("devcontainer:");
+  });
+});

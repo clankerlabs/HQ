@@ -1,23 +1,25 @@
+import { repositoryFromRemote } from "../replicator-config.js";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { parseJsonc } from "../devcontainer/jsonc.js";
-import { resolveFeatureId } from "../features/catalog.js";
 import type { FleetTarget } from "../fleet/list.js";
 import { initDevcontainer } from "../init-devcontainer.js";
 import { checkoutRelease, type EngineRelease } from "../engine-pin.js";
 import { slugOf } from "../init.js";
 import { REPLICA, replicaRoot } from "../replica.js";
+import { devcontainerIn, devcontainersIn } from "../devcontainer/find.js";
 import {
   buildInPlaceModel,
-  DEVCONTAINER_PATH,
   type InPlaceModel,
 } from "../runtime/in-place/model.js";
 import {
   renderSetupScript,
   STARTER_SCRIPT,
 } from "../runtime/in-place/render.js";
-import { normaliseRepoUrl } from "../schema/fleet.js";
+import {
+  DEFAULT_DEVCONTAINER_PATH,
+  normaliseRepoUrl,
+} from "../schema/fleet.js";
 import {
   emit,
   flagString,
@@ -43,7 +45,8 @@ import {
  * server and no account. It reads what the repository already says about itself (its lockfile, its
  * dependencies, a compose file), and plans the files that make a cloud session start ready:
  *
- *   .devcontainer/devcontainer.json    written only when there is none; the same file a pod is made from later
+ *   .devcontainer/devcontainer.json    written only when it has no dev-container file; the same file a pod is made
+ *                                      from later
  *   .devcontainer/sandbox-setup.sh     the setup script: the short form (`repo-script.ts`), which gets one release
  *                                      of HQ by its commit, or the whole one (`runtime/in-place`), made from that file
  *   .claude/settings.json              the session-start hook that runs the script in a cloud session
@@ -246,94 +249,11 @@ function settingsWithHook(
   };
 }
 
-/** The keys of the standard file a sandbox acts on; what the rest says is an image's or an editor's. */
-const ACTED_ON = new Set([
-  "name",
-  "features",
-  "forwardPorts",
-  "portsAttributes",
-  "onCreateCommand",
-  "updateContentCommand",
-  "postCreateCommand",
-  "postStartCommand",
-  "containerEnv",
-  "remoteEnv",
-  "customizations",
-]);
-const MADE_BY_IMAGE = ["build", "dockerFile", "dockerComposeFile"];
-
-/**
- * The dev-container file as the script reads it. A person's own file is the standard's, written for an editor:
- * it may build its image, name a compose file, or forward no port. A pod refuses those; a sandbox has no
- * image at all, so what it cannot act on is left out here and said, and the file itself is not touched.
- */
-function readForSandbox(text: string): {
-  text: string;
-  notes: string[];
-} {
-  const doc = parseJsonc(text) as unknown;
-  if (typeof doc !== "object" || doc === null || Array.isArray(doc))
-    return { text, notes: [] };
-  const raw = doc as Record<string, unknown>;
-  const notes: string[] = [];
-  const out: Record<string, unknown> = Object.fromEntries(
-    Object.entries(raw).filter(([k]) => ACTED_ON.has(k)),
-  );
-  const image = MADE_BY_IMAGE.find((k) => raw[k] !== undefined);
-  if (image)
-    notes.push(
-      `\`${image}\` is not run in a sandbox: for a tool it installs, name a Feature or add a \`postCreateCommand\`. A pod (hq setup host) needs an \`image\` instead`,
-    );
-  out.image = "sandbox";
-  if (isRecord(raw.features)) {
-    const kept = Object.entries(raw.features).filter(
-      ([id]) => resolveFeatureId(id) !== undefined,
-    );
-    for (const id of Object.keys(raw.features))
-      if (resolveFeatureId(id) === undefined)
-        notes.push(
-          `${id} is not installed in a sandbox: it is not a Feature the engine ships`,
-        );
-    out.features = Object.fromEntries(kept);
-  }
-  // Values an editor fills in from the machine it runs on.
-  for (const block of ["containerEnv", "remoteEnv"] as const) {
-    if (!isRecord(raw[block])) continue;
-    const entries = Object.entries(raw[block]);
-    const mine = entries.filter(
-      ([, v]) =>
-        typeof v !== "string" || !/\$\{(?:localEnv|containerEnv):/.test(v),
-    );
-    if (mine.length < entries.length)
-      notes.push(
-        `${block} reads the machine of whoever opens it, so these are not set in a sandbox: ${entries
-          .filter((e) => !mine.includes(e))
-          .map(([k]) => k)
-          .join(", ")}`,
-      );
-    out[block] = Object.fromEntries(mine);
-  }
-  const ports = Array.isArray(raw.forwardPorts)
-    ? raw.forwardPorts.filter((p) => typeof p === "number")
-    : [];
-  const listed = ports.length > 0 ? ports : [3000];
-  const attributes = isRecord(raw.portsAttributes) ? raw.portsAttributes : {};
-  out.forwardPorts = listed;
-  out.portsAttributes = Object.fromEntries(
-    listed.map((p) => {
-      const own = attributes[String(p)];
-      return [String(p), { label: `port-${p}`, ...(isRecord(own) ? own : {}) }];
-    }),
-  );
-  return { text: JSON.stringify(out), notes };
-}
-
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
-
 interface RepoSetupOptions {
   dir: string;
   name?: string | undefined;
+  /** The dev-container file, for a repository with several. */
+  devcontainer?: string | undefined;
   ports?: readonly string[] | undefined;
   /** The form of the script; default: the one that is there, else the short one. */
   script?: "short" | "whole" | undefined;
@@ -349,10 +269,22 @@ interface RepoSetupOptions {
 function originOf(dir: string) {
   const { code, out } = git(dir, "remote", "get-url", "origin");
   if (code !== 0) return undefined;
-  const ssh = /^(?:ssh:\/\/)?git@github\.com[:/](.+?)(?:\.git)?$/.exec(
-    out,
-  )?.[1];
-  return normaliseRepoUrl(ssh ?? out) ?? undefined;
+  return normaliseRepoUrl(repositoryFromRemote(out) ?? out) ?? undefined;
+}
+
+/** The dev-container file to use: the one named, else the one that is there, else undefined. Throws with the choice. */
+function chosenDevcontainer(
+  dir: string,
+  named: string | undefined,
+): string | undefined {
+  if (named === undefined) return devcontainerIn(dir);
+  const all = devcontainersIn(dir);
+  const found = all.find((f) => f === path.posix.normalize(named));
+  if (found === undefined)
+    throw new Error(
+      `${named} is not one of its dev-container files (${all.join(", ") || "it has none"})`,
+    );
+  return found;
 }
 
 /** The model of one repository's sandbox, from its dev-container file. Throws with what the file gets wrong. */
@@ -360,6 +292,8 @@ function modelOf(o: {
   dir: string;
   name: string;
   url?: string | undefined;
+  /** The dev-container file: its path in the repository, and its text. */
+  file: string;
   devcontainer: string;
   notes: string[];
   env: NodeJS.ProcessEnv;
@@ -368,6 +302,7 @@ function modelOf(o: {
     name: o.name,
     path: ".",
     dir: o.dir,
+    devcontainer: o.file,
     hq: false,
     present: true,
     agent: undefined,
@@ -375,13 +310,11 @@ function modelOf(o: {
     url: o.url ?? `https://github.com/local/${o.name}`,
     kind: "container",
   };
-  const { text, notes } = readForSandbox(o.devcontainer);
-  o.notes.push(...notes);
   return buildInPlaceModel({
     hqRoot: o.dir,
-    alone: { notDone: o.notes },
+    alone: { devcontainer: o.file, notDone: o.notes },
     targets: [target],
-    readDevcontainerText: () => text,
+    readDevcontainerText: () => o.devcontainer,
     root: replicaRoot(),
     env: o.env,
   });
@@ -391,14 +324,20 @@ function modelOf(o: {
  * `--print`: the whole script on stdout and nothing else. It is what the short script runs, as root and before
  * anything else is there, so it asks git nothing.
  */
-function printScript(dir: string, name: string, env: NodeJS.ProcessEnv) {
-  const file = path.join(dir, DEVCONTAINER_PATH);
-  if (!fs.existsSync(file)) throw new Error(`${file} is not there`);
+function printScript(
+  dir: string,
+  name: string,
+  named: string | undefined,
+  env: NodeJS.ProcessEnv,
+) {
+  const file = chosenDevcontainer(dir, named);
+  if (file === undefined) throw new Error(`${dir} has no dev-container file`);
   return renderSetupScript(
     modelOf({
       dir,
       name,
-      devcontainer: fs.readFileSync(file, "utf8"),
+      file,
+      devcontainer: fs.readFileSync(path.join(dir, file), "utf8"),
       notes: [],
       env,
     }),
@@ -495,7 +434,17 @@ function setupRepo(o: RepoSetupOptions): RepoSetupReport {
 
   // 1. What the container is.
   const containerWhy = "what this repository needs to run";
-  let devcontainer = current(DEVCONTAINER_PATH);
+  let found: string | undefined;
+  try {
+    found = chosenDevcontainer(dir, o.devcontainer);
+  } catch (e) {
+    return refuse(
+      "name the one to use with --devcontainer <path>",
+      (e as Error).message,
+    );
+  }
+  const file = found ?? DEFAULT_DEVCONTAINER_PATH;
+  let devcontainer = current(file);
   if (devcontainer === undefined) {
     const needs = findNeeds(dir);
     report.found.push(...needs.why);
@@ -518,10 +467,10 @@ function setupRepo(o: RepoSetupOptions): RepoSetupReport {
       return refuse("fix what is listed, then run it again", ...written.errors);
     devcontainer = written.text;
     made.devcontainer = sha256(devcontainer);
-    plan(DEVCONTAINER_PATH, devcontainer, containerWhy);
+    plan(file, devcontainer, containerWhy);
   } else {
-    report.found.push(`${DEVCONTAINER_PATH}, which says what it needs`);
-    keep(DEVCONTAINER_PATH, containerWhy);
+    report.found.push(`${file}, which says what it needs`);
+    keep(file, containerWhy);
   }
   const lock = LOCKFILES.find(([f]) => fs.existsSync(at(f)));
   if (lock) report.found.push(`dependencies with ${lock[1]}, from ${lock[0]}`);
@@ -536,13 +485,16 @@ function setupRepo(o: RepoSetupOptions): RepoSetupReport {
       dir,
       name,
       url: url?.url,
+      file,
       devcontainer,
       notes: report.notes,
       env: o.env,
     });
+    // What the file asks of an image or of the opener's machine: the script names it, and so does this run.
+    report.notes.push(...model.repos.flatMap((r) => r.notDone));
   } catch (e) {
     return refuse(
-      `fix ${DEVCONTAINER_PATH}, then run it again`,
+      `fix ${file}, then run it again`,
       ...(e as Error).message.split("\n"),
     );
   }
@@ -577,7 +529,7 @@ function setupRepo(o: RepoSetupOptions): RepoSetupReport {
   else if (o.check) {
     plan(
       CHECK_FILE,
-      renderCheck({ name, lockfile: lock?.[0], secrets }),
+      renderCheck({ name, devcontainer: file, lockfile: lock?.[0], secrets }),
       "proves the setup on a fresh GitHub runner, in the pull requests that touch it",
     );
     if (secrets.length > 0)
@@ -617,6 +569,7 @@ function setupRepo(o: RepoSetupOptions): RepoSetupReport {
           name,
           release: pinned,
           repository: REPLICA.engineRepository,
+          devcontainer: file,
           made,
         })
       : withMade(renderSetupScript(model), made),
@@ -746,13 +699,13 @@ function removeRepo(o: {
       });
   }
 
-  const devcontainer = current(DEVCONTAINER_PATH);
+  const devcontainer = current(DEFAULT_DEVCONTAINER_PATH);
   if (ours && devcontainer !== undefined) {
     if (made.devcontainer === sha256(devcontainer))
-      remove(DEVCONTAINER_PATH, "as HQ wrote it");
+      remove(DEFAULT_DEVCONTAINER_PATH, "as HQ wrote it");
     else
       keep(
-        DEVCONTAINER_PATH,
+        DEFAULT_DEVCONTAINER_PATH,
         made.devcontainer
           ? "it was edited since HQ wrote it, so it is yours"
           : "HQ has no record of writing it, so it is yours",
@@ -885,7 +838,14 @@ export async function setupRepoVerb(ctx: VerbContext): Promise<number> {
   if (script !== undefined && script !== "short" && script !== "whole")
     throw new UsageError("--script takes `short` or `whole`");
   const remove = flags.remove === true;
-  const setsUp = ["name", "port", "script", "no-check", "print"];
+  const setsUp = [
+    "name",
+    "devcontainer",
+    "port",
+    "script",
+    "no-check",
+    "print",
+  ];
   const beside = remove && setsUp.find((f) => flags[f] !== undefined);
   if (beside) throw new UsageError(`--${beside} means nothing with --remove`);
   if (flags.print === true) {
@@ -898,12 +858,14 @@ export async function setupRepoVerb(ctx: VerbContext): Promise<number> {
       "no-check",
     ];
     if (others.some((f) => flags[f] !== undefined))
-      throw new UsageError("--print takes a folder and --name, nothing else");
+      throw new UsageError(
+        "--print takes a folder, --name and --devcontainer, nothing else",
+      );
     const name =
       flagString(flags, "name") ??
       slugOf(originOf(dir)?.name ?? path.basename(dir));
     try {
-      io.out(printScript(dir, name, io.env));
+      io.out(printScript(dir, name, flagString(flags, "devcontainer"), io.env));
       return 0;
     } catch (e) {
       io.err(`error: ${(e as Error).message}`);
@@ -916,6 +878,7 @@ export async function setupRepoVerb(ctx: VerbContext): Promise<number> {
       : setupRepo({
           dir: at,
           name: flagString(flags, "name"),
+          devcontainer: flagString(flags, "devcontainer"),
           ports: flagValues(flags, "port"),
           script,
           check: flags["no-check"] !== true,

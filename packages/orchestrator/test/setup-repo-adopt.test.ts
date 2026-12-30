@@ -159,7 +159,13 @@ describe("the check", () => {
   });
 
   it("with secrets: reads them by name, and does not run for a fork, which gets none", () => {
-    const flow = parse(renderCheck({ name: "shop", secrets: ["STRIPE_KEY"] }));
+    const flow = parse(
+      renderCheck({
+        name: "shop",
+        devcontainer: CONTAINER,
+        secrets: ["STRIPE_KEY"],
+      }),
+    );
     expect(flow.jobs.setup.if).toMatch(/fork != true/);
     const set = flow.jobs.setup.steps.filter((s: { env?: unknown }) => s.env);
     expect(set).toHaveLength(2);
@@ -201,8 +207,21 @@ console.log('echo "args: $*"; echo "root: $(cd "$(dirname "$0")/.." && pwd -P)";
       name: "shop",
       release: { release: "v9.9.9", ref },
       repository: "acme/hq",
+      devcontainer: CONTAINER,
       made: {},
     });
+  it("names a dev-container file that is not in the default place, for the hash and for the release it runs", () => {
+    const script = renderShortScript({
+      name: "shop",
+      release: { release: "v9.9.9", ref: "0".repeat(40) },
+      repository: "acme/hq",
+      devcontainer: ".devcontainer.json",
+      made: {},
+    });
+    expect(script).toContain('sha256sum < "$repo/.devcontainer.json"');
+    expect(script).toContain("--devcontainer .devcontainer.json --print");
+    expect(short("0".repeat(40))).not.toContain("--devcontainer");
+  });
   const runScript = (...args: string[]) =>
     spawnSync("bash", [SCRIPT, ...args], {
       encoding: "utf8",

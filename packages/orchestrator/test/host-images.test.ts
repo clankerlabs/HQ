@@ -50,7 +50,7 @@ const thisMachine = (over: Record<string, unknown> = {}): HostSpec =>
     ingress: { provider: "none" },
     access: { provider: "none" },
     secrets: { provider: "orchestrator" },
-    state: { provider: "orchestrator", orchestrator: { backend: "file" } },
+    state: { backend: "file" },
     image: { namespace: "localhost/hq" },
     ...over,
   } as HostSpecInput);
@@ -92,7 +92,6 @@ function recordingAutomation(opts: { held?: string; lost?: boolean } = {}) {
       },
       destroy: async () => ({ steps: [] }),
       outputs: async () => ({}),
-      hostConfig: async () => undefined,
       export: async () => {
         ops.push("export");
         return {
@@ -123,7 +122,7 @@ function recordingAutomation(opts: { held?: string; lost?: boolean } = {}) {
       automation: {
         open: async (args: OpenStackArgs) => {
           opened.push(args);
-          return handle(args.stackName);
+          return handle(`${args.entry.app}/${args.entry.stage}`);
         },
       },
       env: { ...STATE_ENV },
@@ -137,10 +136,10 @@ function recordingAutomation(opts: { held?: string; lost?: boolean } = {}) {
 
 describe("an image under localhost/", () => {
   it("is a registry of its own to Docker, and a port makes it an ordinary registry", () => {
-    expect(registryHost("localhost/hq/factory-base:3")).toBe("localhost");
-    expect(isMachineImage("localhost/hq/factory-base:3")).toBe(true);
-    expect(isMachineImage("localhost:5000/hq/factory-base:3")).toBe(false);
-    expect(isMachineImage("ghcr.io/acme/factory-base:3")).toBe(false);
+    expect(registryHost("localhost/hq/factory-base:4")).toBe("localhost");
+    expect(isMachineImage("localhost/hq/factory-base:4")).toBe(true);
+    expect(isMachineImage("localhost:5000/hq/factory-base:4")).toBe(false);
+    expect(isMachineImage("ghcr.io/acme/factory-base:4")).toBe(false);
     expect(registryHost("library/node:22")).toBe("docker.io");
   });
 
@@ -154,7 +153,7 @@ describe("an image under localhost/", () => {
       ingress: { provider: "none" },
       access: { provider: "none" },
       secrets: { provider: "orchestrator" },
-      state: { provider: "orchestrator", orchestrator: { backend: "file" } },
+      state: { backend: "file" },
       image: { namespace: "localhost/hq" },
     };
     expect(issues(server)).toContainEqual(
@@ -260,11 +259,9 @@ describe("hq host images", () => {
     });
     expect(built).toEqual([machineImages(thisMachine())[0]!.ref]);
     expect(rec.opened).toHaveLength(1);
-    const { entry, stackName } = rec.opened[0]!;
-    expect(stackName).toMatch(/\/local-images$/);
+    const { entry } = rec.opened[0]!;
     expect(entry.stage).toBe("local-images");
     expect(entry.exportName).toBe("orchestratorImages");
-    expect(entry.providerKeys).toEqual(["docker", "command"]);
     expect(entry.input).toEqual({
       context: "/src/engine",
       revision: "0123abc",

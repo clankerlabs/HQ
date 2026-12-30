@@ -11,7 +11,7 @@ import { maskInCi } from "../secrets/types.js";
  * (and branch or environment) allowed to assume it.
  *
  * The engine does the swap itself (`AssumeRoleWithWebIdentity` is an unsigned
- * call: the token is the proof), so the credentials it hands the binary are the
+ * call: the token is the proof), so the credentials it hands the program are the
  * plain environment triple every AWS tool reads, and no AWS SDK is a
  * dependency. The result is cached for the
  * process: a CLI invocation is one run, and the role session outlives it.
@@ -102,7 +102,7 @@ export async function runnerIdentityToken(
     return token;
   }
   throw new Error(
-    "state.orchestrator.oidc needs the runner's identity token: in GitHub Actions give the job `permissions: id-token: write`; elsewhere point AWS_WEB_IDENTITY_TOKEN_FILE at a token file",
+    "the runner gave no identity token: in GitHub Actions give the job `permissions: id-token: write` (`idToken: true` in `standard.values` for the rendered workflows); elsewhere point AWS_WEB_IDENTITY_TOKEN_FILE at a token file",
   );
 }
 

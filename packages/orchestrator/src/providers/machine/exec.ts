@@ -50,8 +50,8 @@ const EXEC_OPERATIONS = [
 ] as const;
 export type ExecOperation = (typeof EXEC_OPERATIONS)[number];
 
-/** What the program is given of the environment: enough to find itself and reach the network, nothing else. */
-const INHERITED_ENV = [
+/** What a program that hands over a machine is given of the environment: enough to find itself and reach the network, nothing else. */
+export const INHERITED_ENV = [
   "PATH",
   "HOME",
   "USER",
@@ -550,11 +550,9 @@ export async function execRelease(
  * What the host program declares for a machine it did not make: the address the program last gave, and no
  * resource (the engine owns nothing of the machine, so a removal of the stack cannot delete it).
  */
-export function declareExecHost(ctx: ProviderContext): {
+export function declareHandedOverHost(ctx: ProviderContext): {
   serverIp: pulumi.Output<string>;
 } {
-  if (ctx.spec.machine.provider !== "exec")
-    throw new Error("declareExecHost needs `machine.provider: exec`");
   return {
     serverIp: pulumi.output(ctx.machine?.address ?? NO_MACHINE_ADDRESS),
   };

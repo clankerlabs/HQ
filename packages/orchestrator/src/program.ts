@@ -20,7 +20,7 @@ import { declareR2Buckets } from "./providers/resources/r2.js";
 import { declareUpstashDatabases } from "./providers/resources/upstash.js";
 
 /**
- * The HOST PROGRAM — a Pulumi program run by the infrastructure binary. It declares
+ * The HOST PROGRAM — a Pulumi program run by the Pulumi CLI. It declares
  * only what belongs to the host (server, key, firewall, tunnel, DNS and the
  * host-stack backends), nothing of any product that runs on it.
  *

@@ -60,7 +60,7 @@ your own machine"; docs/known-limits.md, "A host on this machine").
 
 ```sh
 pnpm hq init host --profile docker
-pnpm hq init devcontainer --dir ../<name> --name <name> --port web=<port>:public:/ --image localhost/hq/factory-base:3
+pnpm hq init devcontainer --dir ../<name> --name <name> --port web=<port>:public:/ --image localhost/hq/factory-base:4
 pnpm hq validate ../<name>/.devcontainer/devcontainer.json --host local
 pnpm hq plan host local
 pnpm hq host images --host local
@@ -99,7 +99,8 @@ Claude app on a phone. Then:
 
    ```sh
    pnpm hq init host --profile ssh --id <host id> --zone <zone> --address <ip> --email <contact> --gateway --managers <login>
-   pnpm hq init host --profile aws --id <host id> --zone <zone> --region <region> --hosted-zone <zone id> --email <contact> --gateway --managers <login>
+   pnpm hq init host --profile ssh --id <host id> --zone <zone> --terraform <folder> --email <contact> --gateway --managers <login>   # the server is in a Terraform folder of theirs
+   pnpm hq init host --profile aws --id <host id> --zone <zone> --region <region> --state-bucket <a bucket name nobody else has> --hosted-zone <zone id> --email <contact> --gateway --managers <login>
    pnpm hq init host --profile hetzner --id <host id> --zone <zone> --account <account id> --gateway --managers <login>
    ```
 

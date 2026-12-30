@@ -100,7 +100,12 @@ function exec(step: Step, env: Record<string, string>, cwd?: string) {
   const r = spawnSync("bash", ["-e", "-c", step.run!], {
     cwd: cwd ?? dir,
     encoding: "utf8",
-    env: { PATH: process.env.PATH, ...files, ...env },
+    env: {
+      PATH: process.env.PATH,
+      FACTORY_ROOT: path.resolve(__dirname, ".."),
+      ...files,
+      ...env,
+    },
   });
   return {
     status: r.status,
@@ -115,7 +120,11 @@ function exec(step: Step, env: Record<string, string>, cwd?: string) {
 const SAFE = { GITHUB_EVENT_NAME: "schedule" };
 
 /** A checkout holding the config file, and a fake engine that records its argv and exits as its stage says. */
-function sandbox(exitByStage: Record<string, number> = {}) {
+function sandbox(
+  exitByStage: Record<string, number> = {},
+  /** What `infra stage` says of every stage. */
+  stage: Record<string, unknown> = {},
+) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "scheduled-co-"));
   fs.mkdirSync(path.join(dir, ".orchestrator"));
   fs.writeFileSync(path.join(dir, "orchestrator.config.ts"), "");
@@ -127,6 +136,7 @@ function sandbox(exitByStage: Record<string, number> = {}) {
 const a = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(path.join(dir, "argv.log"))}, a.join(" ") + "\\n");
 const at = (f) => (a.includes(f) ? a[a.indexOf(f) + 1] : undefined);
+if (a[1] === "stage") { console.log(JSON.stringify(${JSON.stringify(stage)})); process.exit(0); }
 const out = at("--summary-out");
 const stage = at("--stage");
 const codes = ${JSON.stringify(exitByStage)};
@@ -139,7 +149,10 @@ process.exit(code);
   return {
     dir,
     bin,
-    argv: () => fs.readFileSync(path.join(dir, "argv.log"), "utf8"),
+    argv: () =>
+      fs
+        .readFileSync(path.join(dir, "argv.log"), "utf8")
+        .replace(/^infra stage .*\n/gm, ""),
   };
 }
 
@@ -257,6 +270,46 @@ describe("the drift action, executed", () => {
     expect(md).toContain("### app / production: drift");
     expect(md).toMatch(/<!-- checked: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ -->/);
     expect(r.out).not.toContain("token-value");
+  });
+
+  it("a stage whose Terraform folder pins no version is a check that could not run, and the others are checked", () => {
+    const s = sandbox(
+      {},
+      { terraform: { dir: "infra", command: "tofu", version: null } },
+    );
+    const r = exec(named("orchestrator infra drift"), base(s), s.dir);
+    expect(r.output).toContain("failed=staging production");
+    expect(r.out).toContain(
+      "::error::the Terraform folder infra pins no exact version of tofu",
+    );
+  });
+
+  it("a stage that is a Terraform folder is checked with the version it pins, first on PATH", () => {
+    const s = sandbox(
+      {},
+      { terraform: { dir: "infra", command: "terraform", version: "1.17.3" } },
+    );
+    // Installed by an earlier stage of this run: nothing is downloaded again.
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), "runner-"));
+    const bin = path.join(temp, "terraform", "terraform-1.17.3");
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(path.join(bin, "terraform"), "", { mode: 0o755 });
+    fs.writeFileSync(
+      s.bin,
+      fs
+        .readFileSync(s.bin, "utf8")
+        .replace(
+          "process.exit(code)",
+          "console.log(process.env.PATH.split(':')[0]); process.exit(code)",
+        ),
+    );
+    const r = exec(
+      named("orchestrator infra drift"),
+      { ...base(s), RUNNER_TEMP: temp },
+      s.dir,
+    );
+    expect(r.output).toContain("failed=\n");
+    expect(r.out).toContain(`\n${bin}\n`);
   });
 
   it("a run that fails (exit 1) is a failure of its own, never mistaken for drift, and passes --policy only when given", () => {

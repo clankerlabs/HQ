@@ -10,12 +10,7 @@ import {
   hostDown,
   hostUp,
   targetFromOutputs,
-  type Automation,
-  type HostEngineDeps,
-  type OpenStackArgs,
-  type StackHandle,
 } from "../src/host/engine.js";
-import type { SshRunner, SshTarget } from "../src/transport/ssh.js";
 import { HOST_KEY_SECRET } from "../src/host/hostkey.js";
 import {
   EXEC_MAX_OUTPUT_BYTES,
@@ -40,8 +35,7 @@ import { assertWithinBudget } from "../src/host/cost.js";
 import { profilesOf } from "../src/profiles.js";
 import { HostSpecSchema, type HostSpec } from "../src/schema/host.js";
 import { requiredSecrets } from "../src/schema/preflight.js";
-import { fakeFetch } from "./helpers/fake-fetch.js";
-import { fakeSecretStore } from "./helpers/fake-store.js";
+import { handedOverEngine } from "./helpers/handed-over-engine.js";
 import {
   installMocks,
   resolve,
@@ -445,78 +439,11 @@ describe("what the program is run with", () => {
   });
 });
 
-/** The engine's seams, as `host-engine.test.ts` fakes them, with a stack that holds the program's address. */
-function engine(w: World, o: { previewFails?: boolean } = {}) {
-  const ops: string[] = [];
-  const logs: string[] = [];
-  const opened: OpenStackArgs[] = [];
-  const sshScripts: { target: SshTarget; script: string }[] = [];
-  const esc: Record<string, string> = { ...SECRETS };
-  const store = fakeSecretStore(esc);
-  let held = false;
-  const automation: Automation = {
-    open: async (args) => {
-      opened.push(args);
-      ops.push("open");
-      const machine = (args.entry.input as { machine?: { address: string } })
-        .machine;
-      const address = machine?.address ?? NO_MACHINE_ADDRESS;
-      const handle: StackHandle = {
-        preview: async () => {
-          ops.push("preview");
-          if (o.previewFails) throw new Error("the preview was refused");
-          return {
-            steps: [["update", "exec:index/host:Host", "urn:x"]],
-            summary: {},
-          };
-        },
-        up: async () => {
-          ops.push("up");
-          held = true;
-          return { serverIp: address };
-        },
-        destroy: async (o) => {
-          ops.push(o?.previewOnly ? "destroy:preview" : "destroy");
-          // The machine is still there when the stack goes: the program removes it afterwards.
-          expect(w.inventory().length > 0 || !held).toBe(true);
-          return { steps: [["delete", "x:index/y:Y", "urn:x"]] };
-        },
-        outputs: async () => ({ serverIp: "stale-address-from-state" }),
-        hostConfig: async () => undefined,
-        export: async () => ({ resources: [] }),
-      };
-      return handle;
-    },
-  };
-  const ssh: SshRunner = {
-    run: async (target, script) => {
-      sshScripts.push({ target, script });
-      ops.push("ssh:run");
-      return "";
-    },
-    waitReady: async () => {
-      ops.push("ssh:wait");
-    },
-  };
-  const deps: HostEngineDeps = {
-    env: { REPLICATOR_STATE_TOKEN: "state-x" },
-    infraRun: store.run,
-    fetch: fakeFetch([]).fetch,
-    ssh,
-    automation,
-    keygen: async () => {
-      throw new Error("the key is already stored");
-    },
-    probeTcp: async () => false,
-    tailnetWait: { attempts: 1, delayMs: 1 },
-    exposureSettle: { attempts: 1, delayMs: 1 },
-    destroyRetry: { attempts: 1, delayMs: 1 },
-    log: (l) => logs.push(l),
-    now: () => new Date("2026-12-18T00:00:00Z"),
-    root: REPO_ROOT,
-  };
-  return { deps, ops, logs, opened, sshScripts, esc };
-}
+const engine = (w: World, o: { previewFails?: boolean } = {}) =>
+  handedOverEngine(
+    { machines: () => w.inventory().length, secrets: SECRETS },
+    o,
+  );
 
 describe("`host up` and `host down` with a program behind the machine", () => {
   it("up: doctor, then acquire, then the converge to the address the program gave; down: the stack, then every release by full identity, then the inventory is empty", async () => {
@@ -545,16 +472,14 @@ describe("`host up` and `host down` with a program behind the machine", () => {
     );
     expect(e.sshScripts.map((s) => s.script).join("\n")).not.toContain(TOKEN);
     // A machine the program made in this call has a host key the engine has never seen.
-    expect(e.logs.join("\n")).toContain(
-      "the program made this machine in this call",
-    );
+    expect(e.logs.join("\n")).toContain("this machine was made in this call");
 
     // Up again: acquire answers the same machine, nothing new is made, no new key is recorded.
     const again = engine(w);
     await hostUp(w.spec, again.deps);
     expect(w.inventory()).toHaveLength(1);
     expect(again.logs.join("\n")).not.toContain(
-      "the program made this machine in this call",
+      "this machine was made in this call",
     );
     expect(w.ops().filter((o) => o === "acquire")).toHaveLength(2);
 
@@ -733,10 +658,10 @@ describe("the spec", () => {
     ).toBe("");
   });
 
-  it("`custom` as a machine is gone, and the message says where it went; the command is a list, never a shell line", () => {
+  it("an unknown machine is refused; the command is a list, never a shell line", () => {
     expect(
       issues({ machine: { provider: "custom", firewall: { ssh: true } } }),
-    ).toContain("`custom` is now `exec`");
+    ).toContain("Invalid option");
     expect(
       issues({
         machine: { provider: "exec", exec: { command: "node x.mjs" } },
@@ -760,7 +685,7 @@ describe("the spec", () => {
     expect(profilesOf(w.spec).map((p) => p.id)).toEqual(["ssh"]);
     const p = machineProvider(w.spec);
     expect(p.id).toBe("exec");
-    expect(p.handedOver).toBe(true);
+    expect(p.handOver).toBeDefined();
     expect(p.createsServer).toBe(true);
     expect(p.ownsFirewall).toBe(false);
     expect(p.sshUser(w.spec)).toBe("ubuntu");
@@ -769,8 +694,8 @@ describe("the spec", () => {
         machineProvider({
           ...w.spec,
           machine: { ...w.spec.machine, provider: other },
-        } as HostSpec).handedOver,
-      ).toBe(false);
+        } as HostSpec).handOver,
+      ).toBeUndefined();
   });
 
   it("its secrets are the block's own: no cloud token is asked for", () => {

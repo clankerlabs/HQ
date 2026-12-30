@@ -31,7 +31,7 @@ describe("render-base-image-smoke", () => {
     for (const c of ["NET_ADMIN", "NET_RAW", "MKNOD", "SETFCAP", "SETPCAP"])
       expect(added).not.toContain(c);
     expect(lines).toContain("--security-opt=no-new-privileges:true");
-    expect(lines).toContain("--env=FACTORY_SUDO=none");
+    expect(lines).toContain("--env=FACTORY_SUDO=setup");
     expect(lines).toContain("--env=FACTORY_TAILNET=deny");
   });
 });

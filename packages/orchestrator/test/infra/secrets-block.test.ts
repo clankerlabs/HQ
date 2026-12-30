@@ -5,7 +5,7 @@ import { run, type Io } from "../../src/cli.js";
 import { initRepo } from "../../src/init.js";
 import { loadDefinition } from "../../src/infra/repo.js";
 import { declaredSecrets } from "../../src/infra/secrets-schema.js";
-import type { SstRunner } from "../../src/infra/driver.js";
+import { fakeInfra } from "../helpers/fake-infra.js";
 
 /**
  * The same verbs as secrets-schema.test.ts, over a repository that declares its secrets in
@@ -27,12 +27,6 @@ function repo(profile = "worker"): string {
   return dir;
 }
 
-const runner: SstRunner = async (args) => ({
-  code: 0,
-  stderr: "",
-  stdout: args[0] === "diff" ? "[]" : "",
-});
-
 function verb(dir: string, ...argv: string[]) {
   const out: string[] = [];
   const err: string[] = [];
@@ -44,7 +38,7 @@ function verb(dir: string, ...argv: string[]) {
       ORCHESTRATOR_STATE_ACCOUNT: ACCOUNT,
       ORCHESTRATOR_WORKDIR: fs.mkdtempSync(path.join(os.tmpdir(), "wd-")),
     },
-    infraRun: runner,
+    infra: fakeInfra().io,
   };
   const cfg = path.join(dir, "orchestrator.config.ts");
   return run(

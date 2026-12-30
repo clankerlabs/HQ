@@ -53,9 +53,10 @@
                     "existing",
                     "hetzner",
                     "aws",
+                    "terraform",
                     "exec"
                   ],
-                  "description": "What the engine creates. `hetzner` and `aws` create the server; `exec` asks a program of yours for it (any machine a program can hand over); `existing` creates nothing: a server you already run (any cloud), or this machine. How the engine reaches it is `transport`. `existing` is experimental: built and tested under mocks only, not yet run on real infrastructure. `exec` is experimental: built and tested under mocks only, not yet run on real infrastructure."
+                  "description": "What the engine creates. `hetzner` and `aws` create the server; `terraform` takes it from a Terraform folder of yours; `exec` asks a program of yours for it (any machine a program can hand over); `existing` creates nothing: a server you already run (any cloud), or this machine. How the engine reaches it is `transport`. `existing` is experimental: built and tested under mocks only, not yet run on real infrastructure. `exec` is experimental: built and tested under mocks only, not yet run on real infrastructure."
                 },
                 "exec": {
                   "type": "object",
@@ -105,6 +106,53 @@
                   ],
                   "additionalProperties": false,
                   "description": "`machine.provider: exec` only: the program that hands the engine a machine. `acquire` is idempotent on the host id and returns an ssh address; the engine logs in with the host's own key pair, and the rest of the converge is the `ssh` profile's."
+                },
+                "terraform": {
+                  "type": "object",
+                  "properties": {
+                    "folder": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]*$",
+                      "description": "The folder that declares the server: a name under `terraform`."
+                    },
+                    "addressOutput": {
+                      "default": "address",
+                      "description": "The output that holds the server's IP address or host name: one string, or a map from a name to one, for a folder that declares several servers. HQ reads it before every verb that reaches the server.",
+                      "type": "string",
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+                    },
+                    "addressKey": {
+                      "description": "Where the output is a map: this host's name in it. Default: the host's `id`.",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "apply": {
+                      "default": false,
+                      "description": "Who applies the folder. `false` (default): you do, and HQ only reads the output; the login key is yours, and `host down` leaves the server alone. `true`: the folder belongs to this host alone. `host up` plans and applies it (a plan that would delete or replace anything is refused), and `host down` DESTROYS everything in it.",
+                      "type": "boolean"
+                    },
+                    "sshKeyVariable": {
+                      "default": "ssh_public_key",
+                      "description": "`apply: true` only: the variable that receives the host's public key, which your configuration authorises for the login.",
+                      "type": "string",
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+                    },
+                    "variables": {
+                      "default": {},
+                      "description": "`apply: true` only: values for the folder's variables, on top of its own `*.tfvars`. Not a place for a secret: a secret variable is `TF_VAR_name` in the folder's `env`.",
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+                      },
+                      "additionalProperties": {}
+                    }
+                  },
+                  "required": [
+                    "folder"
+                  ],
+                  "additionalProperties": false,
+                  "description": "`machine.provider: terraform` only: the Terraform folder that declares the host's server. HQ runs your `terraform` in it and reads the server's address from one output; the rest of the converge is the `ssh` profile's."
                 },
                 "aws": {
                   "type": "object",
@@ -225,7 +273,7 @@
                       "type": "boolean"
                     },
                     "host": {
-                      "description": "Harden the host itself, not only the cloud's firewall in front of it: a firewall table of its own that drops everything inbound but the tailnet's ssh and what the other `firewall` lines open, keeps containers from reaching the host's ssh or using its own tailnet address, and an sshd drop-in (keys only, no forwarding). Applied by `host converge` over the tailnet with a five-minute rollback that is cancelled only once a fresh connection works. Default: on for a server the engine creates and firewalls that is reached over the tailnet, off for `existing`, for `exec` and for `access.provider: none`.",
+                      "description": "Harden the host itself, not only the cloud's firewall in front of it: a firewall table of its own that drops everything inbound but the tailnet's ssh and what the other `firewall` lines open, keeps containers from reaching the host's ssh or using its own tailnet address, and an sshd drop-in (keys only, no forwarding). Applied by `host converge` over the tailnet with a five-minute rollback that is cancelled only once a fresh connection works. Default: on for a server the engine creates and firewalls that is reached over the tailnet, off for `existing`, `exec` and `terraform` and for `access.provider: none`.",
                       "type": "boolean"
                     }
                   },
@@ -264,7 +312,7 @@
                 "provider"
               ],
               "additionalProperties": false,
-              "description": "What the engine creates for this host: a server (`hetzner`, `aws`), a machine a program of yours hands over (`exec`), or nothing (`existing`)."
+              "description": "What the engine creates for this host: a server (`hetzner`, `aws`), the one a Terraform folder (`terraform`) or a program of yours (`exec`) holds, or nothing (`existing`)."
             },
             "runtime": {
               "type": "string",
@@ -303,7 +351,7 @@
                       "pattern": "^[A-Za-z0-9:][A-Za-z0-9.:%-]*$"
                     },
                     "user": {
-                      "description": "The login: root, or a user with passwordless sudo. Default root. `existing` and `exec` only: the program is told this login and makes the host's key work for it. On a server the engine creates it knows the login (`root` on `hetzner`, `ubuntu` on `aws`).",
+                      "description": "The login: root, or a user with passwordless sudo. Default root. `existing`, `exec` and `terraform` only: the program or the Terraform folder makes the host's key work for it. On a server the engine creates it knows the login (`root` on `hetzner`, `ubuntu` on `aws`).",
                       "type": "string",
                       "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$"
                     },
@@ -665,6 +713,67 @@
               ],
               "additionalProperties": false
             },
+            "terraform": {
+              "default": {},
+              "description": "The Terraform folders this host reads, each under a name of your choice. `machine.terraform.folder` names the one that declares the server; `secrets.terraform` takes values from the outputs of any.",
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]*$"
+              },
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "dir": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The Terraform folder (the one you run `terraform apply` in), relative to the host spec's own folder. Its files, state and backend stay Terraform's."
+                  },
+                  "workspace": {
+                    "description": "The Terraform workspace. Default: the folder's own.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]+$"
+                  },
+                  "backendConfig": {
+                    "default": [],
+                    "description": "What `terraform init -backend-config` takes, for a folder that leaves its backend open: files read from `dir`, or `key=value`. Not a place for a secret: a backend's key is a variable of its own in `env`.",
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "env": {
+                    "default": {},
+                    "description": "Environment variables for Terraform, its providers and its backend, each a `secret:NAME` of the host's store (a cloud token, `TF_VAR_name`, `TF_TOKEN_app_terraform_io`). Terraform is given these, `passEnv` and a short list of ordinary ones (`PATH`, `HOME`, the proxy variables), never the engine's own environment.",
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                    },
+                    "additionalProperties": {
+                      "type": "string",
+                      "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                      "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+                    }
+                  },
+                  "passEnv": {
+                    "default": [],
+                    "description": "Names of variables handed on from the environment `hq` runs in, for a sign-in that lives there (`AWS_PROFILE`, or what a workflow's cloud login step sets).",
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                    }
+                  }
+                },
+                "required": [
+                  "dir"
+                ],
+                "additionalProperties": false,
+                "description": "One Terraform folder. The program (`terraform`, or `tofu` for OpenTofu) and its exact version are the ones the folder's own files say."
+              }
+            },
             "secrets": {
               "type": "object",
               "properties": {
@@ -675,7 +784,7 @@
                     "factory-secrets",
                     "aws-secrets-manager"
                   ],
-                  "description": "Where `secret:NAME` references resolve. `orchestrator`: the host's own encrypted secret store, kept beside its state (the reference deployment; CI needs only the state token). `factory-secrets`: a JSON name→value map handed to the workflow as ONE secret. `aws-secrets-manager`: one secret per name in your AWS account's Secrets Manager, read with the runner's own AWS credentials (a role, with `state.orchestrator.oidc`). `aws-secrets-manager` is experimental: built and tested under mocks only, not yet run on real infrastructure."
+                  "description": "Where `secret:NAME` references resolve. `orchestrator`: the host's own encrypted secret store, kept beside its state (the reference deployment; CI needs only the state token). `factory-secrets`: a JSON name→value map handed to the workflow as ONE secret. `aws-secrets-manager`: one secret per name in your AWS account's Secrets Manager, read with the runner's own AWS credentials (a role, with `state.oidc`). `aws-secrets-manager` is experimental: built and tested under mocks only, not yet run on real infrastructure."
                 },
                 "awsSecretsManager": {
                   "description": "`secrets.provider: aws-secrets-manager`: where in AWS the secrets are. Required for it, refused otherwise.",
@@ -702,6 +811,19 @@
                     "region"
                   ],
                   "additionalProperties": false
+                },
+                "terraform": {
+                  "default": {},
+                  "description": "Secrets that are outputs of a Terraform folder (a database's address, a bucket's key), beside the ones the provider holds: `DATABASE_URL: infra.database_url`, the folder by its name under `terraform`. HQ reads the outputs each time a value is needed, applies nothing and stores nothing. A value that is not a string is written as JSON.",
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                  },
+                  "additionalProperties": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]*\\.[A-Za-z_][A-Za-z0-9_-]*$"
+                  }
                 }
               },
               "required": [
@@ -712,76 +834,65 @@
             "state": {
               "type": "object",
               "properties": {
-                "provider": {
+                "backend": {
+                  "default": "r2",
+                  "description": "Where the host's state and its stored secrets live. The state holds secrets (the SSH key, a tunnel token), so whoever can open this place holds them (docs/byoc.md). `r2`: a bucket in your own Cloudflare account (needs `accountId` and the `REPLICATOR_STATE_TOKEN` the runner passes). `file`: the data folder of the user who runs the verbs, `$XDG_DATA_HOME/hq/state` (needs no account and no token; the state and the encrypted secrets stay on that one machine, so back it up). `ephemeral`: the runtime folder of that user, `$XDG_RUNTIME_DIR/hq/state` (else `<tmp>/hq-<uid>/state`), for a machine that is thrown away with the host on it (a CI runner, an agent's sandbox): the state ends with the machine unless `hq state export` takes it along. `s3`: the `bucket` of your AWS account, in `region`, opened with the AWS credentials in the environment or the role in `oidc`; no Cloudflare account is involved. `s3` is experimental: built and tested under mocks only, not yet run on real infrastructure.",
                   "type": "string",
                   "enum": [
-                    "orchestrator"
-                  ],
-                  "description": "Where the host's state lives. `orchestrator`: a bucket in your own Cloudflare account (the reference deployment). State necessarily holds host secrets (SSH key, tunnel token); the control is WHO holds the backend and the decryption key (docs/byoc.md)."
+                    "file",
+                    "ephemeral",
+                    "s3",
+                    "r2"
+                  ]
                 },
-                "orchestrator": {
+                "accountId": {
+                  "description": "The Cloudflare account that holds the state bucket (`backend: r2`). An identifier, not a credential; the credential is the `REPLICATOR_STATE_TOKEN` the runner passes.",
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{32}$"
+                },
+                "region": {
+                  "description": "`backend: s3`: the region of the state bucket. Required for `s3`, refused otherwise.",
+                  "type": "string",
+                  "pattern": "^[a-z]{2}(-[a-z]+)+-\\d$"
+                },
+                "bucket": {
+                  "description": "`backend: s3`: the bucket of your account. S3 bucket names are taken once in the world; the first write makes it when it is not there. Required for `s3`, refused otherwise.",
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$"
+                },
+                "oidc": {
+                  "description": "`backend: s3` only: open the state with a role the runner assumes through its identity token (GitHub Actions `id-token: write`, or a token file), instead of keys the environment holds. The engine swaps the token for short-lived credentials before it opens the state; the spec, the store and the repository hold no key. Experimental: built and tested under mocks only, not yet run on real infrastructure.",
                   "type": "object",
                   "properties": {
-                    "backend": {
-                      "default": "r2",
-                      "description": "Where the state lives. `r2`: a bucket in your own Cloudflare account (needs `accountId` and the `REPLICATOR_STATE_TOKEN` the runner passes). `file`: the data folder of the user who runs the verbs, `$XDG_DATA_HOME/hq/state` (needs no account and no token; the state and the encrypted secrets stay on that one machine, so back it up). `ephemeral`: the runtime folder of that user, `$XDG_RUNTIME_DIR/hq/state` (else `<tmp>/hq-<uid>/state`), for a machine that is thrown away with the host on it (a CI runner, an agent's sandbox): the state ends with the machine unless `hq state export` takes it along. `s3`: a bucket in your AWS account in `region`, opened with the ambient AWS credentials (environment, profile or role); no Cloudflare account is involved. `s3` is experimental: built and tested under mocks only, not yet run on real infrastructure.",
+                    "roleArn": {
                       "type": "string",
-                      "enum": [
-                        "file",
-                        "ephemeral",
-                        "s3",
-                        "r2"
-                      ]
+                      "pattern": "^arn:aws(-cn|-us-gov)?:iam::[0-9]{12}:role\\/[A-Za-z0-9+=,.@_/-]{1,512}$",
+                      "description": "The role the runner assumes with its identity token. An identifier, not a credential: the role's trust policy names the repository (and branch or environment) that may assume it, and its permissions are the state bucket's."
                     },
-                    "accountId": {
-                      "description": "The Cloudflare account that holds the state bucket (`backend: r2`). An identifier, not a credential; the credential is the `REPLICATOR_STATE_TOKEN` the runner passes.",
+                    "audience": {
+                      "default": "sts.amazonaws.com",
+                      "description": "The `aud` claim of the identity token the runner mints; the role's trust policy must accept it.",
                       "type": "string",
-                      "pattern": "^[0-9a-f]{32}$"
+                      "minLength": 1
                     },
-                    "region": {
-                      "description": "`backend: s3`: the region of the state bucket. Required for `s3`, refused otherwise.",
+                    "sessionName": {
+                      "description": "The role session's name, which the cloud's audit log shows. Default: `orchestrator-<host id>`.",
                       "type": "string",
-                      "pattern": "^[a-z]{2}(-[a-z]+)+-\\d$"
-                    },
-                    "oidc": {
-                      "description": "`backend: s3` only: open the state with a role the runner assumes through its identity token (GitHub Actions `id-token: write`, or a token file), instead of keys the environment holds. The engine swaps the token for short-lived credentials before it opens the state; the spec, the store and the repository hold no key. Experimental: built and tested under mocks only, not yet run on real infrastructure.",
-                      "type": "object",
-                      "properties": {
-                        "roleArn": {
-                          "type": "string",
-                          "pattern": "^arn:aws(-cn|-us-gov)?:iam::[0-9]{12}:role\\/[A-Za-z0-9+=,.@_/-]{1,512}$",
-                          "description": "The role the runner assumes with its identity token. An identifier, not a credential: the role's trust policy names the repository (and branch or environment) that may assume it, and its permissions are the state bucket's."
-                        },
-                        "audience": {
-                          "default": "sts.amazonaws.com",
-                          "description": "The `aud` claim of the identity token the runner mints; the role's trust policy must accept it.",
-                          "type": "string",
-                          "minLength": 1
-                        },
-                        "sessionName": {
-                          "description": "The role session's name, which the cloud's audit log shows. Default: `orchestrator-<host id>`.",
-                          "type": "string",
-                          "pattern": "^[A-Za-z0-9+=,.@_-]{2,64}$"
-                        }
-                      },
-                      "required": [
-                        "roleArn"
-                      ],
-                      "additionalProperties": false
-                    },
-                    "app": {
-                      "default": "orchestrator-host",
-                      "description": "The name the state is kept under: `<app>/<host id>`. Never change it after the first deploy: the state and the secrets stored beside it are keyed by it.",
-                      "type": "string",
-                      "pattern": "^[a-z][a-z0-9-]*$"
+                      "pattern": "^[A-Za-z0-9+=,.@_-]{2,64}$"
                     }
                   },
+                  "required": [
+                    "roleArn"
+                  ],
                   "additionalProperties": false
+                },
+                "app": {
+                  "default": "orchestrator-host",
+                  "description": "The name the state is kept under: `<app>/<host id>`. Never change it after the first deploy: the state and the secrets stored beside it are keyed by it.",
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]*$"
                 }
               },
-              "required": [
-                "provider"
-              ],
               "additionalProperties": false
             },
             "image": {
@@ -1459,7 +1570,7 @@
                           "accessKeyId": "secret:R2_ACCESS_KEY_ID",
                           "secretAccessKey": "secret:R2_SECRET_ACCESS_KEY"
                         },
-                        "description": "The S3-API token pair for this bucket (an R2 API token is not a Pulumi resource; it is minted once in the dashboard and held in the secrets provider). Read by containers via `exports` and by `hq resources destroy` to empty the bucket.",
+                        "description": "The S3-API token pair for this bucket (an R2 API token is not a resource the engine can make; it is minted once in the dashboard and held in the secrets provider). Read by containers via `exports` and by `hq resources destroy` to empty the bucket.",
                         "type": "object",
                         "properties": {
                           "accessKeyId": {
@@ -1643,9 +1754,10 @@
                       "existing",
                       "hetzner",
                       "aws",
+                      "terraform",
                       "exec"
                     ],
-                    "description": "What the engine creates. `hetzner` and `aws` create the server; `exec` asks a program of yours for it (any machine a program can hand over); `existing` creates nothing: a server you already run (any cloud), or this machine. How the engine reaches it is `transport`. `existing` is experimental: built and tested under mocks only, not yet run on real infrastructure. `exec` is experimental: built and tested under mocks only, not yet run on real infrastructure."
+                    "description": "What the engine creates. `hetzner` and `aws` create the server; `terraform` takes it from a Terraform folder of yours; `exec` asks a program of yours for it (any machine a program can hand over); `existing` creates nothing: a server you already run (any cloud), or this machine. How the engine reaches it is `transport`. `existing` is experimental: built and tested under mocks only, not yet run on real infrastructure. `exec` is experimental: built and tested under mocks only, not yet run on real infrastructure."
                   },
                   "exec": {
                     "type": "object",
@@ -1695,6 +1807,53 @@
                     ],
                     "additionalProperties": false,
                     "description": "`machine.provider: exec` only: the program that hands the engine a machine. `acquire` is idempotent on the host id and returns an ssh address; the engine logs in with the host's own key pair, and the rest of the converge is the `ssh` profile's."
+                  },
+                  "terraform": {
+                    "type": "object",
+                    "properties": {
+                      "folder": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9-]*$",
+                        "description": "The folder that declares the server: a name under `terraform`."
+                      },
+                      "addressOutput": {
+                        "default": "address",
+                        "description": "The output that holds the server's IP address or host name: one string, or a map from a name to one, for a folder that declares several servers. HQ reads it before every verb that reaches the server.",
+                        "type": "string",
+                        "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+                      },
+                      "addressKey": {
+                        "description": "Where the output is a map: this host's name in it. Default: the host's `id`.",
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "apply": {
+                        "default": false,
+                        "description": "Who applies the folder. `false` (default): you do, and HQ only reads the output; the login key is yours, and `host down` leaves the server alone. `true`: the folder belongs to this host alone. `host up` plans and applies it (a plan that would delete or replace anything is refused), and `host down` DESTROYS everything in it.",
+                        "type": "boolean"
+                      },
+                      "sshKeyVariable": {
+                        "default": "ssh_public_key",
+                        "description": "`apply: true` only: the variable that receives the host's public key, which your configuration authorises for the login.",
+                        "type": "string",
+                        "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+                      },
+                      "variables": {
+                        "default": {},
+                        "description": "`apply: true` only: values for the folder's variables, on top of its own `*.tfvars`. Not a place for a secret: a secret variable is `TF_VAR_name` in the folder's `env`.",
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+                        },
+                        "additionalProperties": {}
+                      }
+                    },
+                    "required": [
+                      "folder"
+                    ],
+                    "additionalProperties": false,
+                    "description": "`machine.provider: terraform` only: the Terraform folder that declares the host's server. HQ runs your `terraform` in it and reads the server's address from one output; the rest of the converge is the `ssh` profile's."
                   },
                   "aws": {
                     "type": "object",
@@ -1815,7 +1974,7 @@
                         "type": "boolean"
                       },
                       "host": {
-                        "description": "Harden the host itself, not only the cloud's firewall in front of it: a firewall table of its own that drops everything inbound but the tailnet's ssh and what the other `firewall` lines open, keeps containers from reaching the host's ssh or using its own tailnet address, and an sshd drop-in (keys only, no forwarding). Applied by `host converge` over the tailnet with a five-minute rollback that is cancelled only once a fresh connection works. Default: on for a server the engine creates and firewalls that is reached over the tailnet, off for `existing`, for `exec` and for `access.provider: none`.",
+                        "description": "Harden the host itself, not only the cloud's firewall in front of it: a firewall table of its own that drops everything inbound but the tailnet's ssh and what the other `firewall` lines open, keeps containers from reaching the host's ssh or using its own tailnet address, and an sshd drop-in (keys only, no forwarding). Applied by `host converge` over the tailnet with a five-minute rollback that is cancelled only once a fresh connection works. Default: on for a server the engine creates and firewalls that is reached over the tailnet, off for `existing`, `exec` and `terraform` and for `access.provider: none`.",
                         "type": "boolean"
                       }
                     },
@@ -1854,7 +2013,7 @@
                   "provider"
                 ],
                 "additionalProperties": false,
-                "description": "What the engine creates for this host: a server (`hetzner`, `aws`), a machine a program of yours hands over (`exec`), or nothing (`existing`)."
+                "description": "What the engine creates for this host: a server (`hetzner`, `aws`), the one a Terraform folder (`terraform`) or a program of yours (`exec`) holds, or nothing (`existing`)."
               },
               "runtime": {
                 "type": "string",
@@ -1893,7 +2052,7 @@
                         "pattern": "^[A-Za-z0-9:][A-Za-z0-9.:%-]*$"
                       },
                       "user": {
-                        "description": "The login: root, or a user with passwordless sudo. Default root. `existing` and `exec` only: the program is told this login and makes the host's key work for it. On a server the engine creates it knows the login (`root` on `hetzner`, `ubuntu` on `aws`).",
+                        "description": "The login: root, or a user with passwordless sudo. Default root. `existing`, `exec` and `terraform` only: the program or the Terraform folder makes the host's key work for it. On a server the engine creates it knows the login (`root` on `hetzner`, `ubuntu` on `aws`).",
                         "type": "string",
                         "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$"
                       },
@@ -2255,6 +2414,67 @@
                 ],
                 "additionalProperties": false
               },
+              "terraform": {
+                "default": {},
+                "description": "The Terraform folders this host reads, each under a name of your choice. `machine.terraform.folder` names the one that declares the server; `secrets.terraform` takes values from the outputs of any.",
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]*$"
+                },
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "dir": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "The Terraform folder (the one you run `terraform apply` in), relative to the host spec's own folder. Its files, state and backend stay Terraform's."
+                    },
+                    "workspace": {
+                      "description": "The Terraform workspace. Default: the folder's own.",
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]+$"
+                    },
+                    "backendConfig": {
+                      "default": [],
+                      "description": "What `terraform init -backend-config` takes, for a folder that leaves its backend open: files read from `dir`, or `key=value`. Not a place for a secret: a backend's key is a variable of its own in `env`.",
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "env": {
+                      "default": {},
+                      "description": "Environment variables for Terraform, its providers and its backend, each a `secret:NAME` of the host's store (a cloud token, `TF_VAR_name`, `TF_TOKEN_app_terraform_io`). Terraform is given these, `passEnv` and a short list of ordinary ones (`PATH`, `HOME`, the proxy variables), never the engine's own environment.",
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                      },
+                      "additionalProperties": {
+                        "type": "string",
+                        "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$",
+                        "description": "Reference to a named secret in the host's secrets provider, `secret:NAME`. Never a literal value."
+                      }
+                    },
+                    "passEnv": {
+                      "default": [],
+                      "description": "Names of variables handed on from the environment `hq` runs in, for a sign-in that lives there (`AWS_PROFILE`, or what a workflow's cloud login step sets).",
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                      }
+                    }
+                  },
+                  "required": [
+                    "dir"
+                  ],
+                  "additionalProperties": false,
+                  "description": "One Terraform folder. The program (`terraform`, or `tofu` for OpenTofu) and its exact version are the ones the folder's own files say."
+                }
+              },
               "secrets": {
                 "type": "object",
                 "properties": {
@@ -2265,7 +2485,7 @@
                       "factory-secrets",
                       "aws-secrets-manager"
                     ],
-                    "description": "Where `secret:NAME` references resolve. `orchestrator`: the host's own encrypted secret store, kept beside its state (the reference deployment; CI needs only the state token). `factory-secrets`: a JSON name→value map handed to the workflow as ONE secret. `aws-secrets-manager`: one secret per name in your AWS account's Secrets Manager, read with the runner's own AWS credentials (a role, with `state.orchestrator.oidc`). `aws-secrets-manager` is experimental: built and tested under mocks only, not yet run on real infrastructure."
+                    "description": "Where `secret:NAME` references resolve. `orchestrator`: the host's own encrypted secret store, kept beside its state (the reference deployment; CI needs only the state token). `factory-secrets`: a JSON name→value map handed to the workflow as ONE secret. `aws-secrets-manager`: one secret per name in your AWS account's Secrets Manager, read with the runner's own AWS credentials (a role, with `state.oidc`). `aws-secrets-manager` is experimental: built and tested under mocks only, not yet run on real infrastructure."
                   },
                   "awsSecretsManager": {
                     "description": "`secrets.provider: aws-secrets-manager`: where in AWS the secrets are. Required for it, refused otherwise.",
@@ -2292,6 +2512,19 @@
                       "region"
                     ],
                     "additionalProperties": false
+                  },
+                  "terraform": {
+                    "default": {},
+                    "description": "Secrets that are outputs of a Terraform folder (a database's address, a bucket's key), beside the ones the provider holds: `DATABASE_URL: infra.database_url`, the folder by its name under `terraform`. HQ reads the outputs each time a value is needed, applies nothing and stores nothing. A value that is not a string is written as JSON.",
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                    },
+                    "additionalProperties": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]*\\.[A-Za-z_][A-Za-z0-9_-]*$"
+                    }
                   }
                 },
                 "required": [
@@ -2302,76 +2535,65 @@
               "state": {
                 "type": "object",
                 "properties": {
-                  "provider": {
+                  "backend": {
+                    "default": "r2",
+                    "description": "Where the host's state and its stored secrets live. The state holds secrets (the SSH key, a tunnel token), so whoever can open this place holds them (docs/byoc.md). `r2`: a bucket in your own Cloudflare account (needs `accountId` and the `REPLICATOR_STATE_TOKEN` the runner passes). `file`: the data folder of the user who runs the verbs, `$XDG_DATA_HOME/hq/state` (needs no account and no token; the state and the encrypted secrets stay on that one machine, so back it up). `ephemeral`: the runtime folder of that user, `$XDG_RUNTIME_DIR/hq/state` (else `<tmp>/hq-<uid>/state`), for a machine that is thrown away with the host on it (a CI runner, an agent's sandbox): the state ends with the machine unless `hq state export` takes it along. `s3`: the `bucket` of your AWS account, in `region`, opened with the AWS credentials in the environment or the role in `oidc`; no Cloudflare account is involved. `s3` is experimental: built and tested under mocks only, not yet run on real infrastructure.",
                     "type": "string",
                     "enum": [
-                      "orchestrator"
-                    ],
-                    "description": "Where the host's state lives. `orchestrator`: a bucket in your own Cloudflare account (the reference deployment). State necessarily holds host secrets (SSH key, tunnel token); the control is WHO holds the backend and the decryption key (docs/byoc.md)."
+                      "file",
+                      "ephemeral",
+                      "s3",
+                      "r2"
+                    ]
                   },
-                  "orchestrator": {
+                  "accountId": {
+                    "description": "The Cloudflare account that holds the state bucket (`backend: r2`). An identifier, not a credential; the credential is the `REPLICATOR_STATE_TOKEN` the runner passes.",
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{32}$"
+                  },
+                  "region": {
+                    "description": "`backend: s3`: the region of the state bucket. Required for `s3`, refused otherwise.",
+                    "type": "string",
+                    "pattern": "^[a-z]{2}(-[a-z]+)+-\\d$"
+                  },
+                  "bucket": {
+                    "description": "`backend: s3`: the bucket of your account. S3 bucket names are taken once in the world; the first write makes it when it is not there. Required for `s3`, refused otherwise.",
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$"
+                  },
+                  "oidc": {
+                    "description": "`backend: s3` only: open the state with a role the runner assumes through its identity token (GitHub Actions `id-token: write`, or a token file), instead of keys the environment holds. The engine swaps the token for short-lived credentials before it opens the state; the spec, the store and the repository hold no key. Experimental: built and tested under mocks only, not yet run on real infrastructure.",
                     "type": "object",
                     "properties": {
-                      "backend": {
-                        "default": "r2",
-                        "description": "Where the state lives. `r2`: a bucket in your own Cloudflare account (needs `accountId` and the `REPLICATOR_STATE_TOKEN` the runner passes). `file`: the data folder of the user who runs the verbs, `$XDG_DATA_HOME/hq/state` (needs no account and no token; the state and the encrypted secrets stay on that one machine, so back it up). `ephemeral`: the runtime folder of that user, `$XDG_RUNTIME_DIR/hq/state` (else `<tmp>/hq-<uid>/state`), for a machine that is thrown away with the host on it (a CI runner, an agent's sandbox): the state ends with the machine unless `hq state export` takes it along. `s3`: a bucket in your AWS account in `region`, opened with the ambient AWS credentials (environment, profile or role); no Cloudflare account is involved. `s3` is experimental: built and tested under mocks only, not yet run on real infrastructure.",
+                      "roleArn": {
                         "type": "string",
-                        "enum": [
-                          "file",
-                          "ephemeral",
-                          "s3",
-                          "r2"
-                        ]
+                        "pattern": "^arn:aws(-cn|-us-gov)?:iam::[0-9]{12}:role\\/[A-Za-z0-9+=,.@_/-]{1,512}$",
+                        "description": "The role the runner assumes with its identity token. An identifier, not a credential: the role's trust policy names the repository (and branch or environment) that may assume it, and its permissions are the state bucket's."
                       },
-                      "accountId": {
-                        "description": "The Cloudflare account that holds the state bucket (`backend: r2`). An identifier, not a credential; the credential is the `REPLICATOR_STATE_TOKEN` the runner passes.",
+                      "audience": {
+                        "default": "sts.amazonaws.com",
+                        "description": "The `aud` claim of the identity token the runner mints; the role's trust policy must accept it.",
                         "type": "string",
-                        "pattern": "^[0-9a-f]{32}$"
+                        "minLength": 1
                       },
-                      "region": {
-                        "description": "`backend: s3`: the region of the state bucket. Required for `s3`, refused otherwise.",
+                      "sessionName": {
+                        "description": "The role session's name, which the cloud's audit log shows. Default: `orchestrator-<host id>`.",
                         "type": "string",
-                        "pattern": "^[a-z]{2}(-[a-z]+)+-\\d$"
-                      },
-                      "oidc": {
-                        "description": "`backend: s3` only: open the state with a role the runner assumes through its identity token (GitHub Actions `id-token: write`, or a token file), instead of keys the environment holds. The engine swaps the token for short-lived credentials before it opens the state; the spec, the store and the repository hold no key. Experimental: built and tested under mocks only, not yet run on real infrastructure.",
-                        "type": "object",
-                        "properties": {
-                          "roleArn": {
-                            "type": "string",
-                            "pattern": "^arn:aws(-cn|-us-gov)?:iam::[0-9]{12}:role\\/[A-Za-z0-9+=,.@_/-]{1,512}$",
-                            "description": "The role the runner assumes with its identity token. An identifier, not a credential: the role's trust policy names the repository (and branch or environment) that may assume it, and its permissions are the state bucket's."
-                          },
-                          "audience": {
-                            "default": "sts.amazonaws.com",
-                            "description": "The `aud` claim of the identity token the runner mints; the role's trust policy must accept it.",
-                            "type": "string",
-                            "minLength": 1
-                          },
-                          "sessionName": {
-                            "description": "The role session's name, which the cloud's audit log shows. Default: `orchestrator-<host id>`.",
-                            "type": "string",
-                            "pattern": "^[A-Za-z0-9+=,.@_-]{2,64}$"
-                          }
-                        },
-                        "required": [
-                          "roleArn"
-                        ],
-                        "additionalProperties": false
-                      },
-                      "app": {
-                        "default": "orchestrator-host",
-                        "description": "The name the state is kept under: `<app>/<host id>`. Never change it after the first deploy: the state and the secrets stored beside it are keyed by it.",
-                        "type": "string",
-                        "pattern": "^[a-z][a-z0-9-]*$"
+                        "pattern": "^[A-Za-z0-9+=,.@_-]{2,64}$"
                       }
                     },
+                    "required": [
+                      "roleArn"
+                    ],
                     "additionalProperties": false
+                  },
+                  "app": {
+                    "default": "orchestrator-host",
+                    "description": "The name the state is kept under: `<app>/<host id>`. Never change it after the first deploy: the state and the secrets stored beside it are keyed by it.",
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]*$"
                   }
                 },
-                "required": [
-                  "provider"
-                ],
                 "additionalProperties": false
               },
               "image": {
@@ -3049,7 +3271,7 @@
                             "accessKeyId": "secret:R2_ACCESS_KEY_ID",
                             "secretAccessKey": "secret:R2_SECRET_ACCESS_KEY"
                           },
-                          "description": "The S3-API token pair for this bucket (an R2 API token is not a Pulumi resource; it is minted once in the dashboard and held in the secrets provider). Read by containers via `exports` and by `hq resources destroy` to empty the bucket.",
+                          "description": "The S3-API token pair for this bucket (an R2 API token is not a resource the engine can make; it is minted once in the dashboard and held in the secrets provider). Read by containers via `exports` and by `hq resources destroy` to empty the bucket.",
                           "type": "object",
                           "properties": {
                             "accessKeyId": {
@@ -3983,11 +4205,12 @@
           "additionalProperties": false
         },
         "sudo": {
-          "description": "What a member's developer user may do as root. `none` (the default): no sudo at all, no docker group, and no process may gain privileges through a setuid program (`no-new-privileges`). A coding agent runs as that user, so `none` is what keeps a prompt-injected agent from becoming root in its container. `narrow`: only the few commands the pod itself offers. `full`: passwordless sudo for everything; a fleet whose hooks or tools need root says so by name.",
+          "description": "What may run as root in a member's container. `setup` (the default): the setup commands of the repository's dev-container file, as in an editor (`sudo` works in them, and a file written for `root` runs them as root); terminals and agents have no sudo and no docker group, and no process may gain privileges through a setuid program (`no-new-privileges`). `none`: not even those commands, so an agent that edits a setup script cannot use it to become root at the next start. `narrow`: only the few commands the pod itself offers. `full`: passwordless sudo for everything.",
           "type": "string",
           "enum": [
             "full",
             "narrow",
+            "setup",
             "none"
           ]
         },

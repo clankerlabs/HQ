@@ -47,6 +47,8 @@ export const GROUP_ERRORS: Readonly<Record<string, string>> = {
     "sandbox takes one of: `hq sandbox setup [--fleet <file>] [--platform claude-code|codex|antigravity|github-actions] [--out <file>]` or `hq sandbox pointers --dir <folder>` (see `hq help`)",
   features:
     "features takes one of: `hq features list [--json]` or `hq features build --devcontainer <file> --host <id> [--tag <ref>] [--from <image>]` (see `hq help`)",
+  devcontainer:
+    "devcontainer takes one verb: `hq devcontainer build [<dir or file>] [--host <id>] [--tag <ref>] [--from <image>] [--push] [--print]` (see `hq help`)",
   standard:
     "standard takes one verb: `hq standard check|sync|new|adopt` (see `hq help`)",
   "secrets inbox": "secrets inbox needs open --host <id> or accept --host <id>",
@@ -114,6 +116,12 @@ const FEATURES_BUILD = `  features build --devcontainer <file> --host <id> [--ta
                                                    build, on this machine, the image of the Features the file asks for:
                                                    the slim base (or --from) plus those Features and no others;
                                                    --print prints the Dockerfile and builds nothing`;
+const DEVCONTAINER_BUILD = `  devcontainer build [<dir or file>] [--host <id>] [--tag <ref>] [--from <image>] [--push] [--print]
+                                                   build, on this machine, the image a pod runs for a repository whose
+                                                   dev-container file was written for an editor: its own image (its
+                                                   Dockerfile, its Features), then what a pod needs in it, copied from the
+                                                   host's base image (or --from). --push sends it to its registry; --print
+                                                   prints the second step's Dockerfile and builds nothing`;
 const SANDBOX_SETUP = `  sandbox setup [--fleet ${FLEET_FILE}] [--workspace-root <dir>] [--platform claude-code|codex|antigravity|github-actions] [--out <file>] [--json] [--pins]
                                                    the setup script of a sandbox with no container runtime: the fleet's
                                                    repositories cloned, the Features' install scripts run, Postgres from the
@@ -308,7 +316,7 @@ const APP_LINK = `  setup app link --host <id> --purpose <purpose> --repository 
                                                    release holds contents write, metadata read (docs/github-apps.md)`;
 const APP_ACCEPT = `  setup app accept --host <id> --purpose <purpose> --repository <owner/name> [...]   the sealed code on stdin: exchange it, store <purpose>AppId and <purpose>AppPrivateKey, verify`;
 const GHAPP_CHECK = `  setup github-app --host <id> --check [--fleet <${FLEET_FILE}>]   is the stored App installed on every repository the fleet lists (exit 1 if not)`;
-const SETUP_REPO = `  setup repo [<folder>] [--name <name>] [--port <label>=<number>[:public][:<health path>] …]
+const SETUP_REPO = `  setup repo [<folder>] [--name <name>] [--devcontainer <path>] [--port <label>=<number>[:public][:<health path>] …]
              [--script short|whole] [--no-check] [--pull-request] [--write] [--json]
                                                    one repository, no server: its cloud agent sessions can start set up.
                                                    Reads what it needs from its own files, and writes its dev-container
@@ -316,10 +324,12 @@ const SETUP_REPO = `  setup repo [<folder>] [--name <name>] [--port <label>=<num
                                                    HQ by its commit, the hook that runs it, a GitHub check that proves it
                                                    and, where needed, a line of .gitignore. Shows the files; --write
                                                    writes them; --pull-request --write puts them in one pull request of
-                                                   its own origin instead`;
+                                                   its own origin instead. A dev-container file that is there is used
+                                                   as it is, in any of the places the specification names;
+                                                   --devcontainer names one of several`;
 const SETUP_REPO_REMOVE = `  setup repo [<folder>] --remove [--pull-request] [--write] [--json]
                                                    takes out what setup repo wrote and keeps what a person edited`;
-const SETUP_REPO_PRINT = `  setup repo [<folder>] --print [--name <name>]     the whole setup script on stdout: what the short one runs`;
+const SETUP_REPO_PRINT = `  setup repo [<folder>] --print [--name <name>] [--devcontainer <path>]     the whole setup script on stdout: what the short one runs`;
 const SETUP_FLEET = `  setup fleet --repo <owner/name>[@<ref>] [--repo …] (--users <login,login,…> | --org <organisation>)
               [--workspace <owner/name>[@<ref>] …] [--default <owner/name>] [--dir <HQ folder, default .hq>] [--write] [--json]
                                                    several repositories in one HQ: writes the fleet file (or adds the
@@ -368,7 +378,7 @@ const STATE_EXPORT = `  state export --host <id> --recipient <age1…>[,…] --o
 const STATE_IMPORT = `  state import --host <id> --in <file> (--identity <file> | --identity-env <NAME>)
                                                    open such a file and write the state into the backend the host spec
                                                    names, here; refuses to overwrite a state, reads the secret names back`;
-const STATE_MOVE = `  state move --host <id> --to file|ephemeral|r2 [--account <id>]
+const STATE_MOVE = `  state move --host <id> --to file|ephemeral|r2|s3 [--account <id>] [--region <r> --state-bucket <name>]
                                                    copy the host's state from the backend its spec names to another, read
                                                    the secret names back from it, then rewrite the spec's state block; the
                                                    source is left in place`;
@@ -397,7 +407,7 @@ const INFRA_PREVIEWS = `  infra previews --config <orchestrator.config.ts> [--ex
                                                    the app's preview stages in the state bucket, their age against the
                                                    declared ttl; --remove --yes removes the expired ones through
                                                    the same path as infra remove (never a stage the pattern does not make)`;
-const INFRA_STAGE = `  infra stage --config <orchestrator.config.ts> --stage <stage>   (what the stage is: a listed stage or a preview, protected or not; no credential)`;
+const INFRA_STAGE = `  infra stage --config <orchestrator.config.ts> --stage <stage> | --pull-request <number>   (what the stage is: a listed stage or a preview, protected or not, and the Terraform it needs; no credential)`;
 const INFRA_STATIC = `  infra static-contract --config <orchestrator.config.ts> [--out <file>]
                                                    write the static-site toolkit's contract built from the config's static block (stdout without --out);
                                                    exit 3 when the config publishes no static site`;
@@ -440,12 +450,14 @@ const INIT_HOST = `  init host --profile docker [--id <id>, default local] [--po
                                                    --gateway adds the sign-in (the GitHub App), without it nobody signs in;
                                                    --tailnet serves the gateway and the app to your tailnet over HTTPS (experimental)
   init host --profile ssh|hetzner|aws --id <id> --zone <dns zone> [--dir <HQ folder, default .hq>] [--email <contact>]
-            [--address <ip> --ssh-user <login> --state file|s3|r2] [--region <r> --hosted-zone <id> --instance-type <t>]
+            [--address <ip> | --terraform <folder> [--terraform-output <name>]] [--ssh-user <login> --state file|s3|r2] [--region <r> --state-bucket <name> --hosted-zone <id> --instance-type <t>]
             [--account <id> --server-type <t> --location <l> --tag <tag>]
             [--gateway [--gateway-tag <release tag>] [--managers <login,…>]] [--image-namespace <registry/namespace> --image-signer <owner/name@branch>] [--private-images]
                                                    write hosts/<id>.yml for a server: one you already run (ssh, any
                                                    cloud), the reference host (hetzner) or one AWS account (aws); checked
                                                    against the schema, never overwrites, and lists the secrets still to store;
+                                                   without --address, ssh takes the server from the Terraform folder
+                                                   of your checkouts whose output holds its address; --terraform names it;
                                                    --gateway adds the sign-in service's block (people's sign-in, the pods' coordination)
                                                    --managers names who connects the team's apps (setup host: the first of --users)
                                                    --image-namespace writes image.namespace: where your own image pipeline pushes (default: this HQ's GitHub owner, read from origin, with the signer and --private-images)
@@ -561,8 +573,11 @@ const INIT_HOST_OPTIONS = {
   email: str,
   address: str,
   "ssh-user": str,
+  terraform: str,
+  "terraform-output": str,
   state: str,
   region: str,
+  "state-bucket": str,
   "instance-type": str,
   "hosted-zone": str,
   account: str,
@@ -804,6 +819,16 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
     load: async () =>
       (require("./features/verb.js") as typeof import("./features/verb.js"))
         .featuresBuildVerb,
+  },
+  "devcontainer build": {
+    summary:
+      "build the image a pod runs from a repository's own dev-container file",
+    usage: [DEVCONTAINER_BUILD],
+    options: { ...HOST, tag: str, from: str, push: bool, print: bool },
+    load: async () =>
+      (
+        require("./devcontainer/verb.js") as typeof import("./devcontainer/verb.js")
+      ).devcontainerBuildVerb,
   },
   "egress hosts": {
     summary: "every host name a host needs to reach, for an allowlist",
@@ -1289,6 +1314,7 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
     usage: [SETUP_REPO, SETUP_REPO_REMOVE, SETUP_REPO_PRINT],
     options: {
       name: str,
+      devcontainer: str,
       port: strs,
       script: str,
       "no-check": bool,
@@ -1420,7 +1446,13 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
     summary:
       "the host's state from its backend to another, and the spec rewritten",
     usage: [STATE_MOVE],
-    options: { ...HOST, to: str, account: str },
+    options: {
+      ...HOST,
+      to: str,
+      account: str,
+      region: str,
+      "state-bucket": str,
+    },
     load: async () =>
       (require("./state/verbs.js") as typeof import("./state/verbs.js"))
         .stateMoveVerb,
@@ -1512,7 +1544,7 @@ export const VERBS: Readonly<Record<string, VerbSpec>> = {
   "infra stage": {
     summary: "what a stage is (listed or preview, protected or not)",
     usage: [INFRA_STAGE],
-    options: { config: str, stage: str },
+    options: { config: str, stage: str, "pull-request": str },
     load: async () =>
       (require("./infra/verbs.js") as typeof import("./infra/verbs.js"))
         .infraStageVerb,

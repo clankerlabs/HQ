@@ -119,34 +119,45 @@ export function installOrder(
 /** Where the Features folder is mounted in the build (a named build context, never copied into a layer). */
 const FEATURES_MOUNT = "/tmp/factory-features";
 
-/** The Dockerfile of the derived image: one layer per Feature, each Feature's `containerEnv` as `ENV`. */
-export function renderFeatureDockerfile(input: {
-  from: string;
-  requests: readonly FeatureRequest[];
-  manifests: Readonly<Record<string, FeatureManifest>>;
-}): string {
-  const lines = [
-    "# syntax=docker/dockerfile:1",
-    "# Rendered by `hq features build`: the slim base plus the Features a dev-container file asks for.",
-    `FROM ${input.from}`,
-    // A build argument does not carry into a later stage, and `from` is one: the machine's CA
-    // (host/images.ts passes it only when there is one) is named again so the Features' downloads trust it.
-    "ARG NODE_EXTRA_CA_CERTS",
-  ];
-  for (const r of installOrder(input.requests, input.manifests)) {
-    const m = input.manifests[r.name];
+/** One layer per Feature, in install order, each Feature's `containerEnv` as `ENV`. */
+export function featureInstallLines(
+  requests: readonly FeatureRequest[],
+  manifests: Readonly<Record<string, FeatureManifest>>,
+  /** What runs the installer, with the mounts it needs; the installer itself when there is none. */
+  through = "",
+): string[] {
+  const lines: string[] = [];
+  for (const r of installOrder(requests, manifests)) {
+    const m = manifests[r.name];
     if (!m) throw new Error(`no manifest for Feature ${r.name}`);
     const words = [
       `${FEATURES_MOUNT}/src/${r.name}`,
       ...optionWords(m, r).map(shellQuote),
     ];
     lines.push(
-      `RUN --mount=type=bind,from=features,target=${FEATURES_MOUNT} ${FEATURES_MOUNT}/install-feature.sh ${words.join(" ")}`,
+      `RUN --mount=type=bind,from=features,target=${FEATURES_MOUNT} ${through}${FEATURES_MOUNT}/install-feature.sh ${words.join(" ")}`,
     );
     for (const [k, v] of Object.entries(m.containerEnv))
       lines.push(`ENV ${k}=${JSON.stringify(v)}`);
   }
-  return `${lines.join("\n")}\n`;
+  return lines;
+}
+
+/** The Dockerfile of the derived image. */
+export function renderFeatureDockerfile(input: {
+  from: string;
+  requests: readonly FeatureRequest[];
+  manifests: Readonly<Record<string, FeatureManifest>>;
+}): string {
+  return `${[
+    "# syntax=docker/dockerfile:1",
+    "# Rendered by `hq features build`: the slim base plus the Features a dev-container file asks for.",
+    `FROM ${input.from}`,
+    // A build argument does not carry into a later stage, and `from` is one: the machine's CA
+    // (host/images.ts passes it only when there is one) is named again so the Features' downloads trust it.
+    "ARG NODE_EXTRA_CA_CERTS",
+    ...featureInstallLines(input.requests, input.manifests),
+  ].join("\n")}\n`;
 }
 
 /** The two builds of `hq features build`: the slim base (unless `from` names one), then the derived image. */

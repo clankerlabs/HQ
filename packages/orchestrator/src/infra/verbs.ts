@@ -1,10 +1,18 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { classifyStage, isPreviewStage } from "../app.js";
+import {
+  classifyStage,
+  describeTerraform,
+  isPreviewStage,
+  previewStageName,
+  type AppDefinition,
+} from "../app.js";
 import { engineRangeProblem } from "../engine-range.js";
 import { parseFleetText } from "../fleet/read.js";
+import { urnLogicalName } from "../host/engine.js";
 import { phase } from "../host/phase.js";
 import { toolkitVersion } from "../init.js";
+import { programOf } from "../providers/terraform-run.js";
 import { maskInCi } from "../providers/secrets/types.js";
 import type { FleetPolicy } from "../schema/fleet.js";
 import { readStdin } from "../verb-deps.js";
@@ -21,13 +29,14 @@ import {
   loadDefinition,
   openRepoInfra,
   programEnv,
+  repoRootOf,
+  type RepoInfra,
 } from "./repo.js";
 import { RemovalRefusedError, removeStage } from "./remove.js";
 import { preflightSecrets } from "./secrets-schema.js";
-import { wrapValue } from "./secrets.js";
-import { recordStoredOrWarn } from "./secret-meta.js";
+import { storedSecret } from "./secrets.js";
 import { STATE_TOKEN_ENV, assertStateAccount } from "./state.js";
-import { cloudflareStateLister } from "./state-list.js";
+import { accountObjects } from "./state.js";
 import { buildStaticContract } from "./static-contract.js";
 import { renderTokenCheck, tokenCheck } from "./token-check.js";
 import { inspectWorkers, renderWorkerInspection } from "./worker-inspect.js";
@@ -35,7 +44,7 @@ import { inspectWorkers, renderWorkerInspection } from "./worker-inspect.js";
 /**
  * The `infra` verbs: a repository's own environments, declared in its
  * `orchestrator.config.ts` and run one stage at a time. Each takes the CLI's
- * context; the seams it needs (the HTTP client, the clock, the binary's
+ * context; the seams it needs (the HTTP client, the clock, the program's
  * runner) are the `Io`'s, so a test runs them with fakes and no network.
  */
 
@@ -80,12 +89,7 @@ export async function infraTokenCheckVerb(ctx: VerbContext): Promise<number> {
     declared: def.state?.accountId,
     runner: io.env.ORCHESTRATOR_STATE_ACCOUNT,
     token,
-    lister: (accountId) =>
-      cloudflareStateLister({
-        accountId,
-        token,
-        ...(io.fetch ? { fetch: io.fetch } : {}),
-      }),
+    objects: (accountId) => accountObjects(accountId, token, io.fetch),
     ...(io.fetch ? { fetch: io.fetch } : {}),
   });
   if (ctx.flags.json === true) io.out(`${JSON.stringify(report)}\n`);
@@ -113,7 +117,7 @@ export async function infraWorkerInspectVerb(
     stage: where.stage,
     env: io.env,
     log: (l) => (json ? io.err(l) : io.out(l)),
-    ...(io.infraRun ? { run: io.infraRun } : {}),
+    ...(io.infra ? { io: io.infra } : {}),
   });
   const held = await infra.secretsEnv();
   const token = held[tokenSecret];
@@ -185,11 +189,8 @@ export async function infraPreviewsVerb(ctx: VerbContext): Promise<number> {
   );
   const report = await listPreviews(
     def,
-    cloudflareStateLister({
-      accountId: account,
-      token,
-      ...(io.fetch ? { fetch: io.fetch } : {}),
-    }),
+    accountObjects(account, token, io.fetch),
+    account,
     (io.now ?? (() => new Date()))(),
   );
   const expired = report.previews.filter((p) => p.expired);
@@ -208,22 +209,26 @@ export async function infraPreviewsVerb(ctx: VerbContext): Promise<number> {
           log: (l) => {
             if (!a.json) io.out(l);
           },
-          ...(io.infraRun ? { run: io.infraRun } : {}),
+          ...(io.infra ? { io: io.infra } : {}),
           ...(io.fetch ? { fetch: io.fetch } : {}),
         });
-        const line = await removeStage(
-          infra,
-          {},
-          {
-            env: io.env,
-            ...(io.fetch ? { fetch: io.fetch } : {}),
-            log: (l) => {
-              if (!a.json) io.out(l);
+        try {
+          const line = await removeStage(
+            infra,
+            {},
+            {
+              env: io.env,
+              ...(io.fetch ? { fetch: io.fetch } : {}),
+              log: (l) => {
+                if (!a.json) io.out(l);
+              },
             },
-          },
-        );
-        if (!a.json) io.out(line);
-        removed.push(p.stage);
+          );
+          if (!a.json) io.out(line);
+          removed.push(p.stage);
+        } finally {
+          infra.driver.close();
+        }
       } catch (e) {
         failed.push({ stage: p.stage, error: (e as Error).message });
       }
@@ -275,7 +280,7 @@ export async function infraUnlockVerb(ctx: VerbContext): Promise<number> {
     stage: a.stage,
     env: io.env,
     log: (l) => io.out(l),
-    ...(io.infraRun ? { run: io.infraRun } : {}),
+    ...(io.infra ? { io: io.infra } : {}),
     ...(io.now ? { now: io.now } : {}),
   });
   try {
@@ -283,17 +288,42 @@ export async function infraUnlockVerb(ctx: VerbContext): Promise<number> {
   } catch (e) {
     io.err(`error: ${(e as Error).message}`);
     return 1;
+  } finally {
+    infra.driver.close();
   }
   io.out(`${infra.definition.name}/${a.stage} unlocked`);
   return 0;
 }
 
+/** What a runner installs before it runs a verb on the stage: the program its Terraform folder is for, and the version it pins. */
+function terraformOf(def: AppDefinition, stage: string, root: string) {
+  const declared = describeTerraform(def, stage);
+  if (!declared) return undefined;
+  const { command, version } = programOf({
+    who: `${def.name}/${stage}`,
+    name: declared.dir,
+    from: "the repository's root",
+    dir: path.resolve(root, declared.dir),
+  });
+  return { dir: declared.dir, command, version: version ?? null };
+}
+
 /** `infra stage`: read the declaration only (no state, no credential). */
 export async function infraStageVerb(ctx: VerbContext): Promise<number> {
-  const a = configStage(ctx, "infra stage");
-  if (!a) return 2;
+  const config = flagString(ctx.flags, "config");
+  const listed = flagString(ctx.flags, "stage");
+  const number = flagString(ctx.flags, "pull-request");
+  if (!config || (listed === undefined) === (number === undefined)) {
+    ctx.io.err(
+      "error: infra stage needs --config <orchestrator.config.ts> and one of --stage <stage> and --pull-request <number>",
+    );
+    return 2;
+  }
+  const def = await loadDefinition(path.resolve(config));
+  const stage = listed ?? previewStageName(def, Number(number));
+  const program = terraformOf(def, stage, repoRootOf(config));
   ctx.io.out(
-    `${JSON.stringify(classifyStage(await loadDefinition(path.resolve(a.config)), a.stage))}\n`,
+    `${JSON.stringify({ ...classifyStage(def, stage), ...(program ? { terraform: program } : {}) })}\n`,
   );
   return 0;
 }
@@ -346,7 +376,7 @@ export async function infraSecretsGetVerb(ctx: VerbContext): Promise<number> {
     stage: a.stage,
     env: io.env,
     log: (l) => io.out(l),
-    ...(io.infraRun ? { run: io.infraRun } : {}),
+    ...(io.infra ? { io: io.infra } : {}),
   });
   const value = (await infra.secretsEnv())[name];
   if (value === undefined) {
@@ -378,7 +408,7 @@ export async function infraSecretsSetVerb(ctx: VerbContext): Promise<number> {
     stage: a.stage,
     env: io.env,
     log: (l) => io.out(l),
-    ...(io.infraRun ? { run: io.infraRun } : {}),
+    ...(io.infra ? { io: io.infra } : {}),
   });
   // `--all-stages`: the value is the app-wide default every stage reads
   // until a stage stores its own (the store's fallback); without it the
@@ -403,19 +433,13 @@ export async function infraSecretsSetVerb(ctx: VerbContext): Promise<number> {
     io.err("error: infra secrets set read an empty value from stdin");
     return 2;
   }
-  await infra.driver.setSecret(encodeSecretName(name), wrapValue(value), {
-    fallback: everyStage,
-  });
-  await recordStoredOrWarn(
-    infra.driver,
-    name,
-    {
+  await infra.driver.setSecrets(
+    storedSecret(name, value, {
       source: "infra secrets set",
       env: io.env,
       now: (io.now ?? (() => new Date()))(),
-      fallback: everyStage,
-    },
-    io.out,
+    }),
+    { fallback: everyStage },
   );
   io.out(`secret ${name} set for ${where}`);
   return 0;
@@ -448,7 +472,7 @@ export async function infraRemoveVerb(ctx: VerbContext): Promise<number> {
     stage: a.stage,
     env: io.env,
     log: (l) => io.out(l),
-    ...(io.infraRun ? { run: io.infraRun } : {}),
+    ...(io.infra ? { io: io.infra } : {}),
     ...(io.fetch ? { fetch: io.fetch } : {}),
   });
   try {
@@ -471,6 +495,8 @@ export async function infraRemoveVerb(ctx: VerbContext): Promise<number> {
     if (!(e instanceof RemovalRefusedError)) throw e;
     io.err(`error: ${e.message}`);
     return 1;
+  } finally {
+    infra.driver.close();
   }
   return 0;
 }
@@ -481,16 +507,29 @@ type PlanKey = "infra diff" | "infra deploy" | "infra drift";
 async function infraPlan(ctx: VerbContext, key: PlanKey): Promise<number> {
   const a = configStage(ctx, key);
   if (!a) return 2;
-  const { flags, io } = ctx;
-  const { config, stage } = a;
+  const { io } = ctx;
   const infra = await openRepoInfra({
-    config: path.resolve(config),
-    stage,
+    config: path.resolve(a.config),
+    stage: a.stage,
     env: io.env,
     log: (l) => io.out(l),
-    ...(io.infraRun ? { run: io.infraRun } : {}),
+    ...(io.infra ? { io: io.infra } : {}),
     ...(io.fetch ? { fetch: io.fetch } : {}),
   });
+  try {
+    return await planStage(ctx, key, a, infra);
+  } finally {
+    infra.driver.close();
+  }
+}
+
+async function planStage(
+  ctx: VerbContext,
+  key: PlanKey,
+  { config, stage }: { config: string; stage: string },
+  infra: RepoInfra,
+): Promise<number> {
+  const { flags, io } = ctx;
   // The order of a plan and a deploy is the machine's (`infra.machine.ts`).
   const run = phase(infraPlanMachine);
   // The preflight: every secret the repository declares as required is held, or nothing is planned.
@@ -514,6 +553,12 @@ async function infraPlan(ctx: VerbContext, key: PlanKey): Promise<number> {
       return 2;
     }
     imports[pair.slice(0, at)] = pair.slice(at + 1);
+  }
+  if (infra.definition.terraform && Object.keys(imports).length) {
+    io.err(
+      "error: a Terraform folder adopts a live resource with an `import` block of its own, not with --import",
+    );
+    return 2;
   }
   const importMap = Object.keys(imports).length ? imports : undefined;
   const policyData = policyOf(ctx);
@@ -544,7 +589,7 @@ async function infraPlan(ctx: VerbContext, key: PlanKey): Promise<number> {
   for (const e of events) {
     // The properties whose inputs differ, so a reviewer can see what an update changes.
     const props = e.diffs && e.diffs.length ? ` (${e.diffs.join(", ")})` : "";
-    io.out(`${e.op} ${e.type} ${e.urn.split("::").pop()}${props}`);
+    io.out(`${e.op} ${e.type} ${urnLogicalName(e.urn)}${props}`);
   }
   if (key === "infra diff") {
     if (violations.length) {
@@ -589,6 +634,9 @@ async function infraPlan(ctx: VerbContext, key: PlanKey): Promise<number> {
   const envOut = flagString(flags, "env-out");
   if (envOut) infra.driver.clearEnv();
   run.fire("deploy");
+  // A preview is found by what it leaves in HQ's store: said before the apply, so one that fails half way expires too.
+  if (infra.definition.terraform && infra.preview)
+    await infra.publishOutputs({});
   const outputs = await infra.driver.deploy(
     await programEnv(infra, importMap, {
       policy,

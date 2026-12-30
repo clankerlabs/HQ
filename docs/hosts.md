@@ -52,7 +52,8 @@ replace and a `host-down` would destroy.
 
 Three keys say what the host is, each one question:
 
-- **`machine`**: what the engine creates. `hetzner` and `aws` create a server in your account; `exec` asks
+- **`machine`**: what the engine creates. `hetzner` and `aws` create a server in your account;
+  `terraform` takes it from [a Terraform folder of yours](#a-server-from-your-terraform); `exec` asks
   [a program of yours](#a-machine-a-program-hands-over) for one (any machine a program can hand over);
   `existing` creates nothing: a server you already run (on any cloud), or this machine.
 - **`runtime`**: how pods run. `compose`: Compose on the machine's container engine. `in-place`
@@ -116,38 +117,37 @@ A combination that cannot work is refused with the reason, before any cloud is t
 | `transport.ssh.user` with `hetzner` or `aws`                            | The engine creates the server with its own login                      |
 | Any other combination that is none of the four profiles' shapes         | A host is one of the profiles (`hq profiles` lists their shapes)      |
 
-A spec that still says `compute:` is refused with these three keys in the message. There is no alias:
-`transport.provider: local` is `machine: { provider: existing }`, `runtime: compose`,
-`transport: { provider: local }`; `existing-host` is `machine: { provider: existing }`, `runtime: compose`,
-`transport: { provider: ssh, ssh: { address, user } }`; `hetzner` and `aws` keep their blocks under
-`machine`, and `sshKeyFrom` is `transport.ssh.keyFrom`. `machine.provider: custom` is gone too: a program
-that hands over a machine is `exec`, and a module of your own that writes names is `dns.provider: custom`.
-
 #### `machine`
 
-| Key                   | Type                                       | Default                       | Meaning                                                                                                                                                                                                                                                                         |
-| --------------------- | ------------------------------------------ | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `provider`            | `existing` \| `hetzner` \| `aws` \| `exec` | —                             | Create the server in your cloud provider's project or account, ask [a program of yours](#a-machine-a-program-hands-over) for a machine (`exec`), or create nothing (`existing`: a server you already run, or this machine)                                                      |
-| `exec.command`        | list of strings                            | —                             | Required for `exec`: the program and its arguments, never a shell line. A first element with a `/` is relative to the host spec's folder; a bare name is looked up on `PATH`                                                                                                    |
-| `exec.env`            | `NAME: secret:NAME` map                    | `{}`                          | Environment variables the program reads its credential from, each from the host's secret store. It gets these and a short allowlist, nothing else                                                                                                                               |
-| `exec.settings`       | map                                        | `{}`                          | Anything the program needs (a pool, a region, a size). Handed to it as `config` on every call, untouched; never a secret                                                                                                                                                        |
-| `exec.timeoutSeconds` | 1 to 3600                                  | `300`                         | How long one call may take; the program is stopped at the deadline                                                                                                                                                                                                              |
-| `aws.region`          | region name                                | —                             | Required for `aws`: where the instance runs                                                                                                                                                                                                                                     |
-| `aws.instanceType`    | type name                                  | `t3.large`                    |                                                                                                                                                                                                                                                                                 |
-| `aws.architecture`    | `amd64` \| `arm64`                         | `amd64`                       | The instance type's processor architecture; it picks the default image                                                                                                                                                                                                          |
-| `aws.diskGb`          | 20–2000                                    | `80`                          | The root volume (encrypted). Pod volumes live on it                                                                                                                                                                                                                             |
-| `aws.ami`             | `ami-…` \| `ssm:/path`                     | Ubuntu 24.04, looked up       | An image id, or a parameter that holds one. A running host is never replaced for a newer image                                                                                                                                                                                  |
-| `aws.credentialsFrom` | two `secret:NAME`                          | — (the environment's own)     | `accessKeyId` and `secretAccessKey`, when the runner has no role or profile to use                                                                                                                                                                                              |
-| `hetzner.serverType`  | slug                                       | `cpx32`                       |                                                                                                                                                                                                                                                                                 |
-| `hetzner.location`    | slug                                       | `hel1`                        | A location slug of the server provider, such as `nbg1` or `ash`; the ones your account may use are the provider's to say                                                                                                                                                        |
-| `hetzner.image`       | string                                     | `ubuntu-24.04`                | The host setup targets Ubuntu 24.04                                                                                                                                                                                                                                             |
-| `hetzner.tokenFrom`   | `secret:NAME`                              | `secret:hetznerToken`         |                                                                                                                                                                                                                                                                                 |
-| `firewall.sshFrom`    | list of CIDR ranges                        | anyone                        | Who may open port 22 when it is open: these ranges only, in the cloud's firewall and in the host's own table. Name the range your converge runs from                                                                                                                            |
-| `firewall.ssh`        | boolean                                    | — (closed)                    | Open port 22 publicly. Closed by default: the converge reaches the host over the tailnet. **Must be explicitly `true`** for `transport.provider: ssh` with `access.provider: none`                                                                                              |
-| `firewall.mosh`       | boolean                                    | `false`                       | Open the mosh port range on the public address. Mosh over the tailnet needs no rule                                                                                                                                                                                             |
-| `firewall.web`        | boolean                                    | — (closed)                    | Open ports 80 and 443 publicly. **Must be explicitly `true`** for `ingress.provider: direct` on a host whose firewall the engine owns                                                                                                                                           |
-| `firewall.host`       | boolean                                    | on over the tailnet, else off | Harden the host itself, behind the cloud firewall: a table of its own that drops everything inbound but the tailnet's ssh and the lines above, keeps containers from the host's ssh and from its own tailnet identity, and an ssh drop-in (keys only, no forwarding). See below |
-| `capacity`            | `{ cpus, memoryGb, diskGb }`               | —                             | What this host can hold, stated by you, for any machine. A repository's `hostRequirements` are checked against it; without it the engine uses what it knows about the size the spec names, and says so when it knows nothing                                                    |
+| Key                        | Type                                                      | Default                       | Meaning                                                                                                                                                                                                                                                                                                             |
+| -------------------------- | --------------------------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `provider`                 | `existing` \| `hetzner` \| `aws` \| `terraform` \| `exec` | —                             | Create the server in your cloud provider's project or account, take it from [a Terraform folder of yours](#a-server-from-your-terraform) (`terraform`), ask [a program of yours](#a-machine-a-program-hands-over) for a machine (`exec`), or create nothing (`existing`: a server you already run, or this machine) |
+| `exec.command`             | list of strings                                           | —                             | Required for `exec`: the program and its arguments, never a shell line. A first element with a `/` is relative to the host spec's folder; a bare name is looked up on `PATH`                                                                                                                                        |
+| `exec.env`                 | `NAME: secret:NAME` map                                   | `{}`                          | Environment variables the program reads its credential from, each from the host's secret store. It gets these and a short allowlist, nothing else                                                                                                                                                                   |
+| `exec.settings`            | map                                                       | `{}`                          | Anything the program needs (a pool, a region, a size). Handed to it as `config` on every call, untouched; never a secret                                                                                                                                                                                            |
+| `exec.timeoutSeconds`      | 1 to 3600                                                 | `300`                         | How long one call may take; the program is stopped at the deadline                                                                                                                                                                                                                                                  |
+| `terraform.folder`         | name                                                      | —                             | Required for `terraform`: the folder that declares the server, by its name under [`terraform`](#terraform)                                                                                                                                                                                                          |
+| `terraform.addressOutput`  | output name                                               | `address`                     | The output that holds the server's IP address or host name: one string, or [a map](#several-servers-from-one-folder)                                                                                                                                                                                                |
+| `terraform.addressKey`     | name                                                      | the host's `id`               | Where the output is a map of several servers: this host's name in it                                                                                                                                                                                                                                                |
+| `terraform.apply`          | boolean                                                   | `false`                       | `false`: you apply the folder and HQ reads it. `true`: the folder is this host's, `host up` applies it and `host down` destroys it                                                                                                                                                                                  |
+| `terraform.sshKeyVariable` | variable name                                             | `ssh_public_key`              | With `apply: true`: the variable that receives the host's public key                                                                                                                                                                                                                                                |
+| `terraform.variables`      | map                                                       | `{}`                          | With `apply: true`: values for the folder's variables, on top of its `*.tfvars`; never a secret                                                                                                                                                                                                                     |
+| `aws.region`               | region name                                               | —                             | Required for `aws`: where the instance runs                                                                                                                                                                                                                                                                         |
+| `aws.instanceType`         | type name                                                 | `t3.large`                    |                                                                                                                                                                                                                                                                                                                     |
+| `aws.architecture`         | `amd64` \| `arm64`                                        | `amd64`                       | The instance type's processor architecture; it picks the default image                                                                                                                                                                                                                                              |
+| `aws.diskGb`               | 20–2000                                                   | `80`                          | The root volume (encrypted). Pod volumes live on it                                                                                                                                                                                                                                                                 |
+| `aws.ami`                  | `ami-…` \| `ssm:/path`                                    | Ubuntu 24.04, looked up       | An image id, or a parameter that holds one. A running host is never replaced for a newer image                                                                                                                                                                                                                      |
+| `aws.credentialsFrom`      | two `secret:NAME`                                         | — (the environment's own)     | `accessKeyId` and `secretAccessKey`, when the runner has no role or profile to use                                                                                                                                                                                                                                  |
+| `hetzner.serverType`       | slug                                                      | `cpx32`                       |                                                                                                                                                                                                                                                                                                                     |
+| `hetzner.location`         | slug                                                      | `hel1`                        | A location slug of the server provider, such as `nbg1` or `ash`; the ones your account may use are the provider's to say                                                                                                                                                                                            |
+| `hetzner.image`            | string                                                    | `ubuntu-24.04`                | The host setup targets Ubuntu 24.04                                                                                                                                                                                                                                                                                 |
+| `hetzner.tokenFrom`        | `secret:NAME`                                             | `secret:hetznerToken`         |                                                                                                                                                                                                                                                                                                                     |
+| `firewall.sshFrom`         | list of CIDR ranges                                       | anyone                        | Who may open port 22 when it is open: these ranges only, in the cloud's firewall and in the host's own table. Name the range your converge runs from                                                                                                                                                                |
+| `firewall.ssh`             | boolean                                                   | — (closed)                    | Open port 22 publicly. Closed by default: the converge reaches the host over the tailnet. **Must be explicitly `true`** for `transport.provider: ssh` with `access.provider: none`                                                                                                                                  |
+| `firewall.mosh`            | boolean                                                   | `false`                       | Open the mosh port range on the public address. Mosh over the tailnet needs no rule                                                                                                                                                                                                                                 |
+| `firewall.web`             | boolean                                                   | — (closed)                    | Open ports 80 and 443 publicly. **Must be explicitly `true`** for `ingress.provider: direct` on a host whose firewall the engine owns                                                                                                                                                                               |
+| `firewall.host`            | boolean                                                   | on over the tailnet, else off | Harden the host itself, behind the cloud firewall: a table of its own that drops everything inbound but the tailnet's ssh and the lines above, keeps containers from the host's ssh and from its own tailnet identity, and an ssh drop-in (keys only, no forwarding). See below                                     |
+| `capacity`                 | `{ cpus, memoryGb, diskGb }`                              | —                             | What this host can hold, stated by you, for any machine. A repository's `hostRequirements` are checked against it; without it the engine uses what it knows about the size the spec names, and says so when it knows nothing                                                                                        |
 
 #### `runtime`
 
@@ -272,7 +272,7 @@ what has run, and what has not, is [Known limits](known-limits.md#a-host-on-this
   repository's user, in the clone.
 - _Removing it._ `hq host down --host <id> --yes` removes what `host up` started and refuses while a container is
   still provisioned. The images, the host's folder and the containers' volumes stay.
-- _A host that ends itself._ A host whose state is `ephemeral` (`state.orchestrator.backend`, the default of `init host
+- _A host that ends itself._ A host whose state is `ephemeral` (`state.backend`, the default of `init host
 --profile docker` where `CI` is set) is for a host that should not outlive its run (a CI job): `hq host up --host <id>
 --ttl 2h` sets how long it lives. Before anything is created it writes the moment (`expiry/expires_at` in the host's folder, UTC) and
   starts a timer on the machine, in a session of its own and without the runner's `RUNNER_TRACKING_ID`, the variable
@@ -597,18 +597,38 @@ cluster port). After the teams it lists any rule that lets one team's people rea
 team's group, `autogroup:member` or `*` on a pod tag) and any rule that lets a host or a pod start a connection.
 It exits `0` when every team has its rules and none of those rules is in the policy, and `1` otherwise.
 
+### `terraform`
+
+The Terraform folders this host reads, each under a name of your choice. [`machine.terraform.folder`](#machine) names the one that declares
+the server; [`secrets.terraform`](#outputs-as-secrets) takes values from the outputs of any.
+
+| Key                    | Type                    | Default          | Meaning                                                                                          |
+| ---------------------- | ----------------------- | ---------------- | ------------------------------------------------------------------------------------------------ |
+| `<name>.dir`           | folder                  | —                | Required: the Terraform folder, relative to the host spec's folder                               |
+| `<name>.workspace`     | name                    | the folder's own | The Terraform workspace                                                                          |
+| `<name>.backendConfig` | list                    | `[]`             | What `terraform init -backend-config` takes: files read from `dir`, or `key=value`               |
+| `<name>.env`           | `NAME: secret:NAME` map | `{}`             | Environment variables for Terraform, its providers and its backend, from the host's secret store |
+| `<name>.passEnv`       | list of names           | `[]`             | Variables handed on from the environment `hq` runs in, such as `AWS_PROFILE`                     |
+
+The program and its version are the ones the folder's own files say, so they are written once, where Terraform's other tools read them:
+
+- OpenTofu (`tofu`) when the folder has an `.opentofu-version`, a `.tofu` file, or a `.terraform.lock.hcl` that OpenTofu wrote; `terraform` otherwise.
+- The exact version in `.opentofu-version` or `.terraform-version`, or an exact `required_version`. HQ refuses another version of the program,
+  and the deploy workflow installs this one, so a workflow needs it said.
+
 ### `secrets`
 
-| Key                          | Type                                                         | Meaning                                                                           |
-| ---------------------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------- |
-| `provider`                   | `orchestrator` \| `factory-secrets` \| `aws-secrets-manager` | Where every `secret:NAME` resolves                                                |
-| `awsSecretsManager.region`   | region name                                                  | `aws-secrets-manager` only, required: the region the secrets are kept in          |
-| `awsSecretsManager.prefix`   | path                                                         | Each name is the secret `<prefix>/<NAME>`. Default `orchestrator/<host id>`       |
-| `awsSecretsManager.kmsKeyId` | key id, ARN or alias                                         | The key a secret created by `hq secrets set` is encrypted with (default: service) |
+| Key                          | Type                                                         | Meaning                                                                                                                       |
+| ---------------------------- | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| `provider`                   | `orchestrator` \| `factory-secrets` \| `aws-secrets-manager` | Where every `secret:NAME` resolves                                                                                            |
+| `awsSecretsManager.region`   | region name                                                  | `aws-secrets-manager` only, required: the region the secrets are kept in                                                      |
+| `awsSecretsManager.prefix`   | path                                                         | Each name is the secret `<prefix>/<NAME>`. Default `orchestrator/<host id>`                                                   |
+| `awsSecretsManager.kmsKeyId` | key id, ARN or alias                                         | The key a secret created by `hq secrets set` is encrypted with (default: service)                                             |
+| `terraform`                  | `NAME: <folder>.<output>` map                                | Secrets that are [outputs of a Terraform folder](#outputs-as-secrets), the folder by its name under [`terraform`](#terraform) |
 
 - `orchestrator` — **the store**: the host's own encrypted store, kept beside its
   state in a bucket in your own cloud account, with nothing committed to any
-  repository. Needs `state.provider: orchestrator`. Seed with
+  repository. Seed with
   `hq secrets set` (one name per call, the value on stdin).
 - `factory-secrets` — a JSON `name → value` map handed to the workflow as ONE
   secret (`FACTORY_SECRETS`), for callers that cannot pass many names.
@@ -616,7 +636,7 @@ It exits `0` when every team has its rules and none of those rules is in the pol
   service, `<prefix>/<NAME>`, holding the value as it is (a multi-line key needs no
   wrapping). The engine reads them with the credentials the runner holds: the
   standard `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`
-  variables, which `state.orchestrator.oidc` fills with a role's session, so one role
+  variables, which `state.oidc` fills with a role's session, so one role
   opens the state and the secrets and no key is held anywhere. Scope the role to
   the prefix: `secretsmanager:GetSecretValue` on `<prefix>/*` to run a host,
   and `CreateSecret`, `PutSecretValue` and `ListSecrets` for `secrets set` and
@@ -628,41 +648,40 @@ It exits `0` when every team has its rules and none of those rules is in the pol
 
 ### `state`
 
-| Key                      | Type                            | Default             | Meaning                                                                                                                                                                   |
-| ------------------------ | ------------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `provider`               | `orchestrator`                  | —                   | The orchestrator's own state, in a bucket in your account                                                                                                                 |
-| `orchestrator.accountId` | 32 hex digits                   | —                   | The account that holds the state bucket (an identifier, not a credential). Required for `r2`, refused for `file`, `ephemeral` and `s3`                                    |
-| `orchestrator.app`       | lowercase, digits, `-`          | `orchestrator-host` | The name the state is kept under (`<app>/<host id>`). Never change it after the first run: the secrets stored beside the state are keyed by it                            |
-| `orchestrator.backend`   | `r2`, `s3`, `file`, `ephemeral` | `r2`                | Where the state lives: a bucket in your edge account, a bucket in your cloud account, this user's data folder, or a folder that ends with the machine ([State](state.md)) |
-| `orchestrator.region`    | region name                     | —                   | `backend: s3` only, required: the region of the state bucket                                                                                                              |
-| `orchestrator.oidc`      | block                           | —                   | `backend: s3` only: open the state with a role the runner assumes through its identity token, so no key is held anywhere (below)                                          |
+| Key         | Type                            | Default             | Meaning                                                                                                                                                                   |
+| ----------- | ------------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `accountId` | 32 hex digits                   | —                   | The account that holds the state bucket (an identifier, not a credential). Required for `r2`, refused for `file`, `ephemeral` and `s3`                                    |
+| `app`       | lowercase, digits, `-`          | `orchestrator-host` | The name the state is kept under (`<app>/<host id>`). Never change it after the first run: the secrets stored beside the state are keyed by it                            |
+| `backend`   | `r2`, `s3`, `file`, `ephemeral` | `r2`                | Where the state lives: a bucket in your edge account, a bucket in your cloud account, this user's data folder, or a folder that ends with the machine ([State](state.md)) |
+| `region`    | region name                     | —                   | `backend: s3` only, required: the region of the state bucket                                                                                                              |
+| `bucket`    | bucket name                     | —                   | `backend: s3` only, required: the bucket, a name nobody else has. The first write makes it when it is not there                                                           |
+| `oidc`      | block                           | —                   | `backend: s3` only: open the state with a role the runner assumes through its identity token, so no key is held anywhere (below)                                          |
 
 The one credential a runner needs is `REPLICATOR_STATE_TOKEN`: a token scoped to
 the account that holds the bucket. Pass it as a secret of that name in your
 repository's workflow settings.
 
-`backend: s3` keeps them in a bucket in your cloud account, opened with the credentials
-your cloud tooling already finds (environment, profile or role); the engine reads and stores
-none, and no edge account is involved. Scope that role to the state bucket.
+`backend: s3` keeps them in a bucket in your cloud account, opened with the credentials in the
+environment (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN` for a role); the engine
+stores none, and no edge account is involved. Scope that role to the state bucket.
 
-**Experimental:** `backend: s3` and `orchestrator.oidc` are tested against faked endpoints only; neither has
+**Experimental:** `backend: s3` and `state.oidc` are tested against faked endpoints only; neither has
 run against a real account ([Known limits](known-limits.md#what-is-experimental)).
 
-`orchestrator.oidc` is how a CI runner holds no key at all. The runner proves who it is with
+`state.oidc` is how a CI runner holds no key at all. The runner proves who it is with
 the identity token its CI mints (a job with `permissions: id-token: write`;
 on any other runner, a token file named by `AWS_WEB_IDENTITY_TOKEN_FILE`), and the engine
 swaps it for short-lived credentials of the role before it opens the state:
 
 ```yaml
 state:
-  provider: orchestrator
-  orchestrator:
-    backend: s3
-    region: eu-west-1
-    oidc:
-      roleArn: arn:aws:iam::123456789012:role/orchestrator-state
-      # audience: sts.amazonaws.com   (the default: the role's trust policy must accept it)
-      # sessionName: orchestrator-<host id>   (the default: what the cloud's audit log shows)
+  backend: s3
+  region: eu-west-1
+  bucket: acme-hq-state
+  oidc:
+    roleArn: arn:aws:iam::123456789012:role/orchestrator-state
+    # audience: sts.amazonaws.com   (the default: the role's trust policy must accept it)
+    # sessionName: orchestrator-<host id>   (the default: what the cloud's audit log shows)
 ```
 
 The role is an identifier, not a credential. Its **trust policy** is the whole access control:
@@ -740,7 +759,7 @@ gateway, and the `image.base` of every pod member and single container that runs
 repo names its own `image.ref` runs its repo's own build, which your image pipeline does not sign, so that
 image is not checked). An image with no signature, or with one from another repository's, workflow's or
 branch's pipeline, is refused: the pod is not provisioned and the gateway keeps the release it runs. A pod's
-compose names each checked image by its digest (`ghcr.io/acme/factory-base:3@sha256:…`), so a tag moved later
+compose names each checked image by its digest (`ghcr.io/acme/factory-base:4@sha256:…`), so a tag moved later
 changes nothing until the next check.
 The check reads Sigstore's trust root from `tuf-repo-cdn.sigstore.dev` (it is in `hq egress hosts`).
 A host that cannot pull the cosign image refuses the same way, and says that the checker could not be
@@ -1430,6 +1449,110 @@ exact names only needs the names under it that the repositories use. A repositor
 the APIs of the host's cloud accounts and a server's own operating-system mirror (its machine image sets it)
 are not in the list.
 
+## A server from your Terraform
+
+A Terraform folder that already declares your server is enough. HQ runs your `terraform` (or `tofu`) in it, reads
+the server's address from one output, and does the rest as for any server it reaches over ssh.
+
+```yaml
+# .hq/hosts/work.yml
+terraform:
+  infra: { dir: ../../infra } # the folder, under a name of your choice
+machine:
+  provider: terraform
+  terraform: { folder: infra, addressOutput: server_ip }
+  firewall:
+    ssh: true # the server is reached on its address
+runtime: compose
+transport:
+  provider: ssh
+  ssh:
+    user: ubuntu # root, or a user with passwordless sudo
+```
+
+`hq setup host --profile ssh` without `--address` finds the folder in your checkouts and writes this file; `--terraform <folder>` names it
+([`init host`](cli.md#a-server-in-a-terraform-folder)).
+
+The folder needs one output with the address and nothing else for HQ:
+
+```hcl
+output "server_ip" {
+  value = aws_instance.dev.public_ip
+}
+```
+
+A complete spec is `examples/.hq/hosts/terraform.yml`, for the folder `examples/terraform`. The server runs Ubuntu 24.04, like every host.
+
+### Who applies the folder
+
+|                  | You do (`apply: false`, the default)                             | HQ does (`apply: true`)                                               |
+| ---------------- | ---------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `hq host up`     | Reads the address, then sets up the server                       | Plans, applies, then sets up the server                               |
+| The login key    | Yours: store it as the host's key pair (`transport.ssh.keyFrom`) | HQ makes it and hands the public half to `sshKeyVariable`             |
+| Every other verb | Reads the address                                                | Reads the address                                                     |
+| `hq host down`   | Removes what HQ started and leaves the server                    | Destroys everything in the folder. `--dry-run` shows the server first |
+
+With `apply: true` the folder must belong to this host alone. `host up` never deletes: a plan that would delete or
+replace anything is refused with the names of those resources, and you run it yourself once you have read it.
+
+### Several servers from one folder
+
+The output can be a map from a name to an address. Each host then takes the server under its own `id`, and every
+host spec names the same folder and output:
+
+```hcl
+output "servers" {
+  value = { for name, server in hcloud_server.dev : name => server.ipv4_address }
+}
+```
+
+```yaml
+# .hq/hosts/eu-1.yml, and the same blocks in us-1.yml
+id: eu-1
+terraform:
+  infra: { dir: ../../infra }
+machine:
+  provider: terraform
+  terraform: { folder: infra, addressOutput: servers }
+```
+
+`addressKey` names the server where the folder calls it something else. A folder with several servers is one you apply:
+`apply: true` is refused there. Another server is an entry in Terraform, a host spec, and a line in the fleet file that
+says who works on it ([several hosts](fleet.md#hosts-and-place-several-hosts)).
+
+### Outputs as secrets
+
+What the folder makes for your apps, a database's address or a bucket's key, reaches a container as a secret whose
+value is an output:
+
+```yaml
+# .hq/hosts/work.yml
+terraform:
+  infra: { dir: ../../infra }
+secrets:
+  provider: orchestrator
+  terraform:
+    DATABASE_URL: infra.database_url # the secret's name: the folder's name, and its output
+```
+
+A repository asks for `DATABASE_URL` under
+[`env.secrets`](devcontainer.md#customizationsorchestrator) and the fleet entry grants it
+([`allow.secrets`](fleet.md#allow--what-the-repositorys-file-may-ask-for)), like every other secret. HQ reads the output
+at each `provision` and `sync`, applies nothing in this folder, and stores no copy of the value beside its other
+secrets. An output that is not a string arrives as JSON. The host's server can come from anywhere: this does not need
+`machine.provider: terraform`.
+
+### State, credentials and logs
+
+- Terraform keeps its own state in its own backend. HQ stores no copy, and asks for the address before every verb.
+- The credentials are the ones you name for the folder: `env` takes them from the host's secret store, and `passEnv` hands on a
+  sign-in that is already there. Terraform sees nothing else of the engine's environment except `PATH`, `HOME`
+  and the other names the [exec program](#what-the-program-is-run-with) gets.
+- What `init`, `plan` and `apply` print is shown. Outputs and the plan as JSON are never logged, because they can
+  hold secrets.
+- A workflow installs the program at the exact version the folder pins, and stops when it pins none. A folder HQ applies there
+  needs a remote backend: a state in a file would be gone with the runner, so `host up` stops before it plans.
+
 ## A machine a program hands over
 
 The engine declares servers for the clouds it ships (`hetzner`, `aws`). For a machine it cannot declare, a
@@ -1630,25 +1753,26 @@ against a mock cloud.
 
 ## Refusals
 
-| Condition                                                                                                             | Why                                                                                     |
-| --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| `transport.provider: ssh` with `access.provider: none` without `machine.firewall.ssh: true`                           | Opening port 22 to the world must be a line the owner wrote                             |
-| A `compute:` key, or `machine`, `runtime` and `transport` that do not fit together                                    | The [three keys](#machine-runtime-transport) say what the host is                       |
-| `ingress: cloudflare-tunnel` without `accountId`                                                                      | The tunnel is created in an account                                                     |
-| `dns.provider: custom` without its `custom` block, or `providers` on a host with no custom DNS provider               | A module needs a path; a package list needs a module                                    |
-| `machine.provider: exec` without its `exec` block, with another transport than `ssh`, or with `transport.ssh.address` | The program is the machine's source, and it says where the machine is                   |
-| `machine.provider: custom`                                                                                            | Gone: a program that hands over a machine is `exec` (`#a-machine-a-program-hands-over`) |
-| `machine.provider: aws` without an `aws` block, or `dns.provider: route53` without `route53.hostedZoneId`             | The provider has nowhere to create anything                                             |
-| `dns.provider: route53` without `ingress.provider: direct`                                                            | A wildcard address record cannot point at a tunnel                                      |
-| `state.orchestrator.region` different from `machine.aws.region`                                                       | One run carries one region                                                              |
-| `ingress.provider: direct` or `caddy-direct` without `machine.firewall.web: true` on a host the engine creates        | Opening 80 and 443 must be a line the owner wrote                                       |
-| `dns.provider: route53` with `ingress.provider: caddy-direct`                                                         | Every name would resolve, so any name could ask for a certificate                       |
-| `machine.provider: existing` with a `hetzner` block, or `tailscale` without its block                                 | A spec that thinks it is two things                                                     |
-| `budget` on `machine.provider: existing` or `exec`                                                                    | The engine does not choose the machine there, so there is no cost to bound              |
-| `gateway.host` outside `dns.zones`                                                                                    | A record that could never be created                                                    |
-| `resources.upstash[]` mixing `existing` with the create-form keys                                                     | One entry is one database, either yours or the orchestrator's                           |
-| a literal token anywhere a `secret:NAME` is expected                                                                  | That is a committed secret                                                              |
-| any unknown key                                                                                                       | Objects are closed; a typo is an error, not an ignored line                             |
+| Condition                                                                                                                       | Why                                                                        |
+| ------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `transport.provider: ssh` with `access.provider: none` without `machine.firewall.ssh: true`                                     | Opening port 22 to the world must be a line the owner wrote                |
+| `machine`, `runtime` and `transport` that do not fit together                                                                   | The [three keys](#machine-runtime-transport) say what the host is          |
+| `ingress: cloudflare-tunnel` without `accountId`                                                                                | The tunnel is created in an account                                        |
+| `dns.provider: custom` without its `custom` block, or `providers` on a host with no custom DNS provider                         | A module needs a path; a package list needs a module                       |
+| `machine.provider: exec` without its `exec` block, with another transport than `ssh`, or with `transport.ssh.address`           | The program is the machine's source, and it says where the machine is      |
+| `machine.provider: terraform` without its `terraform` block, with another transport than `ssh`, or with `transport.ssh.address` | The folder's output says where the server is                               |
+| `machine.terraform.variables` with `apply: false`                                                                               | HQ only reads the folder, so they would do nothing                         |
+| `machine.provider: aws` without an `aws` block, or `dns.provider: route53` without `route53.hostedZoneId`                       | The provider has nowhere to create anything                                |
+| `dns.provider: route53` without `ingress.provider: direct`                                                                      | A wildcard address record cannot point at a tunnel                         |
+| `state.region` different from `machine.aws.region`                                                                              | One run carries one region                                                 |
+| `ingress.provider: direct` or `caddy-direct` without `machine.firewall.web: true` on a host the engine creates                  | Opening 80 and 443 must be a line the owner wrote                          |
+| `dns.provider: route53` with `ingress.provider: caddy-direct`                                                                   | Every name would resolve, so any name could ask for a certificate          |
+| `machine.provider: existing` with a `hetzner` block, or `tailscale` without its block                                           | A spec that thinks it is two things                                        |
+| `budget` on `machine.provider: existing`, `terraform` or `exec`                                                                 | The engine does not choose the machine there, so there is no cost to bound |
+| `gateway.host` outside `dns.zones`                                                                                              | A record that could never be created                                       |
+| `resources.upstash[]` mixing `existing` with the create-form keys                                                               | One entry is one database, either yours or the orchestrator's              |
+| a literal token anywhere a `secret:NAME` is expected                                                                            | That is a committed secret                                                 |
+| any unknown key                                                                                                                 | Objects are closed; a typo is an error, not an ignored line                |
 
 Each value the `orchestrator` store holds has a second entry beside it, a **record** of when it was
 stored: the time, who or what stored it (`workflow:<run id>` when a workflow ran the verb, else `local`)

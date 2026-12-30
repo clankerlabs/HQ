@@ -1,3 +1,5 @@
+import { SECRET_SIGNATURE } from "./automation.js";
+import { isInfrastructure, urnLogicalName } from "../host/engine.js";
 import { phase } from "../host/phase.js";
 import type { DiffEvent, ExportedState } from "./driver.js";
 import { infraDriftMachine } from "./infra.machine.js";
@@ -49,11 +51,6 @@ export interface DriftReport {
   drifted: boolean;
 }
 
-/** Same marker the outputs gate reads: an encrypted value is never compared or shown. */
-const SECRET_SIGNATURE = "4dabf18193072939515e22adb298388d";
-
-const nameOf = (urn: string): string => urn.split("::").pop() ?? urn;
-
 /** A comparable form of one output value: secrets collapse to one marker. */
 function comparable(v: unknown): string {
   return JSON.stringify(v, (_k, x: unknown) =>
@@ -62,9 +59,6 @@ function comparable(v: unknown): string {
       : x,
   );
 }
-
-const isProvider = (type: string): boolean =>
-  /^pulumi:(pulumi:Stack|providers:)/.test(type);
 
 /**
  * Output-only properties that move without anyone having changed the resource
@@ -88,12 +82,12 @@ export function stateChanges(
   const now = new Map(after.resources.map((r) => [r.urn, r]));
   const out: DriftChange[] = [];
   for (const b of before.resources) {
-    if (isProvider(b.type)) continue;
+    if (isInfrastructure(b.type)) continue;
     const a = now.get(b.urn);
     if (!a) {
       out.push({
         type: b.type,
-        name: nameOf(b.urn),
+        name: urnLogicalName(b.urn),
         change: "gone",
         properties: [],
       });
@@ -112,7 +106,7 @@ export function stateChanges(
     if (properties.length)
       out.push({
         type: b.type,
-        name: nameOf(b.urn),
+        name: urnLogicalName(b.urn),
         change: "changed",
         properties,
       });
@@ -126,12 +120,12 @@ export function stepsOf(events: readonly DiffEvent[]): DriftStep[] {
     .map((e) => ({
       op: e.op,
       type: e.type,
-      name: nameOf(e.urn),
+      name: urnLogicalName(e.urn),
       properties: [...(e.diffs ?? [])].sort(),
     }));
 }
 
-/** Refresh + compare; never applies. */
+/** What changed outside, and what a deploy would do; never applies. */
 export async function detectDrift(
   infra: RepoInfra,
   o: { policy?: PolicyOptions; imports?: Record<string, string> } = {},
@@ -139,6 +133,18 @@ export async function detectDrift(
   const env = await programEnv(infra, o.imports, {
     ...(o.policy ? { policy: o.policy } : {}),
   });
+  const both = await infra.driver.drift?.();
+  if (both)
+    return report(
+      infra,
+      both.changed.map((e) => ({
+        type: e.type,
+        name: urnLogicalName(e.urn),
+        change: e.op === "delete" ? "gone" : "changed",
+        properties: [...(e.diffs ?? [])],
+      })),
+      stepsOf(both.differs),
+    );
   // The order is the machine's (`infra.machine.ts`): the checkpoint before, the refresh, the one after, the diff.
   const run = phase(infraDriftMachine);
   run.fire("snapshot");
@@ -149,7 +155,14 @@ export async function detectDrift(
   const after = await infra.driver.exportState();
   const changed = stateChanges(before, after);
   run.fire("diff");
-  const differs = stepsOf(await infra.driver.diff(env));
+  return report(infra, changed, stepsOf(await infra.driver.diff(env)));
+}
+
+function report(
+  infra: RepoInfra,
+  changed: DriftChange[],
+  differs: DriftStep[],
+): DriftReport {
   return {
     app: infra.definition.name,
     stage: infra.stage,
@@ -192,5 +205,5 @@ export function renderDriftSummary(r: DriftReport): string {
     rows.push(
       `| deploy would \`${s.op}\` | \`${s.type}\` | \`${s.name}\` | ${s.properties.map((p) => `\`${p}\``).join(", ")} |`,
     );
-  return `${head}\n| What | Kind | Resource | Properties |\n| --- | --- | --- | --- |\n${rows.join("\n")}\n\nA deploy of this stage puts every row right; a row that is intended belongs in the repository's \`orchestrator.config.ts\`.\n`;
+  return `${head}\n| What | Kind | Resource | Properties |\n| --- | --- | --- | --- |\n${rows.join("\n")}\n\nA deploy of this stage puts every row right; a row that is intended belongs in the repository's own files.\n`;
 }

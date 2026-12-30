@@ -165,6 +165,12 @@ const PortSpec = z
       .describe(
         "The one port served at `hostnames.default`. Exactly one port must be default.",
       ),
+    assumed: z
+      .literal(true)
+      .optional()
+      .describe(
+        "The file names no port, so this one was assumed: nothing is known to listen there, and two such members of a pod do not clash.",
+      ),
     pathRouted: z
       .boolean()
       .default(false)
@@ -484,13 +490,83 @@ export const POSTGRES_DESCRIPTION =
 export const SERVICE_PRIMARY_DESCRIPTION =
   "The Procfile entry the default port belongs to (named in the onboarding summary).";
 
+/**
+ * A container that runs beside the dev container because the repository's compose file has it
+ * (`devcontainer/compose.ts` makes it; nobody writes it by hand).
+ */
+const Tmpfs = z.array(z.string().regex(/^\/[^\s:]*(?::[a-z0-9=,%]+)?$/));
+
+const SideService = z
+  .object({
+    /** The name the app finds it under. */
+    name: z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?$/),
+    image: ImageRef,
+    entrypoint: z.array(z.string()).optional(),
+    command: z.array(z.string()).optional(),
+    env: z.record(z.string(), z.string()),
+    user: z.string().optional(),
+    workdir: z.string().optional(),
+    volumes: z.array(
+      z
+        .object({
+          name: Slug,
+          target: z.string().regex(/^\/[^\s:]*$/),
+          readOnly: z.literal(true).optional(),
+        })
+        .strict(),
+    ),
+    tmpfs: Tmpfs.optional(),
+    shmMib: z.int().positive().optional(),
+    /** What it listens on, as far as the file or its image's name says. */
+    ports: z.array(Port),
+    memoryMib: z.int().positive(),
+    health: z
+      .object({
+        command: z.string(),
+        intervalSeconds: z.int().positive(),
+        retries: z.int().positive(),
+      })
+      .strict()
+      .optional(),
+    dependsOn: z.array(
+      z
+        .object({ name: z.string(), until: z.enum(["started", "healthy"]) })
+        .strict(),
+    ),
+    /** Runs to its end once, and is not started again. */
+    oneshot: z.literal(true).optional(),
+  })
+  .strict();
+export type SideService = z.output<typeof SideService>;
+
+/**
+ * What the dev container itself is given beside its image: the volumes, the folders in memory, the shared
+ * memory and the limits its file asks for (`devcontainer/container.ts` makes it).
+ */
+const ContainerExtras = z
+  .object({
+    volumes: SideService.shape.volumes.optional(),
+    /** `/path`, or `/path:size=64m`. */
+    tmpfs: Tmpfs.optional(),
+    shmMib: z.int().positive().optional(),
+    ulimits: z
+      .record(
+        z.string().regex(/^[a-z]+$/),
+        z.object({ soft: z.int(), hard: z.int() }).strict(),
+      )
+      .optional(),
+  })
+  .strict();
+export type ContainerExtras = z.output<typeof ContainerExtras>;
+
 const Services = z
   .object({
+    compose: z.array(SideService).optional(),
     postgres: Postgres.optional().describe(POSTGRES_DESCRIPTION),
     redis: Redis.optional().describe(REDIS_DESCRIPTION),
     s3: S3.optional().describe(S3_DESCRIPTION),
     procfile: RelativePath.default("Procfile.dev").describe(
-      "Procfile whose entries become tmux windows (`factory-start`).",
+      "Procfile whose entries become tmux windows (`factory-start`). `Procfile.dev` may be missing: the repository then has no windows.",
     ),
     primary: Slug.optional().describe(SERVICE_PRIMARY_DESCRIPTION),
     tmuxSession: Slug.default("dev"),
@@ -1025,6 +1101,7 @@ const ContainerConfigBase = z
     sync: Sync.default({ autoSyncSeconds: 0, restart: [] }),
     teardown: Teardown.default({ preserveVolumes: true }),
     egress: Egress.optional().describe(EGRESS_DESCRIPTION),
+    container: ContainerExtras.optional(),
     cache: Cache.optional().describe(CACHE_DESCRIPTION),
   })
   .strict()

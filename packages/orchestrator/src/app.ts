@@ -60,6 +60,37 @@ export interface RunContext {
 export type Outputs = Record<string, unknown>;
 
 /**
+ * One stage of an app whose infrastructure is an ordinary Terraform folder. `hq infra` plans it, applies the plan
+ * that was read, finds drift and removes it; the state stays in the folder's own backend. The program (`terraform`
+ * or `tofu`) and its version are the ones the folder's files pin.
+ *
+ * What tells the stages apart is whatever the repository uses already: a folder each (`dir`), a backend each
+ * (`backendConfig`) or a workspace each. Two stages that would open the same state are refused.
+ */
+export interface TerraformStage {
+  /** The folder Terraform runs in, from the repository's root. */
+  dir: string;
+  /** The workspace, made when it is not there and deleted with the stage. Default: the one the folder starts in. */
+  workspace?: string;
+  /** `-backend-config` of `terraform init`: files read from `dir`, or `key=value`. */
+  backendConfig?: readonly string[];
+  /** Variable files, read from `dir`, in order. */
+  varFiles?: readonly string[];
+  /** Variables by name, over every file. May hold secrets: they reach Terraform in a private file. */
+  variables?: Readonly<Record<string, unknown>>;
+  /** Environment variables for Terraform and its providers (credentials: `ctx.secret(...)`). */
+  env?: Readonly<Record<string, string>>;
+  /** Names of environment variables handed on from whoever runs `hq` (`AWS_PROFILE`). Nothing else of theirs is. */
+  passEnv?: readonly string[];
+  /** The run's own identity instead of a stored key: on GitHub Actions a token for `audience` is written to a private file, and `variable` names it. */
+  identity?: { audience: string; variable: string };
+  /** What `infra deploy --env-out` writes: environment variable to the Terraform output it holds, sensitive ones included. */
+  appEnv?: Readonly<Record<string, string>>;
+  /** Resource types or addresses a deploy may replace without naming them each time (`aws_ecs_task_definition`). Never a delete. */
+  replaceable?: readonly string[];
+}
+
+/**
  * One value another app published: `<app>/<stage>` and the name of one of its
  * plain outputs. Declared in `dependsOn`, so the engine can read it before the
  * stage runs and `orchestrator doctor` can list who depends on whom.
@@ -242,8 +273,10 @@ export interface AppDefinition {
    * never published and cannot be read.
    */
   dependsOn?: readonly OutputRef[];
-  /** Build the stage's resources. The returned object is the stage's outputs: names and addresses, never secrets. */
-  run(ctx: RunContext): Promise<Outputs | void> | Outputs | void;
+  /** Build the stage's resources. The returned object is the stage's outputs: names and addresses, never secrets. An app has this or `terraform`. */
+  run?(ctx: RunContext): Promise<Outputs | void> | Outputs | void;
+  /** The stage's Terraform folder and what it is run with. Its outputs that are not sensitive are the stage's outputs. */
+  terraform?(ctx: RunContext): TerraformStage;
 }
 
 const NAME = /^[a-z][a-z0-9-]{0,39}$/;
@@ -261,8 +294,10 @@ export function app(def: AppDefinition): AppDefinition {
       throw new Error(
         `orchestrator.app: stage \`${s}\` must be lowercase letters, digits and dashes`,
       );
-  if (typeof def.run !== "function")
-    throw new Error("orchestrator.app: run(ctx) is required");
+  if ((typeof def.run === "function") === (typeof def.terraform === "function"))
+    throw new Error(
+      "orchestrator.app: an app is built by run(ctx) or by terraform(ctx): declare one of them",
+    );
   if (def.static !== undefined) {
     const st = def.static;
     if (
@@ -373,7 +408,63 @@ export function app(def: AppDefinition): AppDefinition {
       );
   }
   if (def.preview) validatePreview(def);
+  if (def.terraform) assertStatesApart(def);
   return def;
+}
+
+/** A stage's `terraform`, read without any stored value: each secret and output is its own name. */
+export function describeTerraform(
+  def: AppDefinition,
+  stage: string,
+): TerraformStage | undefined {
+  return def.terraform?.({
+    app: def.name,
+    stage,
+    protect: stageProtects(def, stage),
+    preview: isPreviewStage(def, stage),
+    conventions: DEFAULT_CONVENTIONS,
+    secret: (name) => name,
+    optionalSecret: (name) => name,
+    output: (producer, producerStage, key) =>
+      outputKey({ app: producer, stage: producerStage, key }),
+  });
+}
+
+/** What of a stage's `terraform` decides which state it opens. */
+function stateOf(t: TerraformStage): string {
+  return JSON.stringify([
+    t.dir.split("/").filter((p) => p !== "" && p !== "."),
+    t.workspace ?? "",
+    [...(t.backendConfig ?? [])].sort(),
+    Object.entries(t.env ?? {})
+      .filter(([k]) => k.startsWith("TF_") && !k.startsWith("TF_VAR_"))
+      .sort(([a], [b]) => (a < b ? -1 : 1)),
+  ]);
+}
+
+/** Two stages over one state would each plan to undo the other, production's resources included. */
+function assertStatesApart(def: AppDefinition): void {
+  const seen = new Map<string, string>();
+  const previews = def.preview
+    ? [previewStageName(def, 1), previewStageName(def, 2)]
+    : [];
+  for (const stage of [...Object.keys(def.stages), ...previews]) {
+    const t = describeTerraform(def, stage)!;
+    if (typeof t?.dir !== "string" || !t.dir)
+      throw new Error(
+        `orchestrator.app: terraform(ctx) must return the stage's folder, \`{ dir: "infra" }\` (stage \`${stage}\`)`,
+      );
+    if (t.env?.TF_WORKSPACE !== undefined)
+      throw new Error(
+        "orchestrator.app: terraform(ctx) names the workspace with `workspace`, not with TF_WORKSPACE",
+      );
+    const same = seen.get(stateOf(t));
+    if (same)
+      throw new Error(
+        `orchestrator.app: the stages \`${same}\` and \`${stage}\` would open the same Terraform state (${t.dir}): give each its own folder, \`backendConfig\` or \`workspace\` (\`workspace: ctx.stage\`)`,
+      );
+    seen.set(stateOf(t), stage);
+  }
 }
 
 const NUMBER = "{number}";

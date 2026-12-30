@@ -1,5 +1,6 @@
 import { assertStateAccount, tokenAccounts } from "./state.js";
-import { listStages, type StateLister } from "./state-list.js";
+import type { StateObjects } from "../providers/state/objects.js";
+import { listStages } from "./state-list.js";
 
 /**
  * `orchestrator infra token-check`: is the state token the one this repository's
@@ -48,8 +49,8 @@ export interface TokenCheckInput {
   /** `ORCHESTRATOR_STATE_ACCOUNT`: the account the runner says its token belongs to. */
   runner: string | undefined;
   token: string;
-  /** Opens the lister for the decided account (the CLI binds the Cloudflare one over the token). */
-  lister: (account: string) => StateLister;
+  /** The state's objects in the decided account. */
+  objects: (account: string) => Pick<StateObjects, "list">;
   fetch?: typeof fetch;
 }
 
@@ -117,7 +118,7 @@ export async function tokenCheck(
   }
 
   try {
-    const stages = await listStages(i.lister(account), i.app);
+    const stages = await listStages(i.objects(account), i.app);
     checks.push({
       name: "bucket",
       state: "ok",

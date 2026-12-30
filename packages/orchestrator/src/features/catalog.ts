@@ -9,8 +9,8 @@
  * (`ghcr.io/<owner>/features/<name>[:tag]`: the owner is the HQ that published it), or, where an
  * open standard names the same thing, by the standard's id (`docker-in-docker`, which the engine's
  * `inner-docker` is). `sshd` is a standard Feature the base image has no need of (it carries sshd): it is
- * accepted and installs nothing. Any other Feature is refused: the engine does not install what it
- * does not ship.
+ * accepted and installs nothing. Any other Feature is not the engine's: it goes into the image
+ * `hq devcontainer build` makes (devcontainer/build.ts).
  */
 
 /** The engine switches a Feature turns on (the resolved manifest's `features`): what the entrypoint and the host read. */
@@ -80,31 +80,31 @@ export function resolveFeatureId(id: string): FeatureName | "sshd" | undefined {
   return m && isFeatureName(m[1]!) ? m[1] : undefined;
 }
 
-function featureRefusal(id: string): string {
-  return `\`features\`: \`${id}\` is refused: it is not a Feature the engine ships (the engine installs its own scripts, so a Feature is one of \`<registry>/<owner>/features/<name>\` with <name> one of ${FEATURE_NAMES.join(", ")}; the standard \`docker-in-docker\` is \`inner-docker\`, and \`sshd\` is the base image's own)`;
-}
-
 /**
  * The Features of a `devcontainer.json`'s `features` value, resolved: the ones the engine ships, each
- * once, with their options; and every reason the value is refused.
+ * once, with their options; the ids of any others, which `hq devcontainer build` installs; and every reason the
+ * value is refused.
  */
 export function parseFeatures(raw: unknown): {
   features: FeatureRequest[];
+  others: string[];
   errors: string[];
 } {
   const errors: string[] = [];
+  const others: string[] = [];
   const features: FeatureRequest[] = [];
-  if (raw === undefined) return { features, errors };
+  if (raw === undefined) return { features, others, errors };
   if (typeof raw !== "object" || raw === null || Array.isArray(raw))
     return {
       features,
+      others,
       errors: ["`features` must be an object keyed by feature id"],
     };
   const seen = new Map<string, string>();
   for (const [id, value] of Object.entries(raw)) {
     const name = resolveFeatureId(id);
     if (name === undefined) {
-      errors.push(featureRefusal(id));
+      others.push(id);
       continue;
     }
     if (name === "sshd") continue;
@@ -135,7 +135,7 @@ export function parseFeatures(raw: unknown): {
       options: value as Record<string, string | boolean>,
     });
   }
-  return { features, errors };
+  return { features, others, errors };
 }
 
 /** The engine switches a set of Features turns on. */

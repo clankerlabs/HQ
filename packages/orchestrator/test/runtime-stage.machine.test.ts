@@ -116,7 +116,6 @@ function fakeStack(
       return { steps: [] };
     },
     outputs: async () => ({}),
-    hostConfig: async () => undefined,
     export: async () => {
       calls.push("export");
       return { resources: held };

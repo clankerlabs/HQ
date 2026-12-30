@@ -2,9 +2,8 @@ import type { AppDefinition, SecretGenerator } from "../index.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { encodeSecretName, decodeSecretName } from "./names.js";
-import { wrapValue } from "./secrets.js";
-import { recordStoredOrWarn } from "./secret-meta.js";
+import { decodeSecretName } from "./names.js";
+import { storedSecret } from "./secrets.js";
 import type { RepoInfra } from "./repo.js";
 
 /**
@@ -249,7 +248,7 @@ export interface EnsureResult {
 /**
  * Store what the schema declares and the stage lacks: a value from the values
  * file, else a generated one (`x-generate`). Names already held are left alone
- * (a re-run never rotates a key). Values go to the store on stdin only.
+ * (a re-run never rotates a key). All of them are one write.
  */
 export async function ensureSecrets(
   infra: RepoInfra,
@@ -258,11 +257,7 @@ export async function ensureSecrets(
     values?: Record<string, string>;
     allStages?: boolean;
     /** What the record of each write is made from (infra/secret-meta.ts). */
-    record?: {
-      env: NodeJS.ProcessEnv;
-      now: Date;
-      warn: (line: string) => void;
-    };
+    record: { env: NodeJS.ProcessEnv; now: Date };
   },
 ): Promise<EnsureResult> {
   const held = o.allStages
@@ -278,6 +273,7 @@ export async function ensureSecrets(
     skipped: [],
     missing: [],
   };
+  const values: Record<string, string> = {};
   for (const s of schema.secrets) {
     if (held.has(s.name)) {
       result.alreadySet.push(s.name);
@@ -295,25 +291,19 @@ export async function ensureSecrets(
       else result.skipped.push(s.name);
       continue;
     }
-    await infra.driver.setSecret(encodeSecretName(s.name), wrapValue(value), {
-      fallback: o.allStages === true,
-    });
-    if (o.record)
-      await recordStoredOrWarn(
-        infra.driver,
-        s.name,
-        {
-          source: "infra secrets ensure",
-          env: o.record.env,
-          now: o.record.now,
-          fallback: o.allStages === true,
-        },
-        o.record.warn,
-      );
+    Object.assign(
+      values,
+      storedSecret(s.name, value, {
+        source: "infra secrets ensure",
+        ...o.record,
+      }),
+    );
     result.set.push({
       name: s.name,
       from: given !== undefined ? "values file" : "generated",
     });
   }
+  if (result.set.length)
+    await infra.driver.setSecrets(values, { fallback: o.allStages === true });
   return result;
 }

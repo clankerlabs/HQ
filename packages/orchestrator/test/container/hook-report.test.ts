@@ -59,7 +59,7 @@ function runHooks(f: {
     "bash",
     [
       "-c",
-      `. '${ENTRYPOINT}'\n${SUDO_SHIM}\nfactory_read_config; CFG_REPO_DIR='${f.repo}'; CFG_ENV_PATH='${f.envFile}'\nFACTORY_HOOKS_REPORT='${f.run}/hooks.tsv'; FACTORY_HOOKS_DIR='${f.run}/hooks'; FACTORY_HOOK_LOG_LINES=3\nrun_hooks '.hooks.provision'`,
+      `. '${ENTRYPOINT}'\n${SUDO_SHIM}\nchown() { :; }\nfactory_read_config; CFG_REPO_DIR='${f.repo}'; CFG_ENV_PATH='${f.envFile}'\nFACTORY_HOOKS_REPORT='${f.run}/hooks.tsv'; FACTORY_HOOKS_DIR='${f.run}/hooks'; FACTORY_HOOK_LOG_LINES=3\nrun_hooks '.hooks.provision'`,
     ],
     {
       env: {

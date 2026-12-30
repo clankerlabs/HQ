@@ -2,15 +2,19 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
-  bundleConfig,
   diffWithPolicy,
-  frameworkEntry,
   loadDefinition,
   openRepoInfra,
   programEnv,
   repoRootOf,
 } from "../../src/infra/repo.js";
-import type { SstRunner } from "../../src/infra/driver.js";
+import { frameworkEntry } from "../../src/infra/workdir.js";
+import {
+  fakeInfra,
+  fakeSecretStore,
+  memorySecrets,
+  previewed,
+} from "../helpers/fake-infra.js";
 import { encodeSecretName } from "../../src/infra/names.js";
 import { sharedMasker } from "../../src/providers/secrets/mask.js";
 
@@ -18,19 +22,6 @@ const CONFIG = path.join(__dirname, "fixtures", "orchestrator.config.ts");
 const ACCOUNT = "1234567890abcdef1234567890abcdef";
 
 describe("a repository's orchestrator.config.ts", () => {
-  it("is bundled with the framework import aliased to the engine's own copy", async () => {
-    const out = path.join(
-      fs.mkdtempSync(path.join(os.tmpdir(), "bundle-")),
-      "c.mjs",
-    );
-    await bundleConfig(CONFIG, out);
-    const text = fs.readFileSync(out, "utf8");
-    expect(text).not.toContain("@clankerlabs/orchestrator");
-    expect(text).toContain("fixture-app");
-    // provider packages are left for the binary to resolve
-    expect(fs.existsSync(frameworkEntry())).toBe(true);
-  });
-
   it("loads its definition (name, stages) without running any stage", async () => {
     const def = await loadDefinition(CONFIG);
     expect(def.name).toBe("fixture-app");
@@ -50,32 +41,30 @@ describe("a repository's orchestrator.config.ts", () => {
 });
 
 describe("openRepoInfra + diffWithPolicy", () => {
-  const calls: { args: readonly string[]; env: NodeJS.ProcessEnv }[] = [];
-  const run: SstRunner = async (args, o) => {
-    calls.push({ args, env: o.env });
-    if (args[0] === "secret" && args[1] === "list")
-      return {
-        code: 0,
-        stderr: "",
-        stdout: `# fixture-app/staging\n${encodeSecretName("accountId")}=${ACCOUNT}\n`,
-      };
-    if (args[0] === "diff")
-      return {
-        code: 0,
-        stderr: "",
-        stdout: JSON.stringify([
-          {
-            op: "delete",
-            type: "cloudflare:index/r2Bucket:R2Bucket",
-            urn: "urn:pulumi:s::a::cloudflare:index/r2Bucket:R2Bucket::b",
-          },
-        ]),
-      };
-    return { code: 0, stdout: "", stderr: "" };
-  };
+  const { io, calls } = fakeSecretStore(
+    { accountId: ACCOUNT },
+    {
+      answer: (c) =>
+        c.args[0] === "preview"
+          ? previewed([
+              {
+                op: "delete",
+                type: "cloudflare:index/r2Bucket:R2Bucket",
+                urn: "urn:pulumi:s::a::cloudflare:index/r2Bucket:R2Bucket::b",
+              },
+            ])
+          : undefined,
+    },
+  );
+  const workdir = fs.mkdtempSync(path.join(os.tmpdir(), "wd-"));
+  const renderedProgram = (stage: string) =>
+    fs.readFileSync(
+      path.join(workdir, "orchestrator", "fixture-app", stage, "index.cjs"),
+      "utf8",
+    );
   const env = {
     REPLICATOR_STATE_TOKEN: "state-token-value",
-    ORCHESTRATOR_WORKDIR: os.tmpdir(),
+    ORCHESTRATOR_WORKDIR: workdir,
   };
 
   it("needs the state token, and a known state account", async () => {
@@ -89,13 +78,13 @@ describe("openRepoInfra + diffWithPolicy", () => {
       config: CONFIG,
       stage: "staging",
       env,
-      run,
+      io,
     });
     const production = await openRepoInfra({
       config: CONFIG,
       stage: "production",
       env,
-      run,
+      io,
     });
     expect(staging.protect).toBe(false);
     expect(production.protect).toBe(true);
@@ -118,14 +107,6 @@ describe("openRepoInfra + diffWithPolicy", () => {
   it("registers every stored secret and the state token with the output masker, as the host path does", async () => {
     const value = "stored-secret-value-0123456789";
     const token = "state-token-for-the-masker-test";
-    const maskRun: SstRunner = async (args) => ({
-      code: 0,
-      stderr: "",
-      stdout:
-        args[0] === "secret" && args[1] === "list"
-          ? `# fixture-app/staging\n${encodeSecretName("apiKey")}=${value}\n`
-          : "",
-    });
     const lines: string[] = [];
     const write = jest
       .spyOn(process.stderr, "write")
@@ -140,7 +121,7 @@ describe("openRepoInfra + diffWithPolicy", () => {
         config: CONFIG,
         stage: "staging",
         env: { ...env, REPLICATOR_STATE_TOKEN: token },
-        run: maskRun,
+        io: fakeSecretStore({ apiKey: value }).io,
       });
       // The token is held from the moment the state is opened ...
       expect(sharedMasker.mask(`bearer ${token}`)).toBe("bearer ***");
@@ -158,19 +139,20 @@ describe("openRepoInfra + diffWithPolicy", () => {
   });
 
   it("hands the program the app-wide fallback, and a stage's own value wins", async () => {
-    const fallbackRun: SstRunner = async (args) => ({
-      code: 0,
-      stderr: "",
-      stdout:
-        args[0] === "secret" && args[1] === "list"
-          ? `# fallback\n${encodeSecretName("sharedKey")}=from-fallback\n${encodeSecretName("accountId")}=fallback-account\n\n# fixture-app/staging\n${encodeSecretName("accountId")}=${ACCOUNT}\n`
-          : "",
+    const { io: shared } = fakeInfra({
+      secrets: memorySecrets({
+        _fallback: {
+          [encodeSecretName("sharedKey")]: "from-fallback",
+          [encodeSecretName("accountId")]: "fallback-account",
+        },
+        staging: { [encodeSecretName("accountId")]: ACCOUNT },
+      }),
     });
     const staging = await openRepoInfra({
       config: CONFIG,
       stage: "staging",
       env,
-      run: fallbackRun,
+      io: shared,
     });
     expect(await staging.secretsEnv()).toEqual({
       sharedKey: "from-fallback",
@@ -185,7 +167,7 @@ describe("openRepoInfra + diffWithPolicy", () => {
         config: CONFIG,
         stage: "staging",
         env: { ...env, ORCHESTRATOR_STATE_ACCOUNT: other },
-        run,
+        io,
       }),
     ).rejects.toThrow(
       new RegExp(`${ACCOUNT}.*${other}|${other}.*${ACCOUNT}`, "s"),
@@ -195,7 +177,7 @@ describe("openRepoInfra + diffWithPolicy", () => {
         config: CONFIG,
         stage: "staging",
         env: { ...env, ORCHESTRATOR_STATE_ACCOUNT: ACCOUNT },
-        run,
+        io,
       }),
     ).resolves.toBeDefined();
   });
@@ -216,14 +198,14 @@ describe("openRepoInfra + diffWithPolicy", () => {
       config: cfg,
       stage: "staging",
       env,
-      run,
+      io,
     });
     expect(await plainInfra.credentialValues()).toEqual([]);
     const strict = await openRepoInfra({
       config: CONFIG,
       stage: "staging",
       env,
-      run,
+      io,
     });
     expect(await strict.credentialValues()).toEqual([ACCOUNT]);
   });
@@ -233,7 +215,7 @@ describe("openRepoInfra + diffWithPolicy", () => {
       config: CONFIG,
       stage: "staging",
       env,
-      run,
+      io,
     });
     const { events, violations } = await diffWithPolicy(staging, {});
     expect(events).toHaveLength(1);
@@ -242,7 +224,7 @@ describe("openRepoInfra + diffWithPolicy", () => {
       config: CONFIG,
       stage: "production",
       env,
-      run,
+      io,
     });
     expect((await diffWithPolicy(prod, {})).violations[0]).toMatchObject({
       rule: "protected-stage",
@@ -254,7 +236,7 @@ describe("openRepoInfra + diffWithPolicy", () => {
       config: CONFIG,
       stage: "staging",
       env,
-      run,
+      io,
     });
     calls.length = 0;
     const { violations } = await diffWithPolicy(staging, {
@@ -274,7 +256,7 @@ describe("openRepoInfra + diffWithPolicy", () => {
       "stage-count",
       "protected-kind",
     ]);
-    const diff = calls.find((c) => c.args[0] === "diff");
+    const diff = calls.find((c) => c.args[0] === "preview");
     expect(JSON.parse(diff?.env.ORCHESTRATOR_POLICY as string)).toEqual({
       allowedRegions: ["hel1"],
       requiredLabels: { team: "" },
@@ -283,43 +265,28 @@ describe("openRepoInfra + diffWithPolicy", () => {
     calls.length = 0;
     await diffWithPolicy(staging, {});
     expect(
-      calls.find((c) => c.args[0] === "diff")?.env.ORCHESTRATOR_POLICY,
+      calls.find((c) => c.args[0] === "preview")?.env.ORCHESTRATOR_POLICY,
     ).toBeUndefined();
   });
 
-  it("keeps the bundle in the work folder, with a node_modules link to the binary's own pinned install", async () => {
-    await openRepoInfra({ config: CONFIG, stage: "staging", env, run });
-    const dir = path.join(
-      os.tmpdir(),
-      "orchestrator",
-      "fixture-app",
-      "staging",
-    );
+  it("bundles the config beside the program, with the framework's own copy in it", async () => {
+    await openRepoInfra({ config: CONFIG, stage: "staging", env, io });
+    const dir = path.join(workdir, "orchestrator", "fixture-app", "staging");
     const input = JSON.parse(
-      fs.readFileSync(path.join(dir, "clanker-input.json"), "utf8"),
+      fs.readFileSync(path.join(dir, "input.json"), "utf8"),
     ) as { configModule: string };
-    expect(input.configModule).toBe(path.join(dir, "repo-config.mjs"));
-    expect(fs.existsSync(input.configModule)).toBe(true);
-    // One copy of the SDK: the binary's, never the engine's newer one.
-    expect(fs.readlinkSync(path.join(dir, "node_modules"))).toBe(
-      path.join(".sst", "platform", "node_modules"),
-    );
+    expect(input.configModule).toBe(path.join(dir, "repo-config.cjs"));
+    const text = fs.readFileSync(input.configModule, "utf8");
+    expect(text).not.toContain("@clankerlabs/orchestrator");
+    expect(text).toContain("fixture-app");
+    expect(fs.existsSync(frameworkEntry())).toBe(true);
   });
 
   it("a protected stage is kept on removal, an unprotected one is not", async () => {
-    const dirOf = async (stage: string) => {
-      await openRepoInfra({ config: CONFIG, stage, env, run });
-      const f = path.join(
-        os.tmpdir(),
-        "orchestrator",
-        "fixture-app",
-        stage,
-        "sst.config.ts",
-      );
-      return fs.readFileSync(f, "utf8");
-    };
-    expect(await dirOf("production")).toContain('removal: "retain-all"');
-    expect(await dirOf("staging")).toContain('removal: "remove"');
+    for (const stage of ["production", "staging"])
+      await openRepoInfra({ config: CONFIG, stage, env, io });
+    expect(renderedProgram("production")).toContain("retainOnDelete");
+    expect(renderedProgram("staging")).not.toContain("retainOnDelete");
   });
 
   describe("preview stages", () => {
@@ -330,48 +297,39 @@ describe("openRepoInfra + diffWithPolicy", () => {
         config: PREVIEW,
         stage: "pr-12",
         env,
-        run,
+        io,
       });
       // not protected: `infra remove` needs no protected-stage confirmation
       expect(preview.protect).toBe(false);
-      const f = path.join(
-        os.tmpdir(),
-        "orchestrator",
-        "fixture-app",
-        "pr-12",
-        "sst.config.ts",
-      );
-      expect(fs.readFileSync(f, "utf8")).toContain('removal: "remove"');
+      expect(renderedProgram("pr-12")).not.toContain("retainOnDelete");
       const production = await openRepoInfra({
         config: PREVIEW,
         stage: "production",
         env,
-        run,
+        io,
       });
       expect(production.protect).toBe(true);
       await expect(
-        openRepoInfra({ config: PREVIEW, stage: "feature-x", env, run }),
+        openRepoInfra({ config: PREVIEW, stage: "feature-x", env, io }),
       ).rejects.toThrow(/no stage `feature-x`/);
       // and a config with no preview declaration does not accept a pr stage
       await expect(
-        openRepoInfra({ config: CONFIG, stage: "pr-12", env, run }),
+        openRepoInfra({ config: CONFIG, stage: "pr-12", env, io }),
       ).rejects.toThrow(/no stage `pr-12`/);
     });
 
     it("removal runs the one remove verb, with nothing protected to confirm", async () => {
-      const seen: (readonly string[])[] = [];
-      const record: SstRunner = async (args) => {
-        seen.push(args);
-        return { code: 0, stdout: "", stderr: "" };
-      };
+      const { io: recorded, calls: seen } = fakeInfra();
       const preview = await openRepoInfra({
         config: PREVIEW,
         stage: "pr-12",
         env,
-        run: record,
+        io: recorded,
       });
       await preview.driver.remove(await programEnv(preview));
-      expect(seen.some((a) => a[0] === "remove")).toBe(true);
+      expect(seen.map((c) => [c.args[0], c.stage])).toEqual([
+        ["destroy", "pr-12"],
+      ]);
     });
   });
 });

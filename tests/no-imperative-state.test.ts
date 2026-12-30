@@ -56,7 +56,6 @@ const CEILING: Record<string, number> = {
   "providers/ingress/index.ts": 1,
   // The tailnet device is a converge-script container beside Traefik, as the two ingress providers above are.
   "providers/ingress/tailnet.ts": 3,
-  "schema/customizations.ts": 1,
 };
 
 function walk(dir: string): string[] {

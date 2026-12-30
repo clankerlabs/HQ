@@ -3,7 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { run, type Io } from "../../src/cli.js";
 import { initRepo } from "../../src/init.js";
-import type { SstRunner } from "../../src/infra/driver.js";
+import { fakeInfra } from "../helpers/fake-infra.js";
 import {
   infraDriftMachine,
   infraPlanMachine,
@@ -161,7 +161,7 @@ describe("the infra drift machine", () => {
   });
 });
 
-/** `infra remove` and `infra diff` through the CLI, with the binary faked: which commands ran is what is read. */
+/** `infra remove` and `infra diff` through the CLI, with the program faked: which commands ran is what is read. */
 const ACCOUNT = "1234567890abcdef1234567890abcdef";
 
 function harness() {
@@ -175,11 +175,7 @@ function harness() {
     profile: "static-site",
   });
   if (!r.ok) throw new Error(r.errors.join("; "));
-  const calls: string[] = [];
-  const runner: SstRunner = async (args) => {
-    calls.push(args.join(" "));
-    return { code: 0, stderr: "", stdout: args[0] === "diff" ? "[]" : "" };
-  };
+  const { io: infra, calls } = fakeInfra();
   const out: string[] = [];
   const err: string[] = [];
   const io: Io = {
@@ -190,7 +186,7 @@ function harness() {
       ORCHESTRATOR_STATE_ACCOUNT: ACCOUNT,
       ORCHESTRATOR_WORKDIR: fs.mkdtempSync(path.join(os.tmpdir(), "wd-")),
     },
-    infraRun: runner,
+    infra,
     fetch: (async () =>
       new Response(JSON.stringify({ success: true, result: {} }), {
         status: 200,
@@ -207,8 +203,8 @@ describe("the infra verbs walk the machines", () => {
   it("`infra remove` reads the state, never the plan of a deploy", async () => {
     const h = harness();
     expect(await h.verb("remove")).toBe(0);
-    expect(h.calls.some((c) => c.startsWith("diff"))).toBe(false);
-    expect(h.calls.some((c) => c.startsWith("deploy"))).toBe(false);
+    expect(h.calls.some((c) => c.args[0] === "preview")).toBe(false);
+    expect(h.calls.some((c) => c.args[0] === "up")).toBe(false);
     expect(h.out.at(-1)).toBe(
       "shop/staging: nothing to remove, its state records no resource",
     );
@@ -217,7 +213,7 @@ describe("the infra verbs walk the machines", () => {
   it("`infra diff` ends at the report: nothing is deployed", async () => {
     const h = harness();
     expect(await h.verb("diff")).toBe(0);
-    expect(h.calls.some((c) => c.startsWith("deploy"))).toBe(false);
+    expect(h.calls.some((c) => c.args[0] === "up")).toBe(false);
     expect(h.out.at(-2)).toBe("shop/staging: 0 step(s), policy ok");
   });
 });

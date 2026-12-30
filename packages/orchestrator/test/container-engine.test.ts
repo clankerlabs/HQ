@@ -21,6 +21,7 @@ import {
   engineArgv,
   engineProbe,
   engineProblems,
+  JOIN_NETWORK,
   parseEngineFacts,
   publishedPorts,
   sysboxRefusal,
@@ -120,7 +121,11 @@ describe("the container engine of the compose runtime", () => {
   it("Podman binds the word `docker` to `podman` for every command a script runs, children included", () => {
     expect(withEngine("docker ps\n", "podman")).toBe(
       `# container engine: podman (the host spec's containerEngine). The scripts speak the Docker CLI, which Podman's is.
-docker() { command podman "$@"; }
+docker() {
+  # Podman publishes a port on no one network, so it has no gateway priority to give.
+  case "\${1:-} \${2:-} \${3:-}" in "network connect --gw-priority") shift 4; set -- network connect "$@" ;; esac
+  command podman "$@"
+}
 export -f docker
 export PODMAN_COMPOSE_WARNING_LOGS=false
 docker ps
@@ -144,6 +149,13 @@ docker ps
         fs.rmSync(bin, { recursive: true, force: true });
       });
     }
+
+    it("a network is joined on Podman without the gateway priority only Docker has", async () => {
+      const out = await withStubPodman(() =>
+        localRunner.run(target("podman"), `${JOIN_NETWORK} "a b" traefik\n`),
+      );
+      expect(out).toContain("podman-called: network connect a b traefik");
+    });
 
     it("a Docker target runs the script as written: no stub is asked", async () => {
       const out = await withStubPodman(() =>

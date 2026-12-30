@@ -86,8 +86,8 @@ const HQ_HEADER: readonly string[] = [
   "# and the rest goes on: `hq status --brief` says what is left and what makes it. What it does not do:",
 ];
 
-const ALONE_HEADER: readonly string[] = [
-  "# Sets a cloud agent's sandbox up for this repository, from .devcontainer/devcontainer.json: rendered by",
+const aloneHeader = (devcontainer: string): readonly string[] => [
+  `# Sets a cloud agent's sandbox up for this repository, from ${devcontainer}: rendered by`,
   "# `hq setup repo --script whole --write`, and again after an edit of that file. Run it as root (a platform's setup script",
   "# does), or with sudo; a second run changes nothing.",
   "#",
@@ -208,7 +208,7 @@ export function renderSetupScript(model: InPlaceModel): string {
 
   add(
     "#!/usr/bin/env bash",
-    ...(model.alone ? ALONE_HEADER : HQ_HEADER),
+    ...(model.alone ? aloneHeader(model.alone) : HQ_HEADER),
     ...model.limits.map((l) => `#   - ${l.replace(/\n/g, " ")}`),
     "",
     "set -euo pipefail",

@@ -18,7 +18,7 @@
 #                 build any subset of them onto slim, so one definition serves both.
 #
 # NOTHING about a particular repo is here: no node_modules, no server_dist, no Procfile, no
-# container.json. An adopter builds `FROM <imageNamespace>/factory-base:3` for its own layer and
+# container.json. An adopter builds `FROM <imageNamespace>/factory-base:4` for its own layer and
 # inherits the ENTRYPOINT; the manifest says the rest.
 #
 # The Debian release is PINNED: the Features' tailscale and docker apt sources
@@ -199,6 +199,8 @@ COPY packages/hq/src /out/opt/hq/src
 COPY packages/hq/package.json /out/opt/hq/package.json
 RUN chmod 755 /out/opt/hq/bin/hq.mjs \
     && ln -s /opt/hq/bin/hq.mjs /out/usr/local/bin/hq
+# `sudo` is this one first: it is what gives a setup command root, and hands every other call to the real one.
+RUN ln -s factory-sudo /out/usr/local/bin/sudo
 
 # The generic entrypoint and the commands it installs on PATH. The three
 # pod commands: factory-pod-front and factory-pod-select run in
@@ -223,6 +225,7 @@ COPY --chmod=0755 images/bin/factory-pod-front       /out/usr/local/bin/factory-
 COPY --chmod=0755 images/bin/factory-pod-select      /out/usr/local/bin/factory-pod-select
 COPY --chmod=0755 images/bin/factory-pod-connections /out/usr/local/bin/factory-pod-connections
 COPY --chmod=0755 images/bin/factory-select          /out/usr/local/bin/factory-select
+COPY --chmod=0755 images/bin/factory-sudo            /out/usr/local/bin/factory-sudo
 COPY --chmod=0755 images/bin/factory-preview-mcp     /out/usr/local/bin/factory-preview-mcp
 # The shell convention for state kept in files (state_read, state_move and
 # the two-phase intents): SOURCED by the pod scripts from this one path.

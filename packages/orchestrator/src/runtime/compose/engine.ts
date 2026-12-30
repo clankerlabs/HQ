@@ -111,7 +111,7 @@ const ENGINES: Record<ContainerEngineId, ContainerEngine> = {
     installHint: "Docker Engine (Linux) or Docker Desktop",
     accessHint: "(the `docker` group), or set `transport.local.runAs: root`",
     composeHint: "no compose plugin (`docker compose`): install it",
-    minVersion: [20, 10],
+    minVersion: [28, 0],
     composeProviders: [],
     sysbox: true,
     prelude: "",
@@ -138,12 +138,23 @@ const ENGINES: Record<ContainerEngineId, ContainerEngine> = {
     composeProviders: ["docker-compose", "podman-compose"],
     sysbox: false,
     prelude: `# container engine: podman (the host spec's containerEngine). The scripts speak the Docker CLI, which Podman's is.
-docker() { command podman "$@"; }
+docker() {
+  # Podman publishes a port on no one network, so it has no gateway priority to give.
+  case "\${1:-} \${2:-} \${3:-}" in "network connect --gw-priority") shift 4; set -- network connect "$@" ;; esac
+  command podman "$@"
+}
 export -f docker
 export PODMAN_COMPOSE_WARNING_LOGS=false
 `,
   },
 };
+
+/**
+ * How Traefik joins one more network. Docker holds a container's published ports on the network that is its gateway, and
+ * a join may make the new network that: for a moment 80 and 443 refuse connections, which fails the certificate the
+ * new name has just asked for. Below the others, the network never is.
+ */
+export const JOIN_NETWORK = "docker network connect --gw-priority -1";
 
 /** The engine a host spec names; Docker when it names none. */
 export function containerEngineOf(spec: {

@@ -1,8 +1,6 @@
 {
   "image": "ghcr.io/acme/hello:factory",
-  "forwardPorts": [
-    3000
-  ],
+  "forwardPorts": [3000],
   "portsAttributes": {
     "3000": {
       "label": "web"
@@ -11,7 +9,8 @@
   "postCreateCommand": "npm ci",
   "customizations": {
     "orchestrator": {
-      "$schema": "https://raw.githubusercontent.com/clankerlabs/HQ/main/schemas/devcontainer-customizations.v1.json"
+      "$schema": "https://raw.githubusercontent.com/clankerlabs/HQ/main/schemas/devcontainer-customizations.v1.json",
+      "image": { "base": "ghcr.io/clankerlabs/factory-base:4" }
     }
   },
   "workspaceFolder": "workspace"

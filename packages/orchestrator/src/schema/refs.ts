@@ -20,6 +20,7 @@ import { z } from "zod";
  * config key, an ESC key and a `FACTORY_SECRETS` JSON key.
  */
 export const SECRET_REF_PATTERN = /^secret:[A-Za-z_][A-Za-z0-9_]*$/;
+export const SECRET_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 export const SecretRef = z
   .string()
   .regex(

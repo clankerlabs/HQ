@@ -203,7 +203,11 @@ export function widenRange(
     : undefined;
 }
 
-const RANGE_FILES = [".devcontainer/devcontainer.json", CONFIG_FILE];
+const RANGE_FILES = [
+  ".devcontainer/devcontainer.json",
+  ".devcontainer.json",
+  CONFIG_FILE,
+];
 
 /** The engine range a file declares, from its text (the same two shapes `orchestrator doctor` reads). */
 export function declaredRange(file: string, text: string): string | undefined {

@@ -49,7 +49,7 @@ export function cloudflareFake(o: {
       return json(200, { result: o.accounts.map((id) => ({ id })) });
     }
     const m =
-      /^\/client\/v4\/accounts\/([0-9a-f]{32})\/r2\/buckets\/sst-state\/objects(?:\/(.+))?$/.exec(
+      /^\/client\/v4\/accounts\/([0-9a-f]{32})\/r2\/buckets\/hq-state\/objects(?:\/(.+))?$/.exec(
         u.pathname,
       );
     if (!m) return json(404, { errors: [{ message: "no route" }] });

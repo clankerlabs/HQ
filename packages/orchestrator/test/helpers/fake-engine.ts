@@ -2,7 +2,7 @@ import * as path from "node:path";
 import type { HostEngineDeps, StackHandle } from "../../src/host/engine.js";
 import { TAILSCALE_PROBE } from "../../src/host/engine.js";
 import { fakeFetch, tailscaleOAuthRoute, type Route } from "./fake-fetch.js";
-import { fakeSecretStore } from "./fake-store.js";
+import { fakeSecretStore } from "./fake-infra.js";
 import type { TailscaleCli } from "../../src/host/tailnet.js";
 import { DEV_HOST_ID, REPO_ROOT, TEST_SECRETS } from "./specs.js";
 
@@ -36,7 +36,7 @@ export function fakeDeps(
     /** The runner is already on the tailnet and the host is a peer: `host up` ends with 22 closed. */
     tailnet?: boolean;
   } = {},
-): HostEngineDeps & { storeCalls: string[][] } {
+): HostEngineDeps & { store: ReturnType<typeof fakeSecretStore> } {
   const outputs = {
     serverIp: "203.0.113.10",
     tunnelId: "tid-1",
@@ -51,7 +51,6 @@ export function fakeDeps(
     up: async () => outputs,
     destroy: async () => ({ steps: [] }),
     outputs: async () => outputs,
-    hostConfig: async () => DEV_HOST_ID,
     export: async () => ({ resources: [] }),
   };
   const ff = fakeFetch([
@@ -93,9 +92,9 @@ export function fakeDeps(
   ]);
   const store = fakeSecretStore({ ...TEST_SECRETS });
   return {
-    storeCalls: store.calls,
+    store,
     env: { REPLICATOR_STATE_TOKEN: "state-x" },
-    infraRun: store.run,
+    infra: store.io,
     fetch: ff.fetch,
     ssh: {
       run: async (_t, script) =>

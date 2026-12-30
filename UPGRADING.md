@@ -27,6 +27,13 @@ the engine, the image sources, the actions) are the ones a release changes. Keep
 `.devcontainer/`, `orchestrator.config.ts`) out of the orchestrator's directories so a merge never
 has to touch them.
 
+## 4.0.2: the logo beside the name, and yours in its place
+
+The app shows a logo on the sign-in screen and in the top bar, before its name. With the `hq` look it is now a black and
+white mark. To show your own, replace one picture in a brand pack of yours
+([Brand packs](apps/client/brands/README.md#only-the-logo)), then build your images again. If you replaced the pictures inside
+`apps/client/brands/hq` itself, keep yours when you merge this release, or move them to a pack of your own.
+
 ## 4.0.1: a pod behind its own proxy keeps its agents after a sync
 
 Only a pod with `egress.proxy` turned on is affected, since 3.3.0. After a `sync`, or a `provision` that added or removed a

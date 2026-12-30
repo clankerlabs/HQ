@@ -63,6 +63,29 @@ test('a sign-in that ends while the tab is away is learned on coming back, and w
   await ada.context.close();
 });
 
+test('the pack\'s logo stands before the name on the sign-in screen and in the top bar', async () => {
+  const seen = async (page: Page) => {
+    const logo = page.locator(id('logo'));
+    await logo.waitFor();
+    assert.equal(await logo.getAttribute('src'), '/icon.png');
+    assert.ok(await logo.evaluate((img: HTMLImageElement) => img.decode().then(() => img.naturalWidth > 0)), 'the picture loads');
+    const [mark, name] = await Promise.all([logo.boundingBox(), page.locator(id('wordmark')).boundingBox()]);
+    assert.ok(mark && name);
+    return { mark, name };
+  };
+  const guest = await browser.newContext({ viewport: WIDE });
+  const login = await guest.newPage();
+  await login.goto(`${h.appUrl}/login`);
+  const first = await seen(login);
+  assert.ok(first.mark.y + first.mark.height <= first.name.y, 'above the name');
+  await guest.close();
+  const ada = await signIn('ada');
+  await ada.page.goto(at('alpha'));
+  const bar = await seen(ada.page);
+  assert.ok(bar.mark.x + bar.mark.width <= bar.name.x, 'before the name');
+  await ada.context.close();
+});
+
 test('signing out with no network says so and stays; with it, the sign-in screen', async () => {
   const ada = await signIn('ada');
   await ada.page.goto(`${h.appUrl}/you`);

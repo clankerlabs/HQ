@@ -17,6 +17,7 @@ import { LoaderCircle } from 'lucide-react';
 import { Button } from '@clankerlabs/common/ui';
 import { APP_NAME, LOGIN } from '@/copy.ts';
 import { useApp, safeNext } from './AppContext.tsx';
+import { Logo } from './Logo.tsx';
 
 // GitHub's mark (lucide carries no brand icons).
 function GithubMark() {
@@ -69,7 +70,7 @@ export function Login() {
       
       <div className="relative flex w-full max-w-sm flex-col gap-6">
         <div className="flex flex-col items-center gap-3 text-center">
-          <img src="/icon.png" alt="" className="size-16 rounded-(--radius-panel) border border-border" />
+          <Logo className="size-16 rounded-(--radius-panel)" />
           <h1 className="font-brand text-3xl tracking-wider" data-testid="wordmark">{APP_NAME}</h1>
           <p className="eyebrow text-primary">{LOGIN.eyebrow}</p>
         </div>

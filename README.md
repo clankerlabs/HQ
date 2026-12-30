@@ -244,7 +244,7 @@ Every feature, by what you use it for.
   ([docs/board.md](docs/board.md)).
 - **Open to other tools.** An app can post through a secret address, an agent can use a board over MCP, and you can build a
   page of your own for one ([docs/board.md](docs/board.md#apps-that-post)).
-- **Your name on it.** Give the app your team's name, icon and colours ([docs/app.md](docs/app.md#how-it-looks)).
+- **Your name on it.** Give the app your team's name, logo and colours ([docs/app.md](docs/app.md#how-it-looks)).
 
 **Environments and releases**
 

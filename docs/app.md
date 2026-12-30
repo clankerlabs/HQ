@@ -87,8 +87,9 @@ A review on a phone shows one column with one line number. Tap a line to comment
 
 A new HQ is plain greys with round corners, and colour is kept for what it means: green is online or added, amber is
 waiting, red is failed or removed. It starts dark; You, **Appearance** switches a browser to light or to what
-the device says. To give the app your team's name, icon and colours, make a brand pack: one folder and one line of
-`replica.json` ([Brand packs](../apps/client/brands/README.md)).
+the device says. To give the app your team's name, logo and colours, make a brand pack: one folder and one line of
+`replica.json` ([Brand packs](../apps/client/brands/README.md)). The logo is one picture there, `icon.png`: the sign-in
+screen, the top bar and the browser tab all show it.
 
 ## Addresses
 

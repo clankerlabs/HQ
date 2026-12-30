@@ -9,6 +9,7 @@ import { cn } from '@clankerlabs/common/ui';
 import { boardPath } from '@/view.ts';
 import { APP_NAME, CHAT, SETTINGS } from '@/copy.ts';
 import { useApp } from '@/app/AppContext.tsx';
+import { Logo } from '@/app/Logo.tsx';
 import { TabBar } from '@/app/Tabs.tsx';
 import { boardAt } from '@/app/hooks.ts';
 import { useChat } from './ChatProvider.tsx';
@@ -35,7 +36,8 @@ export function Sidebar({ full }: { full?: boolean }) {
   return (
     <div className={cn('flex h-full min-h-0 flex-col', full ? 'w-full' : 'w-[320px] shrink-0 border-r bg-sidebar')} data-testid="sidebar">
       <header className="flex min-h-14 shrink-0 items-center gap-3 px-4 pt-[env(safe-area-inset-top)]">
-        <button type="button" onClick={() => navigate(board ? boardPath(board) : '/')} className="flex min-h-11 min-w-11 shrink-0 items-center" data-testid="wordmark-link" aria-label={`${APP_NAME} home`}>
+        <button type="button" onClick={() => navigate(board ? boardPath(board) : '/')} className="flex min-h-11 min-w-11 shrink-0 items-center gap-2.5" data-testid="wordmark-link" aria-label={`${APP_NAME} home`}>
+          <Logo className="size-7 rounded-(--radius-inline)" />
           <span className="font-brand text-xl tracking-wider" data-testid="wordmark">{APP_NAME}</span>
         </button>
         <button type="button" onClick={() => navigate(boardAt(board, { page: 'search' }))} aria-label={CHAT.searchTitle} title={CHAT.searchTitle} data-testid="open-search" className="-mr-3 ml-auto flex size-11 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground">

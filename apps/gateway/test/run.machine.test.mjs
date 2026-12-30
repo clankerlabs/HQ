@@ -67,17 +67,15 @@ test("ask: every pair is decided, and a question that has left `raised` is close
       allow: { to: "answered", effects: ["label-answer"] },
       deny: { to: "denied", effects: ["label-answer"] },
       cancel: { to: "denied", effects: ["label-answer"] },
-      timeout: { to: "expired", effects: ["label-expired"] },
       runner_restart: { to: "orphaned", effects: ["label-expired"] },
     }),
     answered: labelling,
     denied: labelling,
-    expired: labelling,
+    orphaned: labelling,
     unsettled: row(ASK, { labelled: { to: "closed" } }),
     closed,
-    orphaned: closed,
   });
-  assert.equal(n, 7 * 7);
+  assert.equal(n, 6 * 6);
 });
 
 test("login_ask: every pair is decided; allow and deny are never an answer to a sign-in", () => {

@@ -54,7 +54,7 @@ pods:
 
 gateway:
   host: one-machine-gateway.tail0000.ts.net
-  imageTag: "v4.0.2"
+  imageTag: "v4.1.0"
   app:
     serve: host
   # A person of `acme` may sign in.

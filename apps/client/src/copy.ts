@@ -100,14 +100,6 @@ const LOGIN = {
   signInAgain: 'Sign in again',
 };
 
-// How a teammate's question treats the owner's connectors (packages/coordinator/src/agent.mjs, `guestEnv`). Antigravity has no
-// switch that leaves out what its owner installed in it.
-const GUEST_USES: Record<string, string> = {
-  claude: ', without your connectors here or in Claude',
-  codex: ', without your connectors here or in ChatGPT',
-  antigravity: ', and can use the plugins you installed in it',
-};
-
 // The board.  Sentences a person reads; functions where a name goes in.
 const CHAT = {
   channels: 'Channels',
@@ -152,10 +144,21 @@ const CHAT = {
   opening: 'Opening',
   emptyChannel: (title: string) => `This is the start of ${title}.`,
   emptyHint: 'Write a message to start. Type @ and an agent’s name to ask it for something.',
-  agentChannelStart: (name: string, owner: string) => `Whatever you write here goes to ${name}, which answers once ${owner} says yes.`,
-  agentChannelHint: 'Each message starts a thread. Reply in the thread to go on with the same subject.',
+  agentChannelStart: (name: string, owner: string) => `What ${owner} asks ${name}. It answers only ${owner}: open a conversation to ask your own agent about it.`,
   composer: (title: string) => `Write in ${title}`,
-  composerAgent: (name: string) => `Ask ${name}`,
+  writeTo: (who: string) => `Write to ${who}`,
+  askMine: 'Ask my agent',
+  draftReply: 'Draft reply',
+  drafting: (name: string) => `${name} is writing your reply…`,
+  draftedBy: (name: string) => `Drafted by ${name}`,
+  draftAsks: (name: string) => `${name} wants your OK first`,
+  draftNone: (name: string) => `No reply came. See what ${name} wrote`,
+  draftUnsent: 'That did not go through.',
+  draftUse: 'Use the draft',
+  draftRead: 'Read the draft',
+  draftGoing: 'Writing…',
+  toReply: 'Back to my reply',
+  undo: 'Undo',
   replyPlaceholder: 'Reply',
   send: 'Send',
   react: 'React',
@@ -195,20 +198,12 @@ const CHAT = {
   asked: 'Asked',
   askSent: 'Answer sent',
   // What became of a question (the agent marks it once it has the answer).
-  askAnswer: { allow: 'Allowed', allow_session: 'Allowed until it finishes', deny: 'Denied', cancel: 'Called off', expired: 'Nobody answered in time' },
+  askAnswer: { allow: 'Allowed', allow_session: 'Allowed until it finishes', deny: 'Denied', cancel: 'Called off', expired: 'Closed without an answer' },
   allow: 'Allow',
   allowSession: 'Allow until it finishes',
   deny: 'Deny',
   waitingFor: (owner: string) => `Waiting for ${owner} to answer.`,
-  // a teammate's question to my agent
-  guestAsks: (who: string, agent: string) => `${who} asks ${agent}`,
-  // What a yes lets the agent use, by coding agent: only what is known of it is promised.
-  guestNote: (agent: string, harness: string | null) => `${agent} reads the code on your computer to answer${GUEST_USES[harness ?? ''] ?? ''}.`,
-  letAnswer: 'Let it answer',
   inCopy: 'In a new copy of the code',
-  notNow: 'Not now',
-  waitingForYes: (owner: string) => `Waiting for ${owner} to say yes`,
-  agentOf: (agent: string, owner: string) => `${owner}’s ${agent}`,
   signInHead: 'Sign-in needed',
   signInHeadFor: (agent: string) => `Sign-in needed: ${agent}`,
   signInState: { sent: 'Signing in…', done: 'Signed in', failed: 'Sign-in failed', cancel: 'Not signed in', expired: 'Sign-in expired' },
@@ -962,6 +957,10 @@ const SETTINGS = {
   notificationsBlocked: 'This browser blocks notifications for the app. Allow them in its site settings.',
   notificationsNone: 'This browser has no notifications.',
   notificationsInstall: 'To hear from your agents here, tap Share, then Add to Home Screen. Open HQ from your Home Screen and turn this on.',
+  quiet: { tomorrow: 'Quiet until tomorrow', monday: 'Quiet until Monday' },
+  quietUntil: (when: string) => `Quiet until ${when}`,
+  quietEnd: 'End now',
+  quietFailed: 'That did not go through. Try again.',
   appearance: 'Appearance',
   appearanceModes: { system: 'System', dark: 'Dark', light: 'Light' },
   statusOff: 'Reconnecting',

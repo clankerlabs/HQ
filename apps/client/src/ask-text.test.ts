@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { askSubject, askWords, guestQuestion, signInWords } from './ask-text.ts';
+import { askSubject, askWords, signInWords } from './ask-text.ts';
 
 const HOW = 'Only ada can answer. Reply to this message with the number of your choice (or `allow`, `always`, `deny`).';
 const asks = (title: string, input: unknown, list = '1. Allow\n2. Reject') =>
@@ -41,9 +41,4 @@ test('signInWords: the page and the code have their own button and field', () =>
   assert.equal(signInWords(paste, { url, field: true }), '**Sign in to Claude**');
   const enter = `**Sign in to Codex**\n\n${url}\n\nOpen the page and enter the code \`AB-12\`. The agent carries on when you approve.\n\n${end}`;
   assert.equal(signInWords(enter, { url, field: false }), '**Sign in to Codex**\n\nOpen the page and enter the code `AB-12`. The agent carries on when you approve.');
-});
-
-test('guestQuestion: what a teammate asked, whole, without the runner\'s words around it', () => {
-  const q = 'where is it?\n\n1. the login\n2. the price list\n\nThanks';
-  assert.equal(guestQuestion(`**kim asks me:** ${q}\n\n1. Let it answer\n2. Not now\n\nOnly ada can answer. Reply to this message with the number of your choice (or \`allow\`, \`deny\`).`), q);
 });

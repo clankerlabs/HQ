@@ -77,7 +77,12 @@ const FLUSH_MS = 1500;
 const PART_CHARS = 9000;
 /** What a run's message says before the answer has a first word. */
 export const WORKING = "_working…_";
-const ASK_TIMEOUT_MS = 30 * 60 * 1000;
+/**
+ * What a question that is open looks like in the pod's list of processes: the host's pod-sleep.sh looks for this name.
+ * A question waits for its owner with no limit of time, so nothing but the owner answers it. It holds none of the
+ * runner's places meanwhile (`leavePlace`), and the pod stays awake (`waitingShown`).
+ */
+const WAITING = "read hq_waits_for_owner";
 // How often the loop says the runner is alive, reads its repositories and tries again the labels the
 // board refused when a run or a question ended.
 const BEAT_MS = 60_000;
@@ -112,22 +117,11 @@ const GO_ON = [
   { optionId: "go-on", kind: "allow_once", name: "Keep going" },
   { optionId: "stop", kind: "reject_once", name: "Stop here" },
 ];
-/**
- * A teammate's question (`isGuest`) waits for the owner's yes under its own run, a day at most, before anything
- * is opened. It holds none of the runner's places meanwhile. There is no "always": each question is asked about.
- */
-const GUEST_WAIT_MS = 24 * 60 * 60 * 1000;
-const LET_IT_ANSWER = [
-  { optionId: "answer", kind: "allow_once", name: "Let it answer" },
-  { optionId: "not-now", kind: "reject_once", name: "Not now" },
-];
-/** What stands between the thread and the teammate in the key of a teammate's session. */
-const GUEST_KEY = "#guest:";
 const CHAIN_STOPPED = `stopped after ${MAX_HOPS} turns in a row between agents: write to me to go on`;
 /** What the board says of a run that was running when its runner died. */
 const INTERRUPTED = "interrupted: the agent restarted";
 const SKIPPED = "Skipped: this message waited too long for the agent (it was away or busy), so it was not run. Send it again to run it.";
-const CLOSED_ASK = "That question is closed: it was answered, it ran out of time, or the agent restarted. Ask again to start over.";
+const CLOSED_ASK = "That question is closed: it was answered, or the agent restarted. Ask again to start over.";
 const CLOSED_RUN = "That run has already ended. Reply with what you want next to start another.";
 const NOT_AN_ANSWER_PERMISSION = "That does not answer this question: reply with the number of one of its choices, or with `allow`, `always` or `deny` where it offers them.";
 const NOT_ONE_CHOICE = "This question has more than one choice of that kind, and they differ in what they allow: reply with the number of the one you mean.";
@@ -282,11 +276,6 @@ export const isAuthRequired = (e) => e?.code === AUTH_REQUIRED || /authenticatio
 //     owner's place, so a session is moved (and `INITIAL_AGENT_MODE` asks the adapter to open in the
 //     right one to begin with).
 //   - the Antigravity CLI `default`: it asks; its other modes accept edits or only plan.
-// `guestMode` is the mode of a teammate's session where that mode edits files without asking: Codex's
-// `read-only` asks its owner before any edit, so a question somebody else wrote changes nothing by itself.
-// `guestEnv` is what leaves out the connectors of the account the agent is signed in with (claude.ai's, and
-// ChatGPT's, which Codex calls apps and has on by default). The Antigravity CLI
-// has no switch for one session: the plugins its owner installed in it stay, and the app says so before the yes.
 // So "the owner answers" means: every question an agent RAISES is answered by its owner in person
 // or not at all. Which actions an agent raises a question for is the agent's rule in that mode.
 //
@@ -299,8 +288,8 @@ export const isAuthRequired = (e) => e?.code === AUTH_REQUIRED || /authenticatio
 //     turns that off, so the entry handed over (with the label) is the one that is configured.
 //   - the Antigravity CLI is a program whose code is not read here; it is handed the same entry.
 const HARNESSES = {
-  claude: { name: "Claude Code", command: "claude-agent-acp", args: [], mode: "default", guestEnv: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" } },
-  codex: { name: "Codex", command: "codex-acp", args: [], mode: "workspace-write", guestMode: "read-only", guestEnv: { CODEX_CONFIG: JSON.stringify({ features: { apps: false } }) }, env: { INITIAL_AGENT_MODE: "workspace-write", DISABLE_MCP_CONFIG_FILTERING: "true" } },
+  claude: { name: "Claude Code", command: "claude-agent-acp", args: [], mode: "default" },
+  codex: { name: "Codex", command: "codex-acp", args: [], mode: "workspace-write", env: { INITIAL_AGENT_MODE: "workspace-write", DISABLE_MCP_CONFIG_FILTERING: "true" } },
   antigravity: { name: "Antigravity", command: "agy", args: ["acp"], mode: "default", env: { AGY_CLI_DISABLE_AUTO_UPDATE: "true" } },
 };
 
@@ -674,17 +663,6 @@ export function addressedTo(m, me) {
   return me.listen === "workspace" || (by.principal === me.principal && !isFrontendProfile(by.profile));
 }
 
-/**
- * Is board message `m` a question from another PERSON to an agent that listens to its owner alone? It would be
- * addressed to the agent were it open to everyone, and is written by someone else in person: another
- * person's agent, a hook and a board frontend (all of them profiles) never are. `agent run` puts it to the
- * owner; `mcp --channel` (a session the owner is in) does not hear it.
- */
-export function isGuest(m, me) {
-  const by = m?.by ?? {};
-  return me.listen !== "workspace" && !by.profile && !!by.principal && by.principal !== me.principal && addressedTo(m, { ...me, listen: "workspace" });
-}
-
 /** Who the board says the agent of `client` is: its actor, its owner's principal, its handle and its own channel. */
 export async function boardSelf(client) {
   const who = await client.board("GET", "/me");
@@ -722,16 +700,13 @@ function workDirOf(cwd, hq) {
 }
 
 export class AgentRunner {
-  constructor({ client, harness = "claude", command, args, cwd = process.cwd(), hq = "", listen = "owner", maxThreads = 2, stateDir, pollWaitMs = 25_000, flushMs = FLUSH_MS, askTimeoutMs = ASK_TIMEOUT_MS, guestWaitMs = GUEST_WAIT_MS, cancelGraceMs = CANCEL_GRACE_MS, beatMs = BEAT_MS, retryMs = 4000, writeRetryMs = 250, authTries = AUTH_TRIES, login, pod = "", podFile, selectCommand = "factory-select", version = "0.0.0", status = null, log = () => {} }) {
+  constructor({ client, harness = "claude", command, args, cwd = process.cwd(), hq = "", listen = "owner", maxThreads = 2, stateDir, pollWaitMs = 25_000, flushMs = FLUSH_MS, cancelGraceMs = CANCEL_GRACE_MS, beatMs = BEAT_MS, retryMs = 4000, writeRetryMs = 250, authTries = AUTH_TRIES, login, pod = "", podFile, selectCommand = "factory-select", version = "0.0.0", status = null, log = () => {} }) {
     this.client = client; // createClient(...) from src/client.mjs
     const h = HARNESSES[harness] ?? HARNESSES.claude;
     this.harness = harness;
     this.agentSpec = { name: h.name, command: command || h.command, args: args ?? h.args };
     // The one mode this agent's sessions are run in (HARNESSES).
     this.requiredMode = h.mode;
-    // The same for a teammate's session.
-    this.guestMode = h.guestMode ?? h.mode;
-    this.guestEnv = h.guestEnv ?? {};
     // What tells the terminal where each thread stands (src/status-osc.mjs): `status({label, app})`
     // answers an emitter, or null when this process has no terminal. Nothing is told without one.
     this.statusFor = status;
@@ -776,6 +751,8 @@ export class AgentRunner {
     };
     this.threads = new Map(); // key -> { queue: [], busy, conn, sessionId, idleTimer }
     this.active = 0;
+    // The runs that have begun and wait for an answer: they hold no place, and are still at work for everyone who looks.
+    this.held = new Set();
     this.placeWanted = []; // turns that gave their place up to wait for a yes, have it, and want a place again
     // What this agent asked and waits on: the asking message's id -> an ask { run, kind, machine,
     // state, done(answer), ... } (src/run.machine.mjs ASK / LOGIN_ASK decide what an answer does).
@@ -793,8 +770,9 @@ export class AgentRunner {
     this.unsettled = new Map();
     this.beatMs = beatMs;
     this.flushMs = flushMs;
-    this.askTimeoutMs = askTimeoutMs;
-    this.guestWaitMs = guestWaitMs;
+    // How many questions wait for an answer, and the program that shows it to the host (`waitingShown`).
+    this.asksOpen = 0;
+    this.waitingChild = null;
     this.cancelGraceMs = cancelGraceMs;
     this.stopped = false;
     this.stateDir = stateDir;
@@ -1147,7 +1125,7 @@ export class AgentRunner {
       if (Date.now() - beat > this.beatMs) {
         beat = Date.now();
         this.settleUnsettled();
-        this.refreshRepos().then(() => this.heartbeat(this.active > 0));
+        this.refreshRepos().then(() => this.heartbeat(this.atWork() > 0));
       }
     }
   }
@@ -1238,11 +1216,7 @@ export class AgentRunner {
     const running = held?.state === "unsettled" ? null : held;
     const answer = inPerson ? answerOf(m) : null;
     // An answer word from someone else, under a question or a run under way, answers nothing and asks nothing.
-    // But the teammate whose question a run is about may stop it: it is their run.
-    if (!inPerson && !by.profile && (waiting || running) && answerOf(m)) {
-      if (answerOf(m) === "cancel" && running?.guest === by.principal) return this.cancel(target, m.author?.handle ?? by.actor);
-      return;
-    }
+    if (!inPerson && !by.profile && (waiting || running) && answerOf(m)) return;
     if (waiting || running) {
       if (answer === "cancel") {
         if (waiting && !this.runs.has(waiting.run)) return this.answerAsk(waiting, target, answer, m);
@@ -1253,8 +1227,8 @@ export class AgentRunner {
       // whatever it says, it never starts a run. One under a run may be a message for it, below.
       if (waiting) return;
     } else if (target && answer) {
-      // An answer to something this runner no longer holds: a question that was answered, ran out
-      // of time or died with the last runner. Or one whose post has not answered yet.
+      // An answer to something this runner no longer holds: a question that was answered
+      // or died with the last runner. Or one whose post has not answered yet.
       return this.late(m, target, answer, ev);
     }
     return this.consider(m, ev);
@@ -1265,9 +1239,7 @@ export class AgentRunner {
   // Who may ask is `addressedTo`'s rule. (A permission answer is stricter still: the owner in person only, `handle`.)
   consider(m) {
     const me = { actor: this.actor, principal: this.principal, handle: this.boardHandle, home: this.home, listen: this.listen };
-    if (addressedTo(m, me)) return this.enqueue({ message: m, guest: null });
-    // A teammate's question: the owner is asked first (`turn`).
-    if (isGuest(m, me)) return this.enqueue({ message: m, guest: m.by.principal });
+    if (addressedTo(m, me)) return this.enqueue({ message: m });
   }
 
   // The owner said an answer word to a message that is neither a question being waited on nor a
@@ -1384,9 +1356,10 @@ export class AgentRunner {
   /**
    * Asks the owner something under a run: one reply carrying the label `ask`, and the wait for
    * their answer (a reply to it; `handle` above decides whose counts). `options` are the choices
-   * the answer picks from. `answer` is { said, option }, or null when nobody answered in time.
+   * the answer picks from. `answer` is { said, option }, or null when the runner ended first: a question
+   * has no limit of time.
    */
-  async ask(runId, kind, text, timeoutMs, labels = {}, options = []) {
+  async ask(runId, text, options) {
     // While this post has not answered, a reply to the question it makes cannot be told from one to a dead question.
     this.asksPosting += 1;
     let counted = true;
@@ -1397,10 +1370,9 @@ export class AgentRunner {
     let id;
     let entry;
     try {
-      const posted = await this.post({ re: runId, text: clip(text, PART_CHARS), labels: { ask: kind, ...labels }, id: this.key("ask", runId, ++this.askSeq) });
+      const posted = await this.post({ re: runId, text: clip(text, PART_CHARS), labels: { ask: "permission" }, id: this.key("ask", runId, ++this.askSeq) });
       id = posted.message.id;
       const answer = new Promise((resolve) => {
-        let timeout;
         entry = {
           run: runId,
           kind: "permission",
@@ -1408,15 +1380,12 @@ export class AgentRunner {
           state: "raised",
           options, // the agent's own choices, as the card numbers them
           apply: (a, effects, option) => {
-            clearTimeout(timeout);
             this.waiting.delete(id);
             // What was said, as the word the board keeps (allow, allow_session, deny, cancel) and the
-            // choice it names; null: no one answered.
-            resolve(a === "timeout" || a === "runner_restart" ? null : { said: a, option: option ?? null });
+            // choice it names; null: the runner ended.
+            resolve(a === "runner_restart" ? null : { said: a, option: option ?? null });
           },
         };
-        timeout = setTimeout(() => this.resolveAsk(entry, "timeout"), timeoutMs);
-        timeout.unref?.();
       });
       this.trackAsk(id, entry);
       uncount();
@@ -1424,9 +1393,34 @@ export class AgentRunner {
       // answer any more, and the request behind it is answered now (ACP: `cancelled`, as for every question of a cancelled turn).
       const run = this.runs.get(runId);
       if (run?.cancelled || run?.aborted) this.resolveAsk(entry, "cancel");
-      return { id, entry, answer: await answer };
+      this.waitingShown(1);
+      try {
+        return { id, entry, answer: await answer };
+      } finally {
+        this.waitingShown(-1);
+      }
     } finally {
       uncount();
+    }
+  }
+
+  /**
+   * Shows the host that a question is open, so that a pod that sleeps when idle does not end the run that waits: a
+   * shell that reads from this process and is never written to, for as long as at least one question is open. It ends
+   * with this process, however that ends, because what it reads from is then closed.
+   */
+  waitingShown(change) {
+    this.asksOpen += change;
+    if (this.asksOpen > 0 && !this.waitingChild) {
+      const child = spawn("sh", ["-c", WAITING], { stdio: ["pipe", "ignore", "ignore"] });
+      child.on("error", (e) => this.log(`could not show the host that a question waits (${e.message}): a pod that sleeps when idle may stop before it is answered`));
+      child.stdin.on("error", () => {});
+      child.unref();
+      child.stdin.unref?.();
+      this.waitingChild = child;
+    } else if (this.asksOpen === 0 && this.waitingChild) {
+      this.waitingChild.stdin.end();
+      this.waitingChild = null;
     }
   }
 
@@ -1469,11 +1463,9 @@ export class AgentRunner {
     return 1 + hops(last);
   }
 
-  // One session per thread of the board: a reply continues the conversation its thread is. A teammate who asks
-  // in it has a session of their own: what the owner said to theirs is not in it, and neither waits for the other.
+  // One session per thread of the board: a reply continues the conversation its thread is.
   threadKey(d) {
-    const thread = `${d.message.channel}:${d.message.re ?? d.message.id}`;
-    return d.guest ? `${thread}${GUEST_KEY}${d.guest}` : thread;
+    return `${d.message.channel}:${d.message.re ?? d.message.id}`;
   }
 
   /** Queues a message for its thread's turn. The promise ends when the message has been handled. */
@@ -1496,18 +1488,36 @@ export class AgentRunner {
    * A yes waits for a place again. -> whether it was a yes.
    */
   async withoutPlace(d, answer) {
+    this.leavePlace(d);
+    if (!(await answer)) return false;
+    await this.takePlace(d);
+    return true;
+  }
+
+  /** How many runs have begun and are not over, in a place or waiting for an answer. */
+  atWork() {
+    return this.active + this.held.size;
+  }
+
+  leavePlace(d) {
     d.placed = false;
     this.active--;
     d.resolve();
-    this.heartbeat(this.active > 0);
+    this.heartbeat(this.atWork() > 0);
     this.pump();
-    if (!(await answer)) return false;
+  }
+
+  async takePlace(d) {
     await new Promise((go) => {
       this.placeWanted.push(go);
       this.pump();
     });
-    d.placed = true;
-    return true;
+    this.held.delete(d);
+    // The turn ended while it waited for the place: nobody is left to give it back.
+    if (d.over) {
+      this.active--;
+      this.pump();
+    } else d.placed = true;
   }
 
   pump() {
@@ -1533,10 +1543,12 @@ export class AgentRunner {
       turn.finally(() => {
         this.turns.delete(turn);
         t.busy = false;
+        d.over = true;
+        this.held.delete(d);
         if (d.placed) this.active--;
         // A run may have committed, pushed or edited: say where things stand.
         // (the run's own end already did, unless it never got that far)
-        this.refreshRepos().then(() => this.heartbeat(this.active > 0));
+        this.refreshRepos().then(() => this.heartbeat(this.atWork() > 0));
         this.pump();
       });
     }
@@ -1568,7 +1580,7 @@ export class AgentRunner {
       });
     });
     await this.refreshRepos(true);
-    await this.heartbeat(this.active > 0);
+    await this.heartbeat(this.atWork() > 0);
     const detail = out.text ? `\n\n\`\`\`\n${redactLine(out.text)}\n\`\`\`` : "";
     if (out.code !== 0) {
       this.log(`switch to ${m.slug} failed (exit ${out.code})`);
@@ -1630,12 +1642,10 @@ export class AgentRunner {
       return;
     }
     const wrote = Date.parse(m.createdAt ?? "");
-    // (A teammate's question is put to the owner anyway, who sees what it says: it may be as old as it may wait.)
-    const stale = d.guest ? this.guestWaitMs : STALE_DISPATCH_MS;
-    if (Number.isFinite(wrote) && Date.now() - wrote > stale) {
+    if (Number.isFinite(wrote) && Date.now() - wrote > STALE_DISPATCH_MS) {
       // Too old to be answered the way it was asked (the agent was away or busy): say so, so the
       // person who wrote it is not left waiting on silence.
-      this.log(`skipping a message older than ${Math.round(stale / 60000)} min (${m.id})`);
+      this.log(`skipping a message older than ${Math.round(STALE_DISPATCH_MS / 60000)} min (${m.id})`);
       await this.post({ re: m.id, text: SKIPPED, labels: { run: "failed", "run.reason": "skipped", "run.of": m.id }, id: startKey });
       return;
     }
@@ -1670,7 +1680,7 @@ export class AgentRunner {
     // `/select [name]`: which dev container the pod's public name shows,
     // switched through the pod's own factory-select. The runner answers it.
     const select = /^\/select(?:\s+(\S+))?\s*$/i.exec(asked);
-    if (select && !d.guest) {
+    if (select) {
       const r = await this.select(byOwner, select[1]);
       await settle(r.ok ? "done" : "failed", r.text);
       return;
@@ -1682,14 +1692,8 @@ export class AgentRunner {
     // The workspace's feed is read by everyone in it, and a board's channel may be closed to
     // some of them: the feed says only what kind of place a run happened in.
     const where = m.channel === this.home ? "a direct message" : "a board thread";
-    // (A teammate's question nobody said yes to is no work: the feed never hears of it.)
-    let begun = false;
-    const begin = () => {
-      begun = true;
-      this.activity({ kind: "run.started", run: runId, where, conversation: null, asked_by: asker });
-      this.heartbeat(true);
-    };
-    if (!d.guest) begin();
+    this.activity({ kind: "run.started", run: runId, where, conversation: null, asked_by: asker });
+    this.heartbeat(true);
     let text = "";
     let doing = "";
     // The answer on the board: the run's own message, and one more reply per further part of
@@ -1729,7 +1733,7 @@ export class AgentRunner {
     };
     const timer = setInterval(() => flush(), this.flushMs);
     let wake;
-    const run = { id: runId, state: "queued", conn: null, sessionId: null, cancelled: false, aborted: null, abort: null, guest: d.guest, asks: 0, card: null, wake: () => wake(), wakeP: new Promise((r) => (wake = r)) };
+    const run = { id: runId, state: "queued", conn: null, sessionId: null, cancelled: false, aborted: null, abort: null, asks: 0, card: null, wake: () => wake(), wakeP: new Promise((r) => (wake = r)) };
     // Where this thread stands, for the terminal the runner is in: told after every move.
     const thread = String(m.re ?? m.id);
     run.tell = () => this.tell(thread, run);
@@ -1824,9 +1828,9 @@ export class AgentRunner {
             // The session's mode was read where the connection hears it (open). The turn ends the
             // moment the session leaves the mode it is run in: what it did since may not have been asked.
             // Once the prompt is answered the turn is over: the next one moves the session back.
-            if (t.mode && t.mode.id !== this.modeFor(key) && !run.aborted && !ctx.answered) {
+            if (t.mode && t.mode.id !== this.requiredMode && !run.aborted && !ctx.answered) {
               this.log(`${key}: the agent switched to mode ${t.mode.id}; ending the turn`);
-              abort(`the agent switched to mode "${t.mode.id}"; only "${this.modeFor(key)}" is run, because in any other mode its questions may never reach its owner`);
+              abort(`the agent switched to mode "${t.mode.id}"; only "${this.requiredMode}" is run, because in any other mode its questions may never reach its owner`);
             }
             break;
           case "usage_update":
@@ -1869,6 +1873,10 @@ export class AgentRunner {
         if (run.asks === 0 && !step("ask_raised").ok) return refuse();
         run.asks += 1;
         run.tell();
+        if (run.asks === 1 && d.placed) {
+          this.held.add(d);
+          this.leavePlace(d);
+        }
         const tc = params.toolCall ?? {};
         const detail = tc.rawInput ? `\n\n\`\`\`json\n${cardBlock(redactText(JSON.stringify(tc.rawInput, null, 2)), 3000).replaceAll("```", "'''")}\n\`\`\`` : "";
         const list = choices.map((o) => `${o.n}. ${o.name}`).join("\n");
@@ -1877,7 +1885,7 @@ export class AgentRunner {
         let asking = null;
         try {
           await flush();
-          asking = await this.ask(runId, "permission", `**Permission needed:** ${redactLine(toolTitle(tc))}${detail}\n\n${list}\n\nOnly ${owner} can answer. ${how}`, this.askTimeoutMs, {}, params.options);
+          asking = await this.ask(runId, `**Permission needed:** ${redactLine(toolTitle(tc))}${detail}\n\n${list}\n\nOnly ${owner} can answer. ${how}`, params.options);
         } catch (e) {
           this.log(`${key}: could not ask for permission (${e.message}); the answer is no`);
         } finally {
@@ -1887,10 +1895,19 @@ export class AgentRunner {
         }
         const answer = asking?.answer ?? null;
         if (asking) await this.closeAsk(asking);
+        // The last open question is answered: the turn goes on, in a place of its own again.
+        if (run.asks === 0 && !d.placed && !run.cancelled && !run.aborted) {
+          await (d.placing ??= this.takePlace(d).finally(() => (d.placing = null)));
+          // It asked something else while it waited for the place.
+          if (run.asks > 0 && d.placed) {
+            this.held.add(d);
+            this.leavePlace(d);
+          }
+        }
         // Stopped, or ended by the runner, while the question was open.
         if (run.cancelled || run.aborted) return cancelled();
         if (answer?.option) return { outcome: "selected", optionId: answer.option.optionId };
-        // The owner said no, nobody answered in time, or the question could not be asked.
+        // The owner said no, or the question could not be asked.
         return refuse();
       },
     };
@@ -1971,7 +1988,7 @@ export class AgentRunner {
         error: error === undefined || error === null ? error : redactLine(error),
       };
       const tell = async () => {
-        if (begun) await this.activity(report);
+        await this.activity(report);
       };
       if (landed) await tell();
       else
@@ -1983,56 +2000,24 @@ export class AgentRunner {
             await tell();
           },
         });
-      this.heartbeat(this.active > 1);
+      this.heartbeat(this.atWork() > 1);
     };
     // Agents have been starting each other for a while: whether to go on is the owner's to say, before anything
-    // is opened. Yes starts the count over; no, a stop and no answer end the run, and it says why.
+    // is opened. Yes starts the count over; no and a stop end the run, and it says why.
     const mayGoOn = async () => {
       if (hops <= MAX_HOPS) return true;
       this.log(`${key}: ${MAX_HOPS} turns in a row between agents; asking ${owner} whether to go on`);
       const list = optionList(GO_ON).map((o) => `${o.n}. ${o.name}`).join("\n");
-      const asking = await this.ask(runId, "permission", `**Keep going?** ${MAX_HOPS} turns in a row were started by agents, with no message from a person. The next is what ${cardText(asker, 100)} just asked me.\n\n${list}\n\nOnly ${owner} can answer. Reply to this message with the number of your choice (or \`allow\`, \`deny\`).`, this.askTimeoutMs, {}, GO_ON);
-      await this.closeAsk(asking);
-      if (asking.answer?.option?.optionId !== "go-on") return false;
+      const answered = this.ask(runId, `**Keep going?** ${MAX_HOPS} turns in a row were started by agents, with no message from a person. The next is what ${cardText(asker, 100)} just asked me.\n\n${list}\n\nOnly ${owner} can answer. Reply to this message with the number of your choice (or \`allow\`, \`deny\`).`, GO_ON).then(async (asking) => {
+        await this.closeAsk(asking);
+        return asking.answer?.option?.optionId === "go-on";
+      });
+      if (!(await this.withoutPlace(d, answered))) return false;
       await this.wrote(`start the count of run ${runId} over`, () => this.labelled(runId, { "run.hops": "0" }));
       return true;
     };
-    // A teammate asks: the owner says yes or no to this one question before anything is opened. -> null for a
-    // yes, else how the run ends.
-    const refusedByOwner = async () => {
-      if (!d.guest) return null;
-      this.log(`${key}: ${asker} asks; waiting for ${owner} to say yes`);
-      const list = optionList(LET_IT_ANSWER).map((o) => `${o.n}. ${o.name}`).join("\n");
-      let said = null;
-      run.asks += 1;
-      run.tell();
-      const yes = await this.withoutPlace(
-        d,
-        this.ask(
-          runId,
-          "permission",
-          `**${cardText(asker, 100)} asks me:** ${clip(redactText(asked), 2000)}\n\n${list}\n\nOnly ${owner} can answer. Reply to this message with the number of your choice (or \`allow\`, \`deny\`).`,
-          this.guestWaitMs,
-          { "ask.from": m.by.actor },
-          LET_IT_ANSWER,
-        ).then(async (asking) => {
-          await this.closeAsk(asking);
-          said = asking.answer;
-          return said?.option?.optionId === "answer";
-        }),
-      ).finally(() => {
-        run.asks -= 1;
-        run.tell();
-      });
-      if (yes) begin();
-      if (yes || run.cancelled) return yes ? null : "";
-      if (this.stopped) return INTERRUPTED;
-      return said ? `${owner} said not now` : `${owner} did not answer in time`;
-    };
     try {
       clearTimeout(t.idleTimer);
-      const no = await refusedByOwner();
-      if (no !== null) return await end("cancelled", no || undefined);
       if (!(await mayGoOn())) return await end("cancelled", run.cancelled ? undefined : CHAIN_STOPPED);
       for (let attempt = 0; ; attempt++) {
         try {
@@ -2040,7 +2025,7 @@ export class AgentRunner {
           // sign-in: a prompt is never sent for a run that is ending.
           if (run.state === "ending") return await end(run.aborted ? "failed" : "cancelled", run.aborted ?? undefined);
           if (!t.place) {
-            t.place = d.guest ? this.ownPlace() : await this.placeOf(m, () => (doing = "Making a copy of the code"));
+            t.place = await this.placeOf(m, () => (doing = "Making a copy of the code"));
             doing = "";
             if (t.place.copy) reposBefore = await this.reposOf(t.place);
             if (run.state === "ending") return await end(run.aborted ? "failed" : "cancelled", run.aborted ?? undefined);
@@ -2055,10 +2040,10 @@ export class AgentRunner {
           run.conn = t.conn;
           run.sessionId = t.sessionId;
           const files = await this.filesFor(m, asker, t.caps);
-          const prompt = await this.promptFor(m, asked, asker, fresh, files.lines, !!d.guest, t.place);
+          const prompt = await this.promptFor(m, asked, asker, fresh, files.lines, t.place);
           // The mode is read again where nothing can come between it and the prompt: the session may
           // have left it while the files and the prompt were made (the open handler keeps `t.mode` current).
-          if (t.mode?.id !== this.modeFor(key)) await this.ensureMode(key, t);
+          if (t.mode?.id !== this.requiredMode) await this.ensureMode(key, t);
           if (run.state === "ending") return await end(run.aborted ? "failed" : "cancelled", run.aborted ?? undefined);
           if (!step("prompt_sent").ok) throw new Error(`the run cannot send its prompt while ${run.state}`);
           ctx.answered = false;
@@ -2224,7 +2209,7 @@ export class AgentRunner {
       this.auth = ok ? "ok" : "needed";
       run.card = null;
       run.tell?.();
-      this.heartbeat(this.active > 0);
+      this.heartbeat(this.atWork() > 0);
     }
   }
 
@@ -2272,16 +2257,10 @@ export class AgentRunner {
    * The environment the harness and its login CLI run in: this process's, less what is the pod's
    * own. The agent's label is in it, so a tool the coding agent starts from its own settings (the
    * pod's entry for the board's tool server) acts as this agent and not as another one of the pod.
-   *
-   * A teammate's session (`guest`) gets none of the owner's connected accounts: the credentials the pod's tool
-   * servers read from the environment are blank in it (GATEWAY_AGENT_PRIVATE_ENV names them), and the agent
-   * leaves out the connectors of the account it is signed in with (`guestEnv`).
    */
-  childEnv({ guest = false, place = null } = {}) {
-    const names = guest ? String(process.env.GATEWAY_AGENT_PRIVATE_ENV ?? "").split(",").filter(Boolean) : [];
+  childEnv(place = null) {
     return agentEnv(process.env, {
       ...this.harnessEnv,
-      ...(guest ? { ...this.guestEnv, ...Object.fromEntries(names.map((n) => [n, ""])) } : {}),
       ...(this.label ? { FACTORY_GATEWAY_LABEL: this.label } : {}),
       // An agent that works in worktrees of its own runs the board's tools (sync, publish) on them:
       // the workspace root of its tools is the folder that holds them, never the pod's shared checkouts.
@@ -2303,14 +2282,8 @@ export class AgentRunner {
 
   /** The servers a thread's session is handed (ACP `mcpServers`): the board's own, as this agent. */
   mcpServers(key) {
-    // A teammate's session opens nothing in the owner's conversation: it is not told which one it is in.
-    const thread = !key.includes(GUEST_KEY) && key.startsWith(`${this.home}:`) ? key.slice(this.home.length + 1) : "";
+    const thread = key.startsWith(`${this.home}:`) ? key.slice(this.home.length + 1) : "";
     return [gatewayServer({ label: this.label, workspace: this.client.options.workspace || "default", server: this.client.options.server, thread })];
-  }
-
-  /** The mode a session is run in: the agent's own, or the one for a teammate's question. */
-  modeFor(key) {
-    return key.includes(GUEST_KEY) ? this.guestMode : this.requiredMode;
   }
 
   /**
@@ -2319,7 +2292,7 @@ export class AgentRunner {
    * be moved, or names no mode at all: it is then not run.
    */
   async ensureMode(key, t, conn = t.conn) {
-    const want = this.modeFor(key);
+    const want = this.requiredMode;
     const from = t.mode;
     if (from?.id === want) return;
     const refused = (why) => new Error(`the agent's session is in mode "${from?.id ?? "unknown"}" and ${why}; only "${want}" is run, because in any other mode its questions may never reach its owner`);
@@ -2376,7 +2349,7 @@ export class AgentRunner {
   async open(key, t) {
     const conn = new AcpConnection({
       ...this.agentSpec,
-      env: this.childEnv({ guest: key.includes(GUEST_KEY), place: t.place }),
+      env: this.childEnv(t.place),
       cwd: t.place.workDir,
       onUpdate: (u) => {
         // The mode is the session's, between turns as much as during one: it is read before each turn.
@@ -2498,7 +2471,7 @@ export class AgentRunner {
     const repos = this.repositories();
     return {
       name: this.agentSpec.name,
-      description: `${this.agentSpec.name}, a coding agent of ${where}. It answers on the board when ${this.listen === "workspace" ? "anyone on it" : owner} mentions it or writes in its channel, and works in ${this.cwd}.${this.listen === "workspace" ? "" : ` A teammate may ask it too: ${owner} says yes to each question first.`}`,
+      description: `${this.agentSpec.name}, a coding agent of ${where}. It answers on the board when ${this.listen === "workspace" ? "anyone on it" : owner} mentions it or writes in its channel, and works in ${this.cwd}.`,
       version: this.version,
       // Who runs this agent and where its docs are: this replica's, handed
       // to the pod as environment; absent, the card simply omits them (this
@@ -2603,16 +2576,10 @@ export class AgentRunner {
 
   // The prompt for a message addressed to this agent: who wrote it, where, and -- when the
   // session is new -- the thread so far, so the agent has the context a person reading it has.
-  async promptFor(m, asked, asker, fresh, fileLines = [], guest = false, place = this.ownPlace()) {
+  async promptFor(m, asked, asker, fresh, fileLines = [], place = this.ownPlace()) {
     const where = m.channel === this.home ? "your own channel on the board" : `#${m.channel} on the board`;
     const lines = [];
     if (fresh) lines.push(this.context(place), "");
-    if (guest) {
-      lines.push(
-        `[context] ${asker} is a teammate of ${this.me.split(".")[0]}, whose agent you are, and ${this.me.split(".")[0]} said yes to this one question. Answer it for ${asker}. Change a file, a branch or anything outside this conversation only if the question asks for it.`,
-        "",
-      );
-    }
     lines.push(`[board] ${asker} wrote to you in ${where}:`, "");
     if (asked) lines.push(asked);
     // What they attached, right under what they wrote (it may be all of it).
@@ -2654,7 +2621,7 @@ export class AgentRunner {
   async stop() {
     this.stopped = true;
     // A question nobody will answer now is a no; a sign-in nobody finishes is off.
-    for (const w of [...this.waiting.values()]) this.resolveAsk(w, "timeout");
+    for (const w of [...this.waiting.values()]) this.resolveAsk(w, w.machine === ASK ? "runner_restart" : "timeout");
     for (const held of this.early.values()) clearTimeout(held.timer);
     for (const t of this.threads.values()) {
       clearTimeout(t.idleTimer);

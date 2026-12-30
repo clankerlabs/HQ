@@ -877,10 +877,9 @@ test("8.3 up to the limit nobody is asked; past it the owner is, before the agen
 for (const [how, act, answer] of [
   ["`deny`", (r, ask) => r.fake.say("deny", { re: ask.id }), "deny"],
   ["Stop", (r, ask, run) => r.fake.say("stop", { re: run.id }), "cancel"],
-  ["no answer", () => {}, "expired"],
 ]) {
   test(`8.4 past the limit, ${how} ends the run and the agent is never asked`, async () => {
-    const r = rig({ env: { FAKE_ACP_MODE: "say", FAKE_ACP_SAY: "ok" }, runner: { askTimeoutMs: how === "no answer" ? 300 : 60_000 } });
+    const r = rig({ env: { FAKE_ACP_MODE: "say", FAKE_ACP_SAY: "ok" } });
     await r.start();
     const m = fromSibling(r, MAX_HOPS);
     const ask = await until(() => r.fake.asks(m.id)[0], 6000, "the question");
@@ -918,4 +917,28 @@ test("8.6 a count that cannot be read is not a guess: the message is tried again
   const m = fromSibling(r, 4);
   assert.equal((await ended(r, m)).labels["run.hops"], "5");
   assert.equal(r.fake.runs(m.id).length, 1);
+});
+
+test("a run that waits for its owner's answer holds no place: with one place, another thread is answered meanwhile, and the first goes on after the yes", async () => {
+  const r = rig({ env: { FAKE_ACP_OPTIONS: "real" }, runner: { maxThreads: 1 } });
+  await r.start();
+  const first = r.fake.say("go");
+  const ask = await until(() => r.fake.asks(first.id)[0], 6000, "the first question");
+  const second = r.fake.say("go too");
+  const other = await until(() => r.fake.asks(second.id)[0], 6000, "the second thread's own question");
+  assert.equal(r.runner.active, 0, "two runs wait and neither holds the place");
+  assert.ok(r.runner.waitingChild, "the host is shown that a question is open");
+  r.fake.say("allow", { re: ask.id });
+  assert.equal((await ended(r, first)).labels.run, "done");
+  assert.ok(r.runner.waitingChild, "the other question is still open");
+  r.fake.say("stop", { re: r.fake.runs(second.id)[0].id });
+  assert.equal((await ended(r, second)).labels.run, "canceled");
+  assert.equal(r.fake.get(other.id).labels.answer, "cancel");
+  await until(() => r.runner.active === 0 && !r.runner.waitingChild, 3000, "the places given back");
+  // The place is whole again: a third runs.
+  const third = r.fake.say("and again");
+  const last = await until(() => r.fake.asks(third.id)[0], 6000, "the third question");
+  r.fake.say("allow", { re: last.id });
+  assert.equal((await ended(r, third)).labels.run, "done");
+  await until(() => r.runner.active === 0, 3000, "no place left held");
 });

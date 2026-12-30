@@ -1,7 +1,8 @@
-// apps/client/e2e/ask-teammate.e2e.ts -- several agents of one person, and a teammate who asks one of them: the agent
-// button in the message box (a draft goes with the choice), "Ask ada's agent" on ada's page, her yes or no on Home
-// before anything runs, and the teammate's own Home. On a phone and beside a pointer, against a real gateway and
-// three real runners with the fake coding agent (harness.ts).
+// apps/client/e2e/ask-teammate.e2e.ts -- several agents of one person, and a teammate's conversation: the agent
+// button in the message box (a draft goes with the choice), the copy of the code a conversation works in, and "Ask my
+// agent" in a conversation of ada's, which bob's own agent answers and ada's never hears of; and bob tags ada, whose agent drafts
+// the reply she sends. On a phone and beside a
+// pointer, against a real gateway and four real runners with the fake coding agent (harness.ts).
 
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,19 +19,24 @@ let h: Harness;
 let browser: Browser;
 let claude: AgentHandle;
 let codex: AgentHandle;
+let bobs: AgentHandle;
 
 before(async () => {
-  process.env.FAKE_ACP_SAY = 'In src/login.ts.';
+  // What it says before the line of three dashes is not part of a reply it drafts.
+  process.env.FAKE_ACP_SAY = 'I read the thread.\n\n---\n\nIn src/login.ts.';
+  process.env.FAKE_ACP_SAY_BY = '4';
   h = await startHarness();
   claude = await h.startAgent('ada.pod', { mode: 'say', repo: 'web' });
   codex = await h.startAgent('ada.pod-codex', { mode: 'say', harness: 'codex' });
   await h.startAgent('ada.pod-agy', { mode: 'say', harness: 'antigravity' });
+  bobs = await h.startAgent('bob.pod', { mode: 'say' });
   browser = await launchBrowser(chromium);
 });
 after(async () => {
   await browser?.close();
   await h?.stop();
   delete process.env.FAKE_ACP_SAY;
+  delete process.env.FAKE_ACP_SAY_BY;
 });
 
 async function signIn(user: string, options: object): Promise<Page> {
@@ -70,49 +76,92 @@ for (const [where, options, box] of [['beside a pointer', WIDE, 'composer'], ['o
 }
 
 for (const [where, options] of [['beside a pointer', WIDE], ['on a phone', PHONE]] as const) {
-  test(`${where}: a teammate asks ada's agent from her page; it answers after her yes, and not after "Not now"`, async () => {
+  test(`${where}: from ada's conversation bob asks his own agent, and ada's hears nothing of it`, async () => {
     const [ada, bob] = await Promise.all([signIn('ada', options), signIn('bob', options)]);
-    const ask = async (text: string) => {
-      await bob.goto(`${h.appUrl}/team/ada`);
-      await bob.locator(id('person-composer')).fill(text);
-      await bob.locator(id('person-composer-send')).click();
-      await bob.locator(id('conversation')).getByText('Waiting for ada to say yes').waitFor();
-    };
+    const shot = async (page: Page, name: string) => void (process.env.SHOT_DIR && (await page.screenshot({ path: `${process.env.SHOT_DIR}/${name}-${where.replaceAll(' ', '-')}.png` })));
     const first = `where is the login code? (${where})`;
-    await ask(first);
-    // Bob's Home follows it; ada's asks her, with the whole question.
-    await bob.goto(h.appUrl);
-    await bob.locator(id('home-working')).locator('li').filter({ hasText: first }).getByText('Waiting for ada to say yes').waitFor();
-    const need = ada.locator(id('home-needs')).locator('li').filter({ hasText: 'bob asks Claude Code' });
-    await need.waitFor();
-    assert.equal(await need.locator(id('need-question')).textContent(), first);
-    await need.getByText('without your connectors here or in Claude.').waitFor();
-    assert.ok(!heard(claude).some((t) => t.includes(first)), 'nothing ran before her yes');
-    await need.getByRole('button', { name: 'Let it answer' }).click();
-    const done = bob.locator(id('home-done')).locator('li').filter({ hasText: first });
-    await done.waitFor();
-    assert.ok(heard(claude).some((t) => t.includes(first)));
-    await done.locator('button').click();
-    await bob.locator(id('conversation')).getByText('In src/login.ts.').waitFor();
-    await need.waitFor({ state: 'detached' });
+    const box = where === 'on a phone' ? 'home-composer' : 'composer';
+    await ada.locator(id('agent-pick')).selectOption({ label: 'Claude Code' });
+    await ada.locator(id(box)).fill(first);
+    await ada.locator(id(`${box}-send`)).click();
+    await ada.locator(id('conversation')).getByText('In src/login.ts.').waitFor();
+    assert.equal(await ada.locator(id('ask-mine')).count(), 0, 'not in a conversation of my own');
+    const thread = new URL(ada.url()).searchParams.get('thread') ?? '';
 
-    const second = `and the tests? (${where})`;
-    await ask(second);
-    const again = ada.locator(id('home-needs')).locator('li').filter({ hasText: second });
-    // From the conversation this time.
-    await again.locator('button').first().click();
-    await ada.locator(id('ask-deny')).click();
-    await bob.locator(id('conversation')).getByText('ada said not now').waitFor();
-    assert.ok(!heard(claude).some((t) => t.includes(second)));
-
-    // Bob takes one back himself.
-    const third = `never mind (${where})`;
-    await ask(third);
-    await bob.locator(id('run-stop')).click();
-    await bob.locator(id('run-state')).waitFor();
-    assert.ok(!heard(claude).some((t) => t.includes(third)));
+    await bob.goto(`${h.appUrl}/team/ada`);
+    assert.equal(await bob.locator('textarea').count(), 0, "nothing on her page writes to ada's agent");
+    await bob.locator(id('person-agents')).getByText('Claude Code').click();
+    await bob.locator(id('threads')).getByText(first).waitFor();
+    assert.equal(await bob.locator('textarea').count(), 0);
+    await bob.locator(id('thread-row')).filter({ hasText: first }).locator('[data-testid^="thread-run-"]').click();
+    const mine = bob.locator(id('ask-mine'));
+    await mine.waitFor();
+    await shot(bob, 'teammate');
     const wide = await bob.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert.equal(wide, 0, 'nothing slides sideways');
+    await mine.click();
+    const draft = bob.locator(id('composer'));
+    await draft.waitFor();
+    const before = heard(claude).length;
+    assert.equal(await draft.inputValue(), `About ada’s conversation “${first}” (thread ${thread} on the board):\n\n`);
+    await shot(bob, 'draft');
+    await draft.press('End');
+    await draft.pressSequentially('Does it cover sign-out?');
+    await bob.locator(id('composer-send')).click();
+    await bob.locator(id('conversation')).getByText('In src/login.ts.').waitFor();
+    assert.ok(heard(bobs).some((t) => t.includes(`thread ${thread}`) && t.includes('Does it cover sign-out?')), "bob's own agent was asked");
+    assert.equal(heard(claude).length, before, "ada's was not");
+    await shot(bob, 'answer');
+    await Promise.all([ada.context().close(), bob.context().close()]);
+  });
+}
+
+for (const [where, options] of [['beside a pointer', WIDE], ['on a phone', PHONE]] as const) {
+  test(`${where}: bob tags ada, her agent drafts when she asks for it, and she sends the reply herself`, async () => {
+    const [ada, bob] = await Promise.all([signIn('ada', options), signIn('bob', options)]);
+    const shot = async (page: Page, name: string) => void (process.env.SHOT_DIR && (await page.screenshot({ path: `${process.env.SHOT_DIR}/${name}-${where.replaceAll(' ', '-')}.png` })));
+    await ada.locator(id('agent-pick')).selectOption({ label: 'Claude Code' });
+    const question = `@ada where is the login code? (tagged ${where})`;
+    const { message } = (await h.board('bob')('POST', '/messages', { channel: 'team', text: question })).data;
+    const need = ada.locator(id('home-needs')).locator('li').filter({ hasText: `tagged ${where}` });
+    await need.waitFor();
+    await shot(ada, 'tagged');
+    assert.ok(!heard(claude).some((t) => t.includes(`tagged ${where}`)), 'nothing starts by itself');
+    // One tap: the thread opens, and her agent writes in the box she will send from.
+    await need.getByRole('button', { name: 'Draft reply' }).click();
+    const reply = ada.locator(id('thread-composer'));
+    await ada.locator(id('thread-composer-stop')).waitFor();
+    assert.equal(await reply.getAttribute('readonly'), '');
+    await shot(ada, 'writing');
+    await ada.locator(id('draft-by')).waitFor();
+    assert.equal(await reply.inputValue(), 'In src/login.ts.');
+    assert.equal(await reply.getAttribute('readonly'), null);
+    await shot(ada, 'reply');
+    assert.ok(heard(claude).some((t) => t.includes(`thread ${message.id}`) && t.includes('draft my reply')));
+    assert.equal((await h.board('bob').thread(message.id)).filter((m) => m.id !== message.id).length, 0, 'the draft is hers alone');
+    assert.equal(await ada.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0, 'nothing slides sideways');
+    // It is still there when she comes back, and Home has it once: under what needs her.
+    await ada.goto(h.appUrl);
+    await need.getByRole('button', { name: 'Read the draft' }).click();
+    assert.equal(await reply.inputValue(), 'In src/login.ts.');
+    assert.equal(await ada.locator('[data-testid^="recent-"]').filter({ hasText: 'Reply to bob' }).count(), 0);
+    // Taken back, the box is hers again; what she typed goes with the next one.
+    await ada.locator(id('draft-undo')).click();
+    assert.equal(await reply.inputValue(), '');
+    await reply.fill('see the login file');
+    await ada.locator(id('draft-reply')).click();
+    await ada.locator(id('draft-by')).waitFor();
+    assert.equal(await reply.inputValue(), 'In src/login.ts.');
+    assert.ok(heard(claude).some((t) => t.includes('> see the login file')));
+    await ada.locator(id('draft-undo')).click();
+    assert.equal(await reply.inputValue(), 'see the login file');
+    await reply.fill('In src/login.ts, next to the session code.');
+    await ada.locator(id('thread-composer-send')).click();
+    await ada.locator(id('draft-reply')).waitFor({ state: 'detached' });
+    for (let i = 0; i < 50 && (await h.board('bob').thread(message.id)).length < 2; i++) await ada.waitForTimeout(100);
+    const said = (await h.board('bob').thread(message.id)).at(-1);
+    assert.equal(said?.text, 'In src/login.ts, next to the session code.');
+    assert.equal(said?.by?.actor, 'gateway:user:ada', 'from ada in person');
     await Promise.all([ada.context().close(), bob.context().close()]);
   });
 }

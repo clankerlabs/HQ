@@ -19,7 +19,7 @@
 //   pending      waiting for its owner; the buttons are shown to the owner only
 //   answering    my answer is posted (or on its way) and the agent has not taken it yet
 //   answered     the agent marked it (allow, deny, called off, signed in...)
-//   expired      nobody answered in time, or its run is over: no buttons any more
+//   expired      its run is over with no answer: no buttons any more
 //   foreign      someone else's agent asks: I only see that it waits for them
 
 import { defineMachine, step, type Machine } from '@clankerlabs/common/core/machine';
@@ -93,7 +93,7 @@ export const askCard = defineMachine({
         went_stale: { to: 'expired' },
       },
     },
-    // The agent may mark a question the moment before the window closed: a late answer still counts.
+    // The agent may mark a question the moment before its run ended: a late answer still counts.
     expired: { on: { board_answered: { to: 'answered' } } },
     answered: { terminal: true },
   },

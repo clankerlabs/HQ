@@ -96,3 +96,11 @@ test('a review that needs me is one row: its own, and not its board thread besid
   assert.equal(itemPath('e2e', found(inboxItems(s, NOW, [{ ...mine, author_agent: 'bob.pod' }]), (i) => i.kind === 'review')), '/reviews/rv_1');
   assert.equal(inboxItems(s, NOW).length, 2, 'with no review waiting the news of it is a mention');
 });
+
+test("a mention in somebody else's thread is named for who called me, with what they said", () => {
+  const root = msg(40, 'cy', { channel: 'ops', text: 'the release is out' });
+  const reply = msg(41, 'bob', { channel: 'ops', re: '40', text: '@ada can a cart stay for a day?' });
+  const s = S.reduce(start(), { type: 'mentions', threads: [{ message: root, replies: 1, last: reply }] });
+  const i = mentionOf(inboxItems(s, NOW), 'mention:40');
+  assert.deepEqual([i.by, i.text], ['bob', '@ada can a cart stay for a day?']);
+});

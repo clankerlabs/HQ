@@ -589,8 +589,9 @@ conversation end as they do when a computer is turned off.
 
 - Somebody is connected over ssh.
 - A program started from a terminal still runs (a build, a test, an agent's command), for three times `afterMinutes` at
-  most: a development server left open does not hold a pod for good. A chat agent at work on a message, or waiting for
-  your answer, is one of these. The pod's own windows (`sync`, `watchdog`, `library`) are not.
+  most: a development server left open does not hold a pod for good. A chat agent at work on a message is
+  one of these. The pod's own windows (`sync`, `watchdog`, `library`) are not.
+- An agent waits for its owner's answer, for as long as the question is open.
 - A `hq pod run` is in the pod.
 - A page of its web address is open, on a port behind the sign-in.
 - Its containers use more than half of one processor, or receive more than 1 MiB a minute.

@@ -27,6 +27,21 @@ the engine, the image sources, the actions) are the ones a release changes. Keep
 `.devcontainer/`, `orchestrator.config.ts`) out of the orchestrator's directories so a merge never
 has to touch them.
 
+## 4.1.0: questions wait for you, and everyone asks their own agent
+
+Nothing in your files has to change. Move the gateway and the host to this release, then run `provision` for each pod: the agents live in
+the pod's image. What runs in the pod stops for the restart; clones and databases stay.
+
+- **A question waits until you answer it.** It was refused after 30 minutes. The agent works on other messages meanwhile, and a pod
+  that sleeps when idle stays awake while a question is open. Stop ends the work that waits.
+- **Quiet until tomorrow, or until Monday**, under **Notifications** in You. It holds the alerts on all your devices and never answers for you.
+- **A teammate can no longer ask your agent**, with your yes or without it. Plans from Anthropic, OpenAI and Google are for one person.
+  In a conversation of yours they press **Ask my agent**, and their own agent reads the thread and answers them.
+- **When a teammate tags you, your agent can draft the reply.** Press **Draft reply** and it writes in your
+  message box, where you change it and send it. Nothing starts and nothing is sent by itself. The app no longer offers somebody else's agent to tag.
+  Questions that wait for a **Let it answer** when you upgrade are closed. `listen: "workspace"` still lets everyone use an agent:
+  set it only for one on a key your organization may use for the whole team.
+
 ## 4.0.2: the logo beside the name, and yours in its place
 
 The app shows a logo on the sign-in screen and in the top bar, before its name. With the `hq` look it is now a black and

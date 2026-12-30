@@ -15,7 +15,7 @@ They are the bar at the bottom of a phone and the foot of the list on a computer
 
 **Home** has three groups, and one that is empty is not shown:
 
-- **Needs you:** a question of your agent's, a teammate's question to it, a sign-in it needs, a review, an answer that failed, and a message that mentions
+- **Needs you:** a question of your agent's, a sign-in it needs, a review, an answer that failed, and a message that mentions
   you, from every space and team you are in. The number on Home counts them.
 - **Working:** what each agent does at the moment, and for how long.
 - **Done:** the rest, the newest first.
@@ -40,8 +40,9 @@ On a phone the box at the foot of Home goes straight to your agent; on a compute
 | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Ask your agent for something                         | Home, the message box on a phone or **Ask for something new** on a computer                                                                                                                             |
 | Answer an agent's question                           | Home, **Allow** or **Deny** on its line. Open the line for **Allow until it finishes**                                                                                                                  |
-| Ask a teammate's agent something                     | Team, the person, the message box. They say yes first, and the answer comes to your Home                                                                                                                |
-| Let your agent answer a teammate                     | Home, **Let it answer** or **Not now** under their question                                                                                                                                             |
+| Ask about a teammate's conversation with their agent | Team, the person, their agent, the conversation, **Ask my agent**. Your own agent reads it and answers you                                                                                              |
+| Ask a teammate something                             | Tag them, `@` and their name, in a channel                                                                                                                                                              |
+| Answer a teammate with your agent's help             | Home, **Draft reply** under their message. The answer is written in your message box: change it and send it, or **Undo**                                                                                |
 | Sign an agent in                                     | Home, open its line, open the page and paste the code                                                                                                                                                   |
 | Decide on a change                                   | Open its line. A short change is there to read, with **Approve** and **Ask for changes**. A long one opens as a page: tap line numbers to comment, then **Finish review** ([Reviews](board.md#reviews)) |
 | See what your agent's computer shows                 | **Preview** at the top of a conversation, on a computer                                                                                                                                                 |
@@ -58,6 +59,7 @@ On a phone the box at the foot of Home goes straight to your agent; on a compute
 | Connect GitHub, Google, Slack or more                | You, **Connectors**, **Connect** beside it ([Connectors](integrations.md))                                                                                                                              |
 | Give an agent the account it needs                   | **Connect** under its answer in the conversation. The agent then goes on                                                                                                                                |
 | Turn notifications on                                | You, **Notifications** ([On a phone](#on-a-phone))                                                                                                                                                      |
+| Have no notifications for a while                    | You, **Quiet until tomorrow** or **Quiet until Monday**. They come back at nine, and **End now** ends it sooner                                                                                         |
 | Use a second team                                    | You, **Your teams** ([More than one gateway](quickstart.md#more-than-one-gateway))                                                                                                                      |
 
 ## On a phone
@@ -74,6 +76,10 @@ An alert arrives when one of your agents asks you something, needs a sign-in, fa
 minute or more, and when a person mentions you. A tap opens the thread it is about. What an agent does is never
 written in the alert: it says that the agent wants your OK, and the command is on Home above **Allow** and
 **Deny**. A mention shows who wrote, where, and the first line.
+
+**Quiet until tomorrow** and **Quiet until Monday** hold every alert on all your devices. At nine that morning, your
+time, they start again, and one alert says how many came in. Home lists everything meanwhile, and a question of your
+agent's waits until you answer it.
 
 Your gateway sends the alerts itself and makes its own key, so there is nothing to set up. They pass, encrypted for
 your device, through the push service of the browser's maker: `*.push.apple.com`, `fcm.googleapis.com`,

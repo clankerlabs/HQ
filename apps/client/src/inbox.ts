@@ -11,11 +11,12 @@
 // browser's, per board and thread: chat-store.ts `threadUnread`). Newest first.
 
 import type { Message } from './api.ts';
-import { askSubject, guestQuestion } from './ask-text.ts';
+import { askSubject } from './ask-text.ts';
+import { draftOf } from './reply-draft.ts';
 import { reviewPath } from './review.ts';
 import type { ReviewSummary } from './review/shared.ts';
 import { boardPath } from './view.ts';
-import { agentChannel, at, authorOf, type ChatState, isMyAgents, isRun, latestRun, ownerOf, threadUnread, waitingAsks } from './chat-store.ts';
+import { agentChannel, at, authorOf, type ChatState, isMyAgents, isRun, latestRun, ownerOf, tagOf, threadUnread, waitingAsks } from './chat-store.ts';
 
 // A run that failed longer ago than this is history, not something to look at.
 const FAILED_MS = 24 * 60 * 60 * 1000;
@@ -30,8 +31,6 @@ export interface AskItem {
   readonly agent: string;
   /** What it wants to do, in plain text: read before Allow is tapped. */
   readonly wants: string;
-  /** The teammate whose question it is, when the agent asks whether to answer it. */
-  readonly from: string | null;
   readonly at: number;
   readonly hot: true;
 }
@@ -112,7 +111,7 @@ function boardItems(state: ChatState, now: number = Date.now(), reviews: readonl
   const out: BoardItem[] = [];
   for (const a of waitingAsks(state, now)) {
     const m = a.message;
-    out.push({ kind: a.kind === 'login' ? 'login' : 'ask', id: `ask:${m.id}`, ask: m.id, channel: m.channel, root: m.re || m.id, agent: a.agent, wants: a.kind === 'login' ? '' : a.from ? guestQuestion(m.text) : askSubject(m.text), from: a.from, at: at(m), hot: true });
+    out.push({ kind: a.kind === 'login' ? 'login' : 'ask', id: `ask:${m.id}`, ask: m.id, channel: m.channel, root: m.re || m.id, agent: a.agent, wants: a.kind === 'login' ? '' : askSubject(m.text), at: at(m), hot: true });
   }
   for (const m of Object.values(state.messages)) {
     if (!isRun(m) || m.deleted || m.labels?.run !== 'failed' || !isMyAgents(state, m)) continue;
@@ -134,7 +133,12 @@ function boardItems(state: ChatState, now: number = Date.now(), reviews: readonl
     const newest = last || root;
     const review = root.labels?.review || null;
     if (review && reviews.some((r) => r.id === review)) continue;
-    out.push({ kind: 'mention', id: `mention:${id}`, channel: root.channel, root: id, by: authorOf(mine(root) ? newest : root), text: root.text, review, at: at(newest), hot: !mine(newest) && threadUnread(state, id) });
+    // The line says who called me and what they said; once I answered, whose thread it is.
+    const tag = tagOf(state, id);
+    const said = tag || (mine(root) ? newest : root);
+    // A reply I had drafted waits for me until I answered, read or not.
+    const drafted = !!tag && !!draftOf(state, tag, now);
+    out.push({ kind: 'mention', id: `mention:${id}`, channel: root.channel, root: id, by: authorOf(said), text: said.text, review, at: at(newest), hot: !mine(newest) && (drafted || threadUnread(state, id)) });
   }
   return out.sort(newestFirst);
 }

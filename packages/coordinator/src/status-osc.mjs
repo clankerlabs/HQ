@@ -229,7 +229,6 @@ export const STATUS = Object.freeze({
     raised: { state: "blocked", kind: "permission", msg: "waiting for its owner to allow a step" },
     answered: RUN_SAYS,
     denied: RUN_SAYS,
-    expired: RUN_SAYS,
     orphaned: RUN_SAYS,
     unsettled: RUN_SAYS,
     closed: RUN_SAYS,

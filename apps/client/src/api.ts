@@ -750,7 +750,9 @@ function createApi({ fetch: f }: { fetch?: FetchLike } = {}) {
     revokeHook: (ws: string, id: string) => del(w(ws, `/hooks/${enc(id)}`)),
     // Alerts on this device with the app closed (src/app/push.ts): the key to subscribe with, and this device
     // added or taken away.
-    pushKey: (ws: string) => get<{ key: string }>(w(ws, '/push')),
+    pushKey: (ws: string) => get<{ key: string; quiet_until?: number | null }>(w(ws, '/push')),
+    // No alert on any of my devices before `until` (ms), or null: alerts again.
+    pushQuiet: async (ws: string, until: number | null) => (await call('PUT', w(ws, '/push'), { quiet_until: until })).data as { quiet_until: number | null },
     pushAdd: (ws: string, subscription: PushSubscriptionJSON, app: string) => post(w(ws, '/push'), { subscription, app }),
     pushDrop: async (ws: string, endpoint: string) => (await call('DELETE', w(ws, '/push'), { endpoint })).data,
     // Signing MY agents in: the code the sign-in page showed, handed to the

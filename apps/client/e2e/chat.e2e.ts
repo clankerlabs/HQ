@@ -219,7 +219,7 @@ test('my agent, from Home: the answer grows, it asks me, I allow, it finishes; a
   }
 });
 
-test("someone else's agent: bob's mention waits for ada's yes unless it listens to everyone; bob never gets the buttons, and only ada's answer counts", async () => {
+test("someone else's agent: bob is not offered it and starts nothing on it unless it listens to everyone; he never gets the buttons, and only ada's answer counts", async () => {
   let agent = await h.startAgent('ada.pod');
   try {
     const ada = await signIn('ada');
@@ -228,7 +228,10 @@ test("someone else's agent: bob's mention waits for ada's yes unless it listens 
     await bob.page.goto(at('e2e', 'ops'));
     await bob.page.locator(id('channel-title')).filter({ hasText: '#ops' }).waitFor();
 
-    // It asks its owner first: bob's mention runs nothing before her yes, and says so in its thread.
+    // It is not offered to him, and its name typed out starts nothing.
+    await bob.page.locator(id('composer')).pressSequentially('@ada');
+    await bob.page.locator(id('mention-ada')).waitFor();
+    assert.equal(await bob.page.locator(id('mention-ada/pod')).count(), 0);
     await send(bob.page, '@ada/pod do it for me');
     await row(ada.page, 'do it for me').waitFor({ timeout: 10000 });
     // ada's own mention does: the run shows under her message, for both.
@@ -239,8 +242,8 @@ test("someone else's agent: bob's mention waits for ada's yes unless it listens 
     assert.equal(agent.prompts().length, 1, 'nothing ran for bob');
     // The mention reads as a mention, whether the board rewrote it or not.
     assert.equal(await row(bob.page, 'deploy it').locator(id('mention')).innerText(), '@ada/pod');
-    // Under his own he waits for her yes; under hers he is told who decides: no buttons, no Stop.
-    await row(bob.page, 'do it for me').locator('[data-testid^="thread-run-"]').filter({ hasText: 'Waiting for ada to say yes' }).waitFor();
+    assert.equal(await row(bob.page, 'do it for me').locator('[data-testid^="thread-run-"]').count(), 0);
+    // Under hers he is told who decides: no buttons, no Stop.
     await row(bob.page, 'deploy it').locator('[data-testid^="thread-run-"]').click();
     await bob.page.locator(id('ask-waiting')).filter({ hasText: 'Waiting for ada to answer.' }).waitFor({ timeout: 10000 });
     assert.equal(await bob.page.locator(id('ask-allow')).count(), 0);
@@ -267,11 +270,7 @@ test("someone else's agent: bob's mention waits for ada's yes unless it listens 
     await bob.page.goto(at('e2e', 'ops'));
     const box = bob.page.locator(id('composer'));
     await box.click();
-    // @mention with the menu: "@ada/p" then Enter picks the agent.
-    await box.pressSequentially('@ada/p');
-    await bob.page.locator(id('mention-ada/pod')).waitFor();
-    await box.press('Enter');
-    await box.pressSequentially('ship it');
+    await box.pressSequentially('@ada/pod ship it');
     assert.equal(await box.inputValue(), '@ada/pod ship it');
     await box.press('Enter');
     await row(bob.page, 'ship it').locator('[data-testid^="thread-run-"]').click({ timeout: 15000 });
@@ -974,6 +973,13 @@ test('notifications: You says what is true, and turns them on; for a person who 
   await ada.page.locator(`${id('notifications')}[data-notify="on"][aria-checked="true"]`).waitFor({ timeout: 15000 });
   await ada.page.reload();
   await ada.page.locator(`${id('notifications')}[data-notify="on"][aria-checked="true"]`).waitFor({ timeout: 15000 });
+  // Quiet: one tap, kept by the gateway (so it is there on the next device too), and ended by one.
+  await ada.page.locator(id('quiet-tomorrow')).click();
+  await ada.page.locator(id('quiet-until')).filter({ hasText: /^Quiet until \w+day/ }).waitFor({ timeout: 15000 });
+  await ada.page.reload();
+  await ada.page.locator(id('quiet-until')).waitFor({ timeout: 15000 });
+  await ada.page.locator(id('quiet-end')).click();
+  await ada.page.locator(id('quiet-tomorrow')).waitFor({ timeout: 15000 });
   await ada.context.close();
 });
 

@@ -172,21 +172,6 @@ test("1.3 Codex is asked to open in the right mode to begin with, and its adapte
   assert.equal((await endOf(r, m)).labels.run, "done");
 });
 
-test("1.3 Codex answers a teammate in `read-only`, where it asks before any edit; its owner's own session stays in `workspace-write`", async () => {
-  const r = rig({ harness: "codex" });
-  await r.start();
-  const own = r.fake.say("go");
-  const ask = await until(() => r.fake.asks(own.id)[0], 6000, "Codex's question");
-  ownerSays(r, "allow", ask.id);
-  assert.equal((await endOf(r, own)).labels.run, "done");
-  assert.equal(r.sent("session/set_mode").length, 0);
-  assert.equal(r.runner.modeFor("eng#guest:p2"), "read-only");
-  assert.deepEqual(JSON.parse(r.runner.childEnv({ guest: true }).CODEX_CONFIG), { features: { apps: false } }, "ChatGPT's connectors are left out");
-  assert.equal(r.runner.childEnv().CODEX_CONFIG, undefined);
-  await r.runner.ensureMode("eng#guest:p2", [...r.runner.threads.values()][0]);
-  assert.deepEqual(r.sent("session/set_mode").map((x) => x.params.modeId), ["read-only"]);
-});
-
 test("1.4 a session that cannot be moved is not run, and the run says why", async () => {
   for (const [how, saying] of [
     ["refuse", /could not be moved/],
@@ -355,14 +340,15 @@ test("2.3 a question with no way to say no: a deny stops the turn (the session i
   assert.ok(cancel >= 0 && cancel < answer, "the session was told to cancel first");
 });
 
-test("2.4 nobody answering in time is a no, by the agent's own reject choice, never `cancelled`", async () => {
-  const r = rig({ env: { FAKE_ACP_OPTIONS: "real" }, runner: { askTimeoutMs: 300 } });
+test("2.4 a runner that is stopped while a question waits closes it, and allows nothing", async () => {
+  const r = rig({ env: { FAKE_ACP_OPTIONS: "real" } });
   await r.start();
   const m = r.fake.say("go");
   const ask = await until(() => r.fake.asks(m.id)[0], 6000, "the question");
-  await endOf(r, m);
+  await r.runner.stop();
   assert.equal(r.fake.get(ask.id).labels.answer, "expired");
-  assert.deepEqual(responseTo(r, 1000).result, { outcome: { outcome: "selected", optionId: "reject" } });
+  assert.notEqual(r.fake.runs(m.id)[0].labels.run, "running");
+  assert.ok(!/"optionId":"(allow|always)/.test(JSON.stringify(r.record())), "nothing was allowed");
 });
 
 test("2.5 the card shows each choice by the agent's own name, numbered; a number picks that choice", async () => {

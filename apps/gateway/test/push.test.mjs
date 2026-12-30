@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createDecipheriv, createECDH, createPublicKey, hkdfSync, randomBytes, verify } from "node:crypto";
 import http from "node:http";
 import { client, fakeGithub, testServer } from "./helpers.mjs";
-import { parseDevice, pushEndpoint } from "../src/push.js";
+import { QUIET_MAX_MS, parseDevice, pushEndpoint } from "../src/push.js";
 
 const APP = "https://app.example.dev";
 const b64 = (b) => Buffer.from(b).toString("base64url");
@@ -143,6 +143,44 @@ test("a mention reaches a person who can read the channel, and says nothing to o
   await call(ada, "POST", "/b/den/messages", { channel: "team", text: "@bob are you there?" });
   await quiet();
   assert.equal(notes.length, 0, "a device that was turned off hears nothing");
+});
+
+test("quiet holds every alert until its time, then one note says how many came in; ended by hand it says nothing", async () => {
+  const ada = await token("ghp_ada");
+  const pod = await token("ghp_ada", "pod");
+  assert.equal((await call(ada, "POST", "/b", { name: "calm" })).status, 201);
+  const phone = browser(origin);
+  assert.equal((await call(ada, "POST", "/w/calm/push", phone.body)).status, 201);
+  const ask = () => call(pod, "POST", "/b/calm/messages", { channel: "agents/ada/pod", text: "May I push?", labels: { ask: "permission" } });
+  const mine = () => notes.filter((n) => phone.endpoint.endsWith(n.path)).map((n) => phone.open(n.body).notification);
+  notes.length = 0;
+
+  for (const bad of [Date.now() - 1, Date.now() + QUIET_MAX_MS + 60_000, "tomorrow", undefined]) assert.equal((await call(ada, "PUT", "/w/calm/push", { quiet_until: bad })).status, 400, String(bad));
+  assert.equal((await call(pod, "PUT", "/w/calm/push", { quiet_until: Date.now() + 60_000 })).status, 403, "an agent quiets nobody");
+
+  // Ended by hand: what comes next arrives again, and nothing is said of what was held.
+  assert.equal((await call(ada, "PUT", "/w/calm/push", { quiet_until: Date.now() + 60_000 })).status, 200);
+  assert.equal((await ask()).status, 201);
+  await quiet();
+  assert.equal(mine().length, 0);
+  assert.equal((await call(ada, "PUT", "/w/calm/push", { quiet_until: null })).data.quiet_until, null);
+  await quiet();
+  assert.equal(mine().length, 0);
+  await ask();
+  await until(() => mine().length === 1, "an alert after the quiet was ended");
+
+  // Its time comes: one note, with the count.
+  notes.length = 0;
+  const till = Date.now() + 1500;
+  await call(ada, "PUT", "/w/calm/push", { quiet_until: till });
+  assert.equal((await call(ada, "GET", "/w/calm/push")).data.quiet_until, till);
+  await ask();
+  await ask();
+  await until(() => mine().length > 0, "the note at the end");
+  assert.ok(Date.now() >= till);
+  await quiet();
+  assert.deepEqual(mine().map((n) => [n.title, n.body, n.navigate]), [["Your quiet time is over", "2 alerts came in. Tap to see what needs you.", `${APP}/`]]);
+  assert.equal((await call(ada, "GET", "/w/calm/push")).data.quiet_until, null);
 });
 
 test("only a push service's own address is ever dialled", () => {

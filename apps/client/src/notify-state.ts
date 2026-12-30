@@ -24,3 +24,15 @@ export function notifyState(setting: string | null | undefined, permission: Perm
 export function needsHomeScreen({ userAgent, touchPoints, standalone }: { userAgent: string; touchPoints: number; standalone: boolean }): boolean {
   return !standalone && (/iPhone|iPad|iPod/.test(userAgent) || (/Macintosh/.test(userAgent) && touchPoints > 1));
 }
+
+export interface QuietChoice {
+  readonly name: 'tomorrow' | 'monday';
+  readonly until: number;
+}
+
+/** Until when a person can ask for quiet: nine in the morning of the next day, or of the next Monday where that is another day. */
+export function quietChoices(now: Date): QuietChoice[] {
+  const at = (days: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, 9).getTime();
+  const toMonday = (8 - now.getDay()) % 7 || 7;
+  return [{ name: 'tomorrow', until: at(1) }, ...(toMonday > 1 ? [{ name: 'monday', until: at(toMonday) } as const] : [])];
+}

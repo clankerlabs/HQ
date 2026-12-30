@@ -38,7 +38,7 @@ import { toolsRoutes } from "./tools.js";
 import { toolsPersonRoutes } from "./tools-person.js";
 import { integrationRoutes, startRun } from "./integrations.js";
 import { CardError, cardSummary, normalizeCard, servedCard } from "./card.js";
-import { parseDevice } from "./push.js";
+import { QUIET_MAX_MS, parseDevice } from "./push.js";
 import { ReleaseChecks } from "./release-checks.js";
 import RELEASE_CHECK_MANIFEST from "../lib/release-check/package.json?text";
 import RELEASE_CHECK_INDEX from "../lib/release-check/index.ts?text";
@@ -1030,7 +1030,7 @@ export class Workspace {
   // A person's own devices, for alerts with the app closed (src/push.js). An agent has none.
   async devices(m, body, me) {
     if (!me || !DEVICE_OWNER_RE.test(me)) return error(403, "person_only", "only a person's own browser can ask for alerts");
-    if (m === "GET") return json(await authCall(this.env, { op: "push_key" }));
+    if (m === "GET") return json(await authCall(this.env, { op: "push_key", login: me }));
     if (m === "POST") {
       // A push service on this machine is a test double, allowed only beside a GitHub that is one too.
       const device = parseDevice(body, { local: /^http:\/\/(localhost|127\.0\.0\.1)[:/]/.test(`${this.env.GATEWAY_GITHUB_API ?? ""}/`) });
@@ -1042,7 +1042,13 @@ export class Workspace {
       await authCall(this.env, { op: "push_drop", login: me, endpoint: body?.endpoint });
       return json({ ok: true });
     }
-    return error(405, "method_not_allowed", "GET, POST or DELETE");
+    if (m === "PUT") {
+      const until = body?.quiet_until;
+      const ahead = until - this.now();
+      if (until !== null && !(Number.isSafeInteger(until) && ahead > 0 && ahead <= QUIET_MAX_MS)) return error(400, "bad_quiet", "quiet_until is a time in milliseconds, at most eight days from now, or null for no quiet");
+      return json(await authCall(this.env, { op: "push_quiet", login: me, until }));
+    }
+    return error(405, "method_not_allowed", "GET, POST, PUT or DELETE");
   }
 
   // ---- router ---------------------------------------------------------------
@@ -1233,7 +1239,7 @@ const ROUTES = [
   "PATCH  /w/:ws/reviews/:id/comments/:cid   {resolved}  a person resolves a comment or opens it again",
   "PATCH  /w/:ws/reviews/:id           {state: open|changes_requested|approved|closed}  a person (an agent's token: 403 person_only)",
   "POST   /w/:ws/reviews/:id/send-to-agent   {comments: [cid...]}  the selected unresolved comments as ONE message to the author agent, in the conversation the review was asked for in, as the person",
-  "GET    /w/:ws/push                  {key}: the public key a person's browser subscribes to alerts with;  POST {subscription, app} adds this device, DELETE {endpoint} takes it away",
+  "GET    /w/:ws/push                  {key, quiet_until}: the public key a person's browser subscribes to alerts with;  POST {subscription, app} adds this device, DELETE {endpoint} takes it away, PUT {quiet_until} sends no alert before that time (null: again)",
   "POST   /w/:ws/hooks                 {channel, name}  a channel's owner makes an incoming hook: 201 {id, name, channel, url}; the URL (its secret) is shown once",
   "GET    /w/:ws/hooks                 the hooks of the channels you own: {hooks: [{id, name, channel, createdAt, lastUsedAt}]}, never a secret;  DELETE /w/:ws/hooks/:id revokes",
   "POST   /hooks/:id/:secret           PUBLIC, no other credential: {text, title?, status?: running|succeeded|failed|cancelled, url?: https, source?} (body <= 16 KB, 30 a minute per hook) -> 201 {id}: a message from the app in the hook's channel; anything wrong with the id or secret is 404",

@@ -356,6 +356,18 @@ esac
       /^job: node$/,
     ],
     [
+      "an agent has waited for its owner's answer since yesterday",
+      () =>
+        top([
+          "4400 1 -1 90000 tmux: server",
+          "4401 4400 4402 89990 -bash",
+          "4402 4401 4402 89989 node /opt/factory/coordinator agent run --harness claude",
+          "4500 4402 -1 60000 node /usr/local/bin/claude-agent-acp",
+          "4501 4402 4402 60000 sh -c read hq_waits_for_owner",
+        ]),
+      /^question$/,
+    ],
+    [
       "a page of its web address is open",
       () => {
         routes("# wakes: 3000 4400");

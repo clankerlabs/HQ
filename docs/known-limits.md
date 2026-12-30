@@ -123,6 +123,8 @@ What has and has not been shown:
   runs your build, tests or an editor server costs what that work costs.
 - Sleeping pods have run in tests and on real containers of one machine, not yet on a team's server, and stopping
   an AWS server has run only against recorded answers. An open terminal or agent conversation does not survive the sleep.
+  A pod with a question open to its owner is not put to sleep, but a restart, an update or `hq pod sleep` ends the work that waits: it is
+  shown as interrupted, and has to be asked for again.
 - Images are built for one processor architecture (amd64). A host spec names an amd64 server size.
 - The gateway's own size is measured: how long people wait when 50, 200 and 1000 of them act at the same moment, on one
   node and on two ([How many people one gateway serves](#how-many-people-one-gateway-serves)).

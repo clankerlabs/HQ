@@ -7,10 +7,10 @@ import { homeList, needsOf } from './home-list.ts';
 import type { InboxItem } from './inbox.ts';
 import type { Recent, Standing } from './recent.ts';
 
-const ask = (root: string, at: number): InboxItem => ({ kind: 'ask', id: `ask:${root}`, ask: 'q', channel: 'agents/ada/pod', root, agent: 'ada/pod', wants: 'npm test', from: null, at, hot: true });
+const ask = (root: string, at: number): InboxItem => ({ kind: 'ask', id: `ask:${root}`, ask: 'q', channel: 'agents/ada/pod', root, agent: 'ada/pod', wants: 'npm test', at, hot: true });
 const review = (id: string, root: string | null, at: number): InboxItem => ({ kind: 'review', id: `review:${id}`, review: id, title: 'T', repo: 'web', by: 'ada/pod', files: 1, added: 1, removed: 0, conversation: root ? { channel: 'agents/ada/pod', root } : null, at, hot: true });
 const mention = (root: string, hot: boolean): InboxItem => ({ kind: 'mention', id: `mention:${root}`, channel: 'team', root, by: 'cy', text: 'look', review: null, at: 1, hot });
-const recent = (root: string, standing: Standing): Recent => ({ root, channel: 'agents/ada/pod', title: root, agent: 'ada.pod', standing, doing: null, waitsFor: null, since: 1, at: 1 });
+const recent = (root: string, standing: Standing): Recent => ({ root, channel: 'agents/ada/pod', title: root, agent: 'ada.pod', standing, doing: null, since: 1, at: 1 });
 
 test('what needs me: each conversation once, its question before its review, and nothing I have read', () => {
   assert.deepEqual(needsOf([review('r1', '1', 9), ask('1', 5), review('r2', null, 4), mention('7', true), mention('8', false)]).map((i) => i.id), ['ask:1', 'review:r2', 'mention:7']);

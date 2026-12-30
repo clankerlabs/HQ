@@ -17,6 +17,8 @@
 #   job       a program started from a terminal of the pod still runs (a build, a test, an agent's command), for
 #             three times SLEEP_AFTER at most: a development server is one too, and must not hold a pod for good. The
 #             pod's own windows are not work: they look again every few seconds, so each look would be a new program
+#   question  an agent waits for its owner's answer, however long that takes: the runner shows it as a program of its
+#             own for as long as the question is open (WAITING in packages/coordinator/src/agent.mjs)
 #   run       a `pod run` is in the pod
 #   cpu       its containers used more than SLEEP_CPU percent of one processor since the last look: a build does,
 #             development servers and databases that wait for somebody stay far below it
@@ -118,6 +120,7 @@ in_use() {
       function idle(a) { return a ~ /^([^ ]*\/)?sleep( |$)/ || a ~ / agent run --harness / || a ~ / agent clear --name / }
       END {
         for (n in pid) if (args[pid[n]] ~ /^sshd(-session)?: [^ ]+@/) { print "ssh"; exit }
+        for (n in pid) if (args[pid[n]] ~ / read hq_waits_for_owner$/) { print "question"; exit }
         for (n in pid) { p = pid[n]
           if (age[p] > most || idle(args[p])) continue
           # Its oldest ancestor that has a terminal: started well before this one, it is a prompt this was started from.

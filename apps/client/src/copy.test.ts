@@ -225,11 +225,3 @@ test('the three places have their own words', () => {
   const words = [copy.TABS.home, copy.TABS.team, copy.TABS.you, copy.TEAM.people, copy.CHAT.channels, copy.TASKS.title, copy.CONNECT.title, copy.RUNS.title, copy.YOURS.agent, copy.HOME.needs, copy.HOME.working, copy.HOME.done];
   assert.equal(new Set(words).size, words.length, 'no two places or parts share a name');
 });
-
-test('before a yes to a teammate, only what holds for that coding agent is promised about connectors', () => {
-  const note = (name: string, harness: string | null) => copy.CHAT.guestNote(name, harness);
-  assert.equal(note('Claude Code', 'claude'), 'Claude Code reads the code on your computer to answer, without your connectors here or in Claude.');
-  assert.match(note('Codex', 'codex'), /without your connectors here or in ChatGPT\.$/);
-  assert.match(note('Antigravity', 'antigravity'), /can use the plugins you installed in it\.$/);
-  assert.equal(note('dev', null), 'dev reads the code on your computer to answer.');
-});

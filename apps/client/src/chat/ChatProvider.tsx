@@ -17,6 +17,7 @@ import { parseSSEChunk } from '@clankerlabs/common/core';
 import { useApp } from '@/app/AppContext.tsx';
 import { notificationsAllowed } from '@/app/hooks.ts';
 import { pushOn } from '@/app/push.ts';
+import { isQuiet } from '@/app/quiet.ts';
 import { useRead } from '@/app/useRead.ts';
 import { looking } from '@/attention.ts';
 import { follow } from '@/board-feed.ts';
@@ -495,8 +496,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   };
 
   function show(title: string, body: string, tag: string, to: string): void {
-    // This device hears it from the gateway already.
-    if (!gateway && pushOn()) return;
+    // This device hears it from the gateway already, or the person asked for quiet.
+    if (!gateway && (pushOn() || isQuiet())) return;
     try {
       const n = new Notification(title, { body, tag });
       n.onclick = () => {

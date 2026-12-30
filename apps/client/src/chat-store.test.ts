@@ -369,7 +369,7 @@ test('a sign-in question carries its page, and whether a code is wanted', () => 
   assert.equal(S.firstLink('no link here'), null);
 });
 
-test('the questions waiting for me: my agents\', unanswered, recent, their run still going and their agent there', () => {
+test('the questions waiting for me: my agents\', unanswered, however old, their run still going and their agent there', () => {
   let s = start();
   const now = T0 + 10 * 60_000;
   const mk = (id: string | number, over: Partial<Message> = {}) => msg(id, 'ada.pod', Object.assign({ re: '1', replyTo: '2', labels: { ask: 'permission' }, createdAt: new Date(now - 60_000).toISOString() }, over));
@@ -379,17 +379,17 @@ test('the questions waiting for me: my agents\', unanswered, recent, their run s
       msg(2, 'ada.pod', { re: '1', labels: { run: 'running' } }),
       mk(3),
       mk(4, { labels: { ask: 'permission', answer: 'deny' } }),
-      mk(5, { createdAt: new Date(now - 2 * S.ASK_FRESH_MS).toISOString() }),
+      mk(5, { createdAt: new Date(now - 60 * 24 * 60 * 60_000).toISOString() }),
       msg(6, 'ada.pod', { re: '1', labels: { run: 'canceled' } }),
       mk(7, { replyTo: '6' }),
       msg(8, 'bob.pod', { re: '1', replyTo: '2', labels: { ask: 'permission' }, createdAt: new Date(now - 60_000).toISOString() }),
       mk(9, { labels: { ask: 'login' }, replyTo: '99' }),
     ],
   });
-  assert.deepEqual(S.waitingAsks(s, now).map((a) => [a.id, a.kind]).sort(), [['3', 'permission'], ['9', 'login']]);
+  assert.deepEqual(S.waitingAsks(s, now).map((a) => [a.id, a.kind]).sort(), [['3', 'permission'], ['5', 'permission'], ['9', 'login']]);
   // Answered by me, not yet marked by the agent: no longer waiting for ME.
   s = S.reduce(s, posted(msg(20, 'ada', { re: '1', replyTo: '3', text: 'allow', labels: { answer: 'allow' } })));
-  assert.deepEqual(S.waitingAsks(s, now).map((a) => a.id), ['9']);
+  assert.deepEqual(S.waitingAsks(s, now).map((a) => a.id).sort(), ['5', '9']);
   // A stopped agent cannot act on an answer.
   s = S.reduce(s, { type: 'agents', list: [{ id: 'ada.pod', online: false, info: {} }] });
   assert.deepEqual(S.waitingAsks(s, now), []);
@@ -482,7 +482,7 @@ test('the channel list: my agents, the channels, other agents\' channels apart; 
   assert.deepEqual(sb.myAgents.map((g) => g.id), ['ada.pod']);
   assert.deepEqual(sb.channels.map((c) => c.path), ['ops/deploys', 'team']);
   assert.deepEqual(sb.agentChannels.map((c) => c.path), ['agents/bob/pod']);
-  assert.deepEqual(S.mentionable(s), ['bob', 'cy', 'ada/pod', 'bob/pod'], 'people first, then agents, never me');
+  assert.deepEqual(S.mentionable(s), ['bob', 'cy', 'ada/pod'], 'people first, then my agents, never me or an agent that answers only somebody else');
   assert.deepEqual(S.mentionable(s, { agents: false }), ['cy'], 'on another board: only who has written there');
   // A channel made here shows before the board lists it, and survives the next listing.
   s = run(s, { type: 'channel', path: 'new-one' }, { type: 'channels', list: [{ path: 'team', messages: 3 }] });
@@ -596,11 +596,9 @@ test('a run silent for half an hour is not responding too, unless it waits for M
   assert.deepEqual([r.state, nth(r.asks, 0).card], ['running', 'pending'], 'it is waiting on me, not dead');
 });
 
-test("a question nobody answered for the inbox's hour is expired for good: no buttons", () => {
+test('a question waits with no limit of time: its buttons are there a month later', () => {
   const s = withRun({}, { ask: {} });
-  const late = T0 + S.ASK_FRESH_MS + minutes(5);
-  assert.equal(askOf(s, s.messages['3'], T0 + minutes(2)).card, 'pending');
-  assert.equal(askOf(s, s.messages['3'], late).card, 'expired');
+  assert.equal(askOf(s, s.messages['3'], T0 + minutes(30 * 24 * 60)).card, 'pending');
 });
 
 test('the run was interrupted, and a label this app has never heard of is shown honestly, never as working', () => {
@@ -824,17 +822,10 @@ test('recent on Home: what my agents were asked, newest first, each with where i
   assert.deepEqual(progressOf('_really_'), { said: '_really_', doing: null });
 });
 
-test('a teammate\'s question to an agent: its owner has a day to say yes, the teammate follows it, and nobody else is asked', () => {
-  const HOME = 'agents/ada/pod';
-  const ask = msg(3, 'ada.pod', { channel: HOME, re: '1', replyTo: '2', text: '**bob asks me:** where is it?', labels: { ask: 'permission', 'ask.from': 'gateway:user:bob' } });
-  const replies = [msg(2, 'ada.pod', { channel: HOME, re: '1', replyTo: '1', labels: { run: 'running' } }), ask];
-  const seenBy = (who: string) => run(start(who), { type: 'agents', list: [{ id: 'ada.pod', online: true, info: {} }] }, { type: 'channels', list: [{ path: HOME, messages: 3 }] }, { type: 'threads', channel: HOME, threads: [] }, { type: 'thread', message: msg(1, 'bob', { channel: HOME, text: 'where is it?' }), replies });
-  const hours = (n: number) => S.at(ask) + n * 60 * 60 * 1000;
-  const ada = seenBy('ada');
-  assert.deepEqual(S.waitingAsks(ada, hours(20)).map((a) => [a.id, a.from]), [['3', 'bob']]);
-  assert.deepEqual(S.waitingAsks(ada, hours(26)), []);
-  const bob = seenBy('bob');
-  assert.deepEqual(S.waitingAsks(bob, hours(1)), []);
-  assert.deepEqual(recentOf(bob, [], hours(1), ['ada/pod']).map((r) => [r.title, r.waitsFor]), [['where is it?', 'ada']]);
-  assert.deepEqual(recentOf(seenBy('cy'), [], hours(1), ['ada/pod']), [], 'only what I asked myself');
+test('what tags me and waits for my reply: a person\'s last word, not mine and not an agent\'s', () => {
+  const tagged = (...replies: Message[]) => run(start(), { type: 'thread', message: msg(1, 'bob', { text: '@ada is it safe?' }), replies }, { type: 'mentions', threads: [{ message: msg(1, 'bob', { text: '@ada is it safe?' }), replies: replies.length, last: replies.at(-1) ?? null }] });
+  assert.equal(S.tagOf(tagged(), '1')?.id, '1');
+  assert.equal(S.tagOf(tagged(msg(2, 'ada.pod', { re: '1', text: 'x', labels: { run: 'done' } }), msg(3, 'cy', { re: '1', text: 'me too' })), '1')?.id, '3');
+  assert.equal(S.tagOf(tagged(msg(2, 'ada', { re: '1', text: 'yes' })), '1'), null, 'I answered');
+  assert.equal(S.tagOf(start(), '1'), null);
 });

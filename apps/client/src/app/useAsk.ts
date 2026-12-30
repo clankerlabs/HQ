@@ -7,6 +7,7 @@ import { useCallback } from 'react';
 
 import * as store from '@/chat-store.ts';
 import type { Message } from '@/chat-store.ts';
+import { replyDraft } from '@/ask.ts';
 import { boardPath } from '@/view.ts';
 import { useChat } from '@/chat/ChatProvider.tsx';
 import { useApp } from './AppContext.tsx';
@@ -16,6 +17,8 @@ export interface Ask {
   ask: (text: string, agent?: string) => void;
   /** Send `text` to `agent` as a new conversation (default: the one I last wrote to) and go there: only for words of ours, which the person pressed as they read. */
   tell: (text: string, agent?: string) => void;
+  /** Have my agent draft my reply to the message `m`, which tagged me, from what I `typed` of it. It is written to me alone, into the box of that thread (src/chat/ReplyDraft.tsx). */
+  draftReply: (m: Message, typed?: string) => void;
   /** Is this agent mine (its owner is the person)? */
   mine: (agent: string | null | undefined) => boolean;
   available: boolean;
@@ -72,5 +75,12 @@ export function useAsk(): Ask {
     },
     [actions, agentsHere, board, first, follow, mine],
   );
-  return { ask, tell, mine, available: !!first && !!board };
+  const draftReply = useCallback(
+    (m: Message, typed = '') => {
+      const thread = m.re ?? m.id;
+      if (first && actions) void actions.send({ channel: store.agentChannel(first), text: replyDraft(thread, m.text, store.authorOf(m), typed), labels: { [store.REPLY_IN]: m.channel, [store.REPLY_TO]: thread } });
+    },
+    [actions, first],
+  );
+  return { ask, tell, draftReply, mine, available: !!first && !!board };
 }

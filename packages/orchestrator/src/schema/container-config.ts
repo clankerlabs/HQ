@@ -787,7 +787,7 @@ export const Agents = z
           .enum(["owner", "workspace"])
           .default("owner")
           .describe(
-            "Whose messages every chat agent acts on without asking: `owner` (only yours; a teammate's waits for your yes on your Home) or `workspace` (anyone in the workspace, with no yes from you: they then use your agent, your files and your connected accounts).",
+            "Whose messages every chat agent acts on: `owner` (only yours) or `workspace` (anyone in the workspace: they then use your agent, your files and your connected accounts. A personal plan does not allow that: only for an agent on a key your organization may use for the whole team).",
           ),
         worktrees: z
           .boolean()

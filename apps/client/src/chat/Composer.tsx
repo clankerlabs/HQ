@@ -11,7 +11,7 @@
 // put in the message's text; dictation types what you say.
 
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ClipboardEvent, type DragEvent, type KeyboardEvent, type SyntheticEvent } from 'react';
-import { ArrowUp, AudioLines, Bot, Check, ChevronDown, FileText, ImagePlus, LoaderCircle, Mic, Paperclip, Play, Plus, User, X } from 'lucide-react';
+import { ArrowUp, AudioLines, Bot, Check, ChevronDown, FileText, ImagePlus, LoaderCircle, Mic, Paperclip, Play, Plus, Square, User, X } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -34,9 +34,11 @@ import { messageOf, nameOf } from './failure.ts';
 import type { Message } from '@/chat-store.ts';
 import { FILES_PER_MESSAGE, checkUpload, clock, sizeOf } from './Files.tsx';
 import { RunSheet, RunWorkflow, useOffered } from './RunWorkflow.tsx';
+import { useReplyDraft } from './ReplyDraft.tsx';
 import { canDictate, canRecord, dictate, extensionOf, recordNote, type VoiceNote } from './voice.ts';
 
-const MAX_HEIGHT = 168;
+// A drafted reply is read here too: on a tall screen it may take more of it.
+const maxHeight = () => Math.max(168, globalThis.innerHeight * 0.4);
 const SLASH = ['new', 'stop', 'status', 'select', 'help'];
 // Commands that take a name: picking one from the menu starts the line.
 const SLASH_ARG = new Set(['select']);
@@ -76,6 +78,8 @@ interface Props {
   placeholder: string;
   autoFocus?: boolean;
   testID?: string;
+  /** What tags me in this thread and waits for my reply. */
+  tag?: Message | null;
   /** After a message was sent from here, with the board's copy of it once it is there: where it is shown is somewhere else. */
   onSent?: (sent: Promise<Message | null>) => void;
   /** Where a conversation begins and there are several agents to choose from: a button in the box says which one it is with, and changes it. */
@@ -103,7 +107,7 @@ function Choice({ value, options, label, testID, disabled, onChoose }: { value: 
   );
 }
 
-export function Composer({ channel, re = null, placeholder, autoFocus, testID = 'composer', onSent, pick: agents = null }: Props) {
+export function Composer({ channel, re = null, placeholder, autoFocus, testID = 'composer', tag = null, onSent, pick: agents = null }: Props) {
   const { actions, me, board, agentsHere, state, compose, setCompose } = useChat();
   const { navigate, api, ensureSession } = useApp();
   const coarse = useMedia('(pointer: coarse)');
@@ -287,13 +291,17 @@ export function Composer({ channel, re = null, placeholder, autoFocus, testID = 
     return undefined;
   }, [compose, channel, re, key, setCompose]);
 
+  // My agent writes my reply here when I ask it to.
+  const { writing, band } = useReplyDraft(tag, key, text, (v) => change(v));
+  const shown = writing ? writing.text : text;
+
   // The box grows with what you write, up to a few lines.
   useLayoutEffect(() => {
     const el = input.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(MAX_HEIGHT, el.scrollHeight)}px`;
-  }, [text]);
+    el.style.height = `${Math.min(maxHeight(), el.scrollHeight)}px`;
+  }, [shown]);
 
   // After a mention is put in, the caret goes after it -- in the same commit
   // as the new text, so a key typed next lands there.
@@ -376,7 +384,7 @@ export function Composer({ channel, re = null, placeholder, autoFocus, testID = 
     const body = text.trim();
     // A file still going is waited for; one that failed stops the message (it is on screen, with
     // a way to try again or remove it): the message never goes without a file it was written with.
-    if (uploading || blocked || (!body && !ready.length)) return;
+    if (writing || uploading || blocked || (!body && !ready.length)) return;
     const cmd = myAgent && !ready.length ? /^\/([a-z]+)$/i.exec(body) : null;
     const word = cmd && cmd[1] ? cmd[1].toLowerCase() : null;
     if (word && SLASH.includes(word)) return command(word);
@@ -549,11 +557,15 @@ export function Composer({ channel, re = null, placeholder, autoFocus, testID = 
             <RunWorkflow channel={channel} threadRoot={re} testID={testID} />
           </>
         )}
-        <div className="flex min-w-0 flex-1 flex-col rounded-(--radius-control) border border-input bg-card focus-within:border-primary">
+        <div className="flex min-w-0 flex-1 flex-col">
+        {band}
+        <div className="flex flex-col rounded-(--radius-control) border border-input bg-card focus-within:border-primary">
           <textarea
             ref={input}
             data-testid={testID}
-            value={text}
+            value={shown}
+            readOnly={!!writing}
+            aria-busy={!!writing}
             rows={1}
             onChange={(e) => change(e.target.value, e.target.selectionStart)}
             onSelect={track}
@@ -567,11 +579,11 @@ export function Composer({ channel, re = null, placeholder, autoFocus, testID = 
                 addFiles(files);
               }
             }}
-            placeholder={placeholder}
+            placeholder={writing ? writing.says : placeholder}
             aria-label={placeholder}
             autoFocus={autoFocus}
             enterKeyHint={coarse ? 'enter' : 'send'}
-            className="max-h-[168px] min-h-11 w-full min-w-0 resize-none bg-transparent px-3 py-2.5 text-base leading-6 outline-none placeholder:text-dim md:text-[15px]"
+            className="max-h-[max(168px,40dvh)] min-h-11 w-full min-w-0 resize-none bg-transparent px-3 py-2.5 text-base leading-6 outline-none placeholder:text-dim md:text-[15px]"
           />
           {(to && agents) || (copies && myAgent) ? (
             <div className="flex max-w-full self-start">
@@ -590,7 +602,8 @@ export function Composer({ channel, re = null, placeholder, autoFocus, testID = 
             </div>
           ) : null}
         </div>
-        {dictateOk ? (
+        </div>
+        {dictateOk && !writing ? (
           <Button
             type="button"
             size="icon"
@@ -605,7 +618,7 @@ export function Composer({ channel, re = null, placeholder, autoFocus, testID = 
             <AudioLines className="size-5" />
           </Button>
         ) : null}
-        {voiceOk && !narrow && !text.trim() && !dictating ? (
+        {voiceOk && !narrow && !text.trim() && !dictating && !writing ? (
           <Button
             type="button"
             size="icon"
@@ -620,6 +633,11 @@ export function Composer({ channel, re = null, placeholder, autoFocus, testID = 
             <Mic className="size-5" />
           </Button>
         ) : null}
+        {writing ? (
+          <Button type="button" size="icon" disabled={!writing.stop} onClick={() => writing.stop?.()} aria-label={CHAT.stop} data-testid={`${testID}-stop`} className="size-11 shrink-0">
+            <Square className="size-4 fill-current" />
+          </Button>
+        ) : (
         <Button
           type="button"
           size="icon"
@@ -632,6 +650,7 @@ export function Composer({ channel, re = null, placeholder, autoFocus, testID = 
         >
           <ArrowUp className="size-5" />
         </Button>
+        )}
       </div>
       )}
       {narrow ? (

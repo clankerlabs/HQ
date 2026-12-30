@@ -5,10 +5,10 @@
 import type { ReactNode } from 'react';
 import { Monitor, Moon, Sun, type LucideIcon } from 'lucide-react';
 
-import { Label, Segmented, Switch } from '@clankerlabs/common/ui';
+import { Button, Label, Segmented, Switch } from '@clankerlabs/common/ui';
 import { RUNS, CHAT, CONNECT, DOCS_URL, LOGIN, SETTINGS, TABS, YOURS } from '@/copy.ts';
 import { ownAppOf, rowsOf } from '@/connect.ts';
-import { notifyState, type NotifyState } from '@/notify-state.ts';
+import { notifyState, quietChoices, type NotifyState } from '@/notify-state.ts';
 import { YOU, youPath } from '@/places.ts';
 import { BoardMenu } from '@/chat/BoardMenu.tsx';
 import { useChat } from '@/chat/ChatProvider.tsx';
@@ -19,7 +19,9 @@ import { Connections } from './Connections.tsx';
 import { GatewaysCard } from './Gateways.tsx';
 import { enableNotifications, mustInstall, notificationPermission } from './hooks.ts';
 import { LinkRow, Page, Screen } from './Screen.tsx';
+import { setQuiet, useQuiet } from './quiet.ts';
 import { useRead } from './useRead.ts';
+import { useSubmit } from './useSubmit.ts';
 import { APPEARANCE_MODES, useAppearance, type Appearance } from './theme.ts';
 import { WorkflowRuns } from './WorkflowRuns.tsx';
 
@@ -42,6 +44,31 @@ function ConnectorsRow() {
 
 function Choice({ children }: { children: ReactNode }) {
   return <div className="flex min-h-14 items-center justify-between gap-4 px-4 py-2 text-sm">{children}</div>;
+}
+
+/** No alert on any device for a while: two times to pick from, then until when it is, and the way to end it. */
+function Quiet({ on }: { on: boolean }) {
+  const { api, workspace, gateway } = useApp();
+  const until = useQuiet();
+  const sent = useSubmit();
+  // The app's own gateway keeps it: another team's alerts come from that team's own app.
+  if (gateway || (until === null && !on)) return null;
+  const set = (next: number | null) => sent.run(() => setQuiet(api, workspace, next));
+  return (
+    <div className="flex flex-col gap-1 px-4 pb-2" data-testid="quiet" data-quiet={until !== null}>
+      <div className="flex flex-wrap items-center gap-2">
+        {until === null ? (
+          quietChoices(new Date()).map((c) => <Button key={c.name} size="sm" variant="outline" disabled={sent.busy} onClick={() => set(c.until)} data-testid={`quiet-${c.name}`}>{SETTINGS.quiet[c.name]}</Button>)
+        ) : (
+          <>
+            <span className="text-sm" data-testid="quiet-until">{SETTINGS.quietUntil(new Date(until).toLocaleString([], { weekday: 'long', hour: 'numeric', minute: '2-digit' }))}</span>
+            <Button size="sm" variant="outline" disabled={sent.busy} onClick={() => set(null)} data-testid="quiet-end">{SETTINGS.quietEnd}</Button>
+          </>
+        )}
+      </div>
+      {sent.error !== null ? <p className="text-xs text-destructive">{SETTINGS.quietFailed}</p> : null}
+    </div>
+  );
 }
 
 export function You() {
@@ -73,6 +100,7 @@ export function You() {
             </Label>
             <Switch id="notifications" data-testid="notifications" data-notify={notify} checked={notify === 'on'} disabled={!!stop} onCheckedChange={(on) => (on ? enableNotifications(remember) : remember({ notifications: 'off' }))} />
           </Choice>
+          <Quiet on={notify === 'on'} />
           <Choice>
             <span>{SETTINGS.appearance}</span>
             <Segmented label={SETTINGS.appearance} testID="appearance" value={mode} onChange={setMode} options={APPEARANCE_MODES.map((m) => ({ value: m, label: SETTINGS.appearanceModes[m], icon: MODE_ICON[m] }))} />

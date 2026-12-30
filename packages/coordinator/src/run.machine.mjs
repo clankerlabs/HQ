@@ -103,10 +103,10 @@ export const RUN = defineMachine({
 
 /**
  * A question under a run (`ask=permission`): answered allow or deny by its owner in person,
- * expired when nobody answers in time, orphaned when the runner that asked it died. Anything said
+ * with no limit of time, orphaned when the runner that asked it ended. Anything said
  * to an ask that has left `raised` is said to a closed question.
  *
- * `answered`, `denied` and `expired` are decided: the agent has its answer, and the label that
+ * `answered`, `denied` and `orphaned` are decided: the agent has its answer, and the label that
  * says so is being written. It is `closed` once the label lands; while the board refuses it the
  * question is `unsettled`, and the label is tried again on the heartbeat tick (so the next start
  * does not call an answered question `expired`).
@@ -121,23 +121,21 @@ const LABELLING = {
 export const ASK = defineMachine({
   name: "ask",
   initial: "raised",
-  events: ["allow", "deny", "cancel", "timeout", "runner_restart", "labelled", "label_failed"],
+  events: ["allow", "deny", "cancel", "runner_restart", "labelled", "label_failed"],
   states: {
     raised: {
       on: {
         allow: { to: "answered", effects: ["label-answer"] },
         deny: { to: "denied", effects: ["label-answer"] },
         cancel: { to: "denied", effects: ["label-answer"] },
-        timeout: { to: "expired", effects: ["label-expired"] },
         runner_restart: { to: "orphaned", effects: ["label-expired"] },
       },
     },
     answered: LABELLING,
     denied: LABELLING,
-    expired: LABELLING,
+    orphaned: LABELLING,
     unsettled: { on: { labelled: { to: "closed" } } },
     closed: { terminal: true },
-    orphaned: { terminal: true },
   },
 });
 

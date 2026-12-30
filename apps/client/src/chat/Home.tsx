@@ -12,13 +12,14 @@ import { firstLine } from '@/chat-view.ts';
 import { CHAT, GATEWAYS, HOME } from '@/copy.ts';
 import { homeList } from '@/home-list.ts';
 import { itemPath, type InboxItem } from '@/inbox.ts';
+import { draftOf } from '@/reply-draft.ts';
 import { recentOf, titleOfThread, type Recent, type Standing } from '@/recent.ts';
 import { ago, boardPath, duration, plural } from '@/view.ts';
 import { useApp } from '@/app/AppContext.tsx';
 import { Decide } from '@/app/Decide.tsx';
 import { rowPath, useMerged } from '@/app/Gateways.tsx';
 import { boardAt } from '@/app/hooks.ts';
-import { useFollow, useMyAgent } from '@/app/useAsk.ts';
+import { useAsk, useFollow, useMyAgent } from '@/app/useAsk.ts';
 import { useRead } from '@/app/useRead.ts';
 import { useWaiting } from '@/app/useWaiting.ts';
 import { useChat } from './ChatProvider.tsx';
@@ -77,22 +78,18 @@ const joined = (...parts: (string | null | undefined | false)[]): string => part
 export function HomeList({ thread }: { thread: string | null }) {
   const { state, sidebar, board, defaultBoard, agentsHere, actions, me } = useChat();
   const { api, navigate, go } = useApp();
+  const { draftReply, available } = useAsk();
   const { here, away, now } = useWaiting();
   const { labelled } = useMerged(board);
   const [shown, setShown] = useState(SHOWN);
   const mine = useMemo(() => (agentsHere ? sidebar.myAgents.map((g) => g.id) : []), [agentsHere, sidebar.myAgents]);
   const channels = mine.map(store.agentChannel);
   // Read as a channel is when it is opened; the feed keeps it current.
-  // What I asked a teammate's agent is mine to follow as well: one read says which of them I wrote to.
-  const asked = useRead(agentsHere && board && me ? async () => [...new Set((await api.threads(board, { by: 'me', limit: 100 })).threads?.map((t) => store.channelAgent(t.message?.channel)).filter((a) => a !== null))] : null, [api, board, agentsHere, me]);
-  const theirs = sidebar.agentChannels.flatMap((c) => store.channelAgent(c.path) ?? []).filter((a) => agentsHere && (asked.data?.includes(a) || state.lists[store.agentChannel(a)]?.loaded));
-  const read = [...channels, ...theirs.map(store.agentChannel)];
-  useRead(actions ? () => Promise.all(read.map((c) => actions.openChannel(c))) : null, [actions, read.join(' ')]);
-  const list = homeList(here, recentOf(state, mine, now, theirs));
+  useRead(actions ? () => Promise.all(channels.map((c) => actions.openChannel(c))) : null, [actions, channels.join(' ')]);
+  const list = homeList(here, recentOf(state, mine, now).filter((r) => !state.messages[r.root]?.labels?.[store.REPLY_TO]));
   const several = mine.length > 1;
 
-  const isMine = (agent: string) => mine.includes(agent);
-  const nameOf = (agent: string) => (!isMine(agent) ? CHAT.agentOf(store.nameOf(state, agent), store.ownerOf(agent)) : several ? store.nameOf(state, agent) : null);
+  const nameOf = (agent: string) => (several ? store.nameOf(state, agent) : null);
   const conversation = (root: string, agent: string): string => {
     const m = state.messages[root];
     return (m && titleOfThread(m)) || store.nameOf(state, agent);
@@ -100,27 +97,23 @@ export function HomeList({ thread }: { thread: string | null }) {
   const need = (i: InboxItem) => {
     const by = i.kind === 'mention' || i.kind === 'review' ? store.nameOf(state, i.by) : '';
     const root = i.kind === 'review' ? (i.conversation?.root ?? null) : i.root;
-    const from = i.kind === 'ask' ? i.from : null;
-    const title = from && i.kind === 'ask' ? CHAT.guestAsks(from, store.nameOf(state, i.agent)) : i.kind === 'review' ? (root && state.messages[root] ? conversation(root, i.by) : i.title) : i.kind === 'mention' ? firstLine(i.text) || by : conversation(i.root, i.agent);
+    const title = i.kind === 'review' ? (root && state.messages[root] ? conversation(root, i.by) : i.title) : i.kind === 'mention' ? firstLine(i.text) || by : conversation(i.root, i.agent);
     const sub =
       i.kind === 'review'
         ? joined(HOME.review(i.conversation ? null : by), `${plural(i.files, 'file')} +${i.added} −${i.removed}`)
         : i.kind === 'mention'
           ? joined(HOME.mentioned(by), store.titleOf(state, i.channel))
-          : from
-            ? ago(now, i.at)
-            : joined(CHAT.inboxKinds[i.kind], nameOf(i.agent), ago(now, i.at));
+          : joined(CHAT.inboxKinds[i.kind], nameOf(i.agent), ago(now, i.at));
+    const tag = i.kind === 'mention' && agentsHere && available ? store.tagOf(state, i.root) : null;
+    const draft = tag && draftOf(state, tag, now);
+    const drafted = draft && draft.state !== 'none' ? draft : null;
     return (
       <Line key={i.id} testID={`need-${i.id}`} tone="needs" kind={i.kind} title={title} sub={sub} open={!!root && root === thread} onOpen={() => navigate(itemPath(i.kind === 'review' ? defaultBoard : board, i))}>
+        {tag ? <Button size="sm" variant="outline" className="mr-4 mb-3 ml-9 self-start max-sm:self-stretch" onClick={() => { if (!drafted) draftReply(tag); navigate(itemPath(board, i)); }} data-testid={`need-${i.id}-draft`}>{!drafted ? CHAT.draftReply : drafted.state === 'ready' ? CHAT.draftRead : CHAT.draftGoing}</Button> : null}
         {i.kind === 'ask' ? (
           <span className="flex flex-col gap-2 pr-4 pb-3 pl-9">
-            {from ? (
-              <>
-                <span className="text-sm break-words whitespace-pre-wrap" data-testid="need-question">{i.wants}</span>
-                <span className="text-xs text-muted-foreground">{CHAT.guestNote(store.nameOf(state, i.agent), store.harnessOf(state, i.agent))}</span>
-              </>
-            ) : i.wants ? <code className="line-clamp-6 rounded-(--radius-inline) bg-muted px-2 py-1.5 font-mono text-[13px] break-words whitespace-pre-wrap" data-testid="need-wants">{i.wants}</code> : null}
-            <Decide ask={i.ask} id={`need-${i.id}`} guest={!!from} />
+            {i.wants ? <code className="line-clamp-6 rounded-(--radius-inline) bg-muted px-2 py-1.5 font-mono text-[13px] break-words whitespace-pre-wrap" data-testid="need-wants">{i.wants}</code> : null}
+            <Decide ask={i.ask} id={`need-${i.id}`} />
           </span>
         ) : null}
       </Line>
@@ -129,13 +122,13 @@ export function HomeList({ thread }: { thread: string | null }) {
   const line = (r: Recent, tone: Tone) => {
     const by = store.authorOf(state.messages[r.root]);
     const other = by && !store.isAgent(by) && by.toLowerCase() !== String(me || '').toLowerCase() ? by : null;
-    const where = r.waitsFor ? CHAT.waitingForYes(r.waitsFor) : tone === 'working' ? (r.standing === 'running' ? joined(r.doing || CHAT.runState.running, duration(now - r.since)) : r.standing === 'asked' ? HOME.asked : CHAT.runState[r.standing as 'stale']) : joined(r.standing === 'done' || r.standing === 'asked' ? null : CHAT.runState[r.standing as 'failed'], ago(now, r.at));
+    const where = tone === 'working' ? (r.standing === 'running' ? joined(r.doing || CHAT.runState.running, duration(now - r.since)) : r.standing === 'asked' ? HOME.asked : CHAT.runState[r.standing as 'stale']) : joined(r.standing === 'done' || r.standing === 'asked' ? null : CHAT.runState[r.standing as 'failed'], ago(now, r.at));
     return <Line key={r.root} testID={`recent-${r.root}`} tone={tone} standing={r.standing} title={r.title} sub={joined(other, nameOf(r.agent), where)} unread={tone === 'done' && store.threadUnread(state, r.root)} open={r.root === thread} onOpen={() => navigate(boardAt(defaultBoard, { channel: r.channel, thread: r.root }))} />;
   };
-  const more = list.done.length > shown || read.some((c) => state.lists[c]?.older);
+  const more = list.done.length > shown || channels.some((c) => state.lists[c]?.older);
   const showMore = () => {
     setShown((n) => n + 20);
-    if (list.done.length <= shown + 20) for (const c of read) void actions?.older(c);
+    if (list.done.length <= shown + 20) for (const c of channels) void actions?.older(c);
   };
   const mentions = here.filter((i) => i.kind === 'mention');
 

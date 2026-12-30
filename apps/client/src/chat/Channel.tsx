@@ -15,6 +15,7 @@ import { Button } from '@clankerlabs/common/ui';
 import { cn } from '@clankerlabs/common/ui';
 import * as store from '@/chat-store.ts';
 import { rows } from '@/chat-view.ts';
+import { threadDraft } from '@/ask.ts';
 import { CHAT, HOME, SHARING } from '@/copy.ts';
 import { boardPath, type BoardPathOptions } from '@/view.ts';
 import { titleOfThread } from '@/recent.ts';
@@ -22,7 +23,7 @@ import { reviewPath } from '@/review.ts';
 import { ReviewCards, useReviewsHere } from '@/review/ReviewCard.tsx';
 import { useApp } from '@/app/AppContext.tsx';
 import { useNarrow } from '@/app/hooks.ts';
-import { useFollow, useMyAgent } from '@/app/useAsk.ts';
+import { useAsk, useFollow, useMyAgent } from '@/app/useAsk.ts';
 import { useRead } from '@/app/useRead.ts';
 import { useSubmit } from '@/app/useSubmit.ts';
 import { StatePanel } from '@clankerlabs/common/ui';
@@ -123,8 +124,9 @@ function NewConversation({ channel, agent, onBack }: { channel: string; agent: s
 // it is read, and its root is what the conversation is called by.
 function Conversation({ channel, id }: { channel: string; id: string }) {
   const narrow = useNarrow();
-  const { state, me, actions, board } = useChat();
+  const { state, me, actions, board, agentsHere } = useChat();
   const { navigate } = useApp();
+  const { ask, available } = useAsk();
   const read = useRead(actions ? () => actions.openThread(id) : null, [id, actions]);
   const stopping = useSubmit(); // a refusal is said by the provider
   const known = state.messages[id];
@@ -141,8 +143,7 @@ function Conversation({ channel, id }: { channel: string; id: string }) {
   const first = state.messages[root];
   const latest = store.latestRun(state, root);
   const run = latest ? store.runOf(state, latest) : null;
-  // Who asked may stop it too. One that waits for my yes has "Not now".
-  const going = !!run && (run.mine || store.isMine(state, run.asked)) && (run.running || run.stopping) && !run.asks.some((a) => a.from && a.card === 'pending');
+  const going = !!run && run.mine && (run.running || run.stopping);
   // Back: to Home from a conversation of mine, which the wide list shows anyway; else to the channel it is in.
   const back = mine ? (narrow ? () => navigate(boardTo(board)) : null) : () => navigate(boardTo(board, { channel }), { replace: true });
   if (!list.length) {
@@ -152,13 +153,19 @@ function Conversation({ channel, id }: { channel: string; id: string }) {
     if (read.state === 'missing') return <StatePanel tone="warning" title={CHAT.notHere} detail={messageOf(read.error)} testID="thread-missing" actions={[out]} />;
   }
   const host = mine ? store.previewOf(state, agent) : null;
+  const tag = store.tagOf(state, root);
+  const title = (first && titleOfThread(first)) || store.titleOf(state, channel);
   const shown = rows(list, { now: Date.now() });
   const days = shown.filter((r) => r.type === 'day').length > 1;
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="conversation">
       <header className={HEADER}>
         {back ? <Back onBack={back} testID="pane-back" /> : null}
-        <h1 className={cn('min-w-0 flex-1 truncate text-base font-semibold', back && 'pl-1')} data-testid="conversation-title">{(first && titleOfThread(first)) || store.titleOf(state, channel)}</h1>
+        <h1 className={cn('min-w-0 flex-1 truncate text-base font-semibold', back && 'pl-1')} data-testid="conversation-title">{title}</h1>
+        {/* A teammate's agent answers only them: what I want to know of it, I ask mine, which reads the same thread. */}
+        {mine || !agentsHere || !available ? null : (
+          <Button variant="outline" size="sm" onClick={() => ask(threadDraft(root, title, agent && store.ownerOf(agent)))} data-testid="ask-mine">{CHAT.askMine}</Button>
+        )}
         {reviews[0] && !narrow ? <Button variant="ghost" size="sm" onClick={() => reviews[0] && navigate(reviewPath(reviews[0].id), { state: { from: boardTo(board, { channel, thread: root }) } })} data-testid="conversation-changes">{HOME.changes}</Button> : null}
         {host && !narrow ? (
           <Button asChild variant="ghost" size="sm">
@@ -184,7 +191,7 @@ function Conversation({ channel, id }: { channel: string; id: string }) {
           <ReviewCards reviews={reviews} channel={channel} root={root} />
         </div>
       </Timeline>
-      <Composer channel={channel} re={root} placeholder={CHAT.replyPlaceholder} testID="thread-composer" autoFocus={!narrow} />
+      <Composer channel={channel} re={root} tag={tag} placeholder={agent && !mine ? CHAT.writeTo(store.ownerOf(agent)) : CHAT.replyPlaceholder} testID="thread-composer" autoFocus={!narrow} />
     </div>
   );
 }
@@ -266,7 +273,7 @@ export function Channel({ channel, thread }: { channel: string; thread?: string 
         header={
           <div className="flex flex-col items-center gap-2 px-6 py-8 text-center" data-testid={empty ? 'channel-empty' : 'channel-start'}>
             <p className="max-w-sm text-sm text-muted-foreground">{agent ? CHAT.agentChannelStart(store.nameOf(state, agent), store.ownerOf(agent)) : CHAT.emptyChannel(title)}</p>
-            {empty ? <p className="max-w-sm text-xs text-muted-foreground">{agent ? CHAT.agentChannelHint : CHAT.emptyHint}</p> : null}
+            {empty && !agent ? <p className="max-w-sm text-xs text-muted-foreground">{CHAT.emptyHint}</p> : null}
           </div>
         }
       >
@@ -279,7 +286,7 @@ export function Channel({ channel, thread }: { channel: string; thread?: string 
           {pending.map((p) => <Pending key={p.key} p={p} />)}
         </div>
       </Timeline>
-      <Composer channel={channel} placeholder={agent ? CHAT.composerAgent(store.nameOf(state, agent)) : CHAT.composer(title)} autoFocus={!narrow} />
+      {agent ? null : <Composer channel={channel} placeholder={CHAT.composer(title)} autoFocus={!narrow} />}
     </div>
   );
 }

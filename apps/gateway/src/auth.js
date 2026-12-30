@@ -77,7 +77,7 @@ import { admission, admissionState } from "./admission.machine.js";
 import { webSession } from "./web-session.machine.js";
 import { connection } from "./connection.machine.js";
 import { step } from "../lib/machine-kit.mjs";
-import { PUSH_SCHEMA, pushStoreOp } from "./push.js";
+import { PUSH_SCHEMA, endQuiet, pushStoreOp } from "./push.js";
 import { TOOLS_SCHEMA, toolsCheck, toolsEnter, toolsNextCheck, toolsStarted } from "./tools.js";
 import { PEERS_SCHEMA, peerNextSweep, peerStoreOp, peerSweep } from "../lib/peers/store.mjs";
 // Re-exported for the modules that read them from here.
@@ -788,7 +788,7 @@ export class Auth {
   // ---- the alarm: one clock for everything that expires or is owed ---------------------
 
   // The earliest moment something here needs the alarm: a row to expire (a pod ticket, a connect
-  // state, a token, a board frontend's ticket or session, a rate row) or a revoke due. Every table
+  // state, a token, a board frontend's ticket or session, a rate row), a person's quiet to end or a revoke due. Every table
   // that expires is listed here and swept by `alarm`, so none depends on traffic to be cleaned.
   nextSweep() {
     // One question per table: the SQL engine of the object limits how many a single compound
@@ -801,6 +801,7 @@ export class Auth {
       "SELECT MIN(expires_at) + 1000 AS at FROM frontend_sessions",
       "SELECT MIN(until) + 1000 AS at FROM rate_hits",
       "SELECT MIN(next_at) AS at FROM revocations",
+      "SELECT MIN(until) AS at FROM push_quiet",
     ];
     let first = null;
     for (const q of asks) {
@@ -1258,6 +1259,7 @@ export class Auth {
     this.rows("DELETE FROM rate_hits WHERE until <= ?", now);
     peerSweep(this, now);
     this.sweepWebSignIn(now);
+    await endQuiet(this, now);
     await this.drainRevocations(now);
     await toolsCheck(this.env, (...q) => this.rows(...q), now);
     await this.armSweep(Date.now(), { replace: true });

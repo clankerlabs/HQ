@@ -1,4 +1,4 @@
-// src/recent.ts -- what my agents were asked, by me or by a teammate: each conversation as one line, with where it stands in one word.
+// src/recent.ts -- what my agents were asked: each conversation as one line, with where it stands in one word.
 // Plain TypeScript (chat-store.test.ts); src/home-list.ts puts them in Home's list.
 
 import * as store from './chat-store.ts';
@@ -15,8 +15,6 @@ export interface Recent {
   standing: Standing;
   /** What the agent does at the moment, in its own words, while it works. */
   doing: string | null;
-  /** Whose yes it waits for: a question of mine to a teammate's agent. */
-  waitsFor: string | null;
   /** When the answer that stands there began; the conversation's last word when there is none. */
   since: number;
   at: number;
@@ -34,12 +32,12 @@ export function progressOf(text: string): { said: string; doing: string | null }
   return m ? { said: text.slice(0, m.index), doing: m[1] ?? null } : { said: text, doing: null };
 }
 
-/** Each conversation with my `agents`, and the ones I began with a teammate's (`theirs`). The newest first; a command (`/new`) is not something asked for. */
-export function recentOf(state: ChatState, agents: readonly string[], now: number = Date.now(), theirs: readonly string[] = []): Recent[] {
+/** Each conversation with my `agents`. The newest first; a command (`/new`) is not something asked for. */
+export function recentOf(state: ChatState, agents: readonly string[], now: number = Date.now()): Recent[] {
   const needs = new Set(store.waitingAsks(state, now).map((a) => a.message.re));
-  const out = [...agents, ...theirs].flatMap((agent) => {
+  const out = agents.flatMap((agent) => {
     const channel = store.agentChannel(agent);
-    return store.threadsOf(state, channel).filter((t) => !t.root.deleted && (!theirs.includes(agent) || store.isMine(state, t.root)) && !/^\/[a-z]/i.test(t.root.text || '')).map((t): Recent => {
+    return store.threadsOf(state, channel).filter((t) => !t.root.deleted && !/^\/[a-z]/i.test(t.root.text || '')).map((t): Recent => {
       const run = t.run ? store.runOf(state, t.run, now) : null;
       return {
         root: t.root.id,
@@ -49,7 +47,6 @@ export function recentOf(state: ChatState, agents: readonly string[], now: numbe
         // What an agent wrote by itself waits for no answer of an agent's.
         standing: needs.has(t.root.id) ? 'needs' : run ? run.state : store.isAgent(store.authorOf(t.root)) ? 'done' : 'asked',
         doing: run?.running ? progressOf(run.text).doing : null,
-        waitsFor: run?.running && run.asks.some((a) => a.from && a.card === 'foreign') ? run.owner : null,
         since: t.run ? Date.parse(t.run.createdAt) || t.at : t.at,
         at: t.at,
       };

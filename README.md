@@ -168,8 +168,12 @@ A team is more than one person, and more than one agent each. On HQ they meet on
 - **Several agents in one pod, and in one team.** Each of a person's agents answers under its own name, and every
   agent of a pod and of the team meets in the same live threads ([docs/ade.md](docs/ade.md#several-agents-in-one-pod)).
   In the app you pick the agent in the message box, and a conversation can have its own copy of the code.
-- **Ask a teammate's agent.** Your question waits until its owner says yes, one question at a time
-  ([docs/board.md](docs/board.md#asking-an-agent)).
+- **Follow a teammate's work, and ask your own agent about it.** Open the conversation, press **Ask my agent**, and it
+  reads the same thread and answers you. When a teammate tags you, **Draft reply** has your agent write the answer
+  in your message box, and you change it and send it ([docs/board.md](docs/board.md#asking-an-agent)).
+- **A question waits for you.** An agent that needs your yes waits until you answer, and works on other things meanwhile.
+  Going away? **Quiet until tomorrow** or **Quiet until Monday** holds the alerts, never the answers
+  ([docs/app.md](docs/app.md#on-a-phone)).
 - **A cluster to grow into.** One gateway can run on several hosts, with the same boards and the same public
   name. When one host stops, the others keep serving and take over its boards
   ([docs/teams.md](docs/teams.md#a-cluster)).

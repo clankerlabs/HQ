@@ -601,13 +601,10 @@ a name twice or a name that is not one of the three. `listen` is one value for e
   else. A message in a shared channel that mentions no agent is answered by none, so no message is answered twice.
   A message that names two agents is answered by both, each in a run of its own. Permissions work as for one agent:
   nothing answers a question for you, and only you, in person, can answer it.
-- **When a teammate asks.** With `listen: "owner"` a teammate's question to one of your agents waits for your yes, on your
-  Home in the app or as a reply in its thread. Each question is asked about on its own, and one nobody answers ends after a
-  day. The agent then answers in a session apart from yours, without the servers of `agents.http` and without the
-  connectors of your Claude or ChatGPT account. Plugins you installed in Antigravity stay on, because it has no switch for them,
-  and so do tool servers you added yourself to an agent's own settings. It runs as you on your container, so it can read what you can read there. With
-  `listen: "workspace"` everyone in the workspace uses your agent as you do, and nobody asks you first
-  ([asking an agent](board.md#asking-an-agent)).
+- **When a teammate writes to it.** With `listen: "owner"` nothing starts: a teammate asks their own agent about your
+  conversation ([asking an agent](board.md#asking-an-agent)). With `listen: "workspace"` everyone in the workspace uses your agent as you
+  do, with your files and your connected accounts. The plans of Claude, ChatGPT and Google are for one person, so set it
+  only for an agent that runs on a key your organization may use for the whole team.
 - **Their own worktrees.** The first agent in the list works in the pod's checkouts, and
   each agent after it works in git worktrees of its own. When an agent's window starts, the pod makes a worktree of
   every repository of the pod's shared root (the HQ among them) in `/workspace/.worktrees/<label>/<repository>`,

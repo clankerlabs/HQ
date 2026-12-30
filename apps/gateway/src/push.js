@@ -1,9 +1,14 @@
 // Alerts on a person's own devices, with the app closed: Web Push, the browsers' standard way.
 //
-//   GET    /w/:ws/push    {key}  the public key a browser subscribes with (made once, kept by this gateway)
+//   GET    /w/:ws/push    {key}  the public key a browser subscribes with (made once, kept by this gateway),
+//                         and {quiet_until}: until when the caller asked for quiet, or null
 //   POST   /w/:ws/push    {subscription: {endpoint, keys: {p256dh, auth}}, app}  this device of the caller hears
 //                         from now on what needs them; the same device again replaces its row
 //   DELETE /w/:ws/push    {endpoint}  this device no longer does
+//   PUT    /w/:ws/push    {quiet_until}  no alert on any device of the caller before then (ms), or null: alerts again
+//
+// While a person is quiet their notes are counted and not sent. When the time comes the Auth object's alarm ends
+// it, and one note says how many there were; ending it by hand sends nothing, for the person is in the app.
 //
 // What is worth an alert is decided by src/push-news.js, on the board, as each message lands. The board
 // asks first whether the person may still use it and read that channel; only then is the note handed to
@@ -24,6 +29,8 @@ const SEND_TIMEOUT_MS = 10_000;
 const RECORD_SIZE = 4096;
 // A declarative note must fit one record with its padding and tag; every field is cut well under this.
 const FIELD_MAX = 300;
+/** The longest a person may ask for quiet at once. */
+export const QUIET_MAX_MS = 8 * 24 * 60 * 60 * 1000;
 
 export const PUSH_SCHEMA = `
 -- push_devices: where a person's browsers hear from this gateway; push_keys: the one key pair it signs with.
@@ -41,6 +48,12 @@ CREATE TABLE IF NOT EXISTS push_keys (
   id          INTEGER PRIMARY KEY CHECK (id = 1),
   public_key  TEXT NOT NULL,
   jwk         TEXT NOT NULL
+);
+-- push_quiet: a person who wants no alert before \`until\`; \`held\` counts what was not sent meanwhile.
+CREATE TABLE IF NOT EXISTS push_quiet (
+  login       TEXT PRIMARY KEY,
+  until       INTEGER NOT NULL,
+  held        INTEGER NOT NULL DEFAULT 0
 );
 `;
 
@@ -160,7 +173,13 @@ async function deliver(device, note, keys, send) {
 /** The Auth object's part: the devices, the key pair and the sending. A Response, or null for another op. */
 export async function pushStoreOp(auth, op, a, now, send = fetch) {
   const login = String(a.login ?? "").toLowerCase();
-  if (op === "push_key") return Response.json({ key: (await keysOf(auth)).public_key });
+  if (op === "push_key") return Response.json({ key: (await keysOf(auth)).public_key, quiet_until: auth.rows("SELECT until FROM push_quiet WHERE login = ? AND until > ?", login, now)[0]?.until ?? null });
+  if (op === "push_quiet") {
+    if (a.until === null) auth.rows("DELETE FROM push_quiet WHERE login = ?", login);
+    else auth.rows("INSERT INTO push_quiet (login, until) VALUES (?, ?) ON CONFLICT (login) DO UPDATE SET until = excluded.until", login, a.until);
+    await auth.armSweep(now);
+    return Response.json({ quiet_until: a.until });
+  }
   if (op === "push_put") {
     const { endpoint, p256dh, auth: secret, app } = a.device;
     auth.rows(
@@ -178,6 +197,7 @@ export async function pushStoreOp(auth, op, a, now, send = fetch) {
   }
   if (op === "push_any") return Response.json({ any: auth.rows("SELECT 1 FROM push_devices WHERE login = ? LIMIT 1", login).length > 0 });
   if (op === "push_send") {
+    if (auth.rows("UPDATE push_quiet SET held = held + 1 WHERE login = ? AND until > ? RETURNING held", login, now).length) return Response.json({ sent: 0 });
     const key = `push:${login}`;
     auth.rows("DELETE FROM rate_hits WHERE key = ? AND at <= ?", key, now - 60_000);
     if (auth.rows("SELECT COUNT(*) AS n FROM rate_hits WHERE key = ?", key)[0].n >= NOTES_PER_MINUTE) return Response.json({ sent: 0 });
@@ -192,6 +212,16 @@ export async function pushStoreOp(auth, op, a, now, send = fetch) {
     return Response.json({ sent: answers.filter((s) => s >= 200 && s < 300).length });
   }
   return null;
+}
+
+/** Ends every quiet whose time has come. The row goes first, so what came meanwhile is told once at most. */
+export async function endQuiet(auth, now, send = fetch) {
+  const over = auth.rows("DELETE FROM push_quiet WHERE until <= ? RETURNING login, held", now);
+  await Promise.all(
+    over
+      .filter((q) => q.held > 0)
+      .map((q) => pushStoreOp(auth, "push_send", { login: q.login, note: { title: "Your quiet time is over", body: `${q.held} ${q.held === 1 ? "alert" : "alerts"} came in. Tap to see what needs you.`, path: "/", tag: "quiet" } }, now, send)),
+  );
 }
 
 // The key pair, made on first use. Two first uses at once keep the first one written.

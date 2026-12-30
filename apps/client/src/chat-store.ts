@@ -145,8 +145,6 @@ export interface AskView {
   known: boolean;
   owner: string;
   agent: string;
-  /** The teammate whose question this is, when it asks whether to answer it. */
-  from: string | null;
   provider: string | null;
   providerName: string | null;
   secretWanted: boolean;
@@ -207,13 +205,12 @@ export type Action =
   | { type: 'markSeen'; channel: string }
   | { type: 'threadSeen'; root: string };
 
+/** On a message that asks my agent for a draft of a reply: the channel and the thread the reply goes to. */
+const REPLY_IN = 'reply.in';
+const REPLY_TO = 'reply.to';
 /** What a run's message says before the answer has a first word (the runner's own constant). */
 const WORKING = '_working…_';
 const PRINCIPAL = 'gateway:user:';
-// A question nobody answered in this long is dead: its agent stopped waiting. A teammate's question
-// (label `ask.from`: who asks) waits for a day (packages/coordinator/src/agent.mjs GUEST_WAIT_MS).
-const ASK_FRESH_MS = 60 * 60 * 1000;
-const GUEST_FRESH_MS = 25 * 60 * 60 * 1000;
 // A run the board calls working, whose agent is offline, is "not responding" after this long (a blip
 // of the agent's connection is not a dead agent); one whose agent is there but silent, after this.
 const RUN_GONE_MS = 90 * 1000;
@@ -790,9 +787,6 @@ function agentState(state: ChatState | null | undefined, id: Id): AgentState {
   return g ? g.state : 'offline';
 }
 
-/** The coding agent an agent of the board is (`claude`, `codex`, `antigravity`), or null when it has not said. */
-const harnessOf = (state: ChatState, id: Id): string | null => agentOf(state, id)?.harness ?? null;
-
 /** Whether a pod's agent is signed in to its harness: ok | needed | signing-in | unknown. */
 function agentAuth(state: ChatState | null | undefined, id: Id): string {
   const g = agentOf(state, id);
@@ -863,19 +857,20 @@ function sidebar(state: ChatState): SidebarLists {
 /**
  * Everyone I can @mention, as handles: people first, then agents. Whoever has
  * written on this board, and (`agents`, on the board the pods' agents answer
- * on) every agent of the workspace and its owner.
+ * on) the agents of mine and every agent's owner. A teammate's agent answers only them, so it is not offered.
  */
 function mentionable(state: ChatState, { agents = true }: { agents?: boolean } = {}): string[] {
   const me = state.me ? state.me.handle.toLowerCase() : '';
   const set = new Map<string, string>();
+  const mine = (id: Id): boolean => !!me && ownerOf(id).toLowerCase() === me;
   const add = (h: Id): void => {
     const handle = String(h || '');
     if (handle && handle.toLowerCase() !== me && !set.has(handle.toLowerCase())) set.set(handle.toLowerCase(), handle);
   };
-  for (const x of Object.values(state.actors)) if (x.handle && (x.kind === 'person' || x.kind === 'agent')) add(x.handle);
+  for (const x of Object.values(state.actors)) if (x.handle && (x.kind === 'person' || (x.kind === 'agent' && mine(x.handle)))) add(x.handle);
   for (const g of agents ? Object.values(state.agents) : []) {
     add(ownerOf(g.id).toLowerCase());
-    if (isAgent(g.id)) add(handleOf(g.id));
+    if (isAgent(g.id) && mine(g.id)) add(handleOf(g.id));
   }
   return [...set.values()].sort((a, b) => Number(isAgent(a)) - Number(isAgent(b)) || a.localeCompare(b));
 }
@@ -921,8 +916,6 @@ interface RunObs extends RunCardObservation {
   gap: boolean;
 }
 
-const askFresh = (m: Message, now: number): boolean => now - at(m) <= (labelsOf(m)['ask.from'] ? GUEST_FRESH_MS : ASK_FRESH_MS);
-
 function runObs(state: ChatState, m: Message, now: number): RunObs {
   const all = repliesOf(state, m.re);
   const mine = (r: Message): boolean => r.replyTo === m.id && !r.deleted;
@@ -934,7 +927,7 @@ function runObs(state: ChatState, m: Message, now: number): RunObs {
   const stamp = (x: Message): number => Math.max(at(x), x && x.editedAt ? Date.parse(x.editedAt) || 0 : 0);
   const lastActivity = Math.max(stamp(m), ...parts.map(stamp), ...asks.map(stamp));
   // A question that waits for its owner is the agent waiting, not the agent gone.
-  const waiting = asks.some((a) => labelsOf(a).answer === undefined && askFresh(a, now));
+  const waiting = asks.some((a) => labelsOf(a).answer === undefined);
   const quiet = label === 'running' && ((offline && now - lastActivity > RUN_GONE_MS) || (!waiting && now - lastActivity > RUN_QUIET_MS));
   const stopping = all.some((r) => mine(r) && isMine(state, r) && labelsOf(r).answer === 'cancel');
   // The parts are numbered from 1: a number missing below the highest is part of the answer not here.
@@ -957,10 +950,10 @@ function askOf(state: ChatState, m: Message, now: number = Date.now()): AskView 
   // My answer on its way: posted, and the agent has not marked the question yet.
   const posted = mine && repliesOf(state, m.re).some((r) => r.replyTo === m.id && isMine(state, r) && labelsOf(r).answer !== undefined && !r.deleted);
   const handed = !!state.handed[m.id];
-  // Past its window, or its run is over without marking it (the agent was stopped, or is gone).
+  // Its run is over without marking it (the agent was stopped, or is gone).
   const run = m.replyTo ? state.messages[m.replyTo] : null;
   const runState = run && isRun(run) ? runCardState(runObs(state, run, now)) : 'running';
-  const stale = !askFresh(m, now) || (runState !== 'running' && runState !== 'stopping');
+  const stale = runState !== 'running' && runState !== 'stopping';
   const card = askCardState({ mine, answer: labels.answer === undefined ? null : labels.answer, posted: posted || handed, stale });
   return {
     id: m.id,
@@ -974,7 +967,6 @@ function askOf(state: ChatState, m: Message, now: number = Date.now()): AskView 
     known,
     owner: ownerOf(authorOf(m)),
     agent: authorOf(m),
-    from: labels['ask.from'] ? handleOfActor(labels['ask.from']) : null,
     // a sign-in: what a stranger's question says is never offered as a link or a field
     provider: labels['login.provider'] || null,
     providerName: harnessName(labels['login.provider']),
@@ -1102,13 +1094,21 @@ function pendingIn(state: ChatState, channel: string, re: string | null = null):
   return state.pending.filter((p) => p.channel === channel && (p.re || null) === (re || null));
 }
 
+/** What a person last said in the thread `root` when it tags me and I have not answered it: what my agent can draft a reply to. */
+function tagOf(state: ChatState, root: string): Message | null {
+  if (!state.mentions.ids.includes(root)) return null;
+  const said = thread(state, root).filter((m) => !m.deleted && !isRun(m) && !isPart(m) && !isAsk(m) && !isAgent(authorOf(m)));
+  const last = said.at(-1);
+  return last && !isMine(state, last) && !last.labels?.review ? last : null;
+}
+
 /** The questions my agents asked that still wait for me, newest first. */
 function waitingAsks(state: ChatState, now: number = Date.now()): AskView[] {
   const out: AskView[] = [];
   for (const m of Object.values(state.messages)) {
     if (!isAsk(m) || m.deleted) continue;
     const a = askOf(state, m, now);
-    // Pending only: not answered, not mine to answer, past its window, its run over or its agent gone.
+    // Pending only: not answered, not mine to answer, its run over or its agent gone.
     if (a.card !== 'pending') continue;
     const g = agentOf(state, authorOf(m));
     if (g && g.state === 'offline') continue; // a stopped agent cannot act on an answer
@@ -1119,7 +1119,6 @@ function waitingAsks(state: ChatState, now: number = Date.now()): AskView[] {
 
 export {
   WORKING,
-  ASK_FRESH_MS,
   
   
   initial,
@@ -1141,7 +1140,6 @@ export {
   agentOf,
   nameOf,
   harnessName,
-  harnessOf,
   whoseOf,
   cardOf,
   agentState,
@@ -1175,6 +1173,9 @@ export {
   threadUnread,
   pendingIn,
   waitingAsks,
+  tagOf,
+  REPLY_IN,
+  REPLY_TO,
   byHarness,
   at,
 };

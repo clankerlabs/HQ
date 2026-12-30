@@ -6,6 +6,7 @@ import { useEffect } from 'react';
 import type { Api } from '@/api.ts';
 import { useApp } from './AppContext.tsx';
 import { notificationsAllowed } from './hooks.ts';
+import { readQuiet } from './quiet.ts';
 
 let on = false;
 let synced = '';
@@ -50,6 +51,9 @@ export async function dropPush(api: Api, workspace: string): Promise<void> {
 export function usePush(): void {
   const { api, settings, workspace, me, gateway, go } = useApp();
   const login = me?.login;
+  useEffect(() => {
+    if (!gateway && login && workspace) void readQuiet(api, workspace);
+  }, [api, workspace, login, gateway]);
   useEffect(() => {
     // The app's own gateway only: a browser keeps one subscription for an app, signed by one gateway.
     if (gateway || !login || !workspace || !settings || !supported()) return;

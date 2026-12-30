@@ -6,7 +6,6 @@
 
 const HOW = /\n\nOnly [^\n]* can (?:answer|do this)\. [^\n]*$/;
 const CHOICES = /\n\n\d+\. [^\n]*(?:\n\d+\. [^\n]*){0,2}$/;
-const GUEST = /^\*\*[^\n]* asks me:\*\* */;
 const INPUT = /```json\n([\s\S]*?)\n```/;
 const NEEDED = /^\*\*Permission needed:\*\* *([^\n]*)/;
 const HAND_OVER = /\n\nOpen the page and approve\. It shows you a code: [^\n]*$/;
@@ -45,9 +44,6 @@ export function askSubject(text: string): string {
   const line = text.split('\n').find((x) => x.trim()) ?? '';
   return line.replace(/^\*\*Permission needed:\*\*\s*/, '').replace(/\*\*/g, '').trim();
 }
-
-/** What a teammate asks one of my agents, whole and as they wrote it. */
-export const guestQuestion = (text: string): string => text.replace(HOW, '').replace(CHOICES, '').replace(GUEST, '');
 
 /**
  * A sign-in for its card, in Markdown. The card has a button for the page (`url`) and, when the page

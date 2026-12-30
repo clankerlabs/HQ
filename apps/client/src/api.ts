@@ -323,6 +323,35 @@ export interface Schedule {
   last?: { status: string; at: string | null };
 }
 
+/** One of any app's timers, as the list of all of them has it. */
+export type AppSchedule = Schedule & { app: string; appName: string };
+
+/** A run of a connector's schedule that waits for my yes. */
+export interface WaitingRun {
+  run: string;
+  app: string;
+  /** What the connector is called. */
+  name: string;
+  schedule: string;
+}
+
+/** What my own agent does for me on days of the week at a time (gateway's src/board/automations.js). */
+export interface Automation {
+  id: string;
+  channel: string;
+  text: string;
+  /** 1 is Monday. */
+  days: number[];
+  time: string;
+  zone: string;
+  on: boolean;
+  next: string | null;
+  /** The message it sent last: the conversation that began. */
+  last: string | null;
+  /** Why it went off by itself. */
+  stopped: string | null;
+}
+
 /** Something a service tells an app, at one of its accounts. No `settings`: over, and still to be removed there. */
 export interface Webhook {
   name: string;
@@ -723,6 +752,12 @@ function createApi({ fetch: f }: { fetch?: FetchLike } = {}) {
     cancelTask: (board: string, id: string, reason: string) => post<{ task: TaskRoot }>(b(board, `/tasks/${enc(id)}/cancel`), { reason }),
     failTask: (board: string, id: string, claim: ClaimToken, reason?: string) => post<{ task: TaskRoot }>(b(board, `/tasks/${enc(id)}/fail`), { epoch: claim.epoch, token: claim.token, reason }),
 
+    // My automations: what my own agent does again and again. Turning the same one on twice makes one.
+    automations: async (board: string) => (await get<{ automations: Automation[] }>(b(board, '/x/automations'))).automations,
+    addAutomation: async (board: string, what: Pick<Automation, 'channel' | 'text' | 'days' | 'time' | 'zone'>) => (await post<{ automation: Automation }>(b(board, '/x/automations'), what)).automation,
+    setAutomation: async (board: string, id: string, on: boolean) => (await patch<{ automation: Automation }>(b(board, `/x/automations/${enc(id)}`), { on })).automation,
+    removeAutomation: (board: string, id: string) => del(b(board, `/x/automations/${enc(id)}`)),
+
     // Who may do what, per channel (the board's grants). Listing them takes managing the board.
     grants: (board: string) => get<{ grants: Grant[] }>(b(board, '/grants')),
     // What I may do in one channel: {channel, pattern, level, can: [...]} (`grants` too, for a manager).
@@ -821,6 +856,7 @@ function createApi({ fetch: f }: { fetch?: FetchLike } = {}) {
     // The same two for a run of a schedule that asks first.
     scheduledRun: (run: string) => get<Approval>(`/tools/runs/${enc(run)}`),
     answerScheduledRun: (run: string, answer: ApprovalAnswer) => post<Approval>(`/tools/runs/${enc(run)}`, answer),
+    waitingRuns: async () => (await get<{ waiting: WaitingRun[] }>('/tools/waiting')).waiting,
     // The apps my agents may use there: the ids they are held to, or null for every app.
     agentsApps: () => get<AgentsApps>('/tools/agents'),
     holdAgents: (apps: readonly string[] | null) => post<null>('/tools/agents', { apps }),
@@ -833,6 +869,7 @@ function createApi({ fetch: f }: { fetch?: FetchLike } = {}) {
     addServer: (name: string, server: { name: string; url: string }) => post<IntegrationApp>(i(name, '/servers'), server),
     managedApp: (name: string, app: string) => get<ManagedApp>(i(name, `/apps/${enc(app)}`)),
     setAudience: (name: string, app: string, to: Audience) => post<ManagedApp>(i(name, `/apps/${enc(app)}/access`), to),
+    schedules: (name: string) => get<{ schedules: AppSchedule[]; unread: string[]; canManage: boolean }>(i(name, '/schedules')),
     setSchedule: (name: string, app: string, schedule: string, to: { on: boolean; ask?: boolean }) => post<ManagedApp>(i(name, `/apps/${enc(app)}/schedules/${enc(schedule)}`), to),
     runSchedule: (name: string, app: string, schedule: string) => post<ManagedApp>(i(name, `/apps/${enc(app)}/schedules/${enc(schedule)}/run`)),
     setWebhook: (name: string, app: string, webhook: string, account: string, values: Record<string, unknown>) => post<ManagedApp>(i(name, `/apps/${enc(app)}/webhooks/${enc(webhook)}/settings`), { account, values }),

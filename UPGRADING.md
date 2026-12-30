@@ -27,6 +27,16 @@ the engine, the image sources, the actions) are the ones a release changes. Keep
 `.devcontainer/`, `orchestrator.config.ts`) out of the orchestrator's directories so a merge never
 has to touch them.
 
+## 4.2.0: automations by asking, and approvals on Home
+
+Nothing in your files has to change. Move the gateway and the host to this release, then run `provision` for each pod: the agents live in
+the pod's image, and an agent of an older one does not propose automations. What runs in the pod stops for the restart; clones and databases stay.
+
+- **Ask for something at a set time.** Write "every weekday at 9, tell me what broke" to your agent and press **Turn on** under its answer.
+  It then asks your own agent at that time, on your clock ([The web app](docs/app.md#automations)).
+- **One list of automations**, in You: yours, and the schedules of your connectors, each with a switch. A connector's automation can be started there too.
+- **A connector's scheduled run that asks first is on Home**, with all it is about to send, **Allow** and **Deny**. You get an alert. It was on the connector's page only.
+
 ## 4.1.0: questions wait for you, and everyone asks their own agent
 
 Nothing in your files has to change. Move the gateway and the host to this release, then run `provision` for each pod: the agents live in

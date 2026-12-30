@@ -4,6 +4,7 @@
 import { BoardError, duration, HttpError } from "@vercel/board";
 import { step } from "../../lib/machine-kit.mjs";
 import { authorView, indexOf, ref, scheduleRef, viaOfRecord } from "./model.js";
+import { nextTime } from "./automations.js";
 import { scheduleMachine, scheduleState } from "./schedule.machine.js";
 import { badRequest, blindText, deploymentIdentity, derivedId, notFound, authorize, wroteAs } from "./support.js";
 
@@ -31,6 +32,7 @@ export function scheduleAt(value) {
 
 /** The send after one due at `at`: the next slot after now, so downtime skips missed slots instead of replaying them. */
 function nextSend(schedule, n, at, now) {
+  if (schedule.repeat) return nextTime(schedule.repeat, Math.max(at, now));
   if (schedule.every === null) return null;
   if (schedule.times !== null && n + 1 >= schedule.times) return null;
   const next = at + schedule.every * Math.max(1, Math.floor((now - at) / schedule.every) + 1);
@@ -95,6 +97,8 @@ export function createSchedules(ctx) {
   function list(query, visible = () => true) {
     const actors = ctx.actorMap(all().map((schedule) => schedule.as.actor.id));
     return all()
+      // An automation is its person's own, listed and changed by src/board/automations.js alone.
+      .filter((s) => !s.repeat)
       .filter(visible)
       .filter((s) => (query.all ? true : scheduleState(s) === "pending"))
       .filter((s) => (query.root === undefined ? true : s.re === query.root))
@@ -103,14 +107,20 @@ export function createSchedules(ctx) {
       .map((s) => scheduleView(s, actors));
   }
 
+  /** The board itself stops a schedule: for good, or an automation until its person turns it on again. */
+  function stop(schedule, state, reason) {
+    schedule.next = null;
+    if (state === "off") schedule.off = { reason };
+    else schedule.canceled = { by: SYSTEM.author, reason };
+    save(schedule);
+  }
+
   /** Records that a schedule ended without sending again: once, whatever raced. */
   function end(id, reason) {
     return ctx.writing(() => {
       const schedule = load(id);
-      if (!schedule || !step(scheduleMachine, scheduleState(schedule), "end").ok) return;
-      schedule.next = null;
-      schedule.canceled = { by: SYSTEM.author, reason };
-      save(schedule);
+      const ended = schedule && step(scheduleMachine, scheduleState(schedule), "end", { repeat: !!schedule.repeat });
+      if (ended?.ok) stop(schedule, ended.state, reason);
     });
   }
 
@@ -176,9 +186,11 @@ export function createSchedules(ctx) {
       const current = load(id);
       if (!current || current.sent !== n) return;
       const landed = step(scheduleMachine, scheduleState(current), "sent", { more: next !== null });
-      if (!landed.ok) return;
+      // Turned off while it was being sent: it stays off, and what was sent counts, for the next one's id is made from the count.
+      if (!landed.ok && !current.repeat) return;
       current.sent += 1;
       current.last = posted;
+      if (!landed.ok) return save(current);
       current.next = landed.state === "pending" ? next : null;
       current.failures = 0;
       save(current);
@@ -187,6 +199,8 @@ export function createSchedules(ctx) {
 
   return {
     list,
+    all,
+    save,
     /** Makes a schedule: its first send is armed on the alarm. Runs inside the caller's transaction. */
     create(identity, body, attachments) {
       const now = clock();
@@ -247,7 +261,7 @@ export function createSchedules(ctx) {
     cancel(identity, id) {
       const schedule = load(id);
       const missing = () => notFound(`schedule not found: s${id}`, "schedule_not_found");
-      if (!schedule) throw missing();
+      if (!schedule || schedule.repeat) throw missing();
       if (!createdBy(schedule, identity)) authorize(identity.principal.access, "manage", schedule.channel, missing);
       const canceled = step(scheduleMachine, scheduleState(schedule), "cancel").ok;
       if (canceled) {
@@ -283,14 +297,11 @@ export function createSchedules(ctx) {
               return;
             }
             const failures = (schedule.failures ?? 0) + 1;
-            const failed = step(scheduleMachine, state, "send_failed", { failures, tries: SEND_TRIES });
+            const failed = step(scheduleMachine, state, "send_failed", { failures, tries: SEND_TRIES, repeat: !!schedule.repeat });
             if (!failed.ok) return;
             schedule.failures = failures;
-            if (failed.state === "canceled") {
-              schedule.next = null;
-              schedule.canceled = { by: SYSTEM.author, reason: "failed" };
-              save(schedule);
-            } else save(schedule, clock() + RETRY_MS * schedule.failures);
+            if (failed.state !== "pending") stop(schedule, failed.state, "failed");
+            else save(schedule, clock() + RETRY_MS * schedule.failures);
           });
         }
       }

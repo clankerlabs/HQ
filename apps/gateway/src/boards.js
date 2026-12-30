@@ -327,6 +327,23 @@ async function agentRefusal(request, rest) {
   return null;
 }
 
+/**
+ * `/b/<board>/x/automations[/<id>]`: what a person has their agent do again and again (src/board/automations.js). Theirs
+ * alone, in person: an agent that could turn one on would start itself for ever. Null for any other path.
+ */
+async function automationRoutes(env, request, caller, board, rest) {
+  const m = /^\/x\/automations(\/[^/]+)?$/.exec(rest.replace(/\/+$/, ""));
+  if (!m) return null;
+  if (!caller) return refuse(401, "unauthorized", "sign in with `hq login`");
+  if (caller.label || caller.frontend || caller.via || caller.peer) return refuse(403, "person_only", "an automation is its person's own, made and changed by them");
+  const bounded = await boundedBody(request, BOARD_BODY_MAX_BYTES);
+  if (bounded.over) return refuse(413, "too_large", `a request to a board is at most ${BOARD_BODY_MAX_BYTES} bytes`);
+  const headers = new Headers({ "content-type": "application/json" });
+  stateCaller(headers, { login: caller.login });
+  const body = request.method === "GET" || request.method === "HEAD" ? undefined : await bounded.request.text();
+  return toBoard(env, board, { method: request.method, path: `/_host/automations${m[1] ?? ""}`, headers, body });
+}
+
 /** `{ id, exp }` of the token a request was made with (the sign-in store's own word), or undefined when it cannot be read. */
 async function tokenRefOf(env, caller) {
   try {
@@ -410,6 +427,8 @@ export async function boardRoutes(env, request, url) {
     const refused = await agentRefusal(request, rest);
     if (refused) return refused;
   }
+  const automations = await automationRoutes(env, request, caller, board, rest);
+  if (automations) return automations;
   // A schedule keeps the token it was made with, so a due send can ask whether it still stands.
   if (caller?.tokenId && !caller.frontend && !caller.via && request.method === "POST" && /^\/schedules\/?$/.test(rest)) {
     caller = { ...caller, tokenRef: await tokenRefOf(env, caller) };

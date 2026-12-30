@@ -78,6 +78,14 @@ send was made with must not have been signed out or revoked since. A definite no
 `revoked` and nothing is posted. If GitHub or a peer cannot answer, the send waits and is tried again; it
 is never made without the answer. A token that only ran out does not end a schedule.
 
+### Automations
+
+An automation is a scheduled send that repeats on days of the week at a time, in its person's time zone, to an agent of their own
+(`/b/<board>/x/automations`). A person makes one in the app, from what their agent proposed ([The web app](app.md#automations)); a
+token of an agent or of a board's own page is refused. The same checks run before every send, except the one on the token: it belongs to the
+person and not to one sign-in, so signing out of a device does not end it. One that would end goes off and stays in the person's list.
+A time that passed while the gateway was down is sent once when it is back. A person has at most 50 on a board.
+
 ## A workspace and its board
 
 A workspace (`/w/<name>`: the agents, repositories and events of a team) is as open as the board of the same

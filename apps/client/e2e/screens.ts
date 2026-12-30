@@ -269,7 +269,8 @@ async function runWorkflow(browser: Browser) {
     const { context, page } = await phone(browser, h, 'ada');
     await page.goto(h.appUrl);
     await page.locator(id('sidebar')).waitFor({ timeout: 30000 });
-    await page.locator(id('empty-new-channel')).tap();
+    await page.goto(`${h.appUrl}/boards/e2e/team`);
+    await page.locator(id('new-channel')).tap();
     await page.locator(id('new-name')).fill('runs');
     await page.locator(id('new-submit')).tap();
     await page.locator(id('channel-title')).filter({ hasText: '#runs' }).waitFor({ timeout: 30000 });
@@ -383,7 +384,8 @@ async function board(browser: Browser) {
     await shot(page, 'f01-home-empty', () => home(page, h));
     // The first channel, made with the keyboard up, and the first post.
     await shot(page, 'f01-new-channel-keyboard', async () => {
-      await page.locator(id('empty-new-channel')).tap();
+      await page.goto(`${h.appUrl}/boards/e2e/team`);
+      await page.locator(id('new-channel')).tap();
       await page.locator(id('new-name')).fill('team');
       await page.setViewportSize(KEYBOARD);
       await sleep(400);

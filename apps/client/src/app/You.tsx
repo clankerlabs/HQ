@@ -23,7 +23,6 @@ import { setQuiet, useQuiet } from './quiet.ts';
 import { useRead } from './useRead.ts';
 import { useSubmit } from './useSubmit.ts';
 import { APPEARANCE_MODES, useAppearance, type Appearance } from './theme.ts';
-import { WorkflowRuns } from './WorkflowRuns.tsx';
 
 const MODE_ICON: Record<Appearance, LucideIcon> = { system: Monitor, dark: Moon, light: Sun };
 /** What keeps notifications from being turned on here. */
@@ -89,7 +88,7 @@ export function You() {
         ) : null}
         <div className="flex flex-col">
           {me ? <ConnectorsRow /> : null}
-          {offered ? <LinkRow title={RUNS.title} onOpen={() => navigate(youPath('automations'))} testID="you-automations" /> : null}
+          {offered || (agentsHere && sidebar.myAgents.length) ? <LinkRow title={RUNS.title} onOpen={() => navigate(youPath('automations'))} testID="you-automations" /> : null}
           {agentsHere && sidebar.myAgents.length ? <LinkRow title={sidebar.myAgents.length > 1 ? YOURS.agents : YOURS.agent} onOpen={() => navigate(youPath('agent'))} testID="you-agent" /> : null}
         </div>
         <div className="flex flex-col">
@@ -130,10 +129,3 @@ export function ConnectorsPage() {
   );
 }
 
-export function AutomationsPage() {
-  return (
-    <Screen deep title={RUNS.title} back={YOU} testID="automations">
-      <WorkflowRuns />
-    </Screen>
-  );
-}

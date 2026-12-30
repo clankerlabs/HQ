@@ -1,6 +1,6 @@
 // src/chat/Home.tsx -- Home: ONE list of what you asked for and what waits on you (src/home-list.ts), in three groups.
 // "Needs you" is whoever asked and wherever it is: a question of your agent's (answered right in its row), a sign-in, a
-// review, an answer that failed, a mention, on this board and on your other boards and teams. "Working" says what each
+// review, an answer that failed, a mention, on this board and on your other boards and teams, and a connector's scheduled run. "Working" says what each
 // agent does at the moment. "Done" is the rest, the newest first. A line opens its conversation. On a phone the message
 // box to your agent stands under it; beside a pointer a button starts a new conversation in the wide part.
 
@@ -22,6 +22,7 @@ import { boardAt } from '@/app/hooks.ts';
 import { useAsk, useFollow, useMyAgent } from '@/app/useAsk.ts';
 import { useRead } from '@/app/useRead.ts';
 import { useWaiting } from '@/app/useWaiting.ts';
+import { WaitingRunRow } from '@/app/WaitingRun.tsx';
 import { useChat } from './ChatProvider.tsx';
 import { Composer } from './Composer.tsx';
 import { Suggestions } from './Suggestions.tsx';
@@ -79,7 +80,7 @@ export function HomeList({ thread }: { thread: string | null }) {
   const { state, sidebar, board, defaultBoard, agentsHere, actions, me } = useChat();
   const { api, navigate, go } = useApp();
   const { draftReply, available } = useAsk();
-  const { here, away, now } = useWaiting();
+  const { here, runs, away, now } = useWaiting();
   const { labelled } = useMerged(board);
   const [shown, setShown] = useState(SHOWN);
   const mine = useMemo(() => (agentsHere ? sidebar.myAgents.map((g) => g.id) : []), [agentsHere, sidebar.myAgents]);
@@ -134,12 +135,13 @@ export function HomeList({ thread }: { thread: string | null }) {
 
   return (
     <>
-      {here.length || away.length ? (
+      {here.length || runs.length || away.length ? (
         <Group
           title={HOME.needs}
           testID="home-needs"
           action={mentions.length > 1 ? <button type="button" className="link-action ml-auto text-xs" onClick={() => mentions.forEach((i) => i.kind === 'mention' && actions?.threadSeen(i.root))} data-testid="need-read-all">{CHAT.inboxReadAll}</button> : null}
         >
+          {runs.map((r) => <WaitingRunRow key={r.run} waits={r} />)}
           {list.needs.map(need)}
           {away.map((i) => (
             <Line key={i.id} testID={`need-${i.id}`} tone="needs" kind={i.kind} title={i.title} sub={joined(CHAT.inboxKinds[i.kind], labelled && (i.gatewayLabel || GATEWAYS.home), i.board)} onOpen={() => go(rowPath(i.gateway, i.path))}>

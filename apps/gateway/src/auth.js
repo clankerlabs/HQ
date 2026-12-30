@@ -79,6 +79,7 @@ import { connection } from "./connection.machine.js";
 import { step } from "../lib/machine-kit.mjs";
 import { PUSH_SCHEMA, endQuiet, pushStoreOp } from "./push.js";
 import { TOOLS_SCHEMA, toolsCheck, toolsEnter, toolsNextCheck, toolsStarted } from "./tools.js";
+import { WAITING_SCHEMA, waitingCheck, waitingNextLook, waitingStoreOp } from "./tools-asks.js";
 import { PEERS_SCHEMA, peerNextSweep, peerStoreOp, peerSweep } from "../lib/peers/store.mjs";
 // Re-exported for the modules that read them from here.
 ;
@@ -617,6 +618,7 @@ export class Auth {
       this.sql.exec(PEERS_SCHEMA);
       this.sql.exec(PUSH_SCHEMA);
       this.sql.exec(TOOLS_SCHEMA);
+      this.sql.exec(WAITING_SCHEMA);
       migrateConnections(this.sql);
       migratePeople(this.sql);
       migrateGuests(this.sql);
@@ -810,6 +812,8 @@ export class Auth {
     }
     const tools = toolsNextCheck((...q) => this.rows(...q));
     if (tools !== null && (first === null || tools < first)) first = tools;
+    const waiting = waitingNextLook((...q) => this.rows(...q));
+    if (waiting !== null && (first === null || waiting < first)) first = waiting;
     const peers = peerNextSweep(this);
     if (peers !== null && (first === null || peers < first)) first = peers;
     const web = this.nextWebSignInSweep();
@@ -1238,6 +1242,8 @@ export class Auth {
     }
     const push = await pushStoreOp(this, op, a, now);
     if (push) return push;
+    const waits = await waitingStoreOp(this, op, a, now);
+    if (waits) return waits;
     const front = await frontendStoreOp(this, op, a, now);
     if (front) return front;
     const peers = await peerStoreOp(this, op, a, now);
@@ -1262,6 +1268,7 @@ export class Auth {
     await endQuiet(this, now);
     await this.drainRevocations(now);
     await toolsCheck(this.env, (...q) => this.rows(...q), now);
+    await waitingCheck(this.env, this, now);
     await this.armSweep(Date.now(), { replace: true });
   }
 }

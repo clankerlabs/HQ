@@ -18,6 +18,7 @@ import { createTables } from "./tables.js";
 import { SCHEMA } from "./schema.js";
 import { createGrants } from "./grants.js";
 import { createTasks, taskLimits } from "./tasks.js";
+import { createAutomations } from "./automations.js";
 import { createSchedules, scheduleAt } from "./schedules.js";
 import { createSyncState, SYNC_EVENTS } from "./syncstate.js";
 import { createWatch } from "./watch.js";
@@ -812,6 +813,16 @@ export function createBoardBackend(seam, options = {}) {
     handle: (caller) => binding.handle(caller),
   });
 
+  const automations = createAutomations({ clock, exec, writing: (work) => writing(work), timersChanged, authorizePost, all: schedules.all, save: schedules.save });
+  /** A person as the board knows them, with what they may do now: for a call that comes with no request of the protocol's. */
+  async function personIdentity(principal) {
+    const access = await binding.accessNow(principal);
+    if (!access) return null;
+    const { id, kind, handle } = principal;
+    const seen = actorRecord(id);
+    return { principal: { ...principal, access }, author: { actor: id, principal: id, profile: null }, actor: { id, kind, handle, name: seen?.name ?? handle, avatar: seen?.avatar ?? null } };
+  }
+
   const linkedOf = (messages, event) => [...messages.flatMap((message) => message.links), ...(event.payload.links ?? [])].flatMap((link) => (link.message === null ? [] : [link.message]));
   const watch = createWatch({
     exec,
@@ -1261,6 +1272,9 @@ export function createBoardBackend(seam, options = {}) {
     },
     /** What a principal may do now, by the board's grants: asked where no request of theirs is at hand. */
     accessNow: (principal) => binding.accessNow(principal),
+    /** A person's own automations (src/board/automations.js), and who they are for those calls. */
+    automations,
+    personIdentity,
     /** Sets the alarm to the earliest timer the board holds: what a freshly built object calls. */
     rearm,
     /** Matches the events that landed since watchers were last run: what a freshly built object calls. */

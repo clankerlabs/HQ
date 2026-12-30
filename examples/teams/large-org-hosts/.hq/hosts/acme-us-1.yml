@@ -66,5 +66,5 @@ pods:
 gateway:
   host: api.example.dev
   remote: true
-  imageTag: "v4.1.0"
+  imageTag: "v4.2.0"
   appFrom: {}

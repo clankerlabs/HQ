@@ -1,6 +1,6 @@
-// src/app/WorkflowRuns.tsx -- Work's Workflows view: the runs at every integration of the team, newest
+// src/app/WorkflowRuns.tsx -- on the Automations page: the runs at every integration of the team, newest
 // first, each stopped from here while it goes. They are read from the integration, and read again every
-// few seconds while one is going and the page is on screen. One is started from a channel (chat/RunWorkflow.tsx).
+// few seconds while one is going and the page is on screen. One is started there, or from a channel (chat/RunWorkflow.tsx).
 
 import { useEffect, useState } from 'react';
 
@@ -91,9 +91,7 @@ function Runs({ row, titled }: { row: Row; titled: boolean }) {
                 <Run key={`${run.app}/${run.id}`} integration={row.name} run={run} now={now} onStopped={read.again} />
               ))}
             </ul>
-          ) : (
-            <StatePanel title={RUNS.empty} body={RUNS.emptyBody} testID="runs-empty" />
-          )}
+          ) : null}
         </>
       )}
     </section>
@@ -105,9 +103,9 @@ export function WorkflowRuns() {
   const read = useRead(async () => integrationsOf(rowsOf(await api.connections())), [api]);
   const rows = read.data;
   if (rows === null) return <Unread read={read} />;
-  if (!rows.length) return <StatePanel title={RUNS.none} body={RUNS.noneBody} testID="runs-none" />;
+  if (!rows.length) return null;
   return (
-    <div className="flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]">
+    <div>
       {rows.map((row) =>
         row.connected ? (
           <Runs key={row.name} row={row} titled={rows.length > 1} />

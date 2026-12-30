@@ -20,8 +20,15 @@ export interface Recent {
   at: number;
 }
 
-/** What a conversation is called: the first line of what began it, or the file it began with. */
-export const titleOfThread = (root: store.Message): string => firstLine(root.text || '') || (root.attachments?.[0]?.name ?? '');
+// Comments sent to an agent begin with a word of care for the agent; the review they are of is on this line (apps/gateway/src/reviews.js, sendToAgent).
+const REVIEWED = /^Review comments on "(.+)" \([^()]*, review [^()]*\):$/m;
+
+/** What a conversation is called: the review whose comments began it, else the first line of what began it, or the file it began with. */
+export function titleOfThread(root: store.Message): string {
+  const text = root.text || '';
+  const review = root.labels?.review ? REVIEWED.exec(text)?.[1] : null;
+  return review || firstLine(text) || (root.attachments?.[0]?.name ?? '');
+}
 
 // The runner writes what it does at the moment under the answer so far, in italics (packages/coordinator/src/agent.mjs).
 const DOING = /(?:^|\n\n)_([^\n]+)…_\s*$/;

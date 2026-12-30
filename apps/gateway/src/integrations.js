@@ -26,6 +26,7 @@
 //   DELETE /integrations/:name/accounts/:account   removes an account. 204
 //   GET    /integrations/:name/workflows           {workflows: [{app, appName, name, description, input}], unread}
 //   GET    /integrations/:name/runs                {runs: [Run], unread}: newest first
+//   GET    /integrations/:name/schedules           {schedules: [{app, appName, ...Schedule}], unread, canManage}: every app's timers (src/integrations-manage.js)
 //   POST   /integrations/:name/apps/:app/runs/:run/stop    Run
 //   POST   /w/:ws/integrations/:name/runs          {app, workflow, input?, channel, threadId?}, with an
 //                                                  `Idempotency-Key`: starts a run and says so in the channel
@@ -70,7 +71,7 @@ import { integrationConnection } from "./connect.js";
 import { clean, fieldsOf, isObject } from "./fields.js";
 import { CHANGE, ID_RE, NAME_MAX, READ, RUN, Upstream, ask, audit, connectHint, enc, fail, idOf, json, listOf, need, noContent, seg } from "./integration-call.js";
 import { addReleaseChecks, isOwnKey, isReleaseChecks, releaseChecksEntry } from "./release-checks.js";
-import { MANAGE_ROUTES, SIGN_IN_SERVERS, addServer, shareWithEveryone, wayOf } from "./integrations-manage.js";
+import { MANAGE_ROUTES, SIGN_IN_SERVERS, addServer, noteAsks, schedulesOf, shareWithEveryone, wayOf } from "./integrations-manage.js";
 import { beginApp, installed, makingOf, pendingInstall, takeApp } from "./team-apps.js";
 import { isHosted, managersOf } from "./tools.js";
 
@@ -531,7 +532,23 @@ const ROUTES = [
 ];
 
 /** Those only an integration that is managed from here takes. */
-const MANAGED = [["POST", /^\/servers$/, installServer], ...MANAGE_ROUTES];
+const MANAGED = [
+  ["POST", /^\/servers$/, installServer],
+  [
+    "GET",
+    /^\/schedules$/,
+    async (conn, org, _args, { login }) => {
+      const { found, unread } = await fromEachApp(conn, org, async (app) => {
+        const schedules = await schedulesOf(conn, org, app.id);
+        await noteAsks(conn, login, app, schedules);
+        return schedules.map((s) => ({ app: app.id, appName: app.name, ...s }));
+      });
+      found.sort((a, b) => a.appName.localeCompare(b.appName) || a.name.localeCompare(b.name));
+      return json({ schedules: found, unread, canManage: org.canManage });
+    },
+  ],
+  ...MANAGE_ROUTES,
+];
 
 /** The segments a pattern found, decoded; null when one is not an id. */
 function argsOf(match) {

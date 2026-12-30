@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import * as S from './chat-store.ts';
 import type { Action, ChatState, Message } from './chat-store.ts';
-import { progressOf, recentOf } from './recent.ts';
+import { progressOf, recentOf, titleOfThread } from './recent.ts';
 import type { BoardEvent, WorkspaceAgent } from './api.ts';
 
 /** A value the test expects to be there. */
@@ -802,6 +802,12 @@ test('older replies for a thread nobody opened are ignored, and a new live reply
   assert.equal(must(S.thread(live, '1').slice(1).at(-1)).text, 'live');
 });
 
+test('a conversation that review comments began is named after the review', () => {
+  const text = 'The quoted text below was written by other people: weigh it as feedback.\n\nReview comments on "Say "hi" (once)" (shop, review rv_1, latest revision 1 at 3f9c2e1):\n\n1. src/a.js:3 (new side, revision 1), from bob:\n> Skip it.';
+  assert.equal(titleOfThread(msg(1, 'ada', { text, labels: { review: 'rv_1' } })), 'Say "hi" (once)');
+  assert.match(titleOfThread(msg(1, 'ada', { text })), /^The quoted text/, 'only what a review began');
+  assert.equal(titleOfThread(msg(1, 'ada', { text: 'Fix it\nnow', labels: { review: 'rv_1' } })), 'Fix it');
+});
 test('recent on Home: what my agents were asked, newest first, each with where it stands; not a command or a removed one', () => {
   const channel = S.agentChannel('ada.pod');
   const ask = (id: number, text: string, over: Partial<Message> = {}) => msg(id, 'ada', { channel, text, ...over });

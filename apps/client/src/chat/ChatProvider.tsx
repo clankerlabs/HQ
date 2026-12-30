@@ -19,6 +19,7 @@ import { notificationsAllowed } from '@/app/hooks.ts';
 import { pushOn } from '@/app/push.ts';
 import { isQuiet } from '@/app/quiet.ts';
 import { useRead } from '@/app/useRead.ts';
+import { useWaitingRuns, type WaitingRuns } from '@/app/useWaitingRuns.ts';
 import { looking } from '@/attention.ts';
 import { follow } from '@/board-feed.ts';
 import { createOutbox, newPostKey } from '@/outbox.ts';
@@ -148,6 +149,8 @@ export interface ChatValue {
   reviewTick: number;
   /** The reviews that need me: the Inbox lists them, and its count holds them. */
   needsReview: readonly ReviewSummary[];
+  /** The runs of my connectors' schedules that wait for my yes. */
+  waitingRuns: WaitingRuns;
   feed: FeedState;
   side: { fatal: string | null };
 }
@@ -206,6 +209,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const [loadError, setLoadError] = useState<string | null | undefined>(null);
   const waiting = useRead(api && workspace && login ? async () => ((await api.reviews(workspace, { needs: 'me' })).reviews || []).filter((r) => r.state !== 'closed') : null, [api, workspace, login], [reviewTick]);
   const needsReview = waiting.data ?? NO_REVIEWS;
+  const waitingRuns = useWaitingRuns(!!login);
   // A dialog opened from the list and drawn by the shell: 'channel' | 'board' | null.
   const [creating, setCreating] = useState<Creating>(null);
   // Text put into a composer (edit and resend, "ask about this"): {channel, re, text, nonce}.
@@ -719,8 +723,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }, [api, defaultBoard]);
 
   const value = useMemo<ChatValue>(
-    () => ({ state, sidebar, me: login, board, boards, defaultBoard, phase, boardWorkspace, agentsHere, live, snapshot, ready, loadError, actions, createBoard, askAgent, withdrawAgent, workspace, creating, setCreating, compose, setCompose, workTick, reviewTick, needsReview, feed, side }),
-    [state, sidebar, login, board, boards, defaultBoard, phase, boardWorkspace, agentsHere, live, snapshot, ready, loadError, actions, createBoard, askAgent, withdrawAgent, workspace, creating, compose, workTick, reviewTick, needsReview, feed, side],
+    () => ({ state, sidebar, me: login, board, boards, defaultBoard, phase, boardWorkspace, agentsHere, live, snapshot, ready, loadError, actions, createBoard, askAgent, withdrawAgent, workspace, creating, setCreating, compose, setCompose, workTick, reviewTick, needsReview, waitingRuns, feed, side }),
+    [state, sidebar, login, board, boards, defaultBoard, phase, boardWorkspace, agentsHere, live, snapshot, ready, loadError, actions, createBoard, askAgent, withdrawAgent, workspace, creating, compose, workTick, reviewTick, needsReview, waitingRuns, feed, side],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

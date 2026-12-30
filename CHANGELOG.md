@@ -5,6 +5,11 @@ What stays the same between releases, and how a removal is announced, is in
 [docs/stability.md](docs/stability.md). To take a release into a copy you run, see
 [UPGRADING.md](UPGRADING.md).
 
+## v4.2.0 (2026-12-30)
+
+- feat(gateway): ask your agent for automations; approvals on Home
+- fix(app): a sent review names its conversation
+
 ## v4.1.0 (2026-12-30)
 
 - feat(gateway): questions wait for you; your agent drafts replies

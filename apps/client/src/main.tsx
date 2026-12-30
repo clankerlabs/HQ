@@ -69,7 +69,7 @@ const Team = named(() => import('@/app/Team.tsx'), 'Team');
 const PersonPage = named(() => import('@/app/Person.tsx'), 'PersonPage');
 const You = named(() => import('@/app/You.tsx'), 'You');
 const ConnectorsPage = named(() => import('@/app/You.tsx'), 'ConnectorsPage');
-const AutomationsPage = named(() => import('@/app/You.tsx'), 'AutomationsPage');
+const AutomationsPage = named(() => import('@/app/Automations.tsx'), 'AutomationsPage');
 const MyAgent = named(() => import('@/app/MyAgent.tsx'), 'MyAgent');
 const ReviewPage = named(() => import('@/review/Review.tsx'), 'ReviewPage');
 const Search = named(() => import('@/app/Search.tsx'), 'Search');

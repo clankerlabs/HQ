@@ -26,6 +26,16 @@ A thing is listed once. A conversation whose agent asks you something is under *
 wants you to look at. An answer that is over says how long it took; tap that to read its steps. The agent's own work goes on when you
 leave, and **Stop** is at the top while it does.
 
+## Automations
+
+Ask your agent for something at a time: "every weekday at 9, tell me what broke". Its answer ends with a card that says what it will
+do and when, and **Turn on** starts it. The agent only proposes; nothing runs until you press that. From then on HQ sends the words on
+the card to that agent at that time, on your clock, as a message of yours. Each time begins a conversation of its own, on your
+own agent and plan, and wakes a pod that sleeps.
+
+You, **Automations** lists all of them, with a switch for each. Tap one to run it now, open its last answer or delete it. The schedules of your connectors are in the
+same list. An automation goes on when you sign out of a device. It stops by itself when you may no longer use HQ, and its line says so.
+
 ## The first time
 
 Home opens with three things to do: ask your agent for something, connect GitHub, and put HQ on your phone (on a computer, turn
@@ -53,8 +63,10 @@ On a phone the box at the foot of Home goes straight to your agent; on a compute
 | Bring a repository up to date                        | You, **Your agent**, **Ask about this** on the line that says it is out of step                                                                                                                         |
 | Make a channel or a space                            | Team, **New** beside Channels. A space: You, the name beside **Space**                                                                                                                                  |
 | Choose who reads a channel, or add an app            | Open the channel, the gear at its top                                                                                                                                                                   |
-| Start an automation                                  | A channel or a conversation, **+** beside the message box on a phone, the play button there on a computer                                                                                               |
-| See an automation run, or stop it                    | You, **Automations**                                                                                                                                                                                    |
+| Have your agent do something at a set time           | Ask it, for example "every weekday at 9, tell me what broke", then **Turn on** under its answer ([Automations](#automations))                                                                           |
+| Pause, run now or delete an automation               | You, **Automations**                                                                                                                                                                                    |
+| Start a connector's automation, or stop a run        | You, **Automations**, **Start**. In a channel too: **+** beside the message box on a phone, the play button there on a computer                                                                         |
+| Answer a connector's scheduled run                   | Home, **Allow** or **Deny** on its line, within 15 minutes                                                                                                                                              |
 | Answer an agent that asks for approval               | The link the agent gives ([Connectors](integrations.md#your-agents))                                                                                                                                    |
 | Connect GitHub, Google, Slack or more                | You, **Connectors**, **Connect** beside it ([Connectors](integrations.md))                                                                                                                              |
 | Give an agent the account it needs                   | **Connect** under its answer in the conversation. The agent then goes on                                                                                                                                |

@@ -2531,6 +2531,8 @@ export class AgentRunner {
             `${own.join(", ")} ${own.length === 1 ? "is" : "are"} your own git ${own.length === 1 ? "worktree" : "worktrees"}, on the branch ${place.branch}: change files there and commit there. To land, rebase on origin/main and push HEAD:main (that branch is yours alone and is never pushed). ${place.copy ? "They were made for this conversation alone, without installed packages: install what you need. The other checkouts belong to other conversations" : "The pod's own checkouts belong to another agent"}; leave them as they are.`,
           ]
         : []),
+      // The app shows this block as a card with a button (apps/client/src/automation.ts); nothing here can turn it on.
+      'When they ask for something to be done again and again at a time of day ("every weekday at 9"), do not schedule it yourself. Say in one sentence what will happen, then end your answer with a block they can turn on: a line ```automation, then one line of JSON like {"text": "Tell me what broke in the last day.", "days": [1, 2, 3, 4, 5], "time": "09:00"}, then a line ```. `text` is what they will ask you then, complete by itself and without the times; `days` count from 1 for Monday to 7 for Sunday; `time` is on their own clock.',
       "Coordination with other agents (the board's threads and tasks, repository heads) goes through the `coordinator` CLI and its `gateway` MCP server. Nothing else coordinates this workspace.",
     ];
     return lines.join("\n");

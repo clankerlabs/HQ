@@ -272,6 +272,7 @@ export class BoardObject {
       }
       // A board nobody made is not served, whatever name reaches it.
       if (!this.server || this.meta("ready") !== "1") return envelope(404, "no_board", "there is no board by that name here");
+      if (url.pathname.startsWith("/_host/automations")) return await this.automations(request, url);
       this.follow(request);
       const response = await this.server.fetch(request);
       this.keepScheduleToken(request, url, response);
@@ -279,6 +280,31 @@ export class BoardObject {
     } catch (error) {
       console.error(`[board] ${request.method} ${url.pathname}: ${error?.stack ?? error}`);
       return envelope(500, "internal", "the board failed");
+    }
+  }
+
+  /** `/_host/automations[/<id>]`: a person's own automations, for the caller the Worker stated (src/board/automations.js). */
+  async automations(request, url) {
+    const who = readCaller(request.headers);
+    if (!who || who.peer) return envelope(403, "person_only", "a person's own automations");
+    const identity = await this.backend.personIdentity({ id: principalId(who.login), kind: "person", handle: who.login });
+    if (!identity) return envelope(403, "not_allowed", "you may not write on this board");
+    const { automations } = this.backend;
+    const id = url.pathname.slice("/_host/automations/".length);
+    const body = ["POST", "PATCH"].includes(request.method) ? ((await request.json().catch(() => null)) ?? {}) : {};
+    try {
+      if (!id && request.method === "GET") return Response.json(automations.list(identity));
+      if (!id && request.method === "POST") return Response.json(automations.add(identity, body), { status: 201 });
+      if (id && request.method === "PATCH") return Response.json(automations.set(identity, id, body));
+      if (id && request.method === "DELETE") {
+        automations.remove(identity, id);
+        return new Response(null, { status: 204 });
+      }
+      return envelope(405, "method_not_allowed", "GET, POST, PATCH or DELETE");
+    } catch (error) {
+      const status = error?.refusal?.status ?? error?.status;
+      if (!(status >= 400 && status < 500)) throw error;
+      return envelope(status, error.refusal?.code ?? error.code ?? "not_allowed", error.message);
     }
   }
 

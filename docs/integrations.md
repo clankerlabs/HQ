@@ -105,17 +105,19 @@ changes at the other system.
 
 Every connector is used the same way: **Connect**, sign in at the service, and you are back in HQ.
 
-| You want to                        | Go                                                                                            |
-| ---------------------------------- | --------------------------------------------------------------------------------------------- |
-| Connect a tool or service          | You, **Connectors**, **Connect** beside it                                                    |
-| Find one that is not in the list   | **See all connectors**, choose it, then sign in                                               |
-| Use one that is not set up yet     | **Ask** beside it: a manager gets your message on their Home                                  |
-| Give an agent the account it needs | **Connect** under its answer in the conversation. When you are back, the agent goes on        |
-| Disconnect an account              | Open the connector, **Disconnect** beside the account                                         |
-| Remove a connector                 | Open it, **Remove**, with the accounts only it used                                           |
-| Answer an agent                    | Open the link the agent gives: it shows what the agent wants to do, and you allow it or not   |
-| Start an automation                | A channel or a thread: **+** beside the message box on a phone, the play button on a computer |
-| See the runs, or stop one          | You, **Automations**                                                                          |
+| You want to                        | Go                                                                                                                                   |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Connect a tool or service          | You, **Connectors**, **Connect** beside it                                                                                           |
+| Find one that is not in the list   | **See all connectors**, choose it, then sign in                                                                                      |
+| Use one that is not set up yet     | **Ask** beside it: a manager gets your message on their Home                                                                         |
+| Give an agent the account it needs | **Connect** under its answer in the conversation. When you are back, the agent goes on                                               |
+| Disconnect an account              | Open the connector, **Disconnect** beside the account                                                                                |
+| Remove a connector                 | Open it, **Remove**, with the accounts only it used                                                                                  |
+| Answer an agent                    | Open the link the agent gives: it shows what the agent wants to do, and you allow it or not                                          |
+| Start an automation                | You, **Automations**, **Start**, or in a channel or a thread: **+** beside the message box on a phone, the play button on a computer |
+| Pause one that runs by itself      | You, **Automations**, its switch                                                                                                     |
+| See the runs, or stop one          | You, **Automations**                                                                                                                 |
+| Answer a scheduled run             | Home, **Allow** or **Deny**. You get an alert, and it waits 15 minutes                                                               |
 
 A started automation is announced in the channel or thread it was started from, as a message of yours with a link to
 it. A person can start ten runs in ten minutes. Only a person starts one: an agent cannot.
@@ -161,7 +163,6 @@ uses them never meets it.
 | Let your agents use only some connectors | **Your agents may use**, under the list: all, some or none (the tools server of your host)           |
 | End another sign-in of yours there       | The same place, **Also signed in as you**                                                            |
 | Put one on a schedule                    | Open it, **On a schedule**. Yours alone, or for everyone when a manager turns it on                  |
-| Answer a scheduled run                   | The same place, **Answer**. It waits 15 minutes                                                      |
 | Have a service tell it of something      | Open it, **When something happens at a service**                                                     |
 | See or change its code                   | Open it, **See the code**. What does not build is saved and not used                                 |
 | Add a tool server that is in no list     | **See all connectors**, **Not listed? Add it by its address**. It must be one that people sign in to |
@@ -297,7 +298,7 @@ a tool can run without asking.
 
 - Files that a run produces are not shown. Open them at the integration.
 - An app's own web page is not shown either.
-- HQ does not alert you when a scheduled run waits for your answer. It shows on the connector's page.
+- A scheduled run that asks first is announced for the tools server of your host only, for a schedule you turned on in HQ or whose page you opened there.
 - Holding agents to some connectors, and finishing a webhook that is made by hand at a service, work for the tools server of your host only.
 - Answering an agent in HQ's app works for the tools server of your host. One that runs elsewhere shows its own page for it.
 - A signed-in gateway is needed, because a connection belongs to a person.

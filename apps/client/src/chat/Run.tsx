@@ -31,6 +31,7 @@ import { cn } from '@clankerlabs/common/ui';
 import * as store from '@/chat-store.ts';
 import { firstLine } from '@/chat-view.ts';
 import { askSubject, askWords, signInWords } from '@/ask-text.ts';
+import { proposedIn } from '@/automation.ts';
 import { CHAT } from '@/copy.ts';
 import { progressOf } from '@/recent.ts';
 import { boardPath, duration } from '@/view.ts';
@@ -39,6 +40,7 @@ import { Decide } from '@/app/Decide.tsx';
 import { useNow } from '@/app/hooks.ts';
 import { useRead } from '@/app/useRead.ts';
 import { useSubmit } from '@/app/useSubmit.ts';
+import { AutomationAsk } from './AutomationAsk.tsx';
 import { ConnectAsk } from './ConnectAsk.tsx';
 import { opened, useChat } from './ChatProvider.tsx';
 import { Markdown } from './Markdown.tsx';
@@ -221,7 +223,8 @@ export function Run({ m }: { m: Message }) {
   const asked = run.asked;
   const name = store.nameOf(state, run.agent);
   const going = run.running || run.stopping;
-  const { said, doing } = going ? progressOf(run.text) : { said: run.text, doing: null };
+  const { said: all, doing } = going ? progressOf(run.text) : { said: run.text, doing: null };
+  const { said, proposal } = proposedIn(all, going);
   const waits = run.asks.some((a) => a.card === 'pending');
   return (
     <div className="flex flex-col gap-2.5" data-testid={`run-${m.id}`} data-state={run.state}>
@@ -232,6 +235,7 @@ export function Run({ m }: { m: Message }) {
       {run.state === 'stale' ? <p className="text-sm text-muted-foreground" data-testid="run-stale">{CHAT.runStale(name)}</p> : null}
       {run.mine && run.state === 'done' ? <ToReply m={m} /> : null}
       {run.mine && !going ? <ConnectAsk m={m} agent={name} text={run.text} /> : null}
+      {run.mine && proposal && !going && store.channelAgent(m.channel) === run.agent ? <AutomationAsk m={m} proposal={proposal} /> : null}
       {run.partsMissing ? (
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs text-muted-foreground" data-testid="run-cut">{CHAT.runCut}</span>

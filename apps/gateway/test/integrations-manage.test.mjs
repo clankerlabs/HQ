@@ -132,6 +132,9 @@ test("schedules: the app's own and the person's are told apart by what the app s
   assert.deepEqual(of(await ok("POST", at(`/apps/${APP}/schedules/syncEveryHour/run`)), "syncEveryHour").last, { status: "succeeded", at: "2026-12-02T12:00:00.000Z" });
   m().scheduled.unshift({ id: "srun_ask", scheduleId: "sch_dailyDigest", status: "awaiting-approval", finishedAt: null });
   assert.equal(of(await ok("GET", at(`/apps/${APP}`)), "dailyDigest").waiting, "srun_ask");
+  // The timers of every app in one list, for the page that starts and stops them.
+  const all = (await ok("GET", at("/schedules"))).schedules.filter((s) => s.app === APP);
+  assert.deepEqual(all.map((s) => [s.name, s.on, s.waiting]), [["dailyDigest", true, "srun_ask"], ["syncEveryHour", true, null]]);
   assert.deepEqual(await refusal("POST", at(`/apps/${APP}/schedules/dailyDigest`), { on: "yes" }), [400, "invalid_input"]);
 });
 

@@ -22,7 +22,7 @@ const app = (id, need = null, more = {}) => ({ id, name: id.toUpperCase(), activ
 const INVENTORY = { apps: [app("app_a"), app("app_b", "prv_1"), app("app_c", "prv_2"), app("app_off", null, { activeVersion: null })], links: [{ app: "app_b", account: "acc_1" }], accounts: [{ id: "acc_1", provider: "prv_1" }] };
 
 async function toolsDouble() {
-  const state = { down: false, sessions: new Map(), addresses: [], consents: [], answers: [], signIns: 0, ended: 0, approvals: {}, callbacks: {}, live: new Set(), lists: [], agents: [], hooks: {}, runs: {}, revoked: [] };
+  const state = { down: false, sessions: new Map(), addresses: [], consents: [], answers: [], signIns: 0, ended: 0, approvals: {}, callbacks: {}, live: new Set(), lists: [], agents: [], hooks: {}, runs: {}, revoked: [], schedules: [], scheduled: [], looks: 0 };
   const begun = new Map(); // cookie -> the sign-in it began
   const codes = new Map(); // authorization code -> {challenge, session}
   let base = "";
@@ -74,6 +74,16 @@ async function toolsDouble() {
       if (req.headers.authorization?.startsWith("Bearer ")) {
         if (at === "GET /api/context") return send(200, { organization: "org_1", slug: "acme", role: "member" });
         if (at === "GET /api/organizations/org_1/inventory") return send(200, { apps: [], accounts: [], links: [], appLinks: [] });
+        // An app with a timer of the person's own, as its page there is read (src/integrations-manage.js).
+        const own = at.replace("/api/organizations/org_1", "");
+        if (own === "GET /apps/app_a") return send(200, { id: "app_a", name: "Mail" });
+        if (own === "GET /apps/app_a/access") return send(200, { canManage: false, audience: { kind: "everyone" }, revision: "r1" });
+        if (own === "GET /apps/app_a/schedules/definitions") return send(200, state.schedules);
+        if (/^GET \/apps\/app_a\/webhook(-definitions|-sources|s)$/.test(own)) return send(200, []);
+        if (own === "GET /scheduled-runs") {
+          state.looks++;
+          return send(200, state.scheduled);
+        }
       }
       const person = state.sessions.get(cookie);
       if (!person) return send(401, {});
@@ -313,6 +323,27 @@ test("a scheduled run that asks first is answered the same way, by its person al
   assert.equal((await api("POST", "/tools/runs/r1", "agent", { action: "accept" })).data.code, "person_only");
   assert.deepEqual((await api("POST", "/tools/runs/r1", "octo", { action: "accept" })).data, { status: "answered" });
   assert.deepEqual(double.state.answers.at(-1), { person: "octocat", id: "r1", response: { action: "accept", content: {} } });
+});
+
+test("a schedule that asks its person is looked at when it is due, by itself, and what waits is listed for them alone", async () => {
+  const waiting = async (who) => (await api("GET", "/tools/waiting", who)).data.waiting;
+  assert.deepEqual(await waiting("octo"), []);
+  assert.equal(double.state.looks, 0, "nobody with such a schedule: nothing is asked there");
+  // Due ten seconds ago, so it is looked at as soon as it is known.
+  const settings = { id: "sch_1", enabled: true, approvalMode: "browser", nextAt: new Date(Date.now() - 10_000).toISOString() };
+  double.state.schedules = [{ name: "digest", scope: "user", timing: { kind: "every", milliseconds: 3_600_000 }, settings }];
+  assert.equal((await api("GET", "/integrations/tools/apps/app_a", "octo")).status, 200);
+  for (let i = 0; double.state.looks < 2 && i < 100; i++) await new Promise((r) => setTimeout(r, 50));
+  assert.equal(double.state.looks, 2, "read for the page, and by the gateway itself");
+  double.state.scheduled = [{ id: "srun_1", scheduleId: "sch_1", status: "awaiting-approval", finishedAt: null }];
+  assert.deepEqual(await waiting("octo"), [{ run: "srun_1", app: "app_a", name: "Mail", schedule: "digest" }]);
+  assert.deepEqual(await waiting("hubot"), []);
+  assert.deepEqual([(await api("GET", "/tools/waiting", "agent")).data.code, (await api("GET", "/tools/waiting")).status], ["person_only", 401]);
+  // Told not to ask any more: it is forgotten with the next read of its page.
+  settings.approvalMode = "automatic";
+  await api("GET", "/integrations/tools/apps/app_a", "octo");
+  const { looks } = double.state;
+  assert.deepEqual([await waiting("octo"), double.state.looks], [[], looks]);
 });
 
 test("the links the server hands people, and the services' way back, go on to the app", async () => {

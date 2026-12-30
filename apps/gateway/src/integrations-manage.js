@@ -31,7 +31,8 @@
 
 import { CHANGE, NAME_MAX, READ, ask, audit, call, fail, idOf, json, listOf, need, noContent, refuse, seg } from "./integration-call.js";
 import { clean, fieldsOf, isObject } from "./fields.js";
-import { toolsSettings } from "./tools.js";
+import { authCall } from "./auth.js";
+import { isHosted, toolsSettings } from "./tools.js";
 import { toolsAdminEmail } from "../lib/tools-admin.mjs";
 
 const CODE_MAX_BYTES = 512 * 1024;
@@ -108,7 +109,7 @@ const setAccess = async (conn, org, [app], ctx) => {
   const audience = { kind: AUDIENCES[body.who], ...(body.who === "groups" ? { groups } : {}) };
   await ask(conn, "PATCH", `${appAt(org, app)}/access`, CHANGE, { body: { audience, revision: body.revision } });
   audit(conn.server.name, login, "access_changed", { app });
-  return managed(conn, org, [app]);
+  return managed(conn, org, [app], ctx);
 };
 
 const groupOf = (conn, g) => ({ id: need(conn, idOf(g.id)), name: clean(g.name, NAME_MAX), people: Array.isArray(g.memberIds) ? g.memberIds.filter(idOf) : [], revision: need(conn, idOf(g.revision)) });
@@ -193,26 +194,37 @@ function webhooksOf(conn, app, defs, sources, made) {
   );
 }
 
-const managed = async (conn, org, [id]) => {
+/** An app's timers, with how each stands for the person who asks. */
+export async function schedulesOf(conn, org, app) {
+  const [defs, runs] = await Promise.all([declared(conn, `${appAt(org, app)}/schedules/definitions`), ask(conn, "GET", `${org.at}/scheduled-runs?app=${seg(app)}&limit=${RUNS_READ}`, READ)]);
+  return defs.filter((d) => idOf(d.name)).map((d) => scheduleOf(d, listOf(conn, runs)));
+}
+
+/** Which of an app's timers may ask this person something: looked at when they are due (src/tools-asks.js). Only the tools server this host runs is answered in the app. */
+export async function noteAsks(conn, login, app, schedules) {
+  if (isHosted(conn.env, conn.server.url)) await authCall(conn.env, { op: "waits_put", login, integration: conn.server.name, app: app.id, name: app.name, schedules });
+}
+
+const managed = async (conn, org, [id], { login }) => {
   const at = appAt(org, id);
-  const [app, access, schedules, runs, hooks, sources, made] = await Promise.all([
+  const [app, access, schedules, hooks, sources, made] = await Promise.all([
     ask(conn, "GET", at, READ),
     ask(conn, "GET", `${at}/access`, READ),
-    declared(conn, `${at}/schedules/definitions`),
-    ask(conn, "GET", `${org.at}/scheduled-runs?app=${seg(id)}&limit=${RUNS_READ}`, READ),
+    schedulesOf(conn, org, id),
     declared(conn, `${at}/webhook-definitions`),
     ask(conn, "GET", `${at}/webhook-sources`, READ),
     ask(conn, "GET", `${at}/webhooks`, READ),
   ]);
   const canManage = access.canManage === true;
   const groups = canManage ? await groupsOf(conn, org) : null;
+  await noteAsks(conn, login, { id, name: clean(app.name, NAME_MAX) || id }, schedules);
   return json({
     id: need(conn, idOf(app.id)),
     name: clean(app.name, NAME_MAX) || id,
     canManage,
     access: accessOf(conn, access),
     ...(groups ? { groups: groups.groups.map(({ id: group, name }) => ({ id: group, name })) } : {}),
-    schedules: schedules.filter((d) => idOf(d.name)).map((d) => scheduleOf(d, listOf(conn, runs))),
+    schedules,
     webhooks: webhooksOf(conn, app, hooks, listOf(conn, sources), listOf(conn, made)),
   });
 };
@@ -222,33 +234,37 @@ async function sharedSchedule(conn, org, app, name) {
   return (await declared(conn, `${appAt(org, app)}/schedules/definitions`)).find((d) => d.name === name)?.scope === "app";
 }
 
-const setSchedule = async (conn, org, [app, name], { body, login }) => {
+const setSchedule = async (conn, org, [app, name], ctx) => {
+  const { body, login } = ctx;
   if (typeof body.on !== "boolean" || !["undefined", "boolean"].includes(typeof body.ask)) return fail(400, "invalid_input", "`on`, and `ask`: whether each run asks first");
   const shared = await sharedSchedule(conn, org, app, name);
   await ask(conn, "PATCH", `${appAt(org, app)}/schedules/${seg(name)}`, CHANGE, { body: { enabled: body.on, ...(shared ? { scope: "app" } : {}), ...(body.ask === undefined ? {} : { approvalMode: body.ask ? "browser" : "automatic" }) } });
   audit(conn.server.name, login, body.on ? "schedule_on" : "schedule_off", { app });
-  return managed(conn, org, [app]);
+  return managed(conn, org, [app], ctx);
 };
 
-const runSchedule = async (conn, org, [app, name], { login }) => {
+const runSchedule = async (conn, org, [app, name], ctx) => {
+  const { login } = ctx;
   await ask(conn, "POST", `${appAt(org, app)}/schedules/${seg(name)}/run`, CHANGE);
   audit(conn.server.name, login, "schedule_run", { app });
-  return managed(conn, org, [app]);
+  return managed(conn, org, [app], ctx);
 };
 
-const setWebhook = async (conn, org, [app, name], { body, login }) => {
+const setWebhook = async (conn, org, [app, name], ctx) => {
+  const { body, login } = ctx;
   if (!idOf(body.account) || !isObject(body.values)) return fail(400, "invalid_input", "`account`, and `values`, what the webhook asks for");
   const source = listOf(conn, await ask(conn, "GET", `${appAt(org, app)}/webhook-sources`, READ)).find((s) => s.account === body.account);
   if (!source) return fail(404, "not_found", "that app has no such account");
   await ask(conn, "PUT", `${appAt(org, app)}/webhook-sources/${seg(body.account)}/config`, CHANGE, { body: { config: { ...source.config, [name]: body.values } } });
   audit(conn.server.name, login, "webhook_set", { app });
-  return managed(conn, org, [app]);
+  return managed(conn, org, [app], ctx);
 };
 
-const retryWebhook = async (conn, org, [app, hook], { login }) => {
+const retryWebhook = async (conn, org, [app, hook], ctx) => {
+  const { login } = ctx;
   await ask(conn, "POST", `${appAt(org, app)}/webhooks/${seg(hook)}/reconcile`, CHANGE);
   audit(conn.server.name, login, "webhook_retried", { app });
-  return managed(conn, org, [app]);
+  return managed(conn, org, [app], ctx);
 };
 
 // ---- an app's code ----------------------------------------------------------------------------

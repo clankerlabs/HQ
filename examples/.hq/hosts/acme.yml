@@ -75,5 +75,5 @@ gateway:
   host: api.dev.example.com
   # An exact release tag of the gateway image; rollback is the previous one.
   # `image:` names a mirror or a fork of the image (default: `<image.namespace>/factory-gateway`).
-  imageTag: "v4.1.0"
+  imageTag: "v4.2.0"
   appFrom: {}

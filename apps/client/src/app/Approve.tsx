@@ -18,7 +18,7 @@ import { useSubmit } from './useSubmit.ts';
 
 type Pending = Extract<Approval, { status: 'pending' }>;
 
-const written = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v, null, 2));
+export const written = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v, null, 2));
 
 /** All of `value`, and nothing left out: each of its parts on a line of its own under its name, or as written when it has none. */
 const Shown = ({ title, value, testID }: { title: string; value: unknown; testID: string }) => (

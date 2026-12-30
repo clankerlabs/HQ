@@ -10,17 +10,19 @@
 //   POST /tools/callback {query}                     {ended: "connected" | "cancelled" | "failed", integration, connection}
 //   GET  /tools/approvals/:id?sessionId&grantId      {status: "pending", ...} | {status: "answered" | "unavailable"}
 //   POST /tools/approvals/:id?sessionId&grantId      {action, content?, remember?}: {status}
+//   GET  /tools/waiting                              the scheduled runs that wait for the person (src/tools-waiting.js)
 //   GET, POST /tools/runs/:run                       the same, for a scheduled run that asks first
 //   /tools/agents..., /tools/webhooks/...            src/tools-manage.js
 //
 // Each is one call in a session of the person's own there (src/tools-session.js, which says why).
 
-import { AuthError, authenticate, podSettings } from "./auth.js";
+import { AuthError, authCall, authenticate, podSettings } from "./auth.js";
 import { integrationAt } from "./connect.js";
 import { clean, fieldsOf, isObject } from "./fields.js";
 import { ID_RE, ToolsFailure, asPerson, fail, json } from "./tools-session.js";
 import { MANAGE_ROUTES } from "./tools-manage.js";
 import { toolsSettings } from "./tools.js";
+import { waitingFor } from "./tools-waiting.js";
 
 const MAX_QUERY = 8 * 1024;
 const ACTIONS = Object.freeze(["accept", "decline"]);
@@ -139,8 +141,9 @@ export async function toolsPersonRoutes(env, request, url) {
     const connection = /^\/open\/org\/[^/]+\/connections\/([^/]+)$/.exec(path);
     if (connection && ID_RE.test(connection[1])) return onward(integration ? `/account/${integration}/${connection[1]}` : "/you/connectors");
   }
-  const route = routeOf(request.method, path);
-  if (!route) return fail(404, "not_found", "not found");
+  const waiting = request.method === "GET" && path === "/waiting";
+  const route = waiting ? null : routeOf(request.method, path);
+  if (!route && !waiting) return fail(404, "not_found", "not found");
   let p;
   try {
     p = await authenticate(env, request, url);
@@ -150,6 +153,8 @@ export async function toolsPersonRoutes(env, request, url) {
   }
   if (!p) return fail(401, "unauthorized", "sign in first");
   if (p.agent !== p.login) return fail(403, "person_only", "only a person's own token does this: an agent's never answers for its person");
+  // Asked often and mostly empty: only somebody with such a schedule is looked up there, over their own connection.
+  if (waiting) return json({ waiting: await waitingFor(env, p.login, await authCall(env, { op: "waits_of", login: p.login })) });
   try {
     const body = (request.method === "POST" ? await request.json().catch(() => null) : null) ?? {};
     return await asPerson(env, s, p, (session) => route.handle({ session, s, args: route.args, body, query: url.searchParams, integration }));

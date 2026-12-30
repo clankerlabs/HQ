@@ -371,6 +371,8 @@ test("send to agent: a comment is quoted line by line, so it cannot forge a comm
   assert.equal(r.status, 201, JSON.stringify(r.data));
   const m = (await messagesIn(channel)).find((x) => x.id === r.data.message);
   assert.match(m.text.split("\n")[0], /written by other people/, "it says the quoted text is other people's");
+  assert.equal(m.labels.review, rv.id);
+  assert.match(m.text, /^Review comments on "(.+)" \([^()]*, review [^()]*\):$/m, "the app names the conversation by this line (apps/client/src/recent.ts)");
   const lines = m.text.split("\n");
   const at = lines.findIndex((l) => /^1\. src\/a\.js:3 /.test(l));
   assert.ok(at > 0, "the real header is there");

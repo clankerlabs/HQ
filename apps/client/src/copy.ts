@@ -619,16 +619,32 @@ const APPROVE = {
 // Automations: the runs at every connected integration.
 const RUNS = {
   title: 'Automations',
-  empty: 'No automation has started yet',
-  emptyBody: 'Open a channel, press + beside the message box, then “Start an automation”.',
   none: 'No automations yet',
-  noneBody: 'Ask your agent to make one.',
   notConnected: (service: string | null) => (service ? `Connect ${service} to see its automations.` : 'Connect one of your connectors to see your automations.'),
   connect: 'Open Connectors',
   status: { queued: 'Waiting to start', running: 'Running', waiting: 'Waiting', paused: 'Paused', complete: 'Done', errored: 'Failed', terminated: 'Stopped' },
   stop: 'Stop',
   stopping: 'Stopping…',
   unread: (apps: readonly string[]) => `We can’t show the automations of ${apps.join(', ')} right now. Try again later.`,
+};
+
+// What my own agent does again and again (src/automation.ts), and the page of everything that starts by itself.
+const AUTOMATION = {
+  turnOn: 'Turn on',
+  isOn: 'On',
+  seeAll: 'See all automations',
+  add: 'New automation',
+  /** What the message box holds then: the person finishes the sentence. */
+  draft: 'Every weekday at 9, ',
+  none: 'Ask your agent for something at a time you choose, like “every weekday at 9, tell me what broke”.',
+  now: 'Run now',
+  last: 'Last answer',
+  remove: 'Delete',
+  removeBody: 'Your agent stops doing this. What it told you before stays.',
+  stopped: 'This stopped by itself, because your message could not be sent. Turn it on to try again.',
+  timers: 'From your connectors',
+  byHand: 'Start when you want',
+  start: 'Start',
 };
 
 // The board's "Run on <integration>" action: a person starts one of their
@@ -934,6 +950,8 @@ const HOME = {
   preview: 'Preview',
   seeAll: 'Open review',
   askChanges: 'Ask for changes',
+  runAsks: (app: string) => (app ? `${app} · needs your OK` : 'Needs your OK'),
+  runOpen: 'Answer',
   notAsked: 'Your message did not go. It is still in the box above.',
 };
 
@@ -944,7 +962,7 @@ const FIRST_STEPS = {
   done: 'Done',
   steps: { ask: 'Ask your agent for something', connect: 'Connect GitHub', phone: 'Put HQ on your phone', hear: 'Hear when an agent needs you' },
   askBody: 'Your agent is an AI assistant that works on your code, and asks you before it acts. Try one of these:',
-  examples: ['Tell me what this project does.', 'Find one small thing to improve, and show me before you change it.', 'What changed in the last week?'],
+  examples: ['Tell me what this project does.', 'Find one small thing to improve, and show me before you change it.', 'Every weekday at 9, tell me what changed since the day before.'],
   offline: 'Your agent works on a computer of its own, which is not on yet.',
   computer: 'How to set up its computer',
   notifyBody: 'HQ tells you when an agent has a question, even while you do something else.',
@@ -981,4 +999,4 @@ const GATEWAYS = {
   signOutFailed: 'Could not sign out of that team. Try again.',
 };
 
-export { APP_NAME, DOCS_URL, TITLES, TABS, SERVER, LOGIN, LOGIN_PATH, CHAT, CONNECT, CONNECTORS, IDEAS, MANAGE, APPROVE, RUNS, RUN, TASKS, SHARING, INCOMING, TEAM, YOURS, REVIEWS, HOME, FIRST_STEPS, SETTINGS, GATEWAYS, DETAILS, ERRORS };
+export { APP_NAME, AUTOMATION, DOCS_URL, TITLES, TABS, SERVER, LOGIN, LOGIN_PATH, CHAT, CONNECT, CONNECTORS, IDEAS, MANAGE, APPROVE, RUNS, RUN, TASKS, SHARING, INCOMING, TEAM, YOURS, REVIEWS, HOME, FIRST_STEPS, SETTINGS, GATEWAYS, DETAILS, ERRORS };

@@ -7,6 +7,8 @@
 //   done      its last send landed (`next` is null, nothing ended it)
 //   canceled  somebody or something ended it before its last send (`next` is null, `canceled` says
 //             who and why: canceled, thread_deleted, revoked, dropped, failed)
+//   off       an AUTOMATION only (src/board/automations.js: a schedule with a `repeat`): it sends nothing until its
+//             person turns it on again (`next` is null, `off` says who turned it off: them, or the board and why)
 //
 // Done and canceled are over: a send, a cancel or an end that finds the schedule over is refused, which
 // is how "once, whatever raced" and "canceling twice is a no-op" are held. The state is DERIVED from the
@@ -21,6 +23,10 @@
 //   end                the board ended it: its thread is gone, its creator lost access (the board's grants, or
 //                      the gateway's own admission: a gate, a team, an invitation, the token) or the board
 //                      dropped the message
+//   turn_off, turn_on  its person, for an automation
+//
+// What would end a schedule for good (`end`, the last failed try) turns an automation off instead (`ctx.repeat`): it
+// stays in its person's list, with why it stopped.
 //
 // The table test is test/schedule.machine.test.mjs.
 import { defineMachine } from "../../lib/machine-kit.mjs";
@@ -28,7 +34,7 @@ import { defineMachine } from "../../lib/machine-kit.mjs";
 export const scheduleMachine = defineMachine({
   name: "schedule",
   initial: "pending",
-  events: ["sent", "send_failed", "access_unreadable", "cancel", "end"],
+  events: ["sent", "send_failed", "access_unreadable", "cancel", "end", "turn_off", "turn_on"],
   states: {
     pending: {
       on: {
@@ -37,12 +43,23 @@ export const scheduleMachine = defineMachine({
           { to: "done", effects: ["clear-next", "clear-failures"] },
         ],
         send_failed: [
+          { to: "off", guard: (ctx) => ctx.repeat === true && ctx.failures >= ctx.tries, effects: ["clear-next", "record-off"] },
           { to: "canceled", guard: (ctx) => ctx.failures >= ctx.tries, effects: ["clear-next", "record-cancel"] },
           { to: "pending", effects: ["count-failure", "back-off"] },
         ],
         access_unreadable: { to: "pending", effects: ["wait-for-access"] },
         cancel: { to: "canceled", effects: ["clear-next", "record-cancel"] },
-        end: { to: "canceled", effects: ["clear-next", "record-cancel"] },
+        end: [
+          { to: "off", guard: (ctx) => ctx.repeat === true, effects: ["clear-next", "record-off"] },
+          { to: "canceled", effects: ["clear-next", "record-cancel"] },
+        ],
+        turn_off: { to: "off", guard: (ctx) => ctx.repeat === true, effects: ["clear-next", "record-off"] },
+      },
+    },
+    off: {
+      on: {
+        turn_on: { to: "pending", effects: ["arm-next", "clear-failures"] },
+        cancel: { to: "canceled", effects: ["record-cancel"] },
       },
     },
     done: { terminal: true },
@@ -50,5 +67,5 @@ export const scheduleMachine = defineMachine({
   },
 });
 
-/** Which state a stored schedule is in: `canceled` says it was ended, a missing `next` that it is over. */
-export const scheduleState = (row) => (row.canceled ? "canceled" : row.next === null ? "done" : "pending");
+/** Which state a stored schedule is in: `canceled` says it was ended, `off` that it waits to be turned on, a missing `next` that it is over. */
+export const scheduleState = (row) => (row.canceled ? "canceled" : row.off ? "off" : row.next === null ? "done" : "pending");

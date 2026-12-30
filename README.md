@@ -126,7 +126,7 @@ and the agent checks the result.
   one pod, and several hosts can serve one gateway as you grow. The details are under [Multiplayer](#multiplayer)
   ([docs/board.md](docs/board.md)).
 - **Connectors and automations.** Connect GitHub, Google, Slack, Notion and many more by signing in, and your agents can use
-  them without ever holding a key. Automations run on a schedule, when something happens at a service, or from a channel.
+  them without ever holding a key. Automations run at a time you ask for, when something happens at a service, or from a channel.
   The details are under [Connectors and automations](#connectors-and-automations).
 - **A ready pod for every engineer.** Built from each repository's own dev-container file, behind one hostname
   and one device on your private network.
@@ -187,11 +187,12 @@ the host spec turns connectors on (`gateway.tools`), and the accounts stay on yo
 1. **Connect your tools.** Press **Connect** in the web app and sign in at the service. It is the same for every one.
 2. **Ask your agent.** It works with your account. When it needs a service you have not connected, the conversation shows
    **Connect**, and the agent goes on once you have signed in.
-3. **Automate it.** Run it on a schedule, on a trigger from a service, or from a channel. Every run is in
-   one place, where you can follow it or stop it.
+3. **Automate it.** Ask your agent: "every weekday at 9, tell me what broke", and press **Turn on** under its answer. A
+   connector's automations run on a schedule, on a trigger from a service, or when you start them. All of them are in one
+   place, where you can pause or stop them.
 
 <p align="center">
-  <img src="docs/assets/hq-connectors.gif" alt="The HQ web app: Ana asks an agent for release notes from a page in Notion; the agent needs Notion and Ana presses Connect, signs in and goes back; the agent writes the notes; Ana starts an automation from a channel and follows it under You, Automations" width="900">
+  <img src="docs/assets/hq-connectors.gif" alt="The HQ web app: Ana asks an agent for release notes from a page in Notion; the agent needs Notion and Ana presses Connect, signs in and goes back; the agent writes the notes; Ana asks for them every Friday at 16:00, presses Turn on, and sees it in her list of automations" width="900">
 </p>
 <p align="center"><sub>Connect, ask, automate. The real app with a sample team; the agent's answers are scripted and the service is a stand-in for the recording.</sub></p>
 

@@ -950,6 +950,19 @@ async function githubStart(request, url, gateways, env) {
   return new Response(null, { status: 302, headers });
 }
 
+/**
+ * A callback or finish whose sign-in is spent or unknown. A browser that is signed in already (the page was
+ * reloaded, or opened twice) goes on to the app: there is nothing to start again. Anyone else is told to.
+ */
+async function spentSignIn(request, url, gw, next) {
+  if (!gw.id && (await hasSession(request, url, gw.origin, sessionToken(request)).catch(() => false))) {
+    const headers = new Headers({ location: next, "cache-control": "no-store" });
+    for (const c of clearBaCookies(request)) headers.append("set-cookie", c);
+    return new Response(null, { status: 302, headers });
+  }
+  return loginFailure("state", request, undefined, gw);
+}
+
 async function githubCallback(request, url, gateways, env) {
   if (request.method !== "GET") return jsonError(405, "method_not_allowed", "GET only.");
   // The gateway this browser began the sign-in at: its cookie, checked against the list (a value that
@@ -976,7 +989,10 @@ async function githubCallback(request, url, gateways, env) {
     return loginFailure("failed", request, undefined, gw);
   }
   const code = finish.searchParams.get("error");
-  if (code) return loginFailure(loginReason(code), request, undefined, gw);
+  if (code) {
+    const reason = loginReason(code);
+    return reason === "state" ? spentSignIn(request, url, gw, "/") : loginFailure(reason, request, undefined, gw);
+  }
   if (finish.origin !== url.origin || finish.pathname !== FINISH_PATH) return loginFailure("failed", request, undefined, gw);
   const out = new Headers({ location: finish.pathname + finish.search, "cache-control": "no-store" });
   for (const c of baSetCookies(upstream)) out.append("set-cookie", c);
@@ -990,11 +1006,11 @@ async function githubFinish(request, url, gateways) {
   const origin = gw.origin;
   const next = safeNextPath(url.searchParams.get("next") || "/");
   const cookie = baCookies(request);
-  if (!cookie) return loginFailure("state", request, undefined, gw);
+  if (!cookie) return spentSignIn(request, url, gw, next);
   // The sign-in this browser started, and no other: the nonce in its cookie is the one the finish URL carries.
   const mine = cookieValue(request, NONCE_COOKIE);
   const given = url.searchParams.get("n") || "";
-  if (!NONCE_SHAPE.test(mine) || mine !== given) return loginFailure("state", request, undefined, gw);
+  if (!NONCE_SHAPE.test(mine) || mine !== given) return spentSignIn(request, url, gw, next);
   const upstream = await fetch(new URL(UPSTREAM_SESSION, origin).toString(), {
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json", cookie },
@@ -1009,7 +1025,7 @@ async function githubFinish(request, url, gateways) {
     } catch {
       // not JSON: the generic reason
     }
-    return loginFailure(reason, request, undefined, gw);
+    return reason === "state" ? spentSignIn(request, url, gw, next) : loginFailure(reason, request, undefined, gw);
   }
   const minted = await upstream.json();
   if (!minted || !TOKEN_SHAPE.test(String(minted.token || ""))) return loginFailure("bad_mint", request, undefined, gw);

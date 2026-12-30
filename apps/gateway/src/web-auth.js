@@ -29,6 +29,27 @@ const WEB_CALLBACK_PATH = `/auth/callback/${WEB_PROVIDER}`;
 /** The paths the Worker forwards to Better Auth: the start and the callback. Nothing else of it is reachable. */
 export const WEB_FORWARDED = new Set([`POST /auth/sign-in/social`, `GET ${WEB_CALLBACK_PATH}`]);
 
+/** The cookie that ties a sign-in under way to the browser it began in (Better Auth's name for it). */
+const STATE_COOKIE = "__Host-better-auth.state";
+
+/** The state cookie a callback request carries, "" for none. */
+export function callbackCookie(request) {
+  const pairs = (request.headers.get("cookie") ?? "").split(";").map((p) => p.trim());
+  return pairs.find((p) => p.startsWith(`${STATE_COOKIE}=`))?.slice(STATE_COOKIE.length + 1) ?? "";
+}
+
+/**
+ * The callback's headers without the line that expires the state cookie: a repeat of the callback is known by
+ * it (src/auth.js `webCallback`). The state is spent on this server either way, and the app's backend expires the
+ * cookie when the sign-in finishes or fails.
+ */
+export function keepStateCookie(headers) {
+  const out = new Headers(headers);
+  out.delete("set-cookie");
+  for (const c of headers.getSetCookie()) if (!c.startsWith(`${STATE_COOKIE}=`)) out.append("set-cookie", c);
+  return out;
+}
+
 /** The sentence a refused person's record carries (never matched by code). */
 const REFUSAL_MESSAGE = "This GitHub account does not have access to this server.";
 

@@ -72,7 +72,7 @@ import { guestAccessFor, guestBoardsOf, guestWhoami, peerGuests } from "./board-
 import { AGENT_LABEL_RE, agentIdFor, sameHex } from "./util.js";
 import { verifyWithAny } from "./keys.js";
 import { FRONTENDS_SCHEMA, frontendStoreOp } from "./frontends.js";
-import { WEB_FORWARDED, WEB_PROVIDER, WEB_SESSION_SECONDS, buildWebAuth, refusal, webFlowSettings } from "./web-auth.js";
+import { WEB_FORWARDED, WEB_PROVIDER, WEB_SESSION_SECONDS, buildWebAuth, callbackCookie, keepStateCookie, refusal, webFlowSettings } from "./web-auth.js";
 import { admission, admissionState } from "./admission.machine.js";
 import { webSession } from "./web-session.machine.js";
 import { connection } from "./connection.machine.js";
@@ -295,6 +295,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const POD_COOKIE = "__Host-cn_pod";
 const POD_COOKIE_MAX_AGE_S = 12 * 60 * 60;
 const WEB_SIGN_IN_MS = WEB_SESSION_SECONDS * 1000;
+/** How long the answer to one GitHub callback is repeated to the browser it was made for. */
+const WEB_REPEAT_MS = 30_000;
 const POD_TICKET_TTL_MS = 60_000;
 const POD_TICKET_SHAPE = /^cpt_[A-Za-z0-9_-]{43}$/;
 /**
@@ -629,6 +631,8 @@ export class Auth {
     });
     // Long-poll resolvers per login (GET /broker/connections?since=&wait=), in memory only.
     this.connectWaiters = new Map();
+    // The answers to GitHub callbacks being made or just given (webCallback), in memory only.
+    this.callbacks = new Map();
   }
 
   // Upserts the person and inserts one hashed token for them; returns the row and the token.
@@ -716,9 +720,36 @@ export class Auth {
     if (!ba) return fail(501, "web_flow_off", "this server has no web sign-in (GATEWAY_GITHUB_CLIENT_ID, GATEWAY_GITHUB_CLIENT_SECRET, GATEWAY_BROKER_SECRET)");
     if (url.pathname === "/auth/session" && request.method === "POST") return this.bridge(request);
     if (!WEB_FORWARDED.has(`${request.method} ${url.pathname}`)) return fail(404, "not_found", "not found");
+    if (request.method === "GET") return this.webCallback(ba, request, url);
     const response = await ba.handler(request);
     await this.armSweep();
     return response;
+  }
+
+  // GitHub's callback, answered once however often the browser asks. A phone's browser can open the
+  // address GitHub sends it to twice and drop the first request: the state and the code are good for one use,
+  // so the second request, the only one the person sees, would be refused. A repeat of the same address with
+  // the same state cookie (so the same browser) is given the first request's answer, while that is being made
+  // and for WEB_REPEAT_MS after.
+  async webCallback(ba, request, url) {
+    const mine = callbackCookie(request);
+    const run = async () => {
+      const r = await ba.handler(request);
+      await this.armSweep();
+      return { status: r.status, headers: keepStateCookie(r.headers), body: await r.text() };
+    };
+    const respond = (a) => new Response(a.body || null, { status: a.status, headers: a.headers });
+    if (!mine) return respond(await run());
+    const key = await sha256(`${mine}\n${url.search}`);
+    let answer = this.callbacks.get(key);
+    if (!answer) {
+      answer = run();
+      this.callbacks.set(key, answer);
+      const forget = () => this.callbacks.delete(key);
+      // Kept going when the browser drops the request that began it. A crash is not an answer to repeat.
+      this.state.waitUntil(answer.then(() => setTimeout(forget, WEB_REPEAT_MS), forget));
+    }
+    return respond(await answer);
   }
 
   // Better Auth's session in, a gateway token out. The GitHub token Better Auth kept is

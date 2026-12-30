@@ -369,7 +369,7 @@ export async function fakeGithub({ users = {}, orgs = {}, app = null, foreignTok
   const webExchanges = []; // what the server posted to /login/oauth/access_token for a code
   const webSecret = "cs-test-secret";
   const calls = [];
-  const state = { membershipsDown: false, appCodes: new Set() };
+  const state = { membershipsDown: false, appCodes: new Set(), exchangeDelayMs: 0 };
   let n = 0;
   const server = http((req, res) => {
     let raw = "";
@@ -484,7 +484,8 @@ export async function fakeGithub({ users = {}, orgs = {}, app = null, foreignTok
         const w = webCodes.get(form.code);
         if (form.client_secret !== webSecret || !w || w.used) return send(200, { error: "bad_verification_code" });
         w.used = true;
-        return send(200, { access_token: w.token, token_type: "bearer", scope: "" });
+        // `exchangeDelayMs`: GitHub takes its time over the exchange.
+        return setTimeout(() => send(200, { access_token: w.token, token_type: "bearer", scope: "" }), state.exchangeDelayMs);
       }
       if (req.method === "POST" && req.url === "/login/oauth/access_token") {
         const d = devices.get(form.device_code);

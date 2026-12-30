@@ -5,6 +5,10 @@ What stays the same between releases, and how a removal is announced, is in
 [docs/stability.md](docs/stability.md). To take a release into a copy you run, see
 [UPGRADING.md](UPGRADING.md).
 
+## v4.0.1 (2026-12-30)
+
+- fix(orchestrator): a pod keeps its agents after a sync
+
 ## v4.0.0 (2026-12-30)
 
 - feat(orchestrator): 4.0.0 runs the dev container files you have

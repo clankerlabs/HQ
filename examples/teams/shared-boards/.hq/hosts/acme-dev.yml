@@ -59,7 +59,7 @@ pods:
 
 gateway:
   host: api.example.dev
-  imageTag: "v4.0.0"
+  imageTag: "v4.0.1"
   appFrom: {}
   # A person in any one of these organisations may sign in. The GitHub App
   # must be installed on both, with the organisation permission "Members: read".

@@ -62,7 +62,7 @@ pods:
 
 gateway:
   host: api.example.dev
-  imageTag: "v4.0.0"
+  imageTag: "v4.0.1"
   appFrom: {}
   githubOrg: acme
   cluster:

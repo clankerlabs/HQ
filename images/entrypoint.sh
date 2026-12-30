@@ -1410,6 +1410,9 @@ write_git_credentials() {
 # start_broker -- run factory-brokerd as root, kept running (a crash restarts it after 2s), and wait
 # until its socket answers. The one holder of the broker capability: the programs the developer's
 # user runs ask this socket and never see the file. Returns 1 when it does not come up in 10s.
+# A sync runs these functions again in a `docker exec` of a container that has its broker: that one
+# stays. A second would take its socket, and `docker exec` has none of what main() exported (the
+# proxy's CA), so every agent of the pod would lose the gateway.
 supervise_broker() {
   local rc
   while :; do
@@ -1419,8 +1422,12 @@ supervise_broker() {
     sleep 2
   done
 }
+broker_answers() {
+  [ -S "$BROKER_SOCKET" ] && curl -fsS -m 5 --unix-socket "$BROKER_SOCKET" http://broker/repos >/dev/null 2>&1
+}
 start_broker() {
   local i
+  broker_answers && return 0
   rm -f "$BROKER_SOCKET"
   supervise_broker &
   BROKER_PID=$!

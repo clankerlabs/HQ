@@ -27,6 +27,12 @@ the engine, the image sources, the actions) are the ones a release changes. Keep
 `.devcontainer/`, `orchestrator.config.ts`) out of the orchestrator's directories so a merge never
 has to touch them.
 
+## 4.0.1: a pod behind its own proxy keeps its agents after a sync
+
+Only a pod with `egress.proxy` turned on is affected, since 3.3.0. After a `sync`, or a `provision` that added or removed a
+repository, its agents went offline in the app and git got no credential until the pod was started again. Move the images to
+this release, then run `provision` for the pod again.
+
 ## 4.0.0: your own Terraform and dev container files
 
 - **Your own Terraform runs your stages.** Return a Terraform folder from `terraform(ctx)` in `orchestrator.config.ts`, and `hq infra`

@@ -322,7 +322,7 @@ export function Message({ m, head, me, onThread, inThread, plain: ours = false, 
 }
 
 /**
- * A post of mine on its way, one of three states (src/outbox.machine.ts): going (a spinner), without
+ * A post of mine on its way, one of three states (src/outbox-lifecycle.ts): going (a spinner), without
  * an answer yet (it may have landed: the board's own copy replaces this row when it shows up), or
  * refused. The last two offer Retry, which sends the same post again under the same key, and Discard.
  * `onLanded` hears of the message a Retry sent.

@@ -1,5 +1,5 @@
-// src/voice-control.ts -- the composer's microphone, driven by two machines
-// (recorder.machine.ts, dictation.machine.ts). Plain TypeScript: the microphone itself is
+// src/voice-control.ts -- the composer's microphone, driven by two lifecycles
+// (recorder-lifecycle.ts, dictation-lifecycle.ts). Plain TypeScript: the microphone itself is
 // injected (src/chat/voice.ts `recordNote` and `dictate`), so `node --test` drives it
 // (voice-control.test.ts) with a fake one.
 //
@@ -13,9 +13,9 @@
 //    change of key ends it, words that arrive after are dropped, and a refused
 //    microphone ends it once instead of starting over.
 
-import { step } from '@clankerlabs/common/core/machine';
-import { recorder, type RecorderState } from './recorder.machine.ts';
-import { dictation } from './dictation.machine.ts';
+import { transition } from '@clankerlabs/common/core/lifecycle';
+import { recorder, type RecorderState } from './recorder-lifecycle.ts';
+import { dictation } from './dictation-lifecycle.ts';
 
 type DictationState = (typeof dictation.stateNames)[number];
 
@@ -83,7 +83,7 @@ export function createRecorder<Note = unknown>({
   let epoch = 0;
 
   const move = (event: string) => {
-    const r = step(recorder, state, event);
+    const r = transition(recorder, state, event);
     if (!r.ok) return null;
     state = r.state;
     return r;
@@ -248,7 +248,7 @@ export function createDictation({ dictate, onChange = () => {}, onRefused = () =
   let epoch = 0;
 
   const move = (event: string) => {
-    const r = step(dictation, state, event);
+    const r = transition(dictation, state, event);
     if (!r.ok) return null;
     state = r.state;
     return r;

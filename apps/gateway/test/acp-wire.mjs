@@ -12,10 +12,23 @@ import { fileURLToPath } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-export const SCHEMA_FILE = path.join(here, "..", "..", "..", "tests", "standards", "acp", "schema.json");
+export const SCHEMA_FILE = path.join(
+  here,
+  "..",
+  "..",
+  "..",
+  "tests",
+  "standards",
+  "acp",
+  "schema.json",
+);
 export const schema = JSON.parse(readFileSync(SCHEMA_FILE, "utf8"));
 
-const ajv = new Ajv2020({ strict: false, validateFormats: false, allErrors: false });
+const ajv = new Ajv2020({
+  strict: false,
+  validateFormats: false,
+  allErrors: false,
+});
 ajv.addSchema(schema, "acp");
 const compiled = new Map();
 function validatorOf(def) {
@@ -30,7 +43,13 @@ export const METHODS = (() => {
   for (const [name, def] of Object.entries(schema.$defs)) {
     const method = def["x-method"];
     if (!method) continue;
-    const kind = /Request$/.test(name) ? "request" : /Response$/.test(name) ? "response" : /Notification$/.test(name) ? "notification" : null;
+    const kind = /Request$/.test(name)
+      ? "request"
+      : /Response$/.test(name)
+        ? "response"
+        : /Notification$/.test(name)
+          ? "notification"
+          : null;
     if (!kind) continue;
     (out[method] ??= {})[kind] = name;
   }
@@ -59,36 +78,51 @@ export function wire() {
       } catch {
         return ["not JSON"];
       }
-      if (!msg || typeof msg !== "object" || Array.isArray(msg)) return ["not a JSON-RPC message"];
+      if (!msg || typeof msg !== "object" || Array.isArray(msg))
+        return ["not a JSON-RPC message"];
       if (msg.jsonrpc !== "2.0") return ['"jsonrpc" is not "2.0"'];
       const bad = [];
       if (typeof msg.method === "string") {
         const isRequest = msg.id !== undefined;
         const defs = METHODS[msg.method];
         // The protocol's own methods are checked; `_name` is an extension; `$/` is protocol-level.
-        if (!defs && !msg.method.startsWith("_") && !msg.method.startsWith("$/")) bad.push(`unknown method ${msg.method}`);
+        if (
+          !defs &&
+          !msg.method.startsWith("_") &&
+          !msg.method.startsWith("$/")
+        )
+          bad.push(`unknown method ${msg.method}`);
         const def = isRequest ? defs?.request : defs?.notification;
-        if (defs && !def) bad.push(`${msg.method} is not ${isRequest ? "a request" : "a notification"}`);
+        if (defs && !def)
+          bad.push(
+            `${msg.method} is not ${isRequest ? "a request" : "a notification"}`,
+          );
         if (def) {
           const check = validatorOf(def);
           if (!check(msg.params ?? {})) bad.push(complaint(def, check));
         }
         if (isRequest) {
-          if (typeof msg.id !== "string" && !Number.isInteger(msg.id)) bad.push("the request id is neither a string nor an integer");
+          if (typeof msg.id !== "string" && !Number.isInteger(msg.id))
+            bad.push("the request id is neither a string nor an integer");
           asked[from].set(key(msg.id), msg.method);
         }
         return bad;
       }
-      if (msg.id === undefined && msg.id !== null) return ["neither a request, a notification nor a response"];
+      if (msg.id === undefined && msg.id !== null)
+        return ["neither a request, a notification nor a response"];
       const method = asked[other].get(key(msg.id));
       asked[other].delete(key(msg.id));
-      if ((msg.result === undefined) === (msg.error === undefined)) bad.push("a response has exactly one of result and error");
+      if ((msg.result === undefined) === (msg.error === undefined))
+        bad.push("a response has exactly one of result and error");
       if (msg.error !== undefined) {
         const check = validatorOf("Error");
         if (!check(msg.error)) bad.push(complaint("Error", check));
       } else if (msg.result !== undefined) {
         const def = method ? METHODS[method]?.response : null;
-        if (!method) bad.push(`a response to a request nobody sent (id ${JSON.stringify(msg.id)})`);
+        if (!method)
+          bad.push(
+            `a response to a request nobody sent (id ${JSON.stringify(msg.id)})`,
+          );
         else if (!def) bad.push(`${method} has no response in the schema`);
         else {
           const check = validatorOf(def);
@@ -101,4 +135,6 @@ export function wire() {
 }
 
 // Every kind of `session/update` of the schema, by its `sessionUpdate` value.
-export const SESSION_UPDATE_KINDS = schema.$defs.SessionUpdate.oneOf.map((o) => o.properties.sessionUpdate.const);
+export const SESSION_UPDATE_KINDS = schema.$defs.SessionUpdate.oneOf.map(
+  (o) => o.properties.sessionUpdate.const,
+);

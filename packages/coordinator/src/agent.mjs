@@ -38,8 +38,8 @@
 // ends what the last one left (a run `failed` with run.reason=interrupted, a question expired) before it
 // reads anything, and it reads the feed from the place BEFORE the oldest message not yet handled to a
 // recorded state; every post it makes for a message has a key made of that message's id, so reading one
-// again answers it once. The machines (run, ask, sign-in card): src/run.machine.mjs; an event of the
-// feed: src/event.machine.mjs.
+// again answers it once. The lifecycles (run, ask, sign-in card): src/run-lifecycle.mjs; an event of the
+// feed: src/event-lifecycle.mjs.
 //
 // SIGNING IN: a harness that is not signed in refuses with ACP's authRequired. The turn
 // then runs the harness's own login CLI (src/login.mjs) and posts its URL for the owner. A
@@ -57,8 +57,8 @@ import { fileURLToPath } from "node:url";
 import { diffFiles, diffLines, isAgentIdentity } from "./client.mjs";
 import { redactCredentials, redactText, settledText } from "./diff-safety.mjs";
 import { loginSpec, runLogin, signedIn } from "./login.mjs";
-import { EVENT, refusedForGood } from "./event.machine.mjs";
-import { ANSWER_EVENT, ASK, LOGIN_ASK, RUN, move } from "./run.machine.mjs";
+import { EVENT, refusedForGood } from "./event-lifecycle.mjs";
+import { ANSWER_EVENT, ASK, LOGIN_ASK, RUN, move } from "./run-lifecycle.mjs";
 import { APPS, STATUS, statusOf, stripControls, stripInvisible } from "./status-osc.mjs";
 
 /** The version of the Agent Client Protocol this client speaks. An agent that answers another is not driven. */
@@ -642,7 +642,7 @@ const memberOf = (pod, name) => {
 
 // ---- the runner ------------------------------------------------------------------------
 
-/** A board frontend's writes carry the profile `web-<host>` (src/boards.js); nothing else is named so. */
+/** A board frontend's writes carry the profile `web-<host>` (src/board/routes.ts); nothing else is named so. */
 const isFrontendProfile = (profile) => typeof profile === "string" && profile.startsWith("web-");
 
 /**
@@ -754,14 +754,14 @@ export class AgentRunner {
     // The runs that have begun and wait for an answer: they hold no place, and are still at work for everyone who looks.
     this.held = new Set();
     this.placeWanted = []; // turns that gave their place up to wait for a yes, have it, and want a place again
-    // What this agent asked and waits on: the asking message's id -> an ask { run, kind, machine,
-    // state, done(answer), ... } (src/run.machine.mjs ASK / LOGIN_ASK decide what an answer does).
+    // What this agent asked and waits on: the asking message's id -> an ask { run, kind, lifecycle,
+    // state, done(answer), ... } (src/run-lifecycle.mjs ASK / LOGIN_ASK decide what an answer does).
     this.waiting = new Map();
     // A reply to a question whose post has not answered yet is kept for it: id -> { answers, timer }.
     this.early = new Map();
     this.asksPosting = 0;
     this.askSeq = 0;
-    // The run's message id -> a run { state (src/run.machine.mjs RUN), conn, sessionId, cancelled, ... }.
+    // The run's message id -> a run { state (src/run-lifecycle.mjs RUN), conn, sessionId, cancelled, ... }.
     this.runs = new Map();
     this.turns = new Set(); // the turns under way, for a stop that waits for them
     // The labels the board refused when a run or a question ended: the message's id -> { what,
@@ -783,7 +783,7 @@ export class AgentRunner {
     // The feed's place and what holds it back: a message is read from the board long before it is
     // answered, and the place saved is the one BEFORE the oldest message not yet handled to a
     // recorded state (its run, its skipped reply, its closed reply), so a restart reads it again.
-    // An event the board refuses for good is parked instead (src/event.machine.mjs), and holds nothing back.
+    // An event the board refuses for good is parked instead (src/event-lifecycle.mjs), and holds nothing back.
     this.inflight = new Map(); // an event { state (EVENT), attempt } -> the cursor before it
     this.heartbeatFailures = 0; // in a row
     this.heartbeatRefused = 0; // 401/403 in a row
@@ -939,7 +939,7 @@ export class AgentRunner {
     this.auth = ok === true ? "ok" : ok === false ? "needed" : "unknown";
     await this.refreshRepos(true);
     await this.heartbeat(false);
-    // Who this agent is, for everyone who meets it (apps/gateway/src/card.js):
+    // Who this agent is, for everyone who meets it (apps/gateway/src/workspace/card.ts):
     // the card, not the id, is what the app shows.
     const card = await this.call("PUT", `/agents/${encodeURIComponent(this.me)}/card`, this.card()).catch((e) => ({ status: 0, data: { detail: e.message } }));
     if (card.status !== 200) this.log(`could not publish the card (${card.status}): ${card.data?.detail ?? card.data?.error ?? ""}`);
@@ -1142,7 +1142,7 @@ export class AgentRunner {
   // One event of the board's feed. It is handled to a recorded state before the feed's place moves
   // past it: `handle` returns the work (a promise) of an event that needs some, and while that is
   // not done the saved place stays before it, so a restart reads it again (every write it makes
-  // is idempotent, so reading it again does it once). Its machine: src/event.machine.mjs EVENT.
+  // is idempotent, so reading it again does it once). Its lifecycle: src/event-lifecycle.mjs EVENT.
   dispatch(ev, before, held = { state: EVENT.initial, attempt: 0 }) {
     this.inflight.set(held, before); // a retry keeps the event's place in the order
     const at = ev?.cursor ?? "?";
@@ -1272,7 +1272,7 @@ export class AgentRunner {
     })();
   }
 
-  /** What the owner said to a question this runner holds: its machine decides what that does. */
+  /** What the owner said to a question this runner holds: its lifecycle decides what that does. */
   answerAsk(entry, askId, answer, m) {
     const refuse = (text, why) => {
       this.log(`${entry.kind} ${askId}: "${answer}" refused in ${entry.state} (${why})`);
@@ -1288,7 +1288,7 @@ export class AgentRunner {
       said = choice.answer;
       option = choice.option;
     }
-    const r = move(entry.machine, entry, ANSWER_EVENT[said] ?? said);
+    const r = move(entry.lifecycle, entry, ANSWER_EVENT[said] ?? said);
     if (!r.ok) return refuse(entry.kind === "login" ? NOT_AN_ANSWER_LOGIN : NOT_AN_ANSWER_PERMISSION, r.reason);
     const done = entry.apply(said, r.effects, option);
     this.runs.get(entry.run)?.tell?.();
@@ -1297,7 +1297,7 @@ export class AgentRunner {
 
   /** The agent's own end of a question: the answer, or a timeout, a stop or a restart. */
   resolveAsk(entry, event) {
-    const r = move(entry.machine, entry, event);
+    const r = move(entry.lifecycle, entry, event);
     if (r.ok) entry.apply(event, r.effects, null);
     this.runs.get(entry.run)?.tell?.();
     return r.ok;
@@ -1314,7 +1314,7 @@ export class AgentRunner {
   }
 
   /**
-   * Stops a run: the machine says what that means where it is (the session is told, a sign-in is
+   * Stops a run: the lifecycle says what that means where it is (the session is told, a sign-in is
    * dropped, an open question is closed, a prompt not yet sent is never sent). The agent's request
    * behind a question that was open is answered `cancelled`, as ACP asks of a client that cancels a turn.
    */
@@ -1376,7 +1376,7 @@ export class AgentRunner {
         entry = {
           run: runId,
           kind: "permission",
-          machine: ASK,
+          lifecycle: ASK,
           state: "raised",
           options, // the agent's own choices, as the card numbers them
           apply: (a, effects, option) => {
@@ -1654,7 +1654,7 @@ export class AgentRunner {
     try {
       started = await this.post({ re: m.id, text: WORKING, labels: { run: "running", "run.of": m.id, "run.hops": String(hops) }, id: startKey });
     } catch (e) {
-      // The board's status goes with it: a refusal for good parks the message (src/event.machine.mjs).
+      // The board's status goes with it: a refusal for good parks the message (src/event-lifecycle.mjs).
       throw Object.assign(new Error(`could not start a run under ${m.id}: ${e.message}`), { status: e?.status });
     }
     const runId = started.message.id;
@@ -2124,7 +2124,7 @@ export class AgentRunner {
       const card = {
         run: runId,
         kind: "login",
-        machine: LOGIN_ASK,
+        lifecycle: LOGIN_ASK,
         state: "needed",
         id: null,
         text: "",
@@ -2213,7 +2213,7 @@ export class AgentRunner {
     }
   }
 
-  // What a move of the sign-in card asks the runner to do (src/run.machine.mjs LOGIN_ASK effects).
+  // What a move of the sign-in card asks the runner to do (src/run-lifecycle.mjs LOGIN_ASK effects).
   loginEvent(card, effects) {
     if (effects.includes("buffer-sent")) {
       card.buffered = true;
@@ -2462,12 +2462,12 @@ export class AgentRunner {
   }
 
   /**
-   * This agent's description (apps/gateway/src/card.js). Built
+   * This agent's description (apps/gateway/src/workspace/card.ts). Built
    * from facts the runner holds, never from what the model says of itself.
    */
   card() {
     const owner = this.me.slice(0, this.me.indexOf("."));
-    const where = this.pod ? `${owner}'s pod ${this.pod}` : `${owner}'s machine`;
+    const where = this.pod ? `${owner}'s pod ${this.pod}` : `${owner}'s computer`;
     const repos = this.repositories();
     return {
       name: this.agentSpec.name,
@@ -2623,7 +2623,7 @@ export class AgentRunner {
   async stop() {
     this.stopped = true;
     // A question nobody will answer now is a no; a sign-in nobody finishes is off.
-    for (const w of [...this.waiting.values()]) this.resolveAsk(w, w.machine === ASK ? "runner_restart" : "timeout");
+    for (const w of [...this.waiting.values()]) this.resolveAsk(w, w.lifecycle === ASK ? "runner_restart" : "timeout");
     for (const held of this.early.values()) clearTimeout(held.timer);
     for (const t of this.threads.values()) {
       clearTimeout(t.idleTimer);

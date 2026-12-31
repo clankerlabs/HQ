@@ -1,5 +1,5 @@
 // src/chips.ts -- the files of each composer, until they are sent: the chips under the text
-// box (src/chip.machine.ts is a chip's own machine). Kept per composer KEY (person, board,
+// box (src/chip-lifecycle.ts is a chip's own lifecycle). Kept per composer KEY (person, board,
 // channel, thread, the key drafts.ts uses), so
 //  - going to another channel and back finds them where they were,
 //  - an upload that finishes after the person moved on lands on the composer it began in,
@@ -9,9 +9,9 @@
 //    way to retry or remove it, never dropped when the message goes without it.
 // Plain TypeScript (chips.test.ts): the preview object URLs are revoked when a chip leaves.
 
-import { step, type StepResult } from '@clankerlabs/common/core/machine';
+import { transition, type TransitionResult } from '@clankerlabs/common/core/lifecycle';
 import type { Attachment } from './api.ts';
-import { chip as chipMachine, type ChipEvent, type ChipState } from './chip.machine.ts';
+import { chip as chipLifecycle, type ChipEvent, type ChipState } from './chip-lifecycle.ts';
 
 /** A file on its way into a message. */
 export interface Chip {
@@ -32,7 +32,7 @@ export interface Chip {
   readonly blob: Blob | null;
 }
 
-/** A chip as `addChip` takes it: the machine gives it its status. */
+/** A chip as `addChip` takes it: the lifecycle gives it its status. */
 export type NewChip = Pick<Chip, 'key' | 'name' | 'label' | 'size' | 'preview' | 'voice'> & Partial<Pick<Chip, 'file' | 'error' | 'blob'>>;
 
 /** What an event may carry to a chip: the board's attachment (uploaded) or the reason (failed). */
@@ -41,8 +41,8 @@ export interface ChipPatch {
   readonly error?: string | null;
 }
 
-/** The step of a chip's machine, or the refusal of an event for a chip that is not there. */
-export type ChipResult = StepResult<ChipState> | { readonly ok: false; readonly reason: 'no-such-chip' };
+/** The step of a chip's lifecycle, or the refusal of an event for a chip that is not there. */
+export type ChipResult = TransitionResult<ChipState> | { readonly ok: false; readonly reason: 'no-such-chip' };
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 type Listener = (key: string) => void;
@@ -140,14 +140,14 @@ export function getChips(key: string): readonly Chip[] {
   return list;
 }
 
-/** A file begins uploading: `{key, name, label, size, preview, voice, blob}` (status is the machine's). */
+/** A file begins uploading: `{key, name, label, size, preview, voice, blob}` (status is the lifecycle's). */
 export function addChip(key: string, c: NewChip): void {
-  set(key, getChips(key).concat({ error: null, file: null, blob: null, ...c, status: chipMachine.initial }));
+  set(key, getChips(key).concat({ error: null, file: null, blob: null, ...c, status: chipLifecycle.initial }));
 }
 
 /**
  * An event for one chip -- uploaded {file}, failed {error}, retry, remove -- by the chip's
- * machine. -> its step result: a refusal (a late answer for a removed chip) changes nothing.
+ * lifecycle. -> its step result: a refusal (a late answer for a removed chip) changes nothing.
  */
 export function chipEvent(key: string, chipKey: string, event: ChipEvent, patch: ChipPatch = {}): ChipResult {
   const list = getChips(key);
@@ -155,7 +155,7 @@ export function chipEvent(key: string, chipKey: string, event: ChipEvent, patch:
   if (at < 0) return { ok: false, reason: 'no-such-chip' };
   const c = list[at];
   if (!c) return { ok: false, reason: 'no-such-chip' };
-  const r = step(chipMachine, c.status, event);
+  const r = transition(chipLifecycle, c.status, event);
   if (!r.ok) return r;
   if (r.state === 'removed') {
     revoke(c);

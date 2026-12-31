@@ -1,4 +1,4 @@
-// src/app/useRead.ts -- one thing a screen reads, on its machine (src/read.machine.ts).
+// src/app/useRead.ts -- one thing a screen reads, on its lifecycle (src/read-lifecycle.ts).
 //
 // `key` is what it is about: another key starts again from nothing. `news` is what makes it worth reading
 // again (a tick of the board's events): what is shown stays while the new read is out. A newer read
@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useRef, useState, type DependencyList } from 'react';
 
-import { nextRead, unread, type ReadNews, type ReadSnapshot } from '@/read.machine.ts';
+import { nextRead, unread, type ReadNews, type ReadSnapshot } from '@/read-lifecycle.ts';
 
 interface Read<T> extends ReadSnapshot<T> {
   /** Read it again now ("Try again"). */

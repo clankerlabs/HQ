@@ -1,5 +1,5 @@
 // src/app/quiet.ts -- until when the person wants no alert, on any of their devices. The gateway keeps it and holds the
-// alerts (apps/gateway/src/push.js); this is the app's copy, for the line in You and for what an open page shows itself.
+// alerts (apps/gateway/src/push); this is the app's copy, for the line in You and for what an open page shows itself.
 import { useSyncExternalStore } from 'react';
 
 import type { Api } from '@/api.ts';

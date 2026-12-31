@@ -1,5 +1,5 @@
 // The second implementation of the board backend's storage seam: `node:sqlite`, for tests. The
-// Durable Object's is over `ctx.storage.sql` (src/board/object.js); both give the backend the
+// Durable Object's is over `ctx.storage.sql` (src/board/object.ts); both give the backend the
 // same four things, so what the tests prove of the backend holds in workerd.
 import { DatabaseSync } from "node:sqlite";
 

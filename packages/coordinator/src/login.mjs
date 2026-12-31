@@ -8,7 +8,7 @@
 // that CLI in a pseudo-terminal (`script`, util-linux, in every Debian base),
 // reads what it prints, hands the URL (and the code) to the chat as a sign-in
 // card, and -- when the CLI asks for one -- types back the secret the agent's
-// OWNER pasted in the app (apps/gateway/src/chat.js holds it in memory, read once).
+// OWNER pasted in the app (apps/gateway/src/workspace/agent-login.ts holds it in memory, read once).
 //
 // What the CLIs print is recorded in test/fixtures/login-transcripts/ for the
 // versions pinned in images/features/src/; a version bump re-records it. The
@@ -21,8 +21,8 @@
 // carry it is masked first.
 
 import { spawn } from "node:child_process";
-import { LOGIN_CLI } from "./login-cli.machine.mjs";
-import { step } from "./machine-kit.mjs";
+import { LOGIN_CLI } from "./login-cli-lifecycle.mjs";
+import { transition } from "./lifecycle.mjs";
 
 const LOGIN_TIMEOUT_MS = 15 * 60 * 1000;
 // The CLI is ready for the person when it has printed its own marker: the paste prompt (Claude's) or
@@ -174,11 +174,11 @@ export function runLogin(spec, { env, cwd, onPrompt, readSecret, signal, timeout
       detached: true,
     });
     let out = "";
-    // Where the run is (src/login-cli.machine.mjs): every end, whichever comes first, is one event, and
+    // Where the run is (src/login-cli-lifecycle.mjs): every end, whichever comes first, is one event, and
     // an event that finds the run over is refused.
     let at = LOGIN_CLI.initial;
     const happen = (event, ctx) => {
-      const r = step(LOGIN_CLI, at, event, ctx);
+      const r = transition(LOGIN_CLI, at, event, ctx);
       if (r.ok) at = r.state;
       return r;
     };

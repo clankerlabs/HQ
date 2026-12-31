@@ -24,7 +24,7 @@
  *      `<purpose>AppId`, burn the inbox key, and verify. A record with no
  *      secret in it (`<purpose>AppIntent`) is written before the exchange and
  *      before the key, so a run that stops partway is finished or named by
- *      the next one (`app-setup.machine.ts`).
+ *      the next one (`app-setup-lifecycle.ts`).
  *   4. `verify`: sign as the App, find its installation on the repository,
  *      mint a one-repository token with exactly the purpose's permissions the
  *      way the release workflow does, and read the repository with it.
@@ -68,7 +68,7 @@ import {
   type AppIntent,
   type AppObservation,
   type AppSetupState,
-} from "./app-setup.machine.js";
+} from "./app-setup-lifecycle.js";
 import { openState, secretsProvider, type HostEngineDeps } from "./engine.js";
 import {
   describePermissions,
@@ -718,7 +718,7 @@ function expectedAccount(
  * and verify. A verify that fails (usually: not installed yet) leaves the App
  * stored; `setup app link` says the next step and verifies again.
  *
- * The writes follow the app-setup machine (`app-setup.machine.ts`): the record
+ * The writes follow the app-setup machine (`app-setup-lifecycle.ts`): the record
  * `exchanging`, the exchange, the record of the App, the key, then the id.
  * A failed exchange keeps the inbox key, so a transient failure can be retried
  * with the same sealed text; a spent code says so. The same sealed text after

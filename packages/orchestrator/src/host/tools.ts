@@ -12,13 +12,13 @@ import { shellQuote } from "./shell.js";
 
 /**
  * The tools server of a host (`gateway.tools`): one container beside the gateway, which is its sign-in
- * (`apps/gateway/src/tools.js`). It is an integration like any other to the rest of HQ
+ * (`apps/gateway/src/tools/sign-in.ts`). It is an integration like any other to the rest of HQ
  * (docs/integrations.md); what is special about it is only that the host runs it.
  *
  * IT IS PART OF WHAT THE GATEWAY'S FILES DECLARE: two services of the gateway's Compose file and one
  * router of its route file. So it starts, changes and goes with them, and a host spec without the block
  * leaves nothing to clean up. What must happen in an order happens at its door
- * (`apps/gateway/lib/tools-door.mjs`): it starts once the sign-in answers at its PUBLIC address, on data
+ * (`apps/gateway/src/server/tools-door.ts`): it starts once the sign-in answers at its PUBLIC address, on data
  * that was copied first when its version moved. The converge only waits for it (`renderToolsSection`).
  *
  * The router leaves out the two routes no person uses: the first-time setup and the password sign-in, which
@@ -26,7 +26,7 @@ import { shellQuote } from "./shell.js";
  *
  * A second router (`tools-links`) sends on the two pages of the server that people are handed a link to, an
  * agent's request and an account to connect: the gateway's `/tools/open` takes them to the app's own screens
- * (`apps/gateway/src/tools-person.js`).
+ * (`apps/gateway/src/tools/session.ts`).
  */
 
 export const TOOLS_DOOR_CONTAINER = `${TOOLS_CONTAINER}-door`;

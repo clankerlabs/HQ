@@ -34,7 +34,7 @@ describe("@clankerlabs/common core and react are DOM-free", () => {
     expect(files.map((f) => path.relative(path.join(PKG, "src"), f))).toEqual(
       expect.arrayContaining([
         path.join("core", "index.ts"),
-        path.join("core", "machine.ts"),
+        path.join("core", "lifecycle.ts"),
         path.join("react", "index.ts"),
       ]),
     );

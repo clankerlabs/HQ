@@ -128,7 +128,7 @@ function capabilityPayload(
  * short-lived App installation token only for a listed repository the person may
  * write, one git operation at a time, or a short-lived gateway token for the
  * person's agents; it is worth nothing to GitHub. The same construction as
- * gateway's `src/broker.js` (`brokerCapability`), which recomputes it rather
+ * gateway's `src/broker/capability.ts` (`brokerCapability`), which recomputes it rather
  * than storing it; `tests/broker-contract.test.ts` pins the engine to the
  * vectors gateway produces.
  */
@@ -155,7 +155,7 @@ export function brokerSecret(
  * The expiry proof for a capability: `<expires>.<mac>`, the MAC over the epoch, the time (unix
  * seconds), the person and the canonical list under the capability's own key. The capability is not
  * changed by it, so a gateway from before the proof still accepts the pod. Gateway's `brokerExpiry`
- * (`apps/gateway/src/broker.js`) makes the same bytes; `tests/broker-contract.test.ts` holds the two.
+ * (`apps/gateway/src/broker/capability.ts`) makes the same bytes; `tests/broker-contract.test.ts` holds the two.
  */
 export function brokerExpiry(
   authSecret: string,

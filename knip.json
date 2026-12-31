@@ -46,7 +46,7 @@
       "project": ["src/**", "test/**"]
     },
     "packages/coordinator": {
-      "entry": ["bin/*.mjs", "test/**/*.test.mjs", "src/*.machine.mjs"],
+      "entry": ["bin/*.mjs", "test/**/*.test.mjs", "src/*-lifecycle.mjs"],
       "project": ["bin/**", "src/**", "test/**"],
       "ignoreBinaries": ["vb", "script"]
     },

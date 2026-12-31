@@ -9,7 +9,7 @@ import {
   appSetupEffects,
   keyFingerprint,
   type AppIntent,
-} from "../host/app-setup.machine.js";
+} from "../host/app-setup-lifecycle.js";
 
 /**
  * `hq setup github-app`: create the ONE GitHub App a host's gateway
@@ -33,7 +33,7 @@ import {
  *   - its own client id and secret for the sign-in (`githubClientIdFrom`,
  *     `githubClientSecretFrom`), so no second, hand-made OAuth app is needed.
  *
- * What it asks for is exactly what the gateway mints (`apps/gateway/src/github-app.js`
+ * What it asks for is exactly what the gateway mints (`apps/gateway/src/auth/github-app.ts`
  * `SCOPES`): contents to push (never workflows), actions and issues for a pod's
  * other scopes, metadata to read who may do what. It subscribes to no event and
  * has no webhook.
@@ -335,7 +335,7 @@ export function storeFailure(
 
 /**
  * Write the App into the host's store under the names its spec reads, in the order the app-setup
- * machine names (`host/app-setup.machine.ts`): the record of the App (`signinAppIntent`, no secret),
+ * machine names (`host/app-setup-lifecycle.ts`): the record of the App (`signinAppIntent`, no secret),
  * the client secret, the key, the client id, then the id. The id goes LAST: the gateway signs as the
  * id with the key, so an id is never stored before its key, and a run that stops partway leaves a
  * state the next `setup github-app` finishes or names.

@@ -2,5 +2,5 @@ node_modules/
 data/
 .env
 .env.local
-# The server's bundle (scripts/build.mjs); `pnpm run build` writes it, `pnpm test` first.
+# The server's bundle (scripts/build.ts); `pnpm run build` writes it, `pnpm test` first.
 dist/

@@ -1,7 +1,7 @@
 // apps/client/e2e/states.e2e.ts -- the app when something goes wrong: a response that never comes back,
 // a request that hangs, a page reloaded mid-send, a dead agent, a forged question, a feed that is refused
 // or goes quiet, a channel that will not load. The harness (harness.ts `faults`) does to the app what a
-// flaky network does; the gateway behind it is real. These are the state machines seen
+// flaky network does; the gateway behind it is real. These are the lifecycles seen
 // from a browser.
 //
 //   pnpm run build && pnpm run test:e2e
@@ -219,7 +219,7 @@ test('Stop: the run my agent is on ends as stopped, on its own thread', async ()
   }
 });
 
-// ---- the live feed is a transport machine ----------------------------------------------------------
+// ---- the live feed is a transport lifecycle ----------------------------------------------------------
 
 test('no access to the board after the feed was live: a panel in words with a way out, and no endless "reconnecting"', async () => {
   const ada = await signIn('ada');

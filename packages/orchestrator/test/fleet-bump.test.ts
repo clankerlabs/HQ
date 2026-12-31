@@ -629,7 +629,7 @@ describe("opening the pull requests", () => {
     expect(bumpIncomplete(plan, outcomes)).toBe(true);
   });
 
-  describe("a branch left without a pull request (bump-pr.machine.ts)", () => {
+  describe("a branch left without a pull request (bump-pr-lifecycle.ts)", () => {
     const BASE = "a1" + "0".repeat(38);
     const api = () => fleetFile(entry("acme/api")).toString();
 

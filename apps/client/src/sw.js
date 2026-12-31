@@ -1,5 +1,5 @@
 // sw.js -- the app's part that runs with the app closed. It does one thing: it shows the alert the gateway
-// sent (apps/gateway/src/push.js) and opens what it is about when it is tapped. It keeps no copy of the app
+// sent (apps/gateway/src/push) and opens what it is about when it is tapped. It keeps no copy of the app
 // and answers no request, so it can never serve an old version of anything.
 //
 // The body is "declarative" web push: `{web_push: 8030, notification: {title, body, navigate, tag}}`. A

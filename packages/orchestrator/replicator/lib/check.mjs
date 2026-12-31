@@ -558,6 +558,7 @@ export function runSteps(root) {
     pnpm("tests that reach a host", ["run", "test:net", "--ci"]),
     pnpm("gateway install", ["install", "--frozen-lockfile"], "apps/gateway"),
     pnpm("gateway knip", ["run", "knip"], "apps/gateway"),
+    pnpm("gateway types", ["run", "check:types"], "apps/gateway"),
     pnpm("gateway tests", ["test"], "apps/gateway"),
     [
       "coordinator tests",

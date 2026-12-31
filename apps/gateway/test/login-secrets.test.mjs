@@ -1,7 +1,12 @@
-// src/login-secrets.js: the sign-in codes an owner hands their agents, on a clock the test moves.
+// src/workspace/login-secrets.ts: the sign-in codes an owner hands their agents, on a clock the test moves.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { LOGIN_MAX_HELD, LOGIN_READ_WINDOW_MS, LOGIN_SECRET_TTL_MS, LoginSecrets } from "../src/login-secrets.js";
+import {
+  LOGIN_MAX_HELD,
+  LOGIN_READ_WINDOW_MS,
+  LOGIN_SECRET_TTL_MS,
+  LoginSecrets,
+} from "../src/workspace/login-secrets.ts";
 
 const store = () => {
   const clock = { t: 1_000 };
@@ -34,12 +39,20 @@ test("two agents of one owner mid sign-in at once: each code is read by its own 
   const { s } = store();
   s.put("alice", "pod-claude", "10", "claude#code");
   s.put("alice", "pod-codex", "11", "codex#code");
-  assert.equal(s.read("alice", "pod-codex", "10"), null, "Codex does not read Claude's ask");
+  assert.equal(
+    s.read("alice", "pod-codex", "10"),
+    null,
+    "Codex does not read Claude's ask",
+  );
   assert.equal(s.read("alice", "pod-claude", "11"), null, "nor Claude Codex's");
   assert.equal(s.read("alice", "pod-claude", "10"), "claude#code");
   assert.equal(s.read("alice", "pod-codex", "11"), "codex#code");
   assert.equal(s.consume("alice", "pod-claude", "10"), true);
-  assert.equal(s.read("alice", "pod-codex", "11"), "codex#code", "one agent being done leaves the other's code");
+  assert.equal(
+    s.read("alice", "pod-codex", "11"),
+    "codex#code",
+    "one agent being done leaves the other's code",
+  );
   // The same ask id handed twice under two agents (the app's path lists every agent of that profile) stays apart.
   s.put("alice", "pod-claude", "12", "one");
   s.put("alice", "pod-codex", "12", "two");
@@ -52,7 +65,11 @@ test("reading is not burning: it answers again inside the window, then it is gon
   s.put("alice", "pod", "1", "c");
   assert.equal(s.read("alice", "pod", "1"), "c");
   clock.t += LOGIN_READ_WINDOW_MS - 1;
-  assert.equal(s.read("alice", "pod", "1"), "c", "the first answer may have been lost");
+  assert.equal(
+    s.read("alice", "pod", "1"),
+    "c",
+    "the first answer may have been lost",
+  );
   clock.t += 2;
   assert.equal(s.read("alice", "pod", "1"), null);
 });
@@ -65,7 +82,11 @@ test("a code nobody reads is forgotten after its time, and the agent can say it 
   s.put("alice", "pod", "3", "c");
   assert.equal(s.consume("alice", "pod", "3"), true);
   assert.equal(s.read("alice", "pod", "3"), null);
-  assert.equal(s.consume("alice", "pod", "3"), false, "nothing left to consume");
+  assert.equal(
+    s.consume("alice", "pod", "3"),
+    false,
+    "nothing left to consume",
+  );
 });
 
 test("the store is bounded: past the cap the oldest code goes, never the newest", () => {
@@ -74,10 +95,14 @@ test("the store is bounded: past the cap the oldest code goes, never the newest"
     clock.t += 1;
     s.put("alice", `a${i}`, "ask", `secret-${i}`);
   }
-  assert.equal(s.held.size, LOGIN_MAX_HELD);
+  assert.equal(s.size, LOGIN_MAX_HELD);
   assert.equal(s.read("alice", "a0", "ask"), null, "the oldest was evicted");
-  assert.equal(s.read("alice", `a${LOGIN_MAX_HELD + 4}`, "ask"), `secret-${LOGIN_MAX_HELD + 4}`, "the newest is kept");
+  assert.equal(
+    s.read("alice", `a${LOGIN_MAX_HELD + 4}`, "ask"),
+    `secret-${LOGIN_MAX_HELD + 4}`,
+    "the newest is kept",
+  );
   // A code put again for the same agent and ask replaces itself and does not grow the store.
   s.put("alice", `a${LOGIN_MAX_HELD + 4}`, "ask", "again");
-  assert.equal(s.held.size, LOGIN_MAX_HELD);
+  assert.equal(s.size, LOGIN_MAX_HELD);
 });

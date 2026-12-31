@@ -36,7 +36,7 @@ import type { ContainerDeps } from "../container/deps.js";
 import type { SshRunner, SshTarget } from "../transport/ssh.js";
 import { infraForHost, rootOutputs } from "../infra/index.js";
 import { manualDnsRecords } from "../init-host.js";
-import { step } from "../machine/machine.js";
+import { transition } from "../lifecycle/lifecycle.js";
 import {
   gatewayFieldValue,
   gatewayRefEntriesFor,
@@ -70,12 +70,12 @@ import {
   GATEWAY_DATA_VOLUME,
   TOOLS_CONTAINER,
 } from "../schema/gateway-config.js";
-import { hostMove, type MoveEvent, type MoveState } from "./move.machine.js";
+import { hostMove, type MoveEvent, type MoveState } from "./move-lifecycle.js";
 import { UNPACKED_MAX_BYTES, sizeOf } from "./archive-wire.js";
 
 /**
  * `hq host move --from <id> --to <id>`: a host's people, their pods and its gateway moved to another
- * host of the same fleet, as the resumable machine of `move.machine.ts`. The source is never deleted
+ * host of the same fleet, as the resumable machine of `move-lifecycle.ts`. The source is never deleted
  * from or changed beyond the stop of its containers: going back is starting it again (`--unfreeze`).
  *
  * What it copies: the stored credentials a second host needs (the gateway's broker key, connect key
@@ -320,7 +320,7 @@ export async function runMove(deps: MoveRunDeps): Promise<MoveReport> {
     onDisk = text;
   };
   const feed = (event: MoveEvent): void => {
-    const r = step(hostMove, rec.state, event);
+    const r = transition(hostMove, rec.state, event);
     if (!r.ok)
       throw new MoveError(`host move: ${rec.state} cannot take ${event}`);
     rec.state = r.state;

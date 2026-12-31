@@ -1,4 +1,4 @@
-// What the MCP server's identity does with its answers (packages/coordinator/src/mcp-identity.machine.mjs),
+// What the MCP server's identity does with its answers (packages/coordinator/src/mcp-identity-lifecycle.mjs),
 // in process: a failure to ask is asked again, a person's refusal is kept, and an answer that arrives after
 // the client's input closed starts no heartbeat.
 import test from "node:test";
@@ -29,13 +29,28 @@ function serve(client) {
   const input = new PassThrough();
   const output = new PassThrough();
   const lines = [];
-  output.on("data", (d) => lines.push(...String(d).split("\n").filter(Boolean).map((l) => JSON.parse(l))));
+  output.on("data", (d) =>
+    lines.push(
+      ...String(d)
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => JSON.parse(l)),
+    ),
+  );
   const done = runMcp({ client, version: "0", input, output, heartbeatMs: 10 });
   let n = 0;
   const call = async () => {
     const id = ++n;
-    input.write(JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "board_channels", arguments: {} } }) + "\n");
-    for (let i = 0; i < 200 && !lines.some((l) => l.id === id); i++) await wait(5);
+    input.write(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id,
+        method: "tools/call",
+        params: { name: "board_channels", arguments: {} },
+      }) + "\n",
+    );
+    for (let i = 0; i < 200 && !lines.some((l) => l.id === id); i++)
+      await wait(5);
     return lines.find((l) => l.id === id);
   };
   return { call, end: () => input.end(), done };
@@ -43,7 +58,10 @@ function serve(client) {
 
 test("a failure to ask is asked again at the next call, and presence starts once an agent answers", async () => {
   const agent = Promise.resolve("ada.pod");
-  const { client, calls } = fakeClient([() => Promise.reject(new Error("the server is down")), agent]);
+  const { client, calls } = fakeClient([
+    () => Promise.reject(new Error("the server is down")),
+    agent,
+  ]);
   const server = serve(client);
   await wait(30);
   assert.equal(calls.beats, 0, "no heartbeat before an agent is known");
@@ -60,7 +78,9 @@ test("a failure to ask is asked again at the next call, and presence starts once
 });
 
 test("a person's refusal is kept: asked once, no presence, every call says why", async () => {
-  const { client, calls } = fakeClient([() => Promise.reject(new PersonRefused("ada"))]);
+  const { client, calls } = fakeClient([
+    () => Promise.reject(new PersonRefused("ada")),
+  ]);
   const server = serve(client);
   const first = await server.call();
   const second = await server.call();
@@ -83,5 +103,9 @@ test("an answer that arrives after the input closed starts no heartbeat", async 
   await server.done;
   answer("ada.pod");
   await wait(60);
-  assert.equal(calls.beats, 0, "presence is not started for a client that has gone");
+  assert.equal(
+    calls.beats,
+    0,
+    "presence is not started for a client that has gone",
+  );
 });

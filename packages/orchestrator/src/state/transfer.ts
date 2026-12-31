@@ -17,7 +17,7 @@ import type {
 import { HostSpecSchema, type HostSpec } from "../schema/host.js";
 import { phase } from "../host/phase.js";
 import { decrypt, encrypt } from "./age.js";
-import { stateMove } from "./move.machine.js";
+import { stateMove } from "./move-lifecycle.js";
 
 /**
  * A host's state, carried from the place it ran in to another (docs/state.md).
@@ -336,7 +336,7 @@ export async function moveState(
   to: MoveTarget,
   o: TransferOptions = {},
 ): Promise<MoveResult> {
-  // The order is the machine's (`move.machine.ts`): the spec is rewritten last, once the copy is proved.
+  // The order is the lifecycle's (`move-lifecycle.ts`): the spec is rewritten last, once the copy is proved.
   const run = phase(stateMove);
   const from = await openState(spec, deps);
   // The target spec is the rewritten file, checked before anything is copied.

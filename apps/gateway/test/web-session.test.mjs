@@ -1,6 +1,6 @@
-// The one exchange of the redirect sign-in (src/auth.js `bridge`): Better Auth's short session is
+// The one exchange of the redirect sign-in (src/auth/web-sign-in.ts `bridge`): Better Auth's short session is
 // good for exactly ONE gateway token, however many requests present it at once
-// (src/web-session.machine.js).
+// (src/auth/web-session-lifecycle.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { testServer, fakeGithub } from "./helpers.mjs";
@@ -20,7 +20,10 @@ test("12.1 concurrent POST /auth/session with one session mint ONE token, not on
       GATEWAY_PUBLIC_ORIGIN: "https://api.clanker.test",
       GATEWAY_APP_ORIGIN: APP,
     },
-    secrets: { GATEWAY_GITHUB_CLIENT_SECRET: gh.webSecret, GATEWAY_BROKER_SECRET: BROKER },
+    secrets: {
+      GATEWAY_GITHUB_CLIENT_SECRET: gh.webSecret,
+      GATEWAY_BROKER_SECRET: BROKER,
+    },
   });
   const jar = new Map();
   const take = (res) => {
@@ -34,22 +37,45 @@ test("12.1 concurrent POST /auth/session with one session mint ONE token, not on
     const started = await fetch(`${s.url}/auth/sign-in/social`, {
       method: "POST",
       headers: { "content-type": "application/json", origin: APP },
-      body: JSON.stringify({ provider: "github", callbackURL: "/auth/finish?next=%2F", errorCallbackURL: "/login", disableRedirect: true }),
+      body: JSON.stringify({
+        provider: "github",
+        callbackURL: "/auth/finish?next=%2F",
+        errorCallbackURL: "/login",
+        disableRedirect: true,
+      }),
     });
     take(started);
     const state = new URL((await started.json()).url).searchParams.get("state");
-    const back = await fetch(`${s.url}/auth/callback/github?${new URLSearchParams({ code: gh.issueCode("ghp_octo"), state })}`, { redirect: "manual", headers: { cookie: cookie() } });
+    const back = await fetch(
+      `${s.url}/auth/callback/github?${new URLSearchParams({ code: gh.issueCode("ghp_octo"), state })}`,
+      { redirect: "manual", headers: { cookie: cookie() } },
+    );
     assert.equal(back.status, 302);
     take(back);
 
-    const exchange = () => fetch(`${s.url}/auth/session`, { method: "POST", headers: { "content-type": "application/json", cookie: cookie() }, body: "{}" });
+    const exchange = () =>
+      fetch(`${s.url}/auth/session`, {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: cookie() },
+        body: "{}",
+      });
     const answers = await Promise.all(Array.from({ length: 6 }, exchange));
     const statuses = answers.map((r) => r.status).sort();
-    assert.deepEqual(statuses, [201, 401, 401, 401, 401, 401], "one exchange wins, the others find no session");
-    const minted = await Promise.all(answers.filter((r) => r.status === 201).map((r) => r.json()));
+    assert.deepEqual(
+      statuses,
+      [201, 401, 401, 401, 401, 401],
+      "one exchange wins, the others find no session",
+    );
+    const minted = await Promise.all(
+      answers.filter((r) => r.status === 201).map((r) => r.json()),
+    );
     assert.equal(minted[0].login, "octocat");
     // And the one token is the only one: the person's token list holds it alone.
-    const list = await (await fetch(`${s.url}/auth/tokens`, { headers: { authorization: `Bearer ${minted[0].token}` } })).json();
+    const list = await (
+      await fetch(`${s.url}/auth/tokens`, {
+        headers: { authorization: `Bearer ${minted[0].token}` },
+      })
+    ).json();
     assert.equal(list.length, 1);
   } finally {
     await s.stop();
@@ -69,26 +95,41 @@ test("a phone's browser that opens GitHub's callback twice and drops the first r
       GATEWAY_PUBLIC_ORIGIN: "https://api.clanker.test",
       GATEWAY_APP_ORIGIN: APP,
     },
-    secrets: { GATEWAY_GITHUB_CLIENT_SECRET: gh.webSecret, GATEWAY_BROKER_SECRET: BROKER },
+    secrets: {
+      GATEWAY_GITHUB_CLIENT_SECRET: gh.webSecret,
+      GATEWAY_BROKER_SECRET: BROKER,
+    },
   });
-  const cookies = (res) => res.headers.getSetCookie().map((c) => c.split(";")[0]);
+  const cookies = (res) =>
+    res.headers.getSetCookie().map((c) => c.split(";")[0]);
   try {
     const started = await fetch(`${s.url}/auth/sign-in/social`, {
       method: "POST",
       headers: { "content-type": "application/json", origin: APP },
-      body: JSON.stringify({ provider: "github", callbackURL: "/auth/finish?next=%2F", errorCallbackURL: "/login", disableRedirect: true }),
+      body: JSON.stringify({
+        provider: "github",
+        callbackURL: "/auth/finish?next=%2F",
+        errorCallbackURL: "/login",
+        disableRedirect: true,
+      }),
     });
     const [mine] = cookies(started);
     const state = new URL((await started.json()).url).searchParams.get("state");
     const address = `${s.url}/auth/callback/github?${new URLSearchParams({ code: gh.issueCode("ghp_octo"), state })}`;
-    const open = (cookie, signal) => fetch(address, { redirect: "manual", headers: cookie ? { cookie } : {}, signal });
+    const open = (cookie, signal) =>
+      fetch(address, {
+        redirect: "manual",
+        headers: cookie ? { cookie } : {},
+        signal,
+      });
 
     // The first request is dropped while GitHub is still exchanging its code; the second is already on its way.
     gh.state.exchangeDelayMs = 600;
     const drop = new AbortController();
     const first = open(mine, drop.signal).catch((e) => e.name);
     const until = Date.now() + 10_000;
-    while (!gh.webExchanges.length && Date.now() < until) await new Promise((r) => setTimeout(r, 10));
+    while (!gh.webExchanges.length && Date.now() < until)
+      await new Promise((r) => setTimeout(r, 10));
     const second = open(mine);
     await new Promise((r) => setTimeout(r, 50));
     drop.abort();
@@ -100,8 +141,13 @@ test("a phone's browser that opens GitHub's callback twice and drops the first r
 
     // Opened again a moment after its answer: the same answer. The state cookie, which names the browser, stays.
     const later = await open(mine);
-    assert.deepEqual([later.headers.get("location"), cookies(later)], ["/auth/finish?next=%2F", cookies(back)]);
-    assert.ok(!cookies(back).some((c) => c.startsWith("__Host-better-auth.state=")));
+    assert.deepEqual(
+      [later.headers.get("location"), cookies(later)],
+      ["/auth/finish?next=%2F", cookies(back)],
+    );
+    assert.ok(
+      !cookies(back).some((c) => c.startsWith("__Host-better-auth.state=")),
+    );
 
     // The same address in another browser (no state cookie, or another one's) is answered nothing of it.
     for (const cookie of ["", "__Host-better-auth.state=another.signature"]) {
@@ -111,7 +157,15 @@ test("a phone's browser that opens GitHub's callback twice and drops the first r
     }
 
     // One sign-in, one token.
-    const exchange = () => fetch(`${s.url}/auth/session`, { method: "POST", headers: { "content-type": "application/json", cookie: [mine, ...cookies(back)].join("; ") }, body: "{}" });
+    const exchange = () =>
+      fetch(`${s.url}/auth/session`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          cookie: [mine, ...cookies(back)].join("; "),
+        },
+        body: "{}",
+      });
     assert.equal((await exchange()).status, 201);
     assert.equal((await exchange()).status, 401);
   } finally {

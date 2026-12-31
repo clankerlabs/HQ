@@ -3,7 +3,7 @@ import { ArrowUpRight, Bell, BookOpen, Check, CircleDot, Copy, GitFork, Lock, Me
 import Wordmark from "./Wordmark";
 import Stage from "./Stage";
 import RepoMap from "./RepoMap";
-import { DELAY_MS, WAITING, nextTyping, position, type Typing, type TypingEvent } from "./setup-typing.machine";
+import { DELAY_MS, WAITING, nextTyping, position, type Typing, type TypingEvent } from "./setup-typing-lifecycle";
 import { OWNER_NAME, OWNER_URL, REPO, REPO_URL, formatCount, useRepoStats, type StatsState } from "./useRepoStats";
 
 // The install command, the one way in, shown once, on one line with a copy button at its right end. On a narrow screen the line scrolls sideways
@@ -149,7 +149,7 @@ const typingReducer = (state: Typing, event: TypingEvent): Typing => {
 
 /**
  * The setup commands, typed one after another once the block is on screen. A tab picks where the host runs;
- * picking one stops the typing and shows its five commands whole (src/setup-typing.machine.ts).
+ * picking one stops the typing and shows its five commands whole (src/setup-typing-lifecycle.ts).
  */
 function SetupTerminal() {
   const ref = useRef<HTMLDivElement>(null);

@@ -1,6 +1,6 @@
 // Reviews from a pod: a PUSHED range of one repository, opened on the workspace's gateway for the
 // people on the board to read, comment on and decide on (docs/board.md, "Reviews";
-// the server side is apps/gateway/src/reviews.js).
+// the server side is apps/gateway/src/workspace/reviews.ts).
 //
 //   openReview    `git diff <base>...HEAD` of a checkout, as revision 1 of a new review
 //   reviseReview  the same range at a new head, as the next revision of a review
@@ -20,7 +20,7 @@ import { isAgentIdentity, seg } from "./client.mjs";
 
 const execFileP = promisify(execFile);
 
-/** The gateway's bounds (apps/gateway/src/reviews.js REVIEW_MAX): a patch in bytes, and files in one revision. */
+/** The gateway's bounds (apps/gateway/src/workspace/reviews.ts REVIEW_MAX): a patch in bytes, and files in one revision. */
 export const PATCH_MAX = 512 * 1024;
 export const FILES_MAX = 2000;
 const TITLE_MAX = 300;
@@ -137,7 +137,7 @@ export async function readRange(dir, { base } = {}) {
 
 // ---- the gateway -------------------------------------------------------------------------------
 
-// On an open server the caller is who it says (`?as=`); with a token the token says (src/index.js actingAs).
+// On an open server the caller is who it says (`?as=`); with a token the token says (apps/gateway/src/workspace/host.ts actorOf).
 async function as(client) {
   return client.options.token ? "" : `?as=${encodeURIComponent(await client.agentId())}`;
 }

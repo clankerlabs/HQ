@@ -1,4 +1,4 @@
-// A board shared by two teams, with guests (GATEWAY_BOARD_GUESTS, src/board-guests.js, src/guest-gate.js).
+// A board shared by two teams, with guests (GATEWAY_BOARD_GUESTS, src/board/guests.ts, src/board/guest-gate.ts).
 //
 // A guest is a GitHub login that none of the gateway's gates admits and that the operator named for ONE
 // board. This is a security boundary, so what is checked here is what a guest can NOT do: every route
@@ -11,13 +11,23 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { generateKeyPairSync } from "node:crypto";
 import { fakeGithub, testServer, sleep } from "./helpers.mjs";
-import { gateProblem, parseBoardGuests } from "../lib/gate.mjs";
-import * as serve from "../lib/serve.mjs";
-import { GUEST_ROUTES, GUEST_SCOPE, guestAccess, guestDecision } from "../src/board-guests.js";
-import { mintPodCookie } from "../src/auth.js";
+import { gateProblem, parseBoardGuests } from "../src/shared/gate.ts";
+import * as settings from "../src/server/settings.ts";
+import {
+  GUEST_ROUTES,
+  GUEST_SCOPE,
+  guestAccess,
+  guestDecision,
+} from "../src/board/guests.ts";
+import { mintPodCookie } from "../src/auth/pod-gate.ts";
 
 const BROKER = "a-broker-secret-of-at-least-32-characters!";
-const keys = () => generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs1", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } });
+const keys = () =>
+  generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs1", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" },
+  });
 // octo, hubot and mona are in the acme organisation (the gateway's gate). ghost, Zed and stranger are not: ghost and
 // Zed (a login with a capital) are named guests, stranger is nobody's.
 const USERS = {
@@ -34,7 +44,11 @@ const call = async (url, token, method, p, body, headers = {}) => {
   const r = await fetch(url + p, {
     method,
     redirect: "manual",
-    headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body !== undefined ? { "content-type": "application/json" } : {}), ...headers },
+    headers: {
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...(body !== undefined ? { "content-type": "application/json" } : {}),
+      ...headers,
+    },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await r.text();
@@ -48,7 +62,11 @@ const call = async (url, token, method, p, body, headers = {}) => {
 };
 /** The stable code of an answer, whichever of the server's error shapes it is in. */
 const codeOf = (r) => r.data?.code ?? r.data?.error?.code ?? null;
-const signIn = (url, login, agent) => call(url, null, "POST", "/auth/token", { github_token: `ghp_${login}`, ...(agent ? { agent } : {}) });
+const signIn = (url, login, agent) =>
+  call(url, null, "POST", "/auth/token", {
+    github_token: `ghp_${login}`,
+    ...(agent ? { agent } : {}),
+  });
 const tokenOf = async (url, login, agent) => {
   const r = await signIn(url, login, agent);
   assert.equal(r.status, 201, `${login} signs in: ${r.text}`);
@@ -58,19 +76,28 @@ const tokenOf = async (url, login, agent) => {
 const raw = (base, method, path, token) =>
   new Promise((resolve, reject) => {
     const u = new URL(base);
-    const req = http.request({ host: u.hostname, port: u.port, method, path, headers: token ? { authorization: `Bearer ${token}` } : {} }, (res) => {
-      let text = "";
-      res.on("data", (d) => (text += d));
-      res.on("end", () => {
-        let data = null;
-        try {
-          data = JSON.parse(text);
-        } catch {
-          /* not JSON */
-        }
-        resolve({ status: res.statusCode, data, text });
-      });
-    });
+    const req = http.request(
+      {
+        host: u.hostname,
+        port: u.port,
+        method,
+        path,
+        headers: token ? { authorization: `Bearer ${token}` } : {},
+      },
+      (res) => {
+        let text = "";
+        res.on("data", (d) => (text += d));
+        res.on("end", () => {
+          let data = null;
+          try {
+            data = JSON.parse(text);
+          } catch {
+            /* not JSON */
+          }
+          resolve({ status: res.statusCode, data, text });
+        });
+      },
+    );
     req.on("error", reject);
     req.end();
   });
@@ -79,9 +106,22 @@ const raw = (base, method, path, token) =>
  * A gateway whose gate is the acme organisation and whose App can ask for it. `restart` runs the same data again
  * under another setting (the operator's change reaches the gateway when it starts).
  */
-async function gateway({ orgs = { acme: ["octo", "hubot", "mona"] }, teams = {}, guests = GUESTS, github = {}, extra = {} } = {}) {
+async function gateway({
+  orgs = { acme: ["octo", "hubot", "mona"] },
+  teams = {},
+  guests = GUESTS,
+  github = {},
+  extra = {},
+} = {}) {
   const { privateKey, publicKey } = keys();
-  const APP = { id: 6000 + Math.floor(Math.random() * 1000), publicKey, installations: {}, orgInstallations: { acme: 7 }, permissions: {}, teams };
+  const APP = {
+    id: 6000 + Math.floor(Math.random() * 1000),
+    publicKey,
+    installations: {},
+    orgInstallations: { acme: 7 },
+    permissions: {},
+    teams,
+  };
   const gh = await fakeGithub({ users: USERS, orgs, app: APP });
   const settings = (g) => ({
     GATEWAY_GITHUB_API: gh.url,
@@ -95,7 +135,12 @@ async function gateway({ orgs = { acme: ["octo", "hubot", "mona"] }, teams = {},
     ...(g ? { GATEWAY_BOARD_GUESTS: g } : {}),
     ...github,
   });
-  const secrets = { GATEWAY_GITHUB_APP_KEY: privateKey, GATEWAY_BROKER_SECRET: BROKER, GATEWAY_GITHUB_CLIENT_SECRET: gh.webSecret, ...extra };
+  const secrets = {
+    GATEWAY_GITHUB_APP_KEY: privateKey,
+    GATEWAY_BROKER_SECRET: BROKER,
+    GATEWAY_GITHUB_CLIENT_SECRET: gh.webSecret,
+    ...extra,
+  };
   let s = await testServer({ github: settings(guests), secrets });
   const g = {
     gh,
@@ -109,7 +154,11 @@ async function gateway({ orgs = { acme: ["octo", "hubot", "mona"] }, teams = {},
     },
     async restart(nextGuests, more = {}) {
       await s.stop();
-      s = await testServer({ github: { ...settings(nextGuests), ...more }, secrets, dataDir: s.dataDir });
+      s = await testServer({
+        github: { ...settings(nextGuests), ...more },
+        secrets,
+        dataDir: s.dataDir,
+      });
       return s.url;
     },
     async stop() {
@@ -123,34 +172,81 @@ async function gateway({ orgs = { acme: ["octo", "hubot", "mona"] }, teams = {},
 
 /** The three boards a test needs, made by a member (octo): shared, lounge, other. */
 async function makeBoards(url, member, names = ["shared", "lounge", "other"]) {
-  for (const name of names) assert.equal((await call(url, member, "POST", "/b", { name })).status, 201, name);
+  for (const name of names)
+    assert.equal(
+      (await call(url, member, "POST", "/b", { name })).status,
+      201,
+      name,
+    );
 }
 
 describe("the setting", () => {
   test("every entry is checked before the server starts: a bad one is named and none is dropped", () => {
     const base = { GATEWAY_GITHUB_ORG: "acme" };
-    const problem = (v, github = base, auth) => serve.admissionProblem({ github: { ...github, ...(v === undefined ? {} : { GATEWAY_BOARD_GUESTS: v }) }, auth });
+    const problem = (v, github = base, auth) =>
+      settings.admissionProblem({
+        github: {
+          ...github,
+          ...(v === undefined ? {} : { GATEWAY_BOARD_GUESTS: v }),
+        },
+        auth,
+      });
     assert.equal(problem("shared=octo"), null);
     assert.equal(problem("shared=octo,Hubot;lounge=zed"), null);
-    assert.equal(problem("shared=octo,hubot,lounge=zed"), null, "a `board=` after a comma starts the next board");
+    assert.equal(
+      problem("shared=octo,hubot,lounge=zed"),
+      null,
+      "a `board=` after a comma starts the next board",
+    );
     assert.equal(problem(undefined), null, "no setting, no guests");
-    assert.match(problem("shared"), /GATEWAY_BOARD_GUESTS entry "shared" is not board=login/);
+    assert.match(
+      problem("shared"),
+      /GATEWAY_BOARD_GUESTS entry "shared" is not board=login/,
+    );
     assert.match(problem("Shared=octo"), /"Shared" is not a board name/);
     assert.match(problem("shared=oc to"), /"oc to" is not a GitHub login/);
     assert.match(problem("shared=-octo"), /"-octo" is not a GitHub login/);
     assert.match(problem("shared="), /names no login for the board shared/);
-    assert.match(problem("shared=octo;bad board=hubot"), /"bad board" is not a board name/, "one good entry beside a bad one is still an error");
+    assert.match(
+      problem("shared=octo;bad board=hubot"),
+      /"bad board" is not a board name/,
+      "one good entry beside a bad one is still an error",
+    );
     const many = problem("a=ok;B=bad;c=;d=x y");
-    for (const named of ['"B" is not a board name', "names no login for the board c", '"x y" is not a GitHub login']) assert.ok(many.includes(named), `${named} is named in: ${many}`);
-    assert.match(problem("lounge=zed", {}), /no admission gate is set/, "a guest list does not sign anybody in by itself");
+    for (const named of [
+      '"B" is not a board name',
+      "names no login for the board c",
+      '"x y" is not a GitHub login',
+    ])
+      assert.ok(many.includes(named), `${named} is named in: ${many}`);
+    assert.match(
+      problem("lounge=zed", {}),
+      /no admission gate is set/,
+      "a guest list does not sign anybody in by itself",
+    );
     assert.match(problem("shared=octo", base, "open"), /needs GitHub sign-in/);
-    assert.equal(serve.authMode({ github: { GATEWAY_BOARD_GUESTS: "shared=octo" } }), "github", "naming guests turns sign-in on, never leaves a board open");
-    assert.equal(gateProblem({ GATEWAY_GITHUB_USERS: "octocat", GATEWAY_BOARD_GUESTS: "shared=ghost" }), null);
-    assert.ok(serve.GITHUB_SETTINGS.includes("GATEWAY_BOARD_GUESTS"), "the server hands the setting to its worker");
+    assert.equal(
+      settings.authMode({ github: { GATEWAY_BOARD_GUESTS: "shared=octo" } }),
+      "github",
+      "naming guests turns sign-in on, never leaves a board open",
+    );
+    assert.equal(
+      gateProblem({
+        GATEWAY_GITHUB_USERS: "octocat",
+        GATEWAY_BOARD_GUESTS: "shared=ghost",
+      }),
+      null,
+    );
+    assert.ok(
+      settings.GITHUB_SETTINGS.includes("GATEWAY_BOARD_GUESTS"),
+      "the server hands the setting to its worker",
+    );
   });
 
   test("logins are lower-cased, repeats are one, and a board may name several", () => {
-    const { boards, problems } = parseBoardGuests("shared=Octo, octo,HUBOT;lounge=zed; shared=mona");
+    const { boards, problems } = parseBoardGuests(
+      "shared=Octo, octo,HUBOT;lounge=zed; shared=mona",
+    );
     assert.deepEqual(problems, []);
     assert.deepEqual(boards.get("shared"), ["octo", "hubot", "mona"]);
     assert.deepEqual(boards.get("lounge"), ["zed"]);
@@ -168,13 +264,38 @@ describe("the route table", () => {
     assert.equal(a.ok, false);
     assert.equal(a.code, GUEST_SCOPE);
     // The groups that carry a person's authority are refused by name, not by omission.
-    const decided = Object.fromEntries(GUEST_ROUTES.map((r) => [r.group, r.decision]));
-    for (const group of ["token-management", "pod-gate", "broker", "connect", "tools-sign-in", "hooks", "frontend-sessions", "board-create", "board-frontends", "workspace", "workspace-hooks", "integrations", "workspace-integrations", "workspace-overview", "workspace-work", "workspace-reviews", "workspace-socket"]) {
+    const decided = Object.fromEntries(
+      GUEST_ROUTES.map((r) => [r.group, r.decision]),
+    );
+    for (const group of [
+      "token-management",
+      "pod-gate",
+      "broker",
+      "connect",
+      "tools-sign-in",
+      "hooks",
+      "frontend-sessions",
+      "board-create",
+      "board-frontends",
+      "workspace",
+      "workspace-hooks",
+      "integrations",
+      "workspace-integrations",
+      "workspace-overview",
+      "workspace-work",
+      "workspace-reviews",
+      "workspace-socket",
+    ]) {
       assert.equal(decided[group], "refused", group);
     }
-    for (const group of ["board", "board-list"]) assert.equal(decided[group], "board", group);
+    for (const group of ["board", "board-list"])
+      assert.equal(decided[group], "board", group);
     assert.equal(decided["self-service"], "self");
-    for (const r of GUEST_ROUTES) assert.ok(["refused", "public", "self", "board"].includes(r.decision), `${r.group} has a known decision`);
+    for (const r of GUEST_ROUTES)
+      assert.ok(
+        ["refused", "public", "self", "board"].includes(r.decision),
+        `${r.group} has a known decision`,
+      );
   });
 
   test("the server's own route list: every route is declared, and a guest's token gets exactly the declared answer on each", async () => {
@@ -187,7 +308,15 @@ describe("the route table", () => {
       const routes = (await call(url, octo, "GET", "/")).data.routes;
       assert.ok(routes.length > 30, "the member reads the route list");
       // `METHOD /path ...` as the list writes it, with a value for each `:param`.
-      const sample = { ":board": "shared", ":ws": "shared", ":name": "demo", ":id": "t0123456789ab", ":slug": "flow", ":secret": "s", ":origin": "x" };
+      const sample = {
+        ":board": "shared",
+        ":ws": "shared",
+        ":name": "demo",
+        ":id": "t0123456789ab",
+        ":slug": "flow",
+        ":secret": "s",
+        ":origin": "x",
+      };
       const asked = routes.map((line) => {
         const m = /^(\*|GET|POST|PUT|PATCH|DELETE)\s+(\S+)/.exec(line);
         assert.ok(m, `a route line starts with a method and a path: ${line}`);
@@ -216,19 +345,42 @@ describe("the route table", () => {
       const groups = new Set();
       for (const r of [...asked, ...extra]) {
         const d = guestDecision(r.method, r.path);
-        if (r.path !== "/nothing/declares/this") assert.equal(d.declared, true, `${r.line} has a declared guest decision (add its group to GUEST_ROUTES)`);
+        if (r.path !== "/nothing/declares/this")
+          assert.equal(
+            d.declared,
+            true,
+            `${r.line} has a declared guest decision (add its group to GUEST_ROUTES)`,
+          );
         groups.add(d.group);
         // Signing out ends the token it is sent with: a fresh one for that route.
-        const token = r.path === "/auth/logout" ? await tokenOf(url, "ghost") : ghost;
-        const res = await call(url, token, r.method, r.path, r.method === "GET" || r.method === "DELETE" ? undefined : {});
+        const token =
+          r.path === "/auth/logout" ? await tokenOf(url, "ghost") : ghost;
+        const res = await call(
+          url,
+          token,
+          r.method,
+          r.path,
+          r.method === "GET" || r.method === "DELETE" ? undefined : {},
+        );
         if (d.decision === "refused") {
           assert.equal(res.status, 403, `${r.line}: ${res.text}`);
-          assert.equal(codeOf(res), GUEST_SCOPE, `${r.line} answers guest_scope: ${res.text}`);
+          assert.equal(
+            codeOf(res),
+            GUEST_SCOPE,
+            `${r.line} answers guest_scope: ${res.text}`,
+          );
         } else {
-          assert.ok(!(res.status === 403 && codeOf(res) === GUEST_SCOPE), `${r.line} is declared open to a guest (${d.group}) and was refused: ${res.text}`);
+          assert.ok(
+            !(res.status === 403 && codeOf(res) === GUEST_SCOPE),
+            `${r.line} is declared open to a guest (${d.group}) and was refused: ${res.text}`,
+          );
         }
       }
-      for (const entry of GUEST_ROUTES) assert.ok(groups.has(entry.group), `the group ${entry.group} is exercised by a route of the table`);
+      for (const entry of GUEST_ROUTES)
+        assert.ok(
+          groups.has(entry.group),
+          `the group ${entry.group} is exercised by a route of the table`,
+        );
     } finally {
       await g.stop();
     }
@@ -245,7 +397,11 @@ describe("a guest", () => {
       assert.equal(ghost.status, 201, ghost.text);
       assert.equal(ghost.data.guest, true, "the token says it is a guest's");
       assert.equal(ghost.data.login, "ghost");
-      assert.equal(ghost.headers.get("set-cookie"), null, "no pod cookie, no session cookie");
+      assert.equal(
+        ghost.headers.get("set-cookie"),
+        null,
+        "no pod cookie, no session cookie",
+      );
       // Case does not matter: GitHub says "Zed", the setting says "zed" and "ZED".
       const zed = await signIn(url, "zed");
       assert.equal(zed.status, 201);
@@ -257,20 +413,33 @@ describe("a guest", () => {
       assert.equal(hubot.data.guest, undefined);
       const octo = await signIn(url, "octo");
       assert.equal(octo.status, 201);
-      assert.equal(octo.data.guest, undefined, "octo is in acme and is also listed: no downgrade");
+      assert.equal(
+        octo.data.guest,
+        undefined,
+        "octo is in acme and is also listed: no downgrade",
+      );
       // Nobody named: refused exactly as without the setting.
       const stranger = await signIn(url, "stranger");
       assert.equal(stranger.status, 403);
       assert.equal(stranger.data.code, "not_in_org");
-      assert.match(stranger.data.detail, /not an active member of the acme organization/);
+      assert.match(
+        stranger.data.detail,
+        /not an active member of the acme organization/,
+      );
 
       // What the token says about itself: a guest, and only the boards it is a guest of.
       const who = await call(url, ghost.data.token, "GET", "/auth/whoami");
       assert.equal(who.status, 200);
       assert.equal(who.data.guest, true);
       assert.deepEqual(who.data.boards, ["shared"]);
-      assert.deepEqual((await call(url, zed.data.token, "GET", "/auth/whoami")).data.boards, ["shared", "lounge"]);
-      assert.equal((await call(url, hubot.data.token, "GET", "/auth/whoami")).data.guest, undefined);
+      assert.deepEqual(
+        (await call(url, zed.data.token, "GET", "/auth/whoami")).data.boards,
+        ["shared", "lounge"],
+      );
+      assert.equal(
+        (await call(url, hubot.data.token, "GET", "/auth/whoami")).data.guest,
+        undefined,
+      );
 
       // The device flow (the CLI and the app's sign-in screen) ends the same way.
       const dev = await call(url, null, "POST", "/auth/device");
@@ -278,7 +447,10 @@ describe("a guest", () => {
       g.gh.approve(dev.data.user_code, "ghp_ghost");
       let done;
       for (let i = 0; i < 40 && !done; i++) {
-        const t = await call(url, null, "POST", "/auth/device/token", { device_code: dev.data.device_code, agent: "phone" });
+        const t = await call(url, null, "POST", "/auth/device/token", {
+          device_code: dev.data.device_code,
+          agent: "phone",
+        });
         if (t.status === 201) done = t;
         else await sleep(60);
       }
@@ -289,11 +461,17 @@ describe("a guest", () => {
       g.gh.approve(strangerDev.data.user_code, "ghp_stranger");
       let refused;
       for (let i = 0; i < 40 && !refused; i++) {
-        const t = await call(url, null, "POST", "/auth/device/token", { device_code: strangerDev.data.device_code });
+        const t = await call(url, null, "POST", "/auth/device/token", {
+          device_code: strangerDev.data.device_code,
+        });
         if (t.status !== 202) refused = t;
         else await sleep(60);
       }
-      assert.equal(refused.status, 403, "the device flow refuses a stranger as the exchange does");
+      assert.equal(
+        refused.status,
+        403,
+        "the device flow refuses a stranger as the exchange does",
+      );
     } finally {
       await g.stop();
     }
@@ -315,25 +493,47 @@ describe("a guest", () => {
         const started = await fetch(`${g.url}/auth/sign-in/social`, {
           method: "POST",
           headers: { "content-type": "application/json", origin: APP_ORIGIN },
-          body: JSON.stringify({ provider: "github", callbackURL: "/auth/finish?next=%2F", errorCallbackURL: "/login", disableRedirect: true }),
+          body: JSON.stringify({
+            provider: "github",
+            callbackURL: "/auth/finish?next=%2F",
+            errorCallbackURL: "/login",
+            disableRedirect: true,
+          }),
         });
         take(started);
-        const state = new URL((await started.json()).url).searchParams.get("state");
-        const back = await fetch(`${g.url}/auth/callback/github?${new URLSearchParams({ code: g.gh.issueCode(githubToken), state })}`, { redirect: "manual", headers: { cookie: cookie() } });
+        const state = new URL((await started.json()).url).searchParams.get(
+          "state",
+        );
+        const back = await fetch(
+          `${g.url}/auth/callback/github?${new URLSearchParams({ code: g.gh.issueCode(githubToken), state })}`,
+          { redirect: "manual", headers: { cookie: cookie() } },
+        );
         take(back);
-        const exchanged = await fetch(`${g.url}/auth/session`, { method: "POST", headers: { "content-type": "application/json", cookie: cookie() }, body: "{}" });
+        const exchanged = await fetch(`${g.url}/auth/session`, {
+          method: "POST",
+          headers: { "content-type": "application/json", cookie: cookie() },
+          body: "{}",
+        });
         return { exchanged, data: await exchanged.json().catch(() => null) };
       };
       const guest = await web("ghp_ghost");
       assert.equal(guest.exchanged.status, 201, JSON.stringify(guest.data));
       assert.equal(guest.data.guest, true);
       assert.equal(guest.exchanged.headers.get("set-cookie"), null);
-      assert.equal((await call(g.url, guest.data.token, "GET", "/w/shared")).status, 403, "the web sign-in's token is scoped like any guest's");
+      assert.equal(
+        (await call(g.url, guest.data.token, "GET", "/w/shared")).status,
+        403,
+        "the web sign-in's token is scoped like any guest's",
+      );
       const member = await web("ghp_hubot");
       assert.equal(member.exchanged.status, 201, JSON.stringify(member.data));
       assert.equal(member.data.guest, undefined);
       const stranger = await web("ghp_stranger");
-      assert.notEqual(stranger.exchanged.status, 201, "a stranger gets no token by the web either");
+      assert.notEqual(
+        stranger.exchanged.status,
+        201,
+        "a stranger gets no token by the web either",
+      );
     } finally {
       await g.stop();
     }
@@ -344,7 +544,11 @@ describe("a guest", () => {
     try {
       g.gh.state.membershipsDown = true;
       const octo = await signIn(g.url, "octo");
-      assert.notEqual(octo.status, 201, "GitHub could not say whether octo is in acme: no token at all, and no guest token either");
+      assert.notEqual(
+        octo.status,
+        201,
+        "GitHub could not say whether octo is in acme: no token at all, and no guest token either",
+      );
       assert.equal(octo.data.code, "not_in_org");
       g.gh.state.membershipsDown = false;
       assert.equal((await signIn(g.url, "octo")).data.guest, undefined);
@@ -361,41 +565,101 @@ describe("a guest", () => {
       await makeBoards(url, octo, ["shared", "lounge", "other", "plain"]);
       const ghost = await tokenOf(url, "ghost");
       const zed = await tokenOf(url, "zed");
-      assert.equal((await call(url, octo, "POST", "/b/shared/messages", { channel: "dev", text: "from the acme side" })).status, 201);
+      assert.equal(
+        (
+          await call(url, octo, "POST", "/b/shared/messages", {
+            channel: "dev",
+            text: "from the acme side",
+          })
+        ).status,
+        201,
+      );
 
-      const read = await call(url, ghost, "GET", "/b/shared/messages?channel=dev");
+      const read = await call(
+        url,
+        ghost,
+        "GET",
+        "/b/shared/messages?channel=dev",
+      );
       assert.equal(read.status, 200, read.text);
-      assert.deepEqual(read.data.messages.map((m) => m.text), ["from the acme side"]);
-      const post = await call(url, ghost, "POST", "/b/shared/messages", { channel: "dev", text: "from the other team" });
+      assert.deepEqual(
+        read.data.messages.map((m) => m.text),
+        ["from the acme side"],
+      );
+      const post = await call(url, ghost, "POST", "/b/shared/messages", {
+        channel: "dev",
+        text: "from the other team",
+      });
       assert.equal(post.status, 201, post.text);
-      assert.equal((await call(url, octo, "GET", "/b/shared/messages?channel=dev")).data.messages.at(-1).text, "from the other team", "the members see what the guest posted");
+      assert.equal(
+        (
+          await call(url, octo, "GET", "/b/shared/messages?channel=dev")
+        ).data.messages.at(-1).text,
+        "from the other team",
+        "the members see what the guest posted",
+      );
       assert.equal((await call(url, ghost, "GET", "/b/shared/me")).status, 200);
       // What a guest may DO is the board's own grants: the default lets a member read and post, and manage nothing.
-      assert.equal((await call(url, ghost, "GET", "/b/shared/grants")).status, 403, "managing the board stays its creator's");
-      assert.equal((await call(url, octo, "GET", "/b/shared/grants")).status, 200);
+      assert.equal(
+        (await call(url, ghost, "GET", "/b/shared/grants")).status,
+        403,
+        "managing the board stays its creator's",
+      );
+      assert.equal(
+        (await call(url, octo, "GET", "/b/shared/grants")).status,
+        200,
+      );
       // The board protocol's own discovery answers a stranger too: no token needed, and none is a guest's concern.
       assert.equal((await call(url, null, "GET", "/b/shared")).status, 200);
 
       // The list: a guest sees the boards they are a guest of, and no others (not even by name).
-      const names = async (token) => (await call(url, token, "GET", "/b")).data.boards.map((b) => b.name).sort();
+      const names = async (token) =>
+        (await call(url, token, "GET", "/b")).data.boards
+          .map((b) => b.name)
+          .sort();
       assert.deepEqual(await names(ghost), ["shared"]);
       assert.deepEqual(await names(zed), ["lounge", "shared"]);
-      assert.deepEqual(await names(octo), ["lounge", "other", "plain", "shared"]);
+      assert.deepEqual(await names(octo), [
+        "lounge",
+        "other",
+        "plain",
+        "shared",
+      ]);
 
       // Every other board is closed to them.
       for (const board of ["other", "plain", "lounge"]) {
-        const r = await call(url, ghost, "GET", `/b/${board}/messages?channel=dev`);
+        const r = await call(
+          url,
+          ghost,
+          "GET",
+          `/b/${board}/messages?channel=dev`,
+        );
         assert.equal(r.status, 403, board);
         assert.equal(codeOf(r), GUEST_SCOPE, board);
       }
-      assert.equal((await call(url, zed, "GET", "/b/lounge/me")).status, 200, "zed is a guest of two boards");
-      assert.equal(codeOf(await call(url, zed, "GET", "/b/other/me")), GUEST_SCOPE);
-      assert.equal(codeOf(await call(url, ghost, "GET", "/b/nowhere/me")), GUEST_SCOPE, "a board nobody invited them to is out of reach even before it exists");
+      assert.equal(
+        (await call(url, zed, "GET", "/b/lounge/me")).status,
+        200,
+        "zed is a guest of two boards",
+      );
+      assert.equal(
+        codeOf(await call(url, zed, "GET", "/b/other/me")),
+        GUEST_SCOPE,
+      );
+      assert.equal(
+        codeOf(await call(url, ghost, "GET", "/b/nowhere/me")),
+        GUEST_SCOPE,
+        "a board nobody invited them to is out of reach even before it exists",
+      );
       // They make no board, not even one nobody has made.
       const made = await call(url, ghost, "POST", "/b", { name: "mine" });
       assert.equal(made.status, 403);
       assert.equal(codeOf(made), GUEST_SCOPE);
-      assert.equal((await call(url, octo, "GET", "/b/mine/me")).status, 404, "and it was not made");
+      assert.equal(
+        (await call(url, octo, "GET", "/b/mine/me")).status,
+        404,
+        "and it was not made",
+      );
     } finally {
       await g.stop();
     }
@@ -411,18 +675,59 @@ describe("a guest", () => {
       assert.equal(bot.status, 201);
       assert.equal(bot.data.agent, "ghost.bot");
       assert.equal(bot.data.guest, true);
-      const post = await call(url, bot.data.token, "POST", "/b/shared/messages", { channel: "dev", text: "from a guest's agent" });
+      const post = await call(
+        url,
+        bot.data.token,
+        "POST",
+        "/b/shared/messages",
+        { channel: "dev", text: "from a guest's agent" },
+      );
       assert.equal(post.status, 201, post.text);
-      assert.equal(codeOf(await call(url, bot.data.token, "GET", "/b/other/messages")), GUEST_SCOPE);
-      assert.equal(codeOf(await call(url, bot.data.token, "GET", "/w/shared")), GUEST_SCOPE);
-      assert.equal(codeOf(await call(url, bot.data.token, "POST", "/auth/pod-ticket", { host: "dev-ghost.clanker.test" })), GUEST_SCOPE);
-      assert.equal(codeOf(await call(url, bot.data.token, "POST", "/auth/agent-token", { agent: "again" })), GUEST_SCOPE);
-      assert.equal((await call(url, bot.data.token, "GET", "/auth/whoami")).data.agent, "ghost.bot");
+      assert.equal(
+        codeOf(await call(url, bot.data.token, "GET", "/b/other/messages")),
+        GUEST_SCOPE,
+      );
+      assert.equal(
+        codeOf(await call(url, bot.data.token, "GET", "/w/shared")),
+        GUEST_SCOPE,
+      );
+      assert.equal(
+        codeOf(
+          await call(url, bot.data.token, "POST", "/auth/pod-ticket", {
+            host: "dev-ghost.clanker.test",
+          }),
+        ),
+        GUEST_SCOPE,
+      );
+      assert.equal(
+        codeOf(
+          await call(url, bot.data.token, "POST", "/auth/agent-token", {
+            agent: "again",
+          }),
+        ),
+        GUEST_SCOPE,
+      );
+      assert.equal(
+        (await call(url, bot.data.token, "GET", "/auth/whoami")).data.agent,
+        "ghost.bot",
+      );
       // The person's own token mints no agent token either (it would be a member's): the sign-in is the way to one.
       const person = await tokenOf(url, "ghost");
-      assert.equal(codeOf(await call(url, person, "POST", "/auth/agent-token", { agent: "x" })), GUEST_SCOPE);
-      assert.equal(codeOf(await call(url, person, "GET", "/auth/tokens")), GUEST_SCOPE);
-      assert.equal(codeOf(await call(url, person, "DELETE", "/auth/tokens")), GUEST_SCOPE, "a guest ends no tokens, its own agents' included");
+      assert.equal(
+        codeOf(
+          await call(url, person, "POST", "/auth/agent-token", { agent: "x" }),
+        ),
+        GUEST_SCOPE,
+      );
+      assert.equal(
+        codeOf(await call(url, person, "GET", "/auth/tokens")),
+        GUEST_SCOPE,
+      );
+      assert.equal(
+        codeOf(await call(url, person, "DELETE", "/auth/tokens")),
+        GUEST_SCOPE,
+        "a guest ends no tokens, its own agents' included",
+      );
     } finally {
       await g.stop();
     }
@@ -458,13 +763,27 @@ describe("a guest", () => {
         "/auth//pod-ticket",
         "/.cn/auth/callback",
       ]) {
-        const r = await raw(url, path.includes("ticket") || path.includes("session") ? "POST" : "GET", path, ghost);
-        assert.ok(r.status === 403 || r.status === 404, `${path}: ${r.status} ${r.text}`);
+        const r = await raw(
+          url,
+          path.includes("ticket") || path.includes("session") ? "POST" : "GET",
+          path,
+          ghost,
+        );
+        assert.ok(
+          r.status === 403 || r.status === 404,
+          `${path}: ${r.status} ${r.text}`,
+        );
         assert.ok(!/from the acme/.test(r.text), `${path} leaked nothing`);
         if (r.status === 403) assert.equal(codeOf(r), GUEST_SCOPE, path);
       }
       // The same raw spellings of the allowed board answer the board, as the board's own router sees them.
-      for (const path of ["/b/shared/me", "/b//shared/me", "/b/shared//me", "//b/shared/me", "/b/shared/me/"]) {
+      for (const path of [
+        "/b/shared/me",
+        "/b//shared/me",
+        "/b/shared//me",
+        "//b/shared/me",
+        "/b/shared/me/",
+      ]) {
         assert.equal((await raw(url, "GET", path, ghost)).status, 200, path);
       }
     } finally {
@@ -479,31 +798,75 @@ describe("a guest", () => {
       const ghost = await tokenOf(url, "ghost");
       const octo = await tokenOf(url, "octo");
       const host = "dev-ghost.clanker.test";
-      const refused = await call(url, ghost, "POST", "/auth/pod-ticket", { host });
+      const refused = await call(url, ghost, "POST", "/auth/pod-ticket", {
+        host,
+      });
       assert.equal(refused.status, 403);
       assert.equal(codeOf(refused), GUEST_SCOPE);
       assert.equal(refused.headers.get("set-cookie"), null);
       // A member gets a ticket from the same call, so the refusal is the guest's and not the route's.
-      assert.equal((await call(url, octo, "POST", "/auth/pod-ticket", { host: "dev-octo.clanker.test", bind: "0".repeat(64) })).status, 201);
+      assert.equal(
+        (
+          await call(url, octo, "POST", "/auth/pod-ticket", {
+            host: "dev-octo.clanker.test",
+            bind: "0".repeat(64),
+          })
+        ).status,
+        201,
+      );
       // The callback on a pod host takes a ticket nobody could mint for a guest: there is none to spend.
-      const cb = await fetch(`${url}/.cn/auth/callback?ticket=cpt_${"A".repeat(43)}`, { redirect: "manual", headers: { "x-forwarded-host": host } });
+      const cb = await fetch(
+        `${url}/.cn/auth/callback?ticket=cpt_${"A".repeat(43)}`,
+        { redirect: "manual", headers: { "x-forwarded-host": host } },
+      );
       assert.equal(cb.status, 403);
       assert.equal(cb.headers.get("set-cookie"), null);
       // Even a cookie signed with the real key for the guest's id (as a pod host could be handed one) is not let through:
       // the person's stored answer is "refused by the gates", and the gate re-asked says the same.
-      const forged = await mintPodCookie({ GATEWAY_BROKER_SECRET: BROKER }, { host, login: "ghost", github_id: 3004, exp: Date.now() + 60_000 });
-      const verify = (cookie, h) => fetch(`${url}/auth/verify`, { redirect: "manual", headers: { "x-forwarded-host": h, "x-forwarded-uri": "/", cookie: `__Host-cn_pod=${cookie}` } });
+      const forged = await mintPodCookie(
+        { GATEWAY_BROKER_SECRET: BROKER },
+        host,
+        { login: "ghost", github_id: 3004, exp: Date.now() + 60_000 },
+      );
+      const verify = (cookie, h) =>
+        fetch(`${url}/auth/verify`, {
+          redirect: "manual",
+          headers: {
+            "x-forwarded-host": h,
+            "x-forwarded-uri": "/",
+            cookie: `__Host-cn_pod=${cookie}`,
+          },
+        });
       const v = await verify(forged, host);
-      assert.equal(v.status, 302, "sent to sign in: the pod gate admits a member only");
+      assert.equal(
+        v.status,
+        302,
+        "sent to sign in: the pod gate admits a member only",
+      );
       assert.equal(v.headers.get("x-forwarded-user"), null);
-      const member = await mintPodCookie({ GATEWAY_BROKER_SECRET: BROKER }, { host: "dev-octo.clanker.test", login: "octo", github_id: 3001, exp: Date.now() + 60_000 });
-      assert.equal((await verify(member, "dev-octo.clanker.test")).status, 200, "the same gate lets a member through");
+      const member = await mintPodCookie(
+        { GATEWAY_BROKER_SECRET: BROKER },
+        "dev-octo.clanker.test",
+        { login: "octo", github_id: 3001, exp: Date.now() + 60_000 },
+      );
+      assert.equal(
+        (await verify(member, "dev-octo.clanker.test")).status,
+        200,
+        "the same gate lets a member through",
+      );
       // The broker is a pod's: a capability for a guest's id gets no credential and no agent token.
-      const { brokerCapability } = await import("../src/broker.js");
+      const { brokerCapability } = await import("../src/broker/capability.ts");
       const subject = "github:3004";
       const repos = "acme/hello";
       const cap = await brokerCapability(BROKER, subject, [repos], 0);
-      const viaBroker = await fetch(`${url}/broker/agent-token?name=pod`, { method: "POST", headers: { authorization: `Bearer ${cap}`, "x-factory-subject": subject, "x-factory-repos": repos } });
+      const viaBroker = await fetch(`${url}/broker/agent-token?name=pod`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${cap}`,
+          "x-factory-subject": subject,
+          "x-factory-repos": repos,
+        },
+      });
       assert.equal(viaBroker.status, 403);
       assert.match(await viaBroker.text(), /guest_scope/);
     } finally {
@@ -513,18 +876,37 @@ describe("a guest", () => {
 
   test("a board tied to a team: a guest invited to it is in, and a team board they were not invited to is out", async () => {
     const teams = { "acme/platform": ["octo"] };
-    const g = await gateway({ teams, github: { GATEWAY_BOARD_TEAMS: "shared=acme/platform,platform=acme/platform" } });
+    const g = await gateway({
+      teams,
+      github: {
+        GATEWAY_BOARD_TEAMS: "shared=acme/platform,platform=acme/platform",
+      },
+    });
     try {
       const { url } = g;
       const octo = await tokenOf(url, "octo");
       await makeBoards(url, octo, ["shared", "platform"]);
       const ghost = await tokenOf(url, "ghost");
       const mona = await tokenOf(url, "mona");
-      assert.equal((await call(url, ghost, "GET", "/b/shared/me")).status, 200, "the invitation is the guest's admission to that board; the team rule is for the gateway's own people");
-      assert.equal(codeOf(await call(url, ghost, "GET", "/b/platform/me")), GUEST_SCOPE, "a team board they were not invited to is not theirs, and is not named as a team's");
-      assert.deepEqual((await call(url, ghost, "GET", "/b")).data.boards.map((b) => b.name), ["shared"]);
+      assert.equal(
+        (await call(url, ghost, "GET", "/b/shared/me")).status,
+        200,
+        "the invitation is the guest's admission to that board; the team rule is for the gateway's own people",
+      );
+      assert.equal(
+        codeOf(await call(url, ghost, "GET", "/b/platform/me")),
+        GUEST_SCOPE,
+        "a team board they were not invited to is not theirs, and is not named as a team's",
+      );
+      assert.deepEqual(
+        (await call(url, ghost, "GET", "/b")).data.boards.map((b) => b.name),
+        ["shared"],
+      );
       // The team still closes its board to a member who is not in it: the guest list adds nobody to the team.
-      assert.equal(codeOf(await call(url, mona, "GET", "/b/shared/me")), "not_in_team");
+      assert.equal(
+        codeOf(await call(url, mona, "GET", "/b/shared/me")),
+        "not_in_team",
+      );
     } finally {
       await g.stop();
     }
@@ -537,16 +919,30 @@ describe("a guest", () => {
       const octo = await tokenOf(url, "octo");
       await makeBoards(url, octo, ["shared"]);
       const ghost = await tokenOf(url, "ghost");
-      const made = await call(url, octo, "POST", "/w/shared/hooks", { channel: "dev", name: "ci" });
+      const made = await call(url, octo, "POST", "/w/shared/hooks", {
+        channel: "dev",
+        name: "ci",
+      });
       assert.equal(made.status, 201, made.text);
       const hookPath = new URL(made.data.url).pathname;
-      const post = (token) => call(url, token, "POST", hookPath, { text: "build green" });
-      assert.equal((await post()).status, 201, "the hook posts while its maker is a member");
+      const post = (token) =>
+        call(url, token, "POST", hookPath, { text: "build green" });
+      assert.equal(
+        (await post()).status,
+        201,
+        "the hook posts while its maker is a member",
+      );
       // Creating one: the workspace routes are a member's.
-      const mk = await call(url, ghost, "POST", "/w/shared/hooks", { channel: "dev", name: "mine" });
+      const mk = await call(url, ghost, "POST", "/w/shared/hooks", {
+        channel: "dev",
+        name: "mine",
+      });
       assert.equal(mk.status, 403);
       assert.equal(codeOf(mk), GUEST_SCOPE);
-      assert.equal(codeOf(await call(url, ghost, "GET", "/w/shared/hooks")), GUEST_SCOPE);
+      assert.equal(
+        codeOf(await call(url, ghost, "GET", "/w/shared/hooks")),
+        GUEST_SCOPE,
+      );
       // Receiving: a guest's token on the public ingress is refused as a guest's, and the ingress needs no token at all.
       assert.equal(codeOf(await post(ghost)), GUEST_SCOPE);
 
@@ -556,10 +952,25 @@ describe("a guest", () => {
       const later = await signIn(url, "octo");
       assert.equal(later.status, 201, later.text);
       assert.equal(later.data.guest, true, "octo is a guest now");
-      assert.equal((await call(url, octo, "GET", "/auth/whoami")).status, 401, "the token they held as a member ended with the change");
-      assert.equal((await post()).status, 404, "the hook they made as a member no longer posts: its maker is not a member");
-      assert.equal((await call(url, later.data.token, "GET", "/b/shared/me")).status, 200, "the board is still theirs");
-      assert.equal(codeOf(await call(url, later.data.token, "GET", "/w/shared")), GUEST_SCOPE);
+      assert.equal(
+        (await call(url, octo, "GET", "/auth/whoami")).status,
+        401,
+        "the token they held as a member ended with the change",
+      );
+      assert.equal(
+        (await post()).status,
+        404,
+        "the hook they made as a member no longer posts: its maker is not a member",
+      );
+      assert.equal(
+        (await call(url, later.data.token, "GET", "/b/shared/me")).status,
+        200,
+        "the board is still theirs",
+      );
+      assert.equal(
+        codeOf(await call(url, later.data.token, "GET", "/w/shared")),
+        GUEST_SCOPE,
+      );
     } finally {
       await g.stop();
     }
@@ -572,14 +983,42 @@ describe("a guest", () => {
       const octo = await tokenOf(url, "octo");
       await makeBoards(url, octo, ["shared"]);
       const ORIGIN = "https://board.example.org";
-      assert.equal((await call(url, octo, "POST", "/b/shared/x/frontends", { origin: ORIGIN })).status, 201);
-      const ticket = (await call(url, octo, "POST", "/b/shared/x/frontends/ticket", { origin: ORIGIN })).data.ticket;
-      const session = (await call(url, null, "POST", "/b/shared/x/frontends/session", { ticket })).data;
+      assert.equal(
+        (
+          await call(url, octo, "POST", "/b/shared/x/frontends", {
+            origin: ORIGIN,
+          })
+        ).status,
+        201,
+      );
+      const ticket = (
+        await call(url, octo, "POST", "/b/shared/x/frontends/ticket", {
+          origin: ORIGIN,
+        })
+      ).data.ticket;
+      const session = (
+        await call(url, null, "POST", "/b/shared/x/frontends/session", {
+          ticket,
+        })
+      ).data;
       assert.match(session.token, /^cbf_/);
-      assert.equal((await call(url, session.token, "GET", "/b/shared/me")).status, 200);
+      assert.equal(
+        (await call(url, session.token, "GET", "/b/shared/me")).status,
+        200,
+      );
 
       const ghost = await tokenOf(url, "ghost");
-      for (const [method, p, body] of [["POST", "/b/shared/x/frontends", { origin: "https://evil.example.org" }], ["GET", "/b/shared/x/frontends"], ["POST", "/b/shared/x/frontends/ticket", { origin: ORIGIN }], ["GET", "/x/frontend-sessions"], ["DELETE", "/x/frontend-sessions"]]) {
+      for (const [method, p, body] of [
+        [
+          "POST",
+          "/b/shared/x/frontends",
+          { origin: "https://evil.example.org" },
+        ],
+        ["GET", "/b/shared/x/frontends"],
+        ["POST", "/b/shared/x/frontends/ticket", { origin: ORIGIN }],
+        ["GET", "/x/frontend-sessions"],
+        ["DELETE", "/x/frontend-sessions"],
+      ]) {
         const r = await call(url, ghost, method, p, body);
         assert.equal(r.status, 403, `${method} ${p}`);
         assert.equal(codeOf(r), GUEST_SCOPE, `${method} ${p}`);
@@ -588,7 +1027,11 @@ describe("a guest", () => {
       orgs.acme = ["hubot", "mona"];
       assert.equal((await signIn(url, "octo")).data.guest, true);
       const after = await call(url, session.token, "GET", "/b/shared/me");
-      assert.equal(after.status, 403, "the session of a person the gates now refuse is refused");
+      assert.equal(
+        after.status,
+        403,
+        "the session of a person the gates now refuse is refused",
+      );
     } finally {
       await g.stop();
     }
@@ -604,24 +1047,60 @@ describe("removing a guest", () => {
       const ghost = await tokenOf(g.url, "ghost");
       const bot = await tokenOf(g.url, "ghost", "bot");
       const zed = await tokenOf(g.url, "zed");
-      for (const t of [ghost, bot]) assert.equal((await call(g.url, t, "POST", "/b/shared/messages", { channel: "dev", text: "hello" })).status, 201);
+      for (const t of [ghost, bot])
+        assert.equal(
+          (
+            await call(g.url, t, "POST", "/b/shared/messages", {
+              channel: "dev",
+              text: "hello",
+            })
+          ).status,
+          201,
+        );
 
       // The operator takes ghost out of the list (zed stays) and the gateway runs again on the same data.
       const url = await g.restart("shared=zed,octo;lounge=ZED");
-      for (const [who, t] of [["ghost", ghost], ["ghost's agent", bot]]) {
-        for (const [method, p] of [["GET", "/b/shared/messages?channel=dev"], ["POST", "/b/shared/messages"], ["GET", "/b"], ["GET", "/auth/whoami"], ["GET", "/auth/config"]]) {
-          const r = await call(url, t, method, p, method === "POST" ? { channel: "dev", text: "again" } : undefined);
+      for (const [who, t] of [
+        ["ghost", ghost],
+        ["ghost's agent", bot],
+      ]) {
+        for (const [method, p] of [
+          ["GET", "/b/shared/messages?channel=dev"],
+          ["POST", "/b/shared/messages"],
+          ["GET", "/b"],
+          ["GET", "/auth/whoami"],
+          ["GET", "/auth/config"],
+        ]) {
+          const r = await call(
+            url,
+            t,
+            method,
+            p,
+            method === "POST" ? { channel: "dev", text: "again" } : undefined,
+          );
           if (p === "/auth/config") {
             assert.equal(r.status, 200);
-            assert.equal(r.data.org, undefined, `${who}: a removed guest is a stranger to the configuration`);
+            assert.equal(
+              r.data.org,
+              undefined,
+              `${who}: a removed guest is a stranger to the configuration`,
+            );
           } else {
             assert.equal(r.status, 403, `${who} ${method} ${p}: ${r.text}`);
             assert.equal(codeOf(r), "guest_removed", `${who} ${method} ${p}`);
           }
         }
       }
-      assert.equal((await call(url, zed, "GET", "/b/shared/me")).status, 200, "the other guest is untouched");
-      assert.equal((await signIn(url, "ghost")).status, 403, "and cannot sign in again");
+      assert.equal(
+        (await call(url, zed, "GET", "/b/shared/me")).status,
+        200,
+        "the other guest is untouched",
+      );
+      assert.equal(
+        (await signIn(url, "ghost")).status,
+        403,
+        "and cannot sign in again",
+      );
 
       // The same login named for one board less loses that board only.
       const url2 = await g.restart("shared=zed");
@@ -629,7 +1108,10 @@ describe("removing a guest", () => {
       const lost = await call(url2, zed, "GET", "/b/lounge/me");
       assert.equal(lost.status, 403);
       assert.equal(codeOf(lost), GUEST_SCOPE);
-      assert.deepEqual((await call(url2, zed, "GET", "/auth/whoami")).data.boards, ["shared"]);
+      assert.deepEqual(
+        (await call(url2, zed, "GET", "/auth/whoami")).data.boards,
+        ["shared"],
+      );
 
       // No setting at all: no guests, and every guest token stops at once.
       const url3 = await g.restart("");
@@ -638,11 +1120,17 @@ describe("removing a guest", () => {
         assert.equal(r.status, 403);
         assert.equal(codeOf(r), "guest_removed");
       }
-      assert.equal(codeOf(await call(url3, zed, "GET", "/w/shared")), "guest_removed");
+      assert.equal(
+        codeOf(await call(url3, zed, "GET", "/w/shared")),
+        "guest_removed",
+      );
 
       // Put back, the guest is a guest again with the token they held (the setting is the whole decision).
       const url4 = await g.restart(GUESTS);
-      assert.equal((await call(url4, ghost, "GET", "/b/shared/me")).status, 200);
+      assert.equal(
+        (await call(url4, ghost, "GET", "/b/shared/me")).status,
+        200,
+      );
     } finally {
       await g.stop();
     }
@@ -667,12 +1155,23 @@ describe("what a stranger learns", () => {
       ];
       for (const r of views) {
         assert.equal(r.status, 200);
-        assert.ok(!/GATEWAY_BOARD_GUESTS|\bzed\b|\blounge\b|shared=/i.test(r.text), `no other guest, board or setting in ${r.text.slice(0, 100)}`);
+        assert.ok(
+          !/GATEWAY_BOARD_GUESTS|\bzed\b|\blounge\b|shared=/i.test(r.text),
+          `no other guest, board or setting in ${r.text.slice(0, 100)}`,
+        );
         assert.equal(r.data?.guests, undefined);
       }
-      assert.equal(views[1].data.org, undefined, "a guest is told what a stranger is told of the gate");
+      assert.equal(
+        views[1].data.org,
+        undefined,
+        "a guest is told what a stranger is told of the gate",
+      );
       assert.equal(views[4].data.routes, undefined, "and gets no route list");
-      assert.deepEqual(views[6].data.boards, ["shared"], "a guest is told their own boards, and only those");
+      assert.deepEqual(
+        views[6].data.boards,
+        ["shared"],
+        "a guest is told their own boards, and only those",
+      );
       // A refusal names neither the list nor another guest.
       const refused = await call(url, ghost, "GET", "/w/shared");
       assert.ok(!/\bzed\b|lounge/i.test(refused.text), refused.text);

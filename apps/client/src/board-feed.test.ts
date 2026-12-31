@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { parseSSEChunk } from '../../../packages/common/src/core/sse.ts';
 import { follow, STREAM_TRIES, type FeedStatus, type PhaseDetail } from './board-feed.ts';
 import type { BoardEvent } from './api.ts';
-import type { FeedState } from './feed.machine.ts';
+import type { FeedState } from './feed-lifecycle.ts';
 
 /** What the fake fetch saw of one request. */
 interface Call {
@@ -227,7 +227,7 @@ const fire = (timers: readonly (null | (() => void))[]): void => {
   nth(live, -1)();
 };
 
-// ---- the feed is a transport machine: every wait has a timeout -----------------------------
+// ---- the feed is a transport lifecycle: every wait has a timeout -----------------------------
 
 // A fetch that answers nothing until it is aborted, as a connection that hangs before its headers.
 const hangs = (call: Call) => new Promise<Response>((resolve, reject) => call.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))));

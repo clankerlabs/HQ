@@ -1416,7 +1416,7 @@ const GithubLogin = z
   .string()
   .regex(/^[A-Za-z0-9-]{1,39}$/, "a GitHub organisation login");
 
-/** What the server takes as a board's name (`apps/gateway/lib/gate.mjs`): lower-case letters, digits and dashes, at most 63. */
+/** What the server takes as a board's name (`apps/gateway/src/shared/gate.ts`): lower-case letters, digits and dashes, at most 63. */
 const BoardName = z
   .string()
   .regex(

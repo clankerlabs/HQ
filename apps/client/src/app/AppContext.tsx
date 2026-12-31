@@ -5,7 +5,7 @@
 // chat-store.ts, settings.ts) is plain TypeScript with no React and no DOM,
 // tested under `node --test`.
 //
-// The session is a machine (src/session.machine.ts, driven by src/session-control.ts):
+// The session is a lifecycle (src/session-lifecycle.ts, driven by src/session-control.ts):
 // it is asked again when the person comes back to the tab, so an ended sign-in is learned
 // in seconds; an ended one leaves the screen where it is, with what was typed, and offers
 // "Sign in again"; signing out waits for the cookie to be cleared and says so honestly when

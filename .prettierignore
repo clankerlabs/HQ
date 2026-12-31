@@ -11,10 +11,6 @@ apps/client/
 # The landing page is its own package (own lockfile, never a root workspace), with its own checks.
 apps/hqrepo/
 
-# gateway is its own package (own lockfile, plain ES modules, `node --test`);
-# its source is written as it is and is not formatted by this repo's prettier.
-apps/gateway/
-
 # The coordinator client: plain ES modules, `node --test`, written as they are and
 # neither formatted by this repo's prettier nor linted by its oxlint.
 packages/coordinator/
@@ -39,6 +35,7 @@ packages/orchestrator/mail/service.mjs
 tests/standards/
 
 # Golden fixtures compared byte-for-byte: a formatted byte breaks the pin.
+apps/gateway/test/fixtures/
 packages/*/test/fixtures/
 tests/fixtures/
 

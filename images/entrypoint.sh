@@ -906,7 +906,7 @@ write_sshd_pod_conf() {
   factory_sshd_pod_conf > "$d/factory.conf"
 }
 
-# ── the ssh keys' state machine ───────────────────────────────────────
+# ── the ssh keys' lifecycle ───────────────────────────────────────────
 # ssh_keys machine: what the pod remembers of its key SOURCE, so a revoked key
 # cannot outlive the source that revoked it. One word in
 # $FACTORY_STATE_DIR/ssh/keys.state (absent = UNSET), the last good answer in

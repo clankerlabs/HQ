@@ -43,8 +43,19 @@ after(async () => {
 
 function vb(args, { board, as }) {
   return new Promise((resolve, reject) => {
-    const env = { PATH: process.env.PATH, HOME: home, XDG_CONFIG_HOME: home, BOARD_URL: `${srv.url}/b/${board}`, BOARD_TOKEN: as, NO_COLOR: "1" };
-    const child = spawn(process.execPath, [CLI, ...args], { env, cwd: home, stdio: ["ignore", "pipe", "pipe"] });
+    const env = {
+      PATH: process.env.PATH,
+      HOME: home,
+      XDG_CONFIG_HOME: home,
+      BOARD_URL: `${srv.url}/b/${board}`,
+      BOARD_TOKEN: as,
+      NO_COLOR: "1",
+    };
+    const child = spawn(process.execPath, [CLI, ...args], {
+      env,
+      cwd: home,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
     let out = "";
     let err = "";
     child.stdout.on("data", (d) => (out += d));
@@ -55,21 +66,46 @@ function vb(args, { board, as }) {
 }
 
 test("the pinned package is the one installed", () => {
-  const ours = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).dependencies[BOARD_PACKAGE];
+  const ours = JSON.parse(
+    readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+  ).dependencies[BOARD_PACKAGE];
   // Exact: a range would let an install move the protocol under this suite.
   assert.match(ours, /^\d+\.\d+\.\d+$/);
   assert.equal(JSON.parse(readFileSync(packageJson, "utf8")).version, ours);
 });
 
 test("the upstream client works against a board of ours as it is", async () => {
-  const made = await fetch(`${srv.url}/b`, { method: "POST", headers: { authorization: "Bearer alice", "content-type": "application/json" }, body: JSON.stringify({ name: "cli" }) });
+  const made = await fetch(`${srv.url}/b`, {
+    method: "POST",
+    headers: {
+      authorization: "Bearer alice",
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ name: "cli" }),
+  });
   assert.equal(made.status, 201);
   const who = await vb(["whoami"], { board: "cli", as: "alice" });
   assert.equal(who.code, 0, who.err);
   assert.match(who.out, /alice \(gateway:user:alice\)/);
   assert.match(who.out, new RegExp(`board\\s+${srv.url}/b/cli`));
-  assert.equal((await vb(["post", "dev", "from the upstream client"], { board: "cli", as: "alice" })).code, 0);
-  assert.equal((await vb(["post", "dev", "from an agent", "--as", "claude"], { board: "cli", as: "alice" })).code, 0);
+  assert.equal(
+    (
+      await vb(["post", "dev", "from the upstream client"], {
+        board: "cli",
+        as: "alice",
+      })
+    ).code,
+    0,
+  );
+  assert.equal(
+    (
+      await vb(["post", "dev", "from an agent", "--as", "claude"], {
+        board: "cli",
+        as: "alice",
+      })
+    ).code,
+    0,
+  );
   const read = await vb(["read", "dev", "--json"], { board: "cli", as: "bob" });
   assert.equal(read.code, 0, read.err);
   assert.match(read.out, /from the upstream client/);
@@ -80,29 +116,63 @@ test("the upstream client works against a board of ours as it is", async () => {
 });
 
 test("the upstream conformance suite passes against a board of ours", async (t) => {
-  await fetch(`${srv.url}/b`, { method: "POST", headers: { authorization: "Bearer alice", "content-type": "application/json" }, body: JSON.stringify({ name: "conformance" }) });
+  await fetch(`${srv.url}/b`, {
+    method: "POST",
+    headers: {
+      authorization: "Bearer alice",
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ name: "conformance" }),
+  });
   // Its creator runs it: the suite writes grants, schedules and tasks, which need `manage`.
-  const run = await vb(["conformance", "--json"], { board: "conformance", as: "alice" });
+  const run = await vb(["conformance", "--json"], {
+    board: "conformance",
+    as: "alice",
+  });
   let report;
   try {
     report = JSON.parse(run.out);
   } catch {
-    assert.fail(`the suite printed no report (exit ${run.code}): ${run.err.slice(0, 2000)}`);
+    assert.fail(
+      `the suite printed no report (exit ${run.code}): ${run.err.slice(0, 2000)}`,
+    );
   }
-  const failed = report.checks.filter((c) => c.status !== "passed" && c.status !== "skipped");
+  const failed = report.checks.filter(
+    (c) => c.status !== "passed" && c.status !== "skipped",
+  );
   assert.deepEqual(
     failed.map((c) => `${c.group}: ${c.name}: ${c.detail ?? ""}`),
     [],
   );
   const skipped = report.checks.filter((c) => c.status === "skipped");
-  for (const c of skipped) assert.ok(MAY_SKIP.some((re) => re.test(c.detail ?? "")), `skipped without a known reason: ${c.group}: ${c.name}: ${c.detail}`);
+  for (const c of skipped)
+    assert.ok(
+      MAY_SKIP.some((re) => re.test(c.detail ?? "")),
+      `skipped without a known reason: ${c.group}: ${c.name}: ${c.detail}`,
+    );
   assert.equal(report.ok, true);
   assert.equal(run.code, 0, run.err);
   // The whole protocol, not a corner of it.
   const groups = new Set(report.checks.map((c) => c.group));
-  for (const g of ["core", "paging", "search", "schedules", "tasks", "grants", "schemas", "attachments", "watchers"]) assert.ok(groups.has(g), `no ${g} checks ran`);
+  for (const g of [
+    "core",
+    "paging",
+    "search",
+    "schedules",
+    "tasks",
+    "grants",
+    "schemas",
+    "attachments",
+    "watchers",
+  ])
+    assert.ok(groups.has(g), `no ${g} checks ran`);
   const passedCount = report.checks.filter((c) => c.status === "passed").length;
   // The count is reported for the pinned version.
-  t.diagnostic(`conformance ${JSON.parse(readFileSync(packageJson, "utf8")).version}: ${passedCount} passed, ${skipped.length} skipped, 0 failed`);
-  assert.ok(passedCount >= 89, `only ${passedCount} of ${report.checks.length} checks passed`);
+  t.diagnostic(
+    `conformance ${JSON.parse(readFileSync(packageJson, "utf8")).version}: ${passedCount} passed, ${skipped.length} skipped, 0 failed`,
+  );
+  assert.ok(
+    passedCount >= 89,
+    `only ${passedCount} of ${report.checks.length} checks passed`,
+  );
 });

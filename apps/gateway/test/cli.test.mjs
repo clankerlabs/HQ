@@ -6,7 +6,19 @@ import assert from "node:assert/strict";
 import { existsSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
-import { testServer, client, waitFor, git, makeRemote, commitAndPush, cliRunner, cliDaemon, tmp, CLI, SERVER_CLI } from "./helpers.mjs";
+import {
+  testServer,
+  client,
+  waitFor,
+  git,
+  makeRemote,
+  commitAndPush,
+  cliRunner,
+  cliDaemon,
+  tmp,
+  CLI,
+  SERVER_CLI,
+} from "./helpers.mjs";
 
 let srv;
 let api;
@@ -33,14 +45,20 @@ after(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-/** The server's own program (bin/gateway-server.mjs), run to the end. */
+/** The server's own program (src/server/cli.ts), run to the end. */
 function serverRun(args, env = {}) {
-  const r = spawnSync(process.execPath, [SERVER_CLI, ...args], { encoding: "utf8", env: { ...process.env, ...env } });
+  const r = spawnSync(process.execPath, [SERVER_CLI, ...args], {
+    encoding: "utf8",
+    env: { ...process.env, ...env },
+  });
   return { code: r.status, stdout: r.stdout, stderr: r.stderr };
 }
 
 test("serve started through gateway-server logged its address", () => {
-  assert.match(srv.log, /gateway server on http:\/\/127\.0\.0\.1:\d+ \(workerd/);
+  assert.match(
+    srv.log,
+    /gateway server on http:\/\/127\.0\.0\.1:\d+ \(workerd/,
+  );
 });
 
 test("version, help, the server's commands gone, and argument errors", () => {
@@ -53,9 +71,18 @@ test("version, help, the server's commands gone, and argument errors", () => {
     r = run("x", dir, flag);
     assert.equal(r.code, 0, flag.join(" "));
     assert.match(r.stdout, /\n\nBOARD\n {2}hq board/);
-    const at = ["BOARD", "IDENTITY", "HOOKS", "AGENTS", "POD", "OTHER"].map((h) => r.stdout.indexOf(`\n${h}`));
-    assert.ok(at.every((i, n) => i > 0 && (n === 0 || i > at[n - 1])), "board first, the pod's verbs last");
-    assert.doesNotMatch(r.stdout, /RUN A SERVER|hq serve/, "the client runs no server: that is gateway-server");
+    const at = ["BOARD", "IDENTITY", "HOOKS", "AGENTS", "POD", "OTHER"].map(
+      (h) => r.stdout.indexOf(`\n${h}`),
+    );
+    assert.ok(
+      at.every((i, n) => i > 0 && (n === 0 || i > at[n - 1])),
+      "board first, the pod's verbs last",
+    );
+    assert.doesNotMatch(
+      r.stdout,
+      /RUN A SERVER|hq serve/,
+      "the client runs no server: that is gateway-server",
+    );
   }
   r = run("x", dir, ["bogus"]);
   assert.equal(r.code, 2);
@@ -74,21 +101,52 @@ test("version, help, the server's commands gone, and argument errors", () => {
     assert.equal(r.code, 2, `hq ${verb} does not exist`);
     assert.match(r.stderr, new RegExp(`unknown verb: ${verb}`));
   }
-  r = serverRun(["config", "--port", "4242", "--data", path.join(dir, "d"), "--github-org", "clankerlabs"], { GATEWAY_ALARM_MS: "500" });
+  r = serverRun(
+    [
+      "config",
+      "--port",
+      "4242",
+      "--data",
+      path.join(dir, "d"),
+      "--github-org",
+      "clankerlabs",
+    ],
+    { GATEWAY_ALARM_MS: "500" },
+  );
   assert.equal(r.code, 0);
   assert.match(r.stdout, /address = "127\.0\.0\.1:4242"/);
   assert.match(r.stdout, /enableSql = true/);
   assert.match(r.stdout, /\(name = "GATEWAY_AUTH", text = "github"\)/);
-  assert.match(r.stdout, /\(name = "GATEWAY_GITHUB_ORG", text = "clankerlabs"\)/);
+  assert.match(
+    r.stdout,
+    /\(name = "GATEWAY_GITHUB_ORG", text = "clankerlabs"\)/,
+  );
   assert.match(r.stdout, /allow = \["public"\]/);
   assert.match(r.stdout, /\(name = "GATEWAY_ALARM_MS", text = "500"\)/);
-  assert.ok(r.stdout.includes(`disk = (path = ${JSON.stringify(path.join(dir, "d", "objects"))}`));
-  assert.match(serverRun(["config"]).stdout, /\(name = "GATEWAY_AUTH", text = "open"\)/);
+  assert.ok(
+    r.stdout.includes(
+      `disk = (path = ${JSON.stringify(path.join(dir, "d", "objects"))}`,
+    ),
+  );
+  assert.match(
+    serverRun(["config"]).stdout,
+    /\(name = "GATEWAY_AUTH", text = "open"\)/,
+  );
   assert.match(serverRun(["version"]).stdout, /^gateway-server \d+\.\d+\.\d+/);
-  r = serverRun(["serve", "--host", "0.0.0.0", "--port", "4243", "--data", path.join(dir, "d2")]);
+  r = serverRun([
+    "serve",
+    "--host",
+    "0.0.0.0",
+    "--port",
+    "4243",
+    "--data",
+    path.join(dir, "d2"),
+  ]);
   assert.equal(r.code, 2, "an open server on a public interface is refused");
   assert.match(r.stderr, /refusing to serve 0\.0\.0\.0 without sign-in/);
-  r = run("x", dir, ["pod", "status"], { env: { GATEWAY_SERVER: "http://127.0.0.1:1" } });
+  r = run("x", dir, ["pod", "status"], {
+    env: { GATEWAY_SERVER: "http://127.0.0.1:1" },
+  });
   assert.equal(r.code, 1, "unreachable server is an error");
 });
 
@@ -97,8 +155,15 @@ test("add, status, json on an empty workspace", () => {
   assert.equal(r.code, 0);
   assert.equal(r.json.name, "demo");
   assert.equal(r.json.head, null);
-  assert.match(run("alice", A, ["pod", "status"]).stdout, /- demo {2}.*origin\.git {2}branch=main {2}head=-/);
-  assert.equal(JSON.parse(run("alice", A, ["pod", "status", "--json"]).stdout).repos.length, 1);
+  assert.match(
+    run("alice", A, ["pod", "status"]).stdout,
+    /- demo {2}.*origin\.git {2}branch=main {2}head=-/,
+  );
+  assert.equal(
+    JSON.parse(run("alice", A, ["pod", "status", "--json"]).stdout).repos
+      .length,
+    1,
+  );
 });
 
 test("first sync clones, publishes the head, and heartbeats", async () => {
@@ -136,20 +201,42 @@ test("ahead, publish with --session provenance, and a one-shot fast-forward", as
   r = run("bob", B, ["pod", "sync", "--once"]);
   assert.equal(r.json.demo.status, "synced");
   assert.equal(git(path.join(B, "demo"), "rev-parse", "HEAD"), c1);
-  assert.match(run("bob", B, ["pod", "status"]).stdout, /head=\w{10} {2}\(by alice, \d+s ago\) {2}session=sess-123/);
+  assert.match(
+    run("bob", B, ["pod", "status"]).stdout,
+    /head=\w{10} {2}\(by alice, \d+s ago\) {2}session=sess-123/,
+  );
 });
 
 let bobDaemon;
 test("live sync: the daemon fast-forwards on a head event within seconds", async () => {
-  bobDaemon = cliDaemon({ url: srv.url, ws: WS }, "bob", B, ["pod", "sync", "--interval", "60"]);
-  await waitFor(() => bobDaemon.log.includes("websocket connected"), { what: "bob's websocket" });
-  const c2 = commitAndPush(path.join(A, "demo"), "b.txt", "second\n", "alice adds b.txt");
+  bobDaemon = cliDaemon({ url: srv.url, ws: WS }, "bob", B, [
+    "pod",
+    "sync",
+    "--interval",
+    "60",
+  ]);
+  await waitFor(() => bobDaemon.log.includes("websocket connected"), {
+    what: "bob's websocket",
+  });
+  const c2 = commitAndPush(
+    path.join(A, "demo"),
+    "b.txt",
+    "second\n",
+    "alice adds b.txt",
+  );
   run("alice", A, ["pod", "publish"]);
-  await waitFor(() => git(path.join(B, "demo"), "rev-parse", "HEAD") === c2, { what: "bob to fast-forward" });
+  await waitFor(() => git(path.join(B, "demo"), "rev-parse", "HEAD") === c2, {
+    what: "bob to fast-forward",
+  });
   // The checkout moves first; the daemon says so, and reports it, a moment later.
-  await waitFor(() => /fast-forwarded/.test(bobDaemon.log), { what: "bob's log to say so" });
-  const bobNow = async () => (await api("GET", "/")).data.agents.find((a) => a.id === "bob");
-  await waitFor(async () => (await bobNow()).repos.demo.head === c2, { what: "bob to report the new head" });
+  await waitFor(() => /fast-forwarded/.test(bobDaemon.log), {
+    what: "bob's log to say so",
+  });
+  const bobNow = async () =>
+    (await api("GET", "/")).data.agents.find((a) => a.id === "bob");
+  await waitFor(async () => (await bobNow()).repos.demo.head === c2, {
+    what: "bob to report the new head",
+  });
   const bob = await bobNow();
   assert.equal(bob.online, true);
   assert.equal(bob.repos.demo.head, c2);
@@ -162,13 +249,21 @@ test("dirty, blocked, diverged, off-branch and error checkouts are reported, nev
   assert.equal(r.json.demo.dirty, true);
   assert.equal(r.json.demo.status, "synced");
   // A remote change to the same file: fast-forward would clobber bob's edit -> blocked.
-  commitAndPush(path.join(A, "demo"), "README.md", "# demo (alice)\n", "alice edits readme");
+  commitAndPush(
+    path.join(A, "demo"),
+    "README.md",
+    "# demo (alice)\n",
+    "alice edits readme",
+  );
   run("alice", A, ["pod", "publish"]);
   r = run("bob", B, ["pod", "sync", "--once"]);
   assert.equal(r.code, 1);
   assert.equal(r.json.demo.status, "blocked");
   assert.match(r.json.demo.detail, /fast-forward refused/);
-  assert.ok(git(bdemo, "status", "--porcelain").length > 0, "bob's edit survives");
+  assert.ok(
+    git(bdemo, "status", "--porcelain").length > 0,
+    "bob's edit survives",
+  );
   // Commit it locally: now bob and the remote both moved -> diverged.
   git(bdemo, "commit", "-q", "-am", "bob edits readme");
   const bobHead = git(bdemo, "rev-parse", "HEAD");
@@ -200,16 +295,29 @@ test("peers through the CLI; the verbs the board replaced are refused by name", 
   let r = run("alice", A, ["pod", "peers"]);
   assert.ok(r.json.peers.some((p) => p.agent === "bob"));
   assert.ok(!r.json.peers.some((p) => p.agent === "alice"));
-  assert.equal(run("alice", A, ["pod", "peers", "--repo", "nothing"]).json.count, 0);
+  assert.equal(
+    run("alice", A, ["pod", "peers", "--repo", "nothing"]).json.count,
+    0,
+  );
   // Talking and claiming work are `hq board ...` now: the old verbs are not commands.
-  for (const gone of [["claim", "demo", "src"], ["release", "demo", "src"], ["send", "bob", "--", "hi"], ["inbox"], ["messages"], ["read", "m1"]]) {
+  for (const gone of [
+    ["claim", "demo", "src"],
+    ["release", "demo", "src"],
+    ["send", "bob", "--", "hi"],
+    ["inbox"],
+    ["messages"],
+    ["read", "m1"],
+  ]) {
     r = run("alice", A, gone);
     assert.notEqual(r.code, 0, gone[0]);
     assert.match(r.stderr, /usage|unknown/i, gone[0]);
   }
   const help = run("alice", A, ["help"]);
   assert.match(help.stdout + help.stderr, /hq board/);
-  assert.doesNotMatch(help.stdout + help.stderr, /gateway (claim|send|inbox|messages)\b/);
+  assert.doesNotMatch(
+    help.stdout + help.stderr,
+    /gateway (claim|send|inbox|messages)\b/,
+  );
 });
 
 test("events, rm, leave", async () => {
@@ -218,15 +326,24 @@ test("events, rm, leave", async () => {
   for (const t of ["repo.added", "head", "agent.joined", "agent.state"]) {
     assert.ok(types.includes(t), `event log has ${t}`);
   }
-  const heads = r.jsonLines().filter((e) => e.type === "head").map((e) => e.data.sha);
+  const heads = r
+    .jsonLines()
+    .filter((e) => e.type === "head")
+    .map((e) => e.data.sha);
   assert.equal(heads[0], c0);
   assert.equal(new Set(heads).size, heads.length, "no duplicate head events");
   const last = r.jsonLines().at(-1).seq;
-  assert.equal(run("alice", A, ["pod", "events", "--since", String(last)]).stdout, "");
+  assert.equal(
+    run("alice", A, ["pod", "events", "--since", String(last)]).stdout,
+    "",
+  );
   await bobDaemon.stop();
   r = run("bob", B, ["pod", "leave"]);
   assert.equal(r.json.ok, true);
-  assert.ok(!(await api("GET", "/agents")).data.some((a) => a.id === "bob"), "bob is gone from the workspace");
+  assert.ok(
+    !(await api("GET", "/agents")).data.some((a) => a.id === "bob"),
+    "bob is gone from the workspace",
+  );
   assert.equal(run("alice", A, ["pod", "remove", "demo"]).json.ok, true);
   assert.equal(run("alice", A, ["pod", "remove", "demo"]).code, 1);
   assert.deepEqual((await api("GET", "/repos")).data, []);

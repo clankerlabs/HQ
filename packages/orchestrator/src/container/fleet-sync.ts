@@ -42,7 +42,7 @@ import {
   daysSince,
   membershipEffects,
   membershipOf,
-} from "./pod-membership.machine.js";
+} from "./pod-membership-lifecycle.js";
 import { podInputFromRead } from "./input.js";
 import {
   parseSleepReport,

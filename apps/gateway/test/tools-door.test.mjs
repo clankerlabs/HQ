@@ -1,12 +1,24 @@
-// The door of the tools server (lib/tools-door.mjs), with a real named pipe and a real reader: what the server's start
+// The door of the tools server (src/server/tools-door.ts), with a real named pipe and a real reader: what the server's start
 // command gets, when, and what is kept of its data before another version runs on it.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { keepBefore, ownNetworks, runDoor, toolsCredentials } from "../lib/tools-door.mjs";
+import {
+  keepBefore,
+  ownNetworks,
+  runDoor,
+  toolsCredentials,
+} from "../src/server/tools-door.ts";
 import { waitFor } from "./helpers.mjs";
 
 const SECRET = "ab".repeat(32);
@@ -15,14 +27,18 @@ after(() => made.forEach((d) => rmSync(d, { recursive: true, force: true })));
 function folders() {
   const root = mkdtempSync(path.join(os.tmpdir(), "tools-door-"));
   made.push(root);
-  const at = Object.fromEntries(["dir", "data", "previous"].map((n) => [n, path.join(root, n)]));
+  const at = Object.fromEntries(
+    ["dir", "data", "previous"].map((n) => [n, path.join(root, n)]),
+  );
   Object.values(at).forEach((d) => mkdirSync(d));
   return at;
 }
 /** The server's start command up to its start: what it read, or null while it is still held. */
 function starting(dir) {
   const s = { got: null };
-  spawn("cat", [path.join(dir, "open")]).on("close", () => (s.got = s.text)).stdout.on("data", (d) => (s.text = (s.text ?? "") + d));
+  spawn("cat", [path.join(dir, "open")])
+    .on("close", () => (s.got = s.text))
+    .stdout.on("data", (d) => (s.text = (s.text ?? "") + d));
   return s;
 }
 
@@ -32,7 +48,17 @@ test("the server is held until the sign-in answers, then gets its credentials; e
   const lines = [];
   let up = false;
   let asked = 0;
-  const done = runDoor({ ...at, version: "v1", discovery: "https://api.test/sign-in", secret: SECRET, networks: ["172.18.0.0/16"], log: (l) => lines.push(l), every: 5, signal: stop.signal, answers: async () => (asked++, up) });
+  const done = runDoor({
+    ...at,
+    version: "v1",
+    discovery: "https://api.test/sign-in",
+    secret: SECRET,
+    networks: ["172.18.0.0/16"],
+    log: (l) => lines.push(l),
+    every: 5,
+    signal: stop.signal,
+    answers: async () => (asked++, up),
+  });
   await waitFor(() => existsSync(path.join(at.dir, "open")));
   assert.equal(asked, 0, "nothing is asked while nobody is starting");
   const first = starting(at.dir);
@@ -50,16 +76,43 @@ test("the server is held until the sign-in answers, then gets its credentials; e
 });
 
 test("each credential is its own, and the gateway proves the client with the secret itself", () => {
-  const values = [...toolsCredentials(SECRET, ["10.0.0.0/8", "172.18.0.0/16"]).matchAll(/^export (\w+)='(.*)'$/gm)].map((m) => [m[1], m[2]]);
-  assert.deepEqual(values.map(([k]) => k), ["BETTER_AUTH_SECRET", "EXECUTOR_ENCRYPTION_KEY", "SSO_CLIENT_SECRET", "EXECUTOR_TRUSTED_PROXIES"]);
+  const values = [
+    ...toolsCredentials(SECRET, ["10.0.0.0/8", "172.18.0.0/16"]).matchAll(
+      /^export (\w+)='(.*)'$/gm,
+    ),
+  ].map((m) => [m[1], m[2]]);
+  assert.deepEqual(
+    values.map(([k]) => k),
+    [
+      "BETTER_AUTH_SECRET",
+      "EXECUTOR_ENCRYPTION_KEY",
+      "SSO_CLIENT_SECRET",
+      "EXECUTOR_TRUSTED_PROXIES",
+    ],
+  );
   assert.equal(new Set(values.map(([, v]) => v)).size, 4);
   assert.equal(values[2][1], SECRET);
   assert.equal(values[3][1], "10.0.0.0/8,172.18.0.0/16");
 });
 
 test("its own networks, without the loopback", () => {
-  const v4 = (cidr, internal = false) => ({ address: cidr.split("/")[0], cidr, internal, family: "IPv4" });
-  assert.deepEqual(ownNetworks({ lo: [v4("127.0.0.1/8", true)], eth0: [v4("172.18.5.9/16"), v4("10.1.2.77/26"), { family: "IPv6", address: "fe80::1", internal: false }] }), ["172.18.0.0/16", "10.1.2.64/26"]);
+  const v4 = (cidr, internal = false) => ({
+    address: cidr.split("/")[0],
+    cidr,
+    internal,
+    family: "IPv4",
+  });
+  assert.deepEqual(
+    ownNetworks({
+      lo: [v4("127.0.0.1/8", true)],
+      eth0: [
+        v4("172.18.5.9/16"),
+        v4("10.1.2.77/26"),
+        { family: "IPv6", address: "fe80::1", internal: false },
+      ],
+    }),
+    ["172.18.0.0/16", "10.1.2.64/26"],
+  );
 });
 
 test("the data is kept before another version runs on it, once, and going back never replaces that copy", () => {
@@ -85,7 +138,16 @@ test("a copy that cannot be made opens nothing", async () => {
   const stop = new AbortController();
   const lines = [];
   rmSync(at.data, { recursive: true });
-  const done = runDoor({ ...at, version: "v2", discovery: "x", secret: SECRET, log: (l) => lines.push(l), every: 5, signal: stop.signal, answers: async () => true });
+  const done = runDoor({
+    ...at,
+    version: "v2",
+    discovery: "x",
+    secret: SECRET,
+    log: (l) => lines.push(l),
+    every: 5,
+    signal: stop.signal,
+    answers: async () => true,
+  });
   await waitFor(() => existsSync(path.join(at.dir, "open")));
   const s = starting(at.dir);
   await waitFor(() => lines.length);

@@ -777,7 +777,7 @@ function createApi({ fetch: f }: { fetch?: FetchLike } = {}) {
     repoRemove: (ws: string, name: string) => del(w(ws, `/repos/${enc(name)}`)),
     // An agent's own log, for its owner only, `after` the last line already read.
     agentLog: (ws: string, agent: string, after = 0) => get<{ lines?: AgentLogLine[] }>(w(ws, `/agents/${enc(agent)}/log?after=${Number(after) || 0}`)),
-    // Incoming hooks (gateway's src/hooks.js): an app that posts into one channel of the workspace's own
+    // Incoming hooks (gateway's src/workspace/hooks.ts): an app that posts into one channel of the workspace's own
     // board through a secret address. The address is in the answer that makes the hook and nowhere after.
     // {hooks: [{id, name, channel, ...}]} are mine; making one answers {id, name, channel, url}.
     hooks: (ws: string) => get<{ hooks?: Hook[] }>(w(ws, '/hooks')),
@@ -800,7 +800,7 @@ function createApi({ fetch: f }: { fetch?: FetchLike } = {}) {
     // `types` (comma-separated) narrows it to those event types; none means everything.
     activity: (ws: string, before = 0, limit = 50, types = '', { run, by }: { run?: string; by?: string } = {}) => get<{ events?: ActivityEvent[]; more?: boolean }>(w(ws, `/activity?limit=${Number(limit) || 50}${before ? `&before=${Number(before)}` : ''}${types ? `&types=${encodeURIComponent(types)}` : ''}${run ? `&run=${encodeURIComponent(run)}` : ''}${by ? `&by=${encodeURIComponent(by)}` : ''}`)),
 
-    // Reviews (gateway's src/reviews.js): a pushed range of a repository the workspace reads, comments on
+    // Reviews (gateway's src/workspace/reviews.ts): a pushed range of a repository the workspace reads, comments on
     // and decides on. The list is {reviews: [summary], more}; each summary carries `needs_me`, and
     // `needs: 'me'` keeps the ones waiting on me. One review is its summary with `revisions`, the latest
     // `patch` and every comment; a revision is {n, base, head, files, patch}.

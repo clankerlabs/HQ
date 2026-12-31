@@ -2,7 +2,7 @@
  * The broker capability has two implementations: the engine derives it with
  * node:crypto when it provisions a container, and gateway recomputes it with
  * WebCrypto when the container asks for a credential or a token
- * (`apps/gateway/src/broker.js`, `brokerCapability`). They share no code, so this
+ * (`apps/gateway/src/broker/capability.ts`, `brokerCapability`). They share no code, so this
  * pins them to each other: the engine to four fixed vectors, and — now that
  * gateway lives in this repository — gateway's own function, EXECUTED, to
  * the same vectors and to the engine's output. The day they drift, every
@@ -60,7 +60,7 @@ describe("the broker capability contract", () => {
     expect(e1).not.toBe(expected);
     expect(engine(secret, subject, repos, 2)).not.toBe(e1);
     const script = `import { brokerCapability } from ${JSON.stringify(
-      path.join(ROOT, "apps", "gateway", "src", "broker.js"),
+      path.join(ROOT, "apps", "gateway", "src", "broker", "capability.ts"),
     )};
       const [secret, subject, repos] = JSON.parse(process.argv[1]);
       process.stdout.write(await brokerCapability(secret, subject, repos, 1));`;
@@ -79,10 +79,10 @@ describe("the broker capability contract", () => {
   });
 
   it.each(cases)(
-    "gateway's own brokerCapability (run from apps/gateway/src/broker.js) agrees for %s as %s with %j",
+    "gateway's own brokerCapability (run from apps/gateway/src/broker/capability.ts) agrees for %s as %s with %j",
     (secret, subject, repos, expected) => {
       const script = `import { brokerCapability } from ${JSON.stringify(
-        path.join(ROOT, "apps", "gateway", "src", "broker.js"),
+        path.join(ROOT, "apps", "gateway", "src", "broker", "capability.ts"),
       )};
         const [secret, subject, repos] = JSON.parse(process.argv[1]);
         process.stdout.write(await brokerCapability(secret, subject, repos));`;
@@ -114,7 +114,7 @@ describe("the broker capability contract", () => {
       expect(proof).toMatch(new RegExp(`^${expires}\\.[0-9a-f]{64}$`));
       seen.add(proof);
       const script = `import { brokerExpiry } from ${JSON.stringify(
-        path.join(ROOT, "apps", "gateway", "src", "broker.js"),
+        path.join(ROOT, "apps", "gateway", "src", "broker", "capability.ts"),
       )};
         const [secret, subject, repos, epoch, expires] = JSON.parse(process.argv[1]);
         process.stdout.write(await brokerExpiry(secret, subject, repos, epoch, expires));`;

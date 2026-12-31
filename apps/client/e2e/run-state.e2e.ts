@@ -1,4 +1,4 @@
-// apps/client/e2e/run-state.e2e.ts -- connections and "Run on <service>…" as machines, in a real
+// apps/client/e2e/run-state.e2e.ts -- connections and "Run on <service>…" as lifecycles, in a real
 // browser, against a real gateway and the fake integration of integration.ts: a Connect link
 // pressed is spent until the page is shown again, the return notice says "connected" only when the
 // connections then read agree, a disconnect is busy until a read confirms it, a run in flight

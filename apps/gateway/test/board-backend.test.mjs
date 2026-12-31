@@ -20,18 +20,35 @@ after(async () => {
   for (const one of live) await one.close();
 });
 
-test("the whole protocol, by the upstream conformance suite", { timeout: 300_000 }, async () => {
-  const board = await serveBoard({ name: "conformance" });
-  live.push(board);
-  const report = await conformance(board.as("alice"), {
-    withHeaders: (headers) => board.as("alice", headers),
-    withCan: (can) => board.as("alice", { "x-board-can": can }),
-  });
-  const failed = report.checks.filter((c) => c.status === "failed");
-  assert.deepEqual(failed.map((c) => `${c.group}: ${c.name}: ${c.detail}`), []);
-  const skipped = report.checks.filter((c) => c.status === "skipped" && !MAY_SKIP.some((re) => re.test(c.detail ?? "")));
-  assert.deepEqual(skipped.map((c) => `${c.group}: ${c.name}: ${c.detail}`), []);
-  // Every check of the pinned suite ran (94 in 0.64.0: 89 passed, 5 skipped for the reasons above): none dropped out.
-  const passed = report.checks.filter((c) => c.status === "passed").length;
-  assert.ok(report.checks.length >= 94 && passed >= 89, `ran ${report.checks.length} checks, ${passed} passed`);
-});
+test(
+  "the whole protocol, by the upstream conformance suite",
+  { timeout: 300_000 },
+  async () => {
+    const board = await serveBoard({ name: "conformance" });
+    live.push(board);
+    const report = await conformance(board.as("alice"), {
+      withHeaders: (headers) => board.as("alice", headers),
+      withCan: (can) => board.as("alice", { "x-board-can": can }),
+    });
+    const failed = report.checks.filter((c) => c.status === "failed");
+    assert.deepEqual(
+      failed.map((c) => `${c.group}: ${c.name}: ${c.detail}`),
+      [],
+    );
+    const skipped = report.checks.filter(
+      (c) =>
+        c.status === "skipped" &&
+        !MAY_SKIP.some((re) => re.test(c.detail ?? "")),
+    );
+    assert.deepEqual(
+      skipped.map((c) => `${c.group}: ${c.name}: ${c.detail}`),
+      [],
+    );
+    // Every check of the pinned suite ran (94 in 0.64.0: 89 passed, 5 skipped for the reasons above): none dropped out.
+    const passed = report.checks.filter((c) => c.status === "passed").length;
+    assert.ok(
+      report.checks.length >= 94 && passed >= 89,
+      `ran ${report.checks.length} checks, ${passed} passed`,
+    );
+  },
+);

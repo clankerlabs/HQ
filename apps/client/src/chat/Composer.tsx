@@ -133,7 +133,7 @@ export function Composer({ channel, re = null, placeholder, autoFocus, testID = 
   const uploading = pending.some((p) => p.status === 'uploading');
   // A file that did not upload stops the message going without it.
   const blocked = pending.some((p) => p.status === 'failed');
-  // The microphone: a voice note and dictation, each a machine (src/voice-control.ts), made once
+  // The microphone: a voice note and dictation, each a lifecycle (src/voice-control.ts), made once
   // for this composer. The latest key and text are read through refs, so a callback of an old
   // render never writes into another channel.
   const [, changed] = useState(0);

@@ -7,8 +7,8 @@ import { promisify } from "node:util";
 import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync, renameSync } from "node:fs";
 import { hostname, userInfo, homedir } from "node:os";
 import path from "node:path";
-import { step } from "./machine-kit.mjs";
-import { REPO_HEAD } from "./repo-head.machine.mjs";
+import { transition } from "./lifecycle.mjs";
+import { REPO_HEAD } from "./repo-head-lifecycle.mjs";
 import { branchProblem, repoNameProblem, repoUrlProblem } from "./repo-spec.mjs";
 import { cleartextProblem, isLoopback, parseBoardAddress, sameServer } from "./gateways.mjs";
 
@@ -276,7 +276,7 @@ export function githubBase(host) {
 
 /**
  * The scopes a gateway may ask GitHub for when a person signs in: none (the public identity), or
- * `read:org` (the gateway's organisation gate reads the person's membership; apps/gateway/src/auth.js
+ * `read:org` (the gateway's organisation gate reads the person's membership; apps/gateway/src/auth/gates.ts
  * signInScope asks for nothing else). A wider scope would hand the gateway more of the person's
  * GitHub than signing in needs.
  */
@@ -539,7 +539,7 @@ export function createClient(options, { log = () => {} } = {}) {
     const data = ct.includes("json") ? await res.json() : await res.text();
     return { ok: res.ok, status: res.status, data };
   }
-  // A board of this gateway (src/boards.js): the open board protocol under /b/<board>. The board
+  // A board of this gateway (src/board/routes.ts): the open board protocol under /b/<board>. The board
   // is options.board, else GATEWAY_BOARD, else the workspace's name. On an open server the
   // bearer is the caller's name.
   const boardName = () => String(o.board || process.env.GATEWAY_BOARD || o.workspace).toLowerCase();
@@ -633,10 +633,10 @@ export function createClient(options, { log = () => {} } = {}) {
   // -- sync --
 
   // How each repository's head stands against the workspace's, as this client last read it
-  // (src/repo-head.machine.mjs): what decides whether a sync may publish.
+  // (src/repo-head-lifecycle.mjs): what decides whether a sync may publish.
   const heads = new Map();
   const moveHead = (name, event) => {
-    const r = step(REPO_HEAD, heads.get(name) ?? REPO_HEAD.initial, event);
+    const r = transition(REPO_HEAD, heads.get(name) ?? REPO_HEAD.initial, event);
     if (r.ok) heads.set(name, r.state);
     return r;
   };
@@ -871,7 +871,7 @@ export function createClient(options, { log = () => {} } = {}) {
       return report;
     },
     publish,
-    // The code one's own agent asked for on the board (src/index.js submitAgentLogin): the caller is its owner.
+    // The code one's own agent asked for on the board (apps/gateway/src/workspace/agent-login.ts): the caller is its owner.
     // The code is kept for the agent that asked (the author of the asking message), not for every
     // agent of the owner: that agent is named in the path when the message says who wrote it.
     submitAgentLogin: async (ask, secret) => {

@@ -341,7 +341,7 @@ describe("images/sources.json is the one place a download is named", () => {
   });
 
   it("the gateway's code names only the hosts runtime.gateway, runtime.tools and runtime.pages list, and each listed host is named", () => {
-    const code = [...files("apps/gateway/src"), ...files("apps/gateway/lib")]
+    const code = files("apps/gateway/src")
       .filter((f) => /\.(m?js|ts)$/.test(f))
       .map(read)
       // A line that is only a comment cites a page; it calls nothing.
@@ -351,12 +351,12 @@ describe("images/sources.json is the one place a download is named", () => {
           .filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l))
           .join("\n"),
       );
-    // An alert's address comes from a browser, and push.js holds it to this list (`.name`: any host under it).
+    // An alert's address comes from a browser, and push/device.ts holds it to this list (`.name`: any host under it).
     const push = /const PUSH_HOSTS = (\[[^\]]+\]);/.exec(
-      read("apps/gateway/src/push.js"),
+      read("apps/gateway/src/push/device.ts"),
     )!;
-    const pushHosts = (JSON.parse(push[1]!) as string[]).map((h) =>
-      h.replace(/^\./, "*."),
+    const pushHosts = [...push[1]!.matchAll(/"([^"]+)"/g)].map(([, h]) =>
+      h!.replace(/^\./, "*."),
     );
     const called = [
       ...new Set([...code.flatMap(literalHosts), ...pushHosts]),

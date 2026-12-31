@@ -14,7 +14,7 @@ import { Button } from '@clankerlabs/common/ui';
 import { cn } from '@clankerlabs/common/ui';
 import { CHAT } from '@/copy.ts';
 import { useApp } from './AppContext.tsx';
-import type { ReadSnapshot } from '@/read.machine.ts';
+import type { ReadSnapshot } from '@/read-lifecycle.ts';
 import { messageOf, useNarrow } from './hooks.ts';
 import { StatePanel } from '@clankerlabs/common/ui';
 

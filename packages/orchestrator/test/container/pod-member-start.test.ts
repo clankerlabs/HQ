@@ -18,7 +18,7 @@ import {
 
 /**
  * Starting an on-demand member (`select` of a member the pod does not run yet) is a machine
- * (pod-member-start.machine.ts): the record says `starting` from the write that starts it until
+ * (pod-member-start-lifecycle.ts): the record says `starting` from the write that starts it until
  * the member is verified (promoted) or reverted. A run that dies in between leaves the intent in
  * the record, and the next verb finishes it before its own work. The host here is stateful: the
  * record moves as the scripts would move it, and a record edit under the pod's flock is RUN (bash

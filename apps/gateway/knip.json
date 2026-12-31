@@ -1,25 +1,13 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": [
-    "bin/*.mjs",
-    "scripts/*.mjs",
-    "src/app/entry.js",
-    "src/app/assets-worker.js",
-    "src/broker.js",
-    "test/**/*.test.mjs",
-    "src/index.js"
+    "scripts/*.{ts,mjs}",
+    "src/index.ts",
+    "src/server/cli.ts",
+    "src/app/{entry,assets-worker}.ts",
+    "test/**/*.test.mjs"
   ],
-  "ignoreDependencies": [
-    "apps"
-  ],
-  "ignoreBinaries": [
-    "script",
-    "openssl"
-  ],
-  "ignoreUnresolved": [
-    "\\./_worker\\.js"
-  ],
-  "ignore": [
-    "lib/machine-kit.mjs"
-  ]
+  "project": ["{src,scripts,test}/**/*.{ts,mjs}"],
+  "ignoreDependencies": ["apps", "workerd"],
+  "ignoreBinaries": ["script", "openssl"]
 }

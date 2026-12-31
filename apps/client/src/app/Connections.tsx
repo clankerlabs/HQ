@@ -16,11 +16,11 @@ import { CHAT, CONNECT } from '@/copy.ts';
 import { youPath } from '@/places.ts';
 import { ApiError } from '@/api.ts';
 import { type AgentsNeed, type Card, type Notice as Returned, type Row, agentsNeedOf, cardStatus, cardsOf, chainClear, chainNext, chainStart, coversOf, failureOf, noticeAgreed, noticeOf, refusalOf, rowsOf, startPath } from '@/connect.ts';
-import { connectionCard, readEvent } from '@/connection-card.machine.ts';
+import { connectionCard, readEvent } from '@/connection-card-lifecycle.ts';
 import { AgentsMay } from './AgentsMay.tsx';
 import { useApp } from './AppContext.tsx';
 import { Connectors, Unshown } from './Connectors.tsx';
-import { useMachineMap } from './useMachine.ts';
+import { useLifecycleMap } from './useLifecycle.ts';
 import { useRead } from './useRead.ts';
 import { Section } from './Screen.tsx';
 
@@ -179,8 +179,8 @@ export function Connections() {
   const [confirm, setConfirm] = useState<Confirm | null>(null); // being disconnected
   const [unread, setUnread] = useState(false); // the last read failed
   const [tick, setTick] = useState(0);
-  // One machine per service's card: what the server says and what the person does.
-  const [stateOf, send] = useMachineMap(connectionCard);
+  // One lifecycle per service's card: what the server says and what the person does.
+  const [stateOf, send] = useLifecycleMap(connectionCard);
   // A delete in flight: what is read meanwhile is not the answer to it.
   const deleting = useRef(false);
   const afterDisconnect = useRef<{ name: string; text: string } | null>(null); // said once a read confirms it
@@ -207,7 +207,7 @@ export function Connections() {
     globalThis.history.replaceState(globalThis.history.state, '', globalThis.location.pathname);
   }, [search]);
 
-  // Every read is the truth for every card: it moves each card's machine.
+  // Every read is the truth for every card: it moves each card's lifecycle.
   useEffect(() => {
     if (!api) return undefined;
     let cancelled = false;

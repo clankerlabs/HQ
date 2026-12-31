@@ -516,7 +516,7 @@ describe("fleet/read.ts", () => {
     };
     const gateway = {
       host: `gateway.${host.dns.zones[0]}`,
-      imageTag: "v4.2.1",
+      imageTag: "v4.2.2",
       defaultManagers: ["alice"],
     };
     const tools = { host: `tools.${host.dns.zones[0]}` };

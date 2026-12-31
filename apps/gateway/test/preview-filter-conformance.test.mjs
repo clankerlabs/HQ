@@ -13,7 +13,15 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { official } from "./mcp-spec.mjs";
 
-const FILTER = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "images", "lib", "preview-filter.js");
+const FILTER = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "..",
+  "..",
+  "images",
+  "lib",
+  "preview-filter.js",
+);
 const { ALLOWED, DENIED, MAX_DOWN } = createRequire(import.meta.url)(FILTER);
 
 // A stand-in for the browser server: answers initialize in the revision it is asked for, lists every
@@ -44,7 +52,9 @@ for (const revision of ["2025-11-25", "2025-06-18"]) {
     const dir = mkdtempSync(path.join(tmpdir(), "cb-filter-"));
     const server = path.join(dir, "server.js");
     writeFileSync(server, SERVER);
-    const child = spawn(process.execPath, [FILTER, server], { stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [FILTER, server], {
+      stdio: ["pipe", "pipe", "pipe"],
+    });
     let stderr = "";
     child.stderr.on("data", (d) => (stderr += d));
     const lines = [];
@@ -58,40 +68,89 @@ for (const revision of ["2025-11-25", "2025-06-18"]) {
     const request = (id, method, params) =>
       new Promise((resolve) => {
         waiting.set(id, resolve);
-        child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+        child.stdin.write(
+          JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n",
+        );
       });
     try {
-      const init = await request(1, "initialize", { protocolVersion: revision, capabilities: {}, clientInfo: { name: "conformance", version: "0" } });
+      const init = await request(1, "initialize", {
+        protocolVersion: revision,
+        capabilities: {},
+        clientInfo: { name: "conformance", version: "0" },
+      });
       assert.equal(init.result.protocolVersion, revision);
       const listed = (await request(2, "tools/list", {})).result.tools;
-      assert.deepEqual(listed.map((t) => t.name).sort(), [...ALLOWED].sort(), "the denied tools are not listed");
+      assert.deepEqual(
+        listed.map((t) => t.name).sort(),
+        [...ALLOWED].sort(),
+        "the denied tools are not listed",
+      );
 
       // A tool that is allowed runs; one that is denied, and one that does not exist, are the same answer:
       // an unknown tool, a protocol error with the code the specification names.
-      assert.equal((await request(3, "tools/call", { name: "browser_snapshot", arguments: {} })).result.content[0].text, "ran");
-      for (const [id, name] of [[4, "browser_run_code_unsafe"], [5, "browser_teleport"]]) {
-        const refused = await request(id, "tools/call", { name, arguments: {} });
-        assert.deepEqual(refused.error, { code: -32602, message: `Unknown tool: ${name}` });
+      assert.equal(
+        (
+          await request(3, "tools/call", {
+            name: "browser_snapshot",
+            arguments: {},
+          })
+        ).result.content[0].text,
+        "ran",
+      );
+      for (const [id, name] of [
+        [4, "browser_run_code_unsafe"],
+        [5, "browser_teleport"],
+      ]) {
+        const refused = await request(id, "tools/call", {
+          name,
+          arguments: {},
+        });
+        assert.deepEqual(refused.error, {
+          code: -32602,
+          message: `Unknown tool: ${name}`,
+        });
       }
       // A reply over the cap: its request is answered with an error, and the next request still works.
-      const big = await request(6, "tools/call", { name: "browser_snapshot", arguments: { big: true } });
+      const big = await request(6, "tools/call", {
+        name: "browser_snapshot",
+        arguments: { big: true },
+      });
       assert.equal(big.error.code, -32603);
       assert.equal((await request(7, "ping", {})).result !== undefined, true);
 
       // A line that cannot be read, and requests whose id is not one: an error with no id from
       // `2025-11-25` on, and no answer before it; never `id: null`.
       const before = lines.length;
-      for (const raw of ["{not json", "7", '{"jsonrpc":"2.0","id":null,"method":"ping"}', '{"jsonrpc":"2.0","id":1.5,"method":"ping"}']) child.stdin.write(raw + "\n");
+      for (const raw of [
+        "{not json",
+        "7",
+        '{"jsonrpc":"2.0","id":null,"method":"ping"}',
+        '{"jsonrpc":"2.0","id":1.5,"method":"ping"}',
+      ])
+        child.stdin.write(raw + "\n");
       await request(8, "ping", {});
       const unanswered = lines.slice(before).filter((l) => !("id" in l));
-      assert.equal(unanswered.length, revision === "2025-11-25" ? 4 : 0, JSON.stringify(unanswered));
-      if (revision !== "2025-11-25") assert.match(stderr, /not answered, the request's id could not be read/);
+      assert.equal(
+        unanswered.length,
+        revision === "2025-11-25" ? 4 : 0,
+        JSON.stringify(unanswered),
+      );
+      if (revision !== "2025-11-25")
+        assert.match(
+          stderr,
+          /not answered, the request's id could not be read/,
+        );
     } finally {
       child.stdin.end();
       await exited;
       rmSync(dir, { recursive: true, force: true });
     }
-    for (const msg of lines) assert.equal(spec.line(msg), null, `${revision}: ${JSON.stringify(msg).slice(0, 300)}`);
+    for (const msg of lines)
+      assert.equal(
+        spec.line(msg),
+        null,
+        `${revision}: ${JSON.stringify(msg).slice(0, 300)}`,
+      );
     assert.ok(lines.every((l) => l.id !== null));
     assert.ok(lines.length >= 8, `${lines.length} lines checked`);
     const result = lines.find((l) => l.id === 2).result;

@@ -786,7 +786,7 @@ for _ in $(seq 1 30); do
 done`;
   return `
 # ── gateway: the coordination server and its sign-in (${host}) ───────────────
-# A ROLLOUT, not a rewrite (the \`gateway_rollout\` machine, host/gateway-rollout.machine.ts):
+# A ROLLOUT, not a rewrite (the \`gateway_rollout\` machine, host/gateway-rollout-lifecycle.ts):
 # the new files are STAGED beside the live ones, the image is pulled, and only then do
 # they replace the live ones. The previous release's files are kept until the new one answers,
 # so a release that never does is replaced by the one that did.

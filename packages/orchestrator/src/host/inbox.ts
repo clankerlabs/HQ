@@ -36,7 +36,7 @@ import {
   type HostEngineDeps,
 } from "./engine.js";
 import { githubAppSecretNames } from "./github-app-purposes.js";
-import { inboxKey } from "./inbox.machine.js";
+import { inboxKey } from "./inbox-lifecycle.js";
 import { phase } from "./phase.js";
 
 /** The stored name of the one-time key. */
@@ -228,7 +228,7 @@ export async function openInbox(
   deps: Deps,
   scope: InboxScope,
 ): Promise<{ publicKey: string; fingerprint: string }> {
-  // The key's life is the machine's (`inbox.machine.ts`): a link replaces any earlier key.
+  // The key's life is the lifecycle's (`inbox-lifecycle.ts`): a link replaces any earlier key.
   phase(inboxKey).fire("make_key");
   const seed = freshSeed();
   sharedMasker.add([seed]);
@@ -421,7 +421,7 @@ export async function readSealed(
     throw new ActionNeededError(
       `secrets inbox ${verb}: the sealed text is empty`,
     );
-  // The key's life is the machine's (`inbox.machine.ts`).
+  // The key's life is the lifecycle's (`inbox-lifecycle.ts`).
   const key = phase(inboxKey);
   const { provider, seed, binding: bindingText } = await readSeed(spec, deps);
   if (seed === undefined) {

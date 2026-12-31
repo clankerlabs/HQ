@@ -22,8 +22,8 @@
 // Plain TypeScript (chat-store.test.ts).
 
 import type { ActorInfo, Attachment, Board, BoardEvent, BoardThread, ChannelInfo, Labels, Message, WorkspaceAgent } from './api.ts';
-import { moveOf, type OutboxEvent, type OutboxState } from './outbox.machine.ts';
-import { askCardState, runCardState, type AskCardState, type RunCardObservation, type RunCardState } from './run-card.machine.ts';
+import { moveOf, type OutboxEvent, type OutboxState } from './outbox-lifecycle.ts';
+import { askCardState, runCardState, type AskCardState, type RunCardObservation, type RunCardState } from './run-card-lifecycle.ts';
 
 export type { Attachment, BoardEvent, BoardThread, Message };
 export type { RunCardState };
@@ -79,7 +79,7 @@ interface Summary {
   last: string | null;
 }
 
-/** A post of mine on its way (src/outbox.machine.ts). */
+/** A post of mine on its way (src/outbox-lifecycle.ts). */
 export interface PendingPost {
   key: string;
   channel: string;
@@ -227,7 +227,7 @@ const RUN_QUIET_MS = 30 * 60 * 1000;
 const ownerOf = (id: Id): string => String(id || '').split(/[./]/)[0] ?? '';
 const isAgent = (id: Id): boolean => /[./]/.test(String(id || ''));
 
-/** An agent's label as the board's profile name (the gateway's own rule, src/boards.js `profileOf`). */
+/** An agent's label as the board's profile name (the gateway's own rule, src/board/routes.ts `profileOf`). */
 function profileOf(label: string): string {
   let name = String(label).replace(/[^A-Za-z0-9-]/g, '-');
   if (!/^[A-Za-z]/.test(name)) name = `a${name}`;
@@ -293,7 +293,7 @@ function boardState(): Omit<ChatState, 'me' | 'boards' | 'board' | 'agents'> {
     lists: {}, // channel -> {ids: [root ids], older (the next page's cursor or null), loaded}
     replies: {}, // root id -> {ids: [reply ids, oldest first], loaded, more (older ones unread), walked (they were read)}
     stale: {}, // root id -> true: a thread whose summary must be read again
-    // Posts of mine not yet on the board, each a machine (src/outbox.machine.ts):
+    // Posts of mine not yet on the board, each a lifecycle (src/outbox-lifecycle.ts):
     // {key (the post's id on the board, made at press-send and kept by every retry), channel, re,
     //  text, attachments, createdAt, state: sending|unknown|failed, failed (why, when failed), tries}
     pending: [],
@@ -389,7 +389,7 @@ function dropLanded(state: ChatState, m: Message): ChatState {
   return Object.assign({}, state, { pending: state.pending.filter((_, j) => j !== i) });
 }
 
-// One pending post moved by an event of its machine, or the state unchanged when the machine refuses
+// One pending post moved by an event of its lifecycle, or the state unchanged when the lifecycle refuses
 // the pair (a second tap, a late event for a post that is gone).
 function moved(state: ChatState, key: string, event: OutboxEvent, change: Partial<PendingPost> = {}): ChatState {
   const i = state.pending.findIndex((p) => p.key === key);
@@ -745,7 +745,7 @@ const harnessName = (harness: Id): string | null => HARNESS_NAMES[String(harness
 
 /**
  * What a post that came in from outside is signed with: a hook writes as the profile `hook-<name>` of whoever made
- * it (apps/gateway/src/hooks.js), and nothing runs on anybody's computer. `ada/hook-release-checks` -> 'Release checks'.
+ * it (apps/gateway/src/workspace/hooks.ts), and nothing runs on anybody's computer. `ada/hook-release-checks` -> 'Release checks'.
  */
 function hookNameOf(id: Id): string | null {
   const name = /^hook-(.+)$/.exec(handleOf(id).split('/')[1] ?? '')?.[1]?.replaceAll('-', ' ');
@@ -754,7 +754,7 @@ function hookNameOf(id: Id): string | null {
 
 /**
  * What someone is called on screen. A person is their login; an agent is the
- * name in its description (apps/gateway/src/card.js: its `name` field), else
+ * name in its description (apps/gateway/src/workspace/card.ts: its `name` field), else
  * the coding agent it says it is (a pod can answer with several, each its own agent), else
  * its label. The id itself stays the identity -- in @mentions -- and never changes.
  */
@@ -902,7 +902,7 @@ function firstLink(text: unknown): string | null {
   return m ? m[0] : null;
 }
 
-// What the run's own card observes (src/run-card.machine.ts folds it into a state). Two cards read
+// What the run's own card observes (src/run-card-lifecycle.ts folds it into a state). Two cards read
 // each other -- a run's questions are expired when the run is not working, a run is waiting on me
 // when a question is -- so what a question needs of its run is only this, never its questions' cards.
 /** What a run card observes of its thread, with the pieces it was read from. */
@@ -940,7 +940,7 @@ function runObs(state: ChatState, m: Message, now: number): RunObs {
 
 /**
  * A question as its card reads it: what it asks, where it stands (`card`: pending, answering,
- * answered, expired or foreign: src/run-card.machine.ts), and whether I am the one who may answer.
+ * answered, expired or foreign: src/run-card-lifecycle.ts), and whether I am the one who may answer.
  * Only the agent's owner in person answers: `mine` is "this is an agent of MY pod".
  */
 function askOf(state: ChatState, m: Message, now: number = Date.now()): AskView {
@@ -977,7 +977,7 @@ function askOf(state: ChatState, m: Message, now: number = Date.now()): AskView 
 
 /**
  * A run as its card reads it: where it stands (`state`: running, stopping, stale, done, failed,
- * canceled, interrupted or truncated: src/run-card.machine.ts; `label` is what the board says), the
+ * canceled, interrupted or truncated: src/run-card-lifecycle.ts; `label` is what the board says), the
  * answer so far (its own text and the parts a long answer continues in), and what it asked.
  */
 const askedOf = (state: ChatState, m: Message): Message | null => {

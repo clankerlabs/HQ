@@ -220,7 +220,7 @@ test('sending: shown at once, replaced by the message whichever of the answer an
   assert.deepEqual(s.pending, []);
 });
 
-// ---- the outbox: a pending send is a machine with a stable key ----------------------
+// ---- the outbox: a pending send is a lifecycle with a stable key ----------------------
 
 const withKey = (id: string | number, by: string, over: Partial<Message> = {}) => msg(id, by, Object.assign({ id: `app-${id}` }, over));
 function sending(key = 'app-1', over: Partial<Extract<Action, { type: 'sending' }>> = {}): ChatState {

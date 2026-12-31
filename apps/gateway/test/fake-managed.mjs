@@ -1,23 +1,41 @@
-// What the fake integration (fake-integration.mjs) answers to whoever MANAGES its apps (src/integrations-manage.js):
+// What the fake integration (fake-integration.mjs) answers to whoever MANAGES its apps (src/integrations):
 // who may use an app, groups, schedules, webhooks, code, the calls made, a server added by its address. The shapes are
 // those of the real server this was tried against; every refusal carries SERVICE_TEXT, which no answer may repeat.
 
 const SERVICE_TEXT = "SECRET-SERVICE-TEXT";
-const refused = (status, tag, more = {}) => [status, { _tag: tag, error: { code: tag, message: SERVICE_TEXT }, ...more }];
+const refused = (status, tag, more = {}) => [
+  status,
+  { _tag: tag, error: { code: tag, message: SERVICE_TEXT }, ...more },
+];
 const FIRST = 'export default { tools: ["hello"] };\n';
 
 export function managedState() {
   return {
     /** app id -> {audience, revision} */
     access: new Map(),
-    groups: [{ id: "grp_1", name: "Design", memberIds: ["usr_ada"], revision: "g1" }],
+    groups: [
+      { id: "grp_1", name: "Design", memberIds: ["usr_ada"], revision: "g1" },
+    ],
     people: [
       { id: "usr_ada", name: "Ada", email: "ada@people.test" },
       { id: "usr_first", name: "First", email: "admin@tools.test" },
     ],
     schedules: [
-      { name: "syncEveryHour", scope: "app", timing: { kind: "interval", milliseconds: 3_600_000 }, settings: null },
-      { name: "dailyDigest", scope: "user", timing: { kind: "cron", calendar: { expression: "30 9 * * *", timezone: "America/Sao_Paulo" } }, settings: null },
+      {
+        name: "syncEveryHour",
+        scope: "app",
+        timing: { kind: "interval", milliseconds: 3_600_000 },
+        settings: null,
+      },
+      {
+        name: "dailyDigest",
+        scope: "user",
+        timing: {
+          kind: "cron",
+          calendar: { expression: "30 9 * * *", timezone: "America/Sao_Paulo" },
+        },
+        settings: null,
+      },
     ],
     scheduled: [],
     /** An app cannot say what it declares before its account is there. */
@@ -34,48 +52,158 @@ export function managedState() {
     versions: [{ id: "dep_1", createdAt: "2026-12-01T10:00:00.000Z" }],
     live: "dep_1",
     calls: [
-      { id: "call_2", startedAt: "2026-12-02T10:00:00.000Z", app: { name: "Mail" }, tool: "send", kind: "mutation", member: { name: "Ada" }, source: { kind: "mcp" }, status: "failed", errorType: "Timeout", durationMs: 120 },
-      { id: "call_1", startedAt: "2026-12-02T09:00:00.000Z", app: { name: "Mail" }, tool: "list", kind: "query", member: { name: "Ada" }, source: { kind: "mcp" }, status: "succeeded", errorType: null, durationMs: 20 },
+      {
+        id: "call_2",
+        startedAt: "2026-12-02T10:00:00.000Z",
+        app: { name: "Mail" },
+        tool: "send",
+        kind: "mutation",
+        member: { name: "Ada" },
+        source: { kind: "mcp" },
+        status: "failed",
+        errorType: "Timeout",
+        durationMs: 120,
+      },
+      {
+        id: "call_1",
+        startedAt: "2026-12-02T09:00:00.000Z",
+        app: { name: "Mail" },
+        tool: "list",
+        kind: "query",
+        member: { name: "Ada" },
+        source: { kind: "mcp" },
+        status: "succeeded",
+        errorType: null,
+        durationMs: 20,
+      },
     ],
   };
 }
 
-/** What the release checks declare (lib/release-check/index.ts), as the server reads it from the code once it is built. */
+/** What the release checks declare (src/release-check/index.ts), as the server reads it from the code once it is built. */
 const RELEASE_ACCOUNTS = {
-  github: { name: "GitHub", auth: { oauth: { type: "oauth2", authorizationUrl: "https://github.com/login/oauth/authorize", tokenUrl: "https://github.com/login/oauth/access_token", scopes: ["repo"] } } },
-  hq: { name: "HQ", auth: { key: { type: "secrets", label: "Key", plain: ["address"], fields: { type: "object", properties: { address: { type: "string" }, key: { type: "string" } }, required: ["address", "key"] } } } },
+  github: {
+    name: "GitHub",
+    auth: {
+      oauth: {
+        type: "oauth2",
+        authorizationUrl: "https://github.com/login/oauth/authorize",
+        tokenUrl: "https://github.com/login/oauth/access_token",
+        scopes: ["repo"],
+      },
+    },
+  },
+  hq: {
+    name: "HQ",
+    auth: {
+      key: {
+        type: "secrets",
+        label: "Key",
+        plain: ["address"],
+        fields: {
+          type: "object",
+          properties: { address: { type: "string" }, key: { type: "string" } },
+          required: ["address", "key"],
+        },
+      },
+    },
+  },
 };
 const madeApp = (a) => ({
   id: a.id,
   name: a.name,
   activeVersion: a.deployed ? "dpl_1" : null,
   copiedFrom: null,
-  requirements: { accounts: a.deployed ? Object.fromEntries(Object.entries(RELEASE_ACCOUNTS).map(([k, definition]) => [k, { scope: "app", provider: `prv_${k}`, definition, cardinality: "one" }])) : {} },
+  requirements: {
+    accounts: a.deployed
+      ? Object.fromEntries(
+          Object.entries(RELEASE_ACCOUNTS).map(([k, definition]) => [
+            k,
+            {
+              scope: "app",
+              provider: `prv_${k}`,
+              definition,
+              cardinality: "one",
+            },
+          ]),
+        )
+      : {},
+  },
 });
 
 /** The apps made from files, for the inventory: them, and the accounts linked to them. */
 export const madeOf = (m) => ({
   apps: m.made.map(madeApp),
-  accounts: m.made.flatMap((a) => Object.keys(a.accounts).map((k) => ({ id: `acc_${a.id}_${k}`, provider: `prv_${k}`, label: k === "github" ? "ada" : "HQ" }))),
-  appLinks: m.made.flatMap((a) => Object.keys(a.accounts).map((k) => ({ app: a.id, requirement: k, account: `acc_${a.id}_${k}`, provider: `prv_${k}`, label: k === "github" ? "ada" : "HQ" }))),
+  accounts: m.made.flatMap((a) =>
+    Object.keys(a.accounts).map((k) => ({
+      id: `acc_${a.id}_${k}`,
+      provider: `prv_${k}`,
+      label: k === "github" ? "ada" : "HQ",
+    })),
+  ),
+  appLinks: m.made.flatMap((a) =>
+    Object.keys(a.accounts).map((k) => ({
+      app: a.id,
+      requirement: k,
+      account: `acc_${a.id}_${k}`,
+      provider: `prv_${k}`,
+      label: k === "github" ? "ada" : "HQ",
+    })),
+  ),
 });
 
 /** What is asked of an app made from files, or of a connection of one (`con_<app>_<requirement>`); null for anything else. */
 function madeApi(m, { method, path, body, manager, base }) {
   if (method === "POST" && path === "/apps") {
     if (!manager) return refused(403, "Forbidden");
-    m.made.push({ id: `app_made_${m.made.length + 1}`, name: body.name, files: body.files, deployed: false, accounts: {}, schedule: { name: "makeTasksForReleases", scope: "app", timing: { kind: "cron", calendar: { expression: "12 5 * * *", timezone: "UTC" } }, settings: null }, ran: 0 });
+    m.made.push({
+      id: `app_made_${m.made.length + 1}`,
+      name: body.name,
+      files: body.files,
+      deployed: false,
+      accounts: {},
+      schedule: {
+        name: "makeTasksForReleases",
+        scope: "app",
+        timing: {
+          kind: "cron",
+          calendar: { expression: "12 5 * * *", timezone: "UTC" },
+        },
+        settings: null,
+      },
+      ran: 0,
+    });
     return [200, madeApp(m.made.at(-1))];
   }
-  const c = /^\/connections\/con_(app_made_\d+)_(github|hq)(\/submit|\/oauth\/start)?$/.exec(path);
+  const c =
+    /^\/connections\/con_(app_made_\d+)_(github|hq)(\/submit|\/oauth\/start)?$/.exec(
+      path,
+    );
   const at = c ?? /^\/apps\/(app_made_\d+)(\/.*)?$/.exec(path);
   if (!at) return null;
   const app = m.made.find((a) => a.id === at[1]);
   if (!app) return refused(404, "AppNotFound");
-  const connection = (k) => ({ id: `con_${app.id}_${k}`, target: { name: app.name, app: app.id, requirement: k }, provider: { id: `prv_${k}`, definition: RELEASE_ACCOUNTS[k] }, redirectUri: `${base}/back`, url: `${base}/finish/con_${app.id}_${k}`, state: app.accounts[k] ? { status: "completed", account: { label: "ada" } } : { status: "pending" } });
+  const connection = (k) => ({
+    id: `con_${app.id}_${k}`,
+    target: { name: app.name, app: app.id, requirement: k },
+    provider: { id: `prv_${k}`, definition: RELEASE_ACCOUNTS[k] },
+    redirectUri: `${base}/back`,
+    url: `${base}/finish/con_${app.id}_${k}`,
+    state: app.accounts[k]
+      ? { status: "completed", account: { label: "ada" } }
+      : { status: "pending" },
+  });
   if (c) {
     if (c[3] === "/submit") app.accounts[c[2]] = body.fields;
-    return c[3] === "/oauth/start" ? [200, { status: "redirect", authorizationUrl: `${base}/finish/con_${app.id}_${c[2]}` }] : [200, connection(c[2])];
+    return c[3] === "/oauth/start"
+      ? [
+          200,
+          {
+            status: "redirect",
+            authorizationUrl: `${base}/finish/con_${app.id}_${c[2]}`,
+          },
+        ]
+      : [200, connection(c[2])];
   }
   const rest = at[2] ?? "";
   if (method === "GET" && rest === "") return [200, madeApp(app)];
@@ -90,12 +218,32 @@ function madeApi(m, { method, path, body, manager, base }) {
   const connecting = /^\/accounts\/app\/(github|hq)\/connections$/.exec(rest);
   if (connecting) return [200, connection(connecting[1])];
   if (rest.startsWith("/webhook")) return [200, []];
-  if (/^\/(schedules|workflow)/.test(rest) && !(app.accounts.github && app.accounts.hq)) return refused(409, "AccountRequired");
+  if (
+    /^\/(schedules|workflow)/.test(rest) &&
+    !(app.accounts.github && app.accounts.hq)
+  )
+    return refused(409, "AccountRequired");
   if (rest === "/schedules/definitions") return [200, [app.schedule]];
-  if (rest === "/workflows") return [200, [{ name: "Release checks", description: "Looks for new releases.", inputSchema: { type: "object", properties: {} } }]];
+  if (rest === "/workflows")
+    return [
+      200,
+      [
+        {
+          name: "Release checks",
+          description: "Looks for new releases.",
+          inputSchema: { type: "object", properties: {} },
+        },
+      ],
+    ];
   if (rest.startsWith("/schedules/makeTasksForReleases")) {
-    if (method === "PATCH" && body.scope === "app") app.schedule.settings = { id: `sch_${app.id}`, enabled: body.enabled, nextAt: new Date(Date.now() + 15 * 3_600_000).toISOString() };
-    else if (!app.schedule.settings?.enabled) return refused(404, "ScheduleNotFound");
+    if (method === "PATCH" && body.scope === "app")
+      app.schedule.settings = {
+        id: `sch_${app.id}`,
+        enabled: body.enabled,
+        nextAt: new Date(Date.now() + 15 * 3_600_000).toISOString(),
+      };
+    else if (!app.schedule.settings?.enabled)
+      return refused(404, "ScheduleNotFound");
     else app.ran += 1;
     return [200, {}];
   }
@@ -103,19 +251,34 @@ function madeApi(m, { method, path, body, manager, base }) {
 }
 
 /** Answers `[status, body]` for a call under the organization, or null when it is not one of managing. */
-export function managedApi(m, { method, path, query, body, manager, add, base }) {
+export function managedApi(
+  m,
+  { method, path, query, body, manager, add, base },
+) {
   const made = madeApi(m, { method, path, body, manager, base });
   if (made) return made;
   const at = (verb, re) => (method === verb ? re.exec(path) : null);
   if (at("POST", /^\/apps\/import$/)) {
     const { name, url } = body.source;
-    if (url.includes("token-only")) return refused(422, "CatalogImportFailed", { detection: { _tag: "CredentialsRequired" } });
-    return url.includes("nothing-there") ? refused(422, "CatalogImportFailed", { detection: { _tag: "NotFound" } }) : [200, add(name)];
+    if (url.includes("token-only"))
+      return refused(422, "CatalogImportFailed", {
+        detection: { _tag: "CredentialsRequired" },
+      });
+    return url.includes("nothing-there")
+      ? refused(422, "CatalogImportFailed", { detection: { _tag: "NotFound" } })
+      : [200, add(name)];
   }
 
-  if (at("GET", /^\/groups$/)) return manager ? [200, { groups: m.groups, members: m.people }] : refused(403, "Forbidden");
+  if (at("GET", /^\/groups$/))
+    return manager
+      ? [200, { groups: m.groups, members: m.people }]
+      : refused(403, "Forbidden");
   if (at("POST", /^\/groups$/)) {
-    m.groups.push({ id: `grp_${m.groups.length + 1}`, revision: "g1", ...body });
+    m.groups.push({
+      id: `grp_${m.groups.length + 1}`,
+      revision: "g1",
+      ...body,
+    });
     return [200, m.groups.at(-1)];
   }
   const g = /^\/groups\/([^/]+)$/.exec(path);
@@ -123,16 +286,32 @@ export function managedApi(m, { method, path, query, body, manager, add, base })
     const group = m.groups.find((x) => x.id === g[1]);
     if (!group) return refused(404, "NotFound");
     if (method === "GET") return [200, group];
-    if (body.revision !== group.revision) return refused(409, "RevisionConflict");
+    if (body.revision !== group.revision)
+      return refused(409, "RevisionConflict");
     if (method === "DELETE") m.groups = m.groups.filter((x) => x !== group);
-    else Object.assign(group, { name: body.name, memberIds: body.memberIds, revision: `${group.revision}+` });
+    else
+      Object.assign(group, {
+        name: body.name,
+        memberIds: body.memberIds,
+        revision: `${group.revision}+`,
+      });
     return [200, group];
   }
 
   if (at("GET", /^\/scheduled-runs$/)) return [200, m.scheduled];
   if (at("GET", /^\/tool-calls$/)) {
-    const items = m.calls.filter((c) => !query.get("status") || c.status === query.get("status"));
-    return [200, query.get("cursor") ? { items: items.slice(1), next: null } : { items: items.slice(0, 1), next: items.length > 1 ? "next_1" : null }];
+    const items = m.calls.filter(
+      (c) => !query.get("status") || c.status === query.get("status"),
+    );
+    return [
+      200,
+      query.get("cursor")
+        ? { items: items.slice(1), next: null }
+        : {
+            items: items.slice(0, 1),
+            next: items.length > 1 ? "next_1" : null,
+          },
+    ];
   }
 
   const app = /^\/apps\/([^/]+)(\/.+)$/.exec(path);
@@ -140,35 +319,91 @@ export function managedApi(m, { method, path, query, body, manager, add, base })
   const [, id, rest] = app;
   const on = (verb, re) => (method === verb ? re.exec(rest) : null);
   if (rest === "/access") {
-    const now = m.access.get(id) ?? { audience: { kind: "private" }, revision: "a1" };
+    const now = m.access.get(id) ?? {
+      audience: { kind: "private" },
+      revision: "a1",
+    };
     if (method === "PATCH") {
       if (!manager) return refused(403, "Forbidden");
-      if (body.revision !== now.revision) return refused(409, "RevisionConflict");
-      m.access.set(id, { audience: body.audience, revision: `${now.revision}+` });
+      if (body.revision !== now.revision)
+        return refused(409, "RevisionConflict");
+      m.access.set(id, {
+        audience: body.audience,
+        revision: `${now.revision}+`,
+      });
     }
     return [200, { ...(m.access.get(id) ?? now), canManage: manager }];
   }
-  if (on("GET", /^\/schedules\/definitions$/)) return m.undeclared ? refused(409, "AccountRequired") : [200, m.schedules];
+  if (on("GET", /^\/schedules\/definitions$/))
+    return m.undeclared ? refused(409, "AccountRequired") : [200, m.schedules];
   let x = on("PATCH", /^\/schedules\/([^/]+)$/);
   if (x) {
     // The same name is asked for apart, as the app's own or as the person's: the wrong one is not there.
-    const s = m.schedules.find((d) => d.name === x[1] && d.scope === (body.scope ?? "user"));
+    const s = m.schedules.find(
+      (d) => d.name === x[1] && d.scope === (body.scope ?? "user"),
+    );
     if (!s) return refused(404, "NotFound");
-    s.settings = { ...s.settings, id: `sch_${s.name}`, enabled: body.enabled, nextAt: "2026-12-03T09:30:00.000Z", ...(body.approvalMode ? { approvalMode: body.approvalMode } : {}) };
+    s.settings = {
+      ...s.settings,
+      id: `sch_${s.name}`,
+      enabled: body.enabled,
+      nextAt: "2026-12-03T09:30:00.000Z",
+      ...(body.approvalMode ? { approvalMode: body.approvalMode } : {}),
+    };
     return [200, s];
   }
   x = on("POST", /^\/schedules\/([^/]+)\/run$/);
   if (x) {
-    m.scheduled.unshift({ id: `srun_${m.scheduled.length + 1}`, scheduleId: `sch_${x[1]}`, status: "succeeded", finishedAt: "2026-12-02T12:00:00.000Z" });
+    m.scheduled.unshift({
+      id: `srun_${m.scheduled.length + 1}`,
+      scheduleId: `sch_${x[1]}`,
+      status: "succeeded",
+      finishedAt: "2026-12-02T12:00:00.000Z",
+    });
     return [200, {}];
   }
-  if (on("GET", /^\/webhook-definitions$/)) return m.undeclared ? refused(409, "AccountRequired") : [200, [{ name: "issueEvents", account: "account", configSchema: { type: "object", properties: { project: { type: "string" } }, required: ["project"] } }]];
-  if (on("GET", /^\/webhook-sources$/)) return [200, m.undeclared ? [] : [{ account: "acc_hooks", label: "Acme team", providerName: m.provider, config: m.config }]];
+  if (on("GET", /^\/webhook-definitions$/))
+    return m.undeclared
+      ? refused(409, "AccountRequired")
+      : [
+          200,
+          [
+            {
+              name: "issueEvents",
+              account: "account",
+              configSchema: {
+                type: "object",
+                properties: { project: { type: "string" } },
+                required: ["project"],
+              },
+            },
+          ],
+        ];
+  if (on("GET", /^\/webhook-sources$/))
+    return [
+      200,
+      m.undeclared
+        ? []
+        : [
+            {
+              account: "acc_hooks",
+              label: "Acme team",
+              providerName: m.provider,
+              config: m.config,
+            },
+          ],
+    ];
   if (on("GET", /^\/webhooks$/)) return [200, m.hooks];
   if (on("PUT", /^\/webhook-sources\/acc_hooks\/config$/)) {
     m.config = body.config;
     for (const h of m.hooks) if (h.status !== "stopped") h.status = "disabled";
-    m.hooks.push({ id: `whk_${m.hooks.length + 1}`, name: "issueEvents", sourceAccount: "acc_hooks", status: "setup-required", failure: null });
+    m.hooks.push({
+      id: `whk_${m.hooks.length + 1}`,
+      name: "issueEvents",
+      sourceAccount: "acc_hooks",
+      status: "setup-required",
+      failure: null,
+    });
     return [200, {}];
   }
   x = on("POST", /^\/webhooks\/([^/]+)\/reconcile$/);
@@ -179,25 +414,41 @@ export function managedApi(m, { method, path, query, body, manager, add, base })
     return [200, hook];
   }
 
-  const work = () => ({ revision: { commit: `c${m.commit}` }, canEdit: manager, files: m.files });
+  const work = () => ({
+    revision: { commit: `c${m.commit}` },
+    canEdit: manager,
+    files: m.files,
+  });
   if (on("GET", /^\/workspace$/)) return [200, work()];
   if (on("GET", /^\/deployments$/)) return [200, m.versions];
   if (on("POST", /^\/commits$/)) {
     if (!manager) return refused(403, "Forbidden");
-    if (body.expected !== `c${m.commit}`) return refused(409, "RevisionConflict");
+    if (body.expected !== `c${m.commit}`)
+      return refused(409, "RevisionConflict");
     m.commit += 1;
     m.files = body.files;
     return [200, work()];
   }
   if (on("POST", /^\/deploy$/)) {
-    if (m.files[0].content.includes("{{")) return [422, { _tag: "VersionBuildFailed", message: "index.ts:1:17: Expected identifier" }];
+    if (m.files[0].content.includes("{{"))
+      return [
+        422,
+        {
+          _tag: "VersionBuildFailed",
+          message: "index.ts:1:17: Expected identifier",
+        },
+      ];
     const n = m.versions.length + 1;
-    m.versions.unshift({ id: `dep_${n}`, createdAt: "2026-12-02T10:00:00.000Z" });
+    m.versions.unshift({
+      id: `dep_${n}`,
+      createdAt: "2026-12-02T10:00:00.000Z",
+    });
     m.live = `dep_${n}`;
     return [200, {}];
   }
   if (on("POST", /^\/activate$/)) {
-    if (body.expectedDeployment !== m.live) return refused(409, "RevisionConflict");
+    if (body.expectedDeployment !== m.live)
+      return refused(409, "RevisionConflict");
     m.live = body.deployment;
     return [200, {}];
   }

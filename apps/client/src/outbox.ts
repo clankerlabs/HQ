@@ -1,6 +1,6 @@
 // src/outbox.ts -- the posts of mine that are not yet on the board: sending them, settling the
 // ones whose answer was lost, and keeping the unsent ones for this tab
-// (the machine itself is src/outbox.machine.ts, the state is `pending` of src/chat-store.ts).
+// (the lifecycle itself is src/outbox-lifecycle.ts, the state is `pending` of src/chat-store.ts).
 //
 // A post has ONE key, made when the person presses send. It is the post's `id` on the board and
 // every retry sends it again: the board answers a repeated key with the message it already holds,
@@ -10,7 +10,7 @@
 
 import type { Api, Attachment, Labels, Message } from './api.ts';
 import type { Action, PendingPost } from './chat-store.ts';
-import { classify, type OutboxState } from './outbox.machine.ts';
+import { classify, type OutboxState } from './outbox-lifecycle.ts';
 
 const SEND_TIMEOUT_MS = 15000;
 // The most posts one board keeps for a tab: a person does not have more unsent than that.

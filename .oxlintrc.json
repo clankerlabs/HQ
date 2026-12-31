@@ -9,11 +9,11 @@
     "coverage/**",
     "vendor/**",
     "apps/client/**",
-    "apps/gateway/**",
     "packages/coordinator/**",
     "packages/orchestrator/deploy/**",
     "packages/orchestrator/mail/service.mjs",
     ".claude/**",
+    "apps/gateway/test/fixtures/**",
     "packages/*/test/fixtures/**",
     "tests/fixtures/**",
     ".local/**"

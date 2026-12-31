@@ -1,6 +1,6 @@
 // apps/client/e2e/release-checks.e2e.ts -- the release checks on a phone, against a real gateway and board: added and
 // connected like any connector, turned on like any schedule, and then the tasks a check makes, handed to an agent or declined.
-// The connectors are the fake of integration.ts; the check itself is the app's own code (gateway's lib/release-check),
+// The connectors are the fake of integration.ts; the check itself is the app's own code (gateway's src/release-check),
 // run here against a made-up GitHub and posting to the address the app was given.
 //
 //   pnpm run build && pnpm run test:e2e
@@ -20,7 +20,7 @@ import { auditPhone } from './phone-audit.ts';
 interface Check {
   check(options: { fetch: (url: string, init?: RequestInit) => Promise<Response>; token: string; hq: string; lookAt: number; leaveOut: string[]; now: number }): Promise<{ suggested: number }>;
 }
-const { check } = (await import(path.join(GATEWAY, 'lib', 'release-check', 'check.ts'))) as Check;
+const { check } = (await import(path.join(GATEWAY, 'src', 'release-check', 'check.ts'))) as Check;
 const { now, publicWorld } = (await import(path.join(GATEWAY, 'test', 'fake-releases.mjs'))) as { now: number; publicWorld: () => (url: string) => Response };
 
 const WAIT = 8000;

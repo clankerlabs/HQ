@@ -20,7 +20,10 @@ after(() => {
 const START = Date.parse("2030-01-01T00:00:00Z");
 async function clocked() {
   const time = { now: START };
-  const board = await serveBoard({ name: "watch", options: { now: () => time.now } });
+  const board = await serveBoard({
+    name: "watch",
+    options: { now: () => time.now },
+  });
   live.push(board);
   const alice = board.as("alice");
   const bob = board.as("bob");
@@ -50,7 +53,11 @@ test("only the head of a thread is offered; the next one once it is acked", asyn
   const reply = await bob.reply(root.id, { text: "two" });
   const other = await bob.post("dev/jobs", { text: "another thread" });
   const first = await pull();
-  assert.deepEqual(ids(first).sort(), [root.id, other.id].sort(), "one match per thread, in no thread's second place");
+  assert.deepEqual(
+    ids(first).sort(),
+    [root.id, other.id].sort(),
+    "one match per thread, in no thread's second place",
+  );
   assert.deepEqual(await pull(), [], "what is leased is not offered again");
   const head = first.find((m) => m.event.message.id === root.id);
   await alice.ack(head.id, { lease: head.lease });
@@ -90,7 +97,10 @@ test("an ack with a lease that is not the current one is refused", async () => {
   const [first] = await pull();
   time.now += 5 * 60_000 + 1;
   const [second] = await pull();
-  await assert.rejects(alice.ack(first.id, { lease: first.lease }), (error) => error.status === 409 && error.code === "stale_lease");
+  await assert.rejects(
+    alice.ack(first.id, { lease: first.lease }),
+    (error) => error.status === 409 && error.code === "stale_lease",
+  );
   await alice.ack(second.id, { lease: second.lease });
 });
 
@@ -106,11 +116,18 @@ test("a registration and its matches survive the object being built again", asyn
   await first.close();
   first.seam.close();
 
-  const second = await serveBoard({ seam: nodeSeam(file), name: "watch", owner: null });
+  const second = await serveBoard({
+    seam: nodeSeam(file),
+    name: "watch",
+    owner: null,
+  });
   await second.backend.resume();
   const matches = await second.as("alice").matches();
   assert.deepEqual(ids(matches), [before.id]);
-  assert.equal((await second.as("alice").watchers())[0].watch.jobs.tail, "dev/jobs");
+  assert.equal(
+    (await second.as("alice").watchers())[0].watch.jobs.tail,
+    "dev/jobs",
+  );
   second.seam.close = () => {};
   live.push(second);
 });
@@ -119,11 +136,20 @@ test("a sync key is one registrant's: another cannot register it", async () => {
   const board = await serveBoard({ name: "keys", owner: "alice" });
   live.push(board);
   await board.server.updateGrant("g1", { can: { "*": "all" } });
-  await board.as("alice").register({ watch: { jobs: { tail: "dev/jobs" } }, sync: [{ key: "tg", platform: "telegram" }] });
+  await board.as("alice").register({
+    watch: { jobs: { tail: "dev/jobs" } },
+    sync: [{ key: "tg", platform: "telegram" }],
+  });
   await assert.rejects(
-    board.as("bob").register({ watch: { jobs: { tail: "dev/jobs" } }, sync: [{ key: "tg", platform: "telegram" }] }),
+    board.as("bob").register({
+      watch: { jobs: { tail: "dev/jobs" } },
+      sync: [{ key: "tg", platform: "telegram" }],
+    }),
     /sync_key_taken|sync entry tg/,
   );
   // Its own registration may be written again.
-  await board.as("alice").register({ watch: { jobs: { tail: "dev/jobs" } }, sync: [{ key: "tg", platform: "telegram" }] });
+  await board.as("alice").register({
+    watch: { jobs: { tail: "dev/jobs" } },
+    sync: [{ key: "tg", platform: "telegram" }],
+  });
 });

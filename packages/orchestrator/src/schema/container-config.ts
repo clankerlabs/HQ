@@ -74,7 +74,7 @@ export const RESERVED_ENV = [
   "GITHUB_USERNAME",
   "SSHID_USERNAME",
   "TAILSCALE_AUTH_KEY",
-  // The pod's ONE capability (gateway's `src/broker.js`): gateway's
+  // The pod's ONE capability (gateway's `src/broker/capability.ts`): gateway's
   // broker URL, signed per-pod repository list, person, and MAC — buys a
   // GitHub App installation token only for listed repos the person may write,
   // or a short-lived gateway token for the person's agents.

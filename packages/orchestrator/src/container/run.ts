@@ -19,10 +19,10 @@ import { shellMember, type ShellTarget } from "./shell.js";
 import { wakeLine } from "./sleep.js";
 import {
   runEnding,
-  runStreamMachine,
+  runStreamLifecycle,
   runStreamNext,
   type RunStreamPhase,
-} from "./run-ending.machine.js";
+} from "./run-ending-lifecycle.js";
 import { packTree, unpackFiles, type TarEntry } from "./tar.js";
 
 /**
@@ -590,7 +590,7 @@ export function parseRunOutput(output: string): RunOutput {
 export function displayFilter(
   show: (line: string) => void,
 ): (line: string) => void {
-  let phase: RunStreamPhase = runStreamMachine.initial;
+  let phase: RunStreamPhase = runStreamLifecycle.initial;
   return (line) => {
     const next = runStreamNext(phase, line);
     phase = next.phase;

@@ -42,7 +42,7 @@ import type { Attachment, BoardEvent, BoardThread, ChatState, Message, PendingPo
 import type { Labels, WorkspaceEvent, WorkspaceState } from '@/api.ts';
 import type { ComposeRequest } from '@/compose.ts';
 import type { FeedStatus, PhaseDetail } from '@/board-feed.ts';
-import type { FeedState as FeedPhase } from '@/feed.machine.ts';
+import type { FeedState as FeedPhase } from '@/feed-lifecycle.ts';
 import type { ReviewSummary } from '@/review/shared.ts';
 
 export type { BoardThread };
@@ -68,7 +68,7 @@ export interface ThreadsReply {
 /** The board's connection as the feed reports it. */
 export type LiveStatus = Pick<FeedStatus, 'live' | 'error' | 'fatal' | 'httpStatus' | 'fresh'>;
 
-/** The board's feed as its machine sees it: `fatal` is a refusal nothing can mend. */
+/** The board's feed as its lifecycle sees it: `fatal` is a refusal nothing can mend. */
 export interface FeedState {
   phase: FeedPhase;
   fatal: PhaseDetail | null;
@@ -178,10 +178,10 @@ const STALE_MS = 300;
 const WORK_TICK_QUIET_MS = 1500;
 // What an agent changed or did, and what happened to the repositories.
 const WORK_EVENTS = new Set(['agent.activity', 'agent.state', 'head', 'repo.added', 'repo.removed']);
-// A review opened, revised, commented on or decided (gateway's src/reviews.js): the review screens read again.
+// A review opened, revised, commented on or decided (gateway's src/workspace/reviews.ts): the review screens read again.
 const isReviewEvent = (type: string): boolean => type.startsWith('review.');
 const REVIEW_TICK_QUIET_MS = 300;
-// The reply that answers a question, as the agent runner reads it (apps/gateway/lib/agent.mjs).
+// The reply that answers a question, as the agent runner reads it (packages/coordinator/src/agent.mjs).
 const ANSWER_TEXT: Readonly<Record<string, string>> = { allow: 'allow', allow_session: 'always', deny: 'deny' };
 
 const newKey = newPostKey;
@@ -199,7 +199,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const [path] = useLocation();
   const [state, dispatch] = useReducer<ChatState, null, [ChatAction]>(store.reduce, null, () => store.initial(null));
   const [live, setLive] = useState<LiveStatus>({ live: false, error: null });
-  // The board's feed as the machine sees it (src/feed.machine.ts): `fatal` is a refusal nothing can mend
+  // The board's feed as the lifecycle sees it (src/feed-lifecycle.ts): `fatal` is a refusal nothing can mend
   // (no access to the board); and the workspace's socket, which keeps the agents current, may be refused too.
   const [feed, setFeed] = useState<FeedState>({ phase: 'connecting', fatal: null });
   const [side, setSide] = useState<{ fatal: string | null }>({ fatal: null });

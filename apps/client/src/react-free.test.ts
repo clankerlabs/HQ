@@ -14,9 +14,9 @@ const FORBIDDEN = [/from ['"]react(-dom)?(\/[^'"]*)?['"]/, /\bdocument\./, /\bwi
 // The declared boundary: platform.ts is the injected host (localStorage).
 const BOUNDARIES = new Set(['platform.ts']);
 
-// The shared modules the pure layer may import: the state-machine kit (zero dependencies, no DOM) and the brand's name.
+// The shared modules the pure layer may import: the lifecycle kit (zero dependencies, no DOM) and the brand's name.
 // `node --test` reads it through test-support/register.mjs.
-const SHARED = new Set(['@clankerlabs/common/core/machine', '@brand/brand.json']);
+const SHARED = new Set(['@clankerlabs/common/core/lifecycle', '@brand/brand.json']);
 
 const plain = () =>
   fs

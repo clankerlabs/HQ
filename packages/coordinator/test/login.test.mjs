@@ -1,5 +1,5 @@
 // src/login.mjs runLogin: its own three flags (`prompted`, `secret`, `done`) are the login CLI's
-// process, not the sign-in card (src/run.machine.mjs LOGIN_ASK, which the runner steps). Guards, not
+// process, not the sign-in card (src/run-lifecycle.mjs LOGIN_ASK, which the runner steps). Guards, not
 // reproduced: a CLI that ends while the owner's code is awaited, and a sign-in stopped then, each end
 // the login once, and a code that comes after the end is never typed.
 import test from "node:test";

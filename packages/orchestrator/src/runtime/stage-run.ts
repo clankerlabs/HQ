@@ -1,10 +1,13 @@
 import type { ExportedResource, StackHandle } from "../host/engine.js";
 import type { Step } from "../host/dns-gate.js";
 import { phase } from "../host/phase.js";
-import { stageApplyMachine, stageRemoveMachine } from "./stage.machine.js";
+import {
+  stageApplyLifecycle,
+  stageRemoveLifecycle,
+} from "./stage-lifecycle.js";
 
 /**
- * Walks a stage through `stage_apply` and `stage_remove` (`stage.machine.ts`). Each step is begun by
+ * Walks a stage through `stage_apply` and `stage_remove` (`stage-lifecycle.ts`). Each step is begun by
  * the event that names it, so a step out of order is refused before it does anything; what each run
  * does besides reading is what the machine names for the move.
  */
@@ -17,7 +20,7 @@ export async function applyStack(
   stack: StackHandle,
   onPreview: (steps: Step[]) => void,
 ): Promise<Step[]> {
-  const run = phase(stageApplyMachine);
+  const run = phase(stageApplyLifecycle);
   run.fire("read");
   const held = (await stack.export()).resources.length > 0;
   if (run.fire("sync", { held }).includes("refresh")) await stack.refresh?.();
@@ -53,7 +56,7 @@ export type StageRemoved = "previewed" | "nothing" | "removed" | "kept";
 export async function removeStack(
   removal: StageRemoval,
 ): Promise<{ steps: Step[]; ended: StageRemoved; ms: number }> {
-  const run = phase(stageRemoveMachine);
+  const run = phase(stageRemoveLifecycle);
   run.fire("read");
   const held = (await removal.stack.export()).resources;
   run.fire("list");

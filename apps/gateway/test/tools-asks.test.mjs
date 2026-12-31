@@ -1,36 +1,54 @@
-// When a connector's schedule that asks first is looked at, and that a run which waits is told once (src/tools-asks.js):
+// When a connector's schedule that asks first is looked at, and that a run which waits is told once (src/tools/asks.ts):
 // the Auth object's part over an in-memory SQLite. That its alarm reaches the tools server is tools-person.test.mjs.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createECDH, randomBytes } from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
-import { PUSH_SCHEMA } from "../src/push.js";
-import { WAITING_SCHEMA, waiting, waitingCheck, waitingNextLook, waitingStoreOp } from "../src/tools-asks.js";
+import { ScheduleAsksStore } from "../src/tools/asks.ts";
+import { mayAsk } from "../src/tools/waiting.ts";
+import { AUTH_MIGRATIONS } from "../src/auth/migrations.ts";
+import { migrate } from "../src/shared/sql.ts";
+import { objectStorage } from "./objects.mjs";
 
 const MIN = 60_000;
 const T0 = Date.parse("2026-12-30T09:00:00Z");
-const daily = (more) => ({ name: "digest", on: true, ask: true, shared: false, running: false, waiting: null, nextAt: new Date(T0 + MIN).toISOString(), ...more });
+const daily = (more) => ({
+  name: "digest",
+  on: true,
+  ask: true,
+  shared: false,
+  running: false,
+  waiting: null,
+  nextAt: new Date(T0 + MIN).toISOString(),
+  ...more,
+});
 
-async function setup(schedules) {
-  const db = new DatabaseSync(":memory:");
-  db.exec(`${WAITING_SCHEMA}${PUSH_SCHEMA}CREATE TABLE rate_hits (key TEXT, at INTEGER, until INTEGER)`);
-  const auth = { rows: (q, ...p) => db.prepare(q).all(...p), armSweep: async () => {} };
-  const dh = createECDH("prime256v1");
-  dh.generateKeys();
-  auth.rows("INSERT INTO push_devices VALUES ('https://web.push.apple.com/x', 'ada', ?, ?, 'https://app.example.dev', 0)", dh.getPublicKey("base64url"), randomBytes(16).toString("base64url"));
-  const o = { sent: 0, now: schedules, next: () => waitingNextLook(auth.rows) };
-  o.put = (list) => waitingStoreOp(auth, "waits_put", { login: "ada", integration: "tools", app: "app_a", name: "Mail", schedules: list }, T0);
-  o.look = (at) => waitingCheck({}, auth, at, async () => (o.sent++, new Response(null, { status: 201 })));
-  waiting.schedules = async () => {
+async function setup(t, schedules) {
+  t.mock.timers.enable({ apis: ["Date"], now: T0 });
+  const storage = objectStorage();
+  migrate(storage, AUTH_MIGRATIONS);
+  const o = { sent: 0, now: schedules };
+  const read = async () => {
     if (o.now instanceof Error) throw o.now;
-    return o.now;
+    return o.now && o.now.filter(mayAsk);
   };
+  const asks = new ScheduleAsksStore(
+    { env: {}, storage, arm: async () => {} },
+    { send: async () => void o.sent++ },
+    read,
+  );
+  o.next = () => asks.nextDue();
+  o.put = (list) =>
+    asks.note(
+      { login: "ada", integration: "tools", app: "app_a" },
+      "Mail",
+      list,
+    );
+  o.look = (at) => asks.sweep(at);
   await o.put(schedules);
   return o;
 }
 
-test("it is looked at just after it is due, soon again while it runs, and a run that waits is told once", async () => {
-  const o = await setup([daily()]);
+test("it is looked at just after it is due, soon again while it runs, and a run that waits is told once", async (t) => {
+  const o = await setup(t, [daily()]);
   assert.equal(o.next(), T0 + MIN + 10_000);
   await o.look(T0);
   assert.equal(o.next(), T0 + MIN + 10_000, "not before");
@@ -38,7 +56,13 @@ test("it is looked at just after it is due, soon again while it runs, and a run 
   o.now = [daily({ running: true })];
   await o.look(due);
   assert.deepEqual([o.sent, o.next()], [0, due + 30_000]);
-  o.now = [daily({ running: true, waiting: "srun_1", nextAt: new Date(T0 + 24 * 60 * MIN).toISOString() })];
+  o.now = [
+    daily({
+      running: true,
+      waiting: "srun_1",
+      nextAt: new Date(T0 + 24 * 60 * MIN).toISOString(),
+    }),
+  ];
   await o.look(due + 30_000);
   assert.deepEqual([o.sent, o.next()], [1, T0 + 24 * 60 * MIN + 10_000]);
   await o.look(o.next());
@@ -48,8 +72,8 @@ test("it is looked at just after it is due, soon again while it runs, and a run 
   assert.equal(o.sent, 2);
 });
 
-test("one that cannot be read is tried again within the run's quarter of an hour; one that asks no more is forgotten", async () => {
-  const o = await setup([daily()]);
+test("one that cannot be read is tried again within the run's quarter of an hour; one that asks no more is forgotten", async (t) => {
+  const o = await setup(t, [daily()]);
   const due = o.next();
   o.now = new Error("down");
   await o.look(due);

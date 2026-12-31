@@ -8,9 +8,28 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { projectRoot } from "./helpers.mjs";
 
-const PROTO = path.resolve(projectRoot, "..", "..", "tests", "standards", "a2a", "a2a.proto");
-const FIELD = /^\s*(repeated\s+|optional\s+)?([A-Za-z_][\w.]*)\s+([a-z_][a-z0-9_]*)\s*=\s*\d+\s*(?:\[([^\]]*)\])?\s*;/;
-const SCALARS = new Set(["string", "bool", "bytes", "int32", "int64", "uint32", "uint64", "float", "double"]);
+const PROTO = path.resolve(
+  projectRoot,
+  "..",
+  "..",
+  "tests",
+  "standards",
+  "a2a",
+  "a2a.proto",
+);
+const FIELD =
+  /^\s*(repeated\s+|optional\s+)?([A-Za-z_][\w.]*)\s+([a-z_][a-z0-9_]*)\s*=\s*\d+\s*(?:\[([^\]]*)\])?\s*;/;
+const SCALARS = new Set([
+  "string",
+  "bool",
+  "bytes",
+  "int32",
+  "int64",
+  "uint32",
+  "uint64",
+  "float",
+  "double",
+]);
 
 // message name -> [{ name, json, type, repeated, required }], for the messages written at the top level.
 function messages(source) {
@@ -26,7 +45,14 @@ function messages(source) {
       if (/\b(oneof|message|enum)\b.*\{/.test(code)) depth++;
       else if (depth > 0 && /^\s*\}/.test(code)) depth--;
       const f = depth === 0 ? FIELD.exec(code) : null;
-      if (f) fields.push({ name: f[3], json: f[3].replace(/_([a-z])/g, (_, c) => c.toUpperCase()), type: f[2], repeated: Boolean(f[1]?.startsWith("repeated")), required: /field_behavior\)\s*=\s*REQUIRED/.test(f[4] ?? "") });
+      if (f)
+        fields.push({
+          name: f[3],
+          json: f[3].replace(/_([a-z])/g, (_, c) => c.toUpperCase()),
+          type: f[2],
+          repeated: Boolean(f[1]?.startsWith("repeated")),
+          required: /field_behavior\)\s*=\s*REQUIRED/.test(f[4] ?? ""),
+        });
     }
     out.set(open[1], fields);
   }
@@ -37,7 +63,8 @@ export function officialAgentCard() {
   const defs = messages(readFileSync(PROTO, "utf8"));
   // What is wrong with `value` as the named message: one line per missing required field, by its JSON name.
   const problems = (type, value, at) => {
-    if (!value || typeof value !== "object" || Array.isArray(value)) return [`${at} must be an object`];
+    if (!value || typeof value !== "object" || Array.isArray(value))
+      return [`${at} must be an object`];
     const found = [];
     for (const f of defs.get(type)) {
       const v = value[f.json];
@@ -48,19 +75,39 @@ export function officialAgentCard() {
       }
       if (f.repeated) {
         if (!Array.isArray(v)) found.push(`${here} must be a list`);
-        else if (f.required && v.length === 0) found.push(`${here} must hold at least one entry`);
-        else if (defs.has(f.type)) v.forEach((x, i) => found.push(...problems(f.type, x, `${here}[${i}].`)));
+        else if (f.required && v.length === 0)
+          found.push(`${here} must hold at least one entry`);
+        else if (defs.has(f.type))
+          v.forEach((x, i) =>
+            found.push(...problems(f.type, x, `${here}[${i}].`)),
+          );
       } else if (f.type === "string") {
         if (typeof v !== "string") found.push(`${here} must be a string`);
         else if (f.required && v === "") found.push(`${here} is required`);
-      } else if (defs.has(f.type)) found.push(...problems(f.type, v, `${here}.`));
-      else if (!SCALARS.has(f.type) && typeof v !== "object" && typeof v !== "string") found.push(`${here} has the wrong type`);
+      } else if (defs.has(f.type))
+        found.push(...problems(f.type, v, `${here}.`));
+      else if (
+        !SCALARS.has(f.type) &&
+        typeof v !== "object" &&
+        typeof v !== "string"
+      )
+        found.push(`${here} has the wrong type`);
     }
     return found;
   };
   return {
     // The fields the definition requires of an AgentCard and of the messages inside it.
-    required: Object.fromEntries(["AgentCard", "AgentInterface", "AgentProvider", "AgentSkill"].map((m) => [m, defs.get(m).filter((f) => f.required).map((f) => f.json)])),
+    required: Object.fromEntries(
+      ["AgentCard", "AgentInterface", "AgentProvider", "AgentSkill"].map(
+        (m) => [
+          m,
+          defs
+            .get(m)
+            .filter((f) => f.required)
+            .map((f) => f.json),
+        ],
+      ),
+    ),
     // [] when `card` is a valid Agent Card as far as required fields go, else what is missing.
     check: (card) => problems("AgentCard", card, ""),
   };

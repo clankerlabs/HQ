@@ -1,43 +1,54 @@
-// The worker's modules are listed twice -- lib/serve.mjs (the config `gateway
-// serve` renders) and workerd.capnp (the checked-in one) -- and they must agree.
-// Both name ONE module now, the bundle scripts/build.mjs writes from src/; the
-// bundle's metafile says which source files it holds, and every module under src/
-// (the app's own, under src/app/, are embedded by the app worker) must be in it:
-// a file left out is an import that fails at boot.
+// The Worker workerd runs is one module, the bundle scripts/build.ts writes from src/index.ts: what it exports is
+// what the rendered config names, so a class that is missing is a server that does not start.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
-import { BUNDLE_DIR, MODULES, checkBundle, workerSource } from "../lib/serve.mjs";
-import { projectRoot } from "./helpers.mjs";
+import { checkBundle } from "../src/server/serve.ts";
+import {
+  BUNDLE_DIR,
+  renderConfig,
+  WORKER_MODULES,
+} from "../src/server/workerd-config.ts";
 
-test("workerd.capnp and lib/serve.mjs list the same one module, the bundle, and it exists", () => {
-  const capnp = readFileSync(path.join(projectRoot, "workerd.capnp"), "utf8");
-  const listed = [...capnp.matchAll(/\(name = "([^"]+)", esModule = embed "dist\/([^"]+)"\)/g)];
-  assert.deepEqual(listed.map((m) => m[1]), [...MODULES]);
-  for (const [, name, file] of listed) assert.equal(name, file, "the module is named for its file");
-  assert.equal(MODULES.length, 1);
-  assert.equal(workerSource, path.join(BUNDLE_DIR, "gateway.js"));
-  assert.ok(existsSync(workerSource), "pnpm run build wrote dist/gateway.js (pnpm test runs it first)");
+test("the bundle is there, the one module of the config, and exports the four Durable Object classes and the handler", () => {
   assert.doesNotThrow(checkBundle);
-  assert.doesNotMatch(capnp, /embed "src\//, "no source file is embedded directly any more");
+  const config = renderConfig({ objectsDir: "/data/objects" });
+  const embedded = [
+    ...config.matchAll(/\(name = "([^"]+)", esModule = embed "([^"]+)"\)/g),
+  ];
+  assert.deepEqual(
+    embedded.map(([, name, file]) => [name, file]),
+    [["gateway.js", path.join(BUNDLE_DIR, "gateway.js")]],
+  );
+  assert.deepEqual([...WORKER_MODULES], ["gateway.js"]);
+  const meta = JSON.parse(
+    readFileSync(path.join(BUNDLE_DIR, "gateway.meta.json"), "utf8"),
+  );
+  const bundle = meta.outputs["dist/gateway.js"];
+  assert.equal(bundle.entryPoint, "src/index.ts");
+  assert.deepEqual([...bundle.exports].sort(), [
+    "Auth",
+    "BoardObject",
+    "BoardRegistry",
+    "Workspace",
+    "default",
+  ]);
+  const classes = [...config.matchAll(/className = "(\w+)"/g)].map(
+    ([, name]) => name,
+  );
+  assert.deepEqual([...classes, "default"].sort(), [...bundle.exports].sort());
 });
 
-test("the bundle holds every module under src/ (the app's own excepted), and exports the four Durable Object classes and the handler", () => {
-  const meta = JSON.parse(readFileSync(path.join(BUNDLE_DIR, "gateway.meta.json"), "utf8"));
-  // Dependencies are not sources of this unit: node_modules, and the shared package
-  // (`@clankerlabs/common`, linked, so its files sit outside this directory).
-  const inputs = Object.keys(meta.inputs)
-    .filter((f) => !f.includes("node_modules/"))
-    .map((f) => path.relative(path.join(projectRoot, "src"), path.resolve(projectRoot, f)))
-    .filter((f) => !f.startsWith(".."))
-    .sort();
-  // The modules of src/ and of src/board/ (the boards' objects): every `.js` file but the app's own folder.
-  const sources = ["", "board"]
-    .flatMap((dir) => readdirSync(path.join(projectRoot, "src", dir)).filter((f) => f.endsWith(".js")).map((f) => path.join(dir, f)))
-    .sort();
-  assert.deepEqual(inputs, sources);
-  const out = meta.outputs[Object.keys(meta.outputs).find((o) => o.endsWith("gateway.js"))];
-  assert.equal(out.entryPoint, "src/index.js");
-  assert.deepEqual([...out.exports].sort(), ["Auth", "BoardObject", "BoardRegistry", "Workspace", "default"]);
+test("the bundle holds one copy of the sign-in's packages, this package's", () => {
+  const { inputs } = JSON.parse(
+    readFileSync(path.join(BUNDLE_DIR, "gateway.meta.json"), "utf8"),
+  );
+  const roots = new Set(
+    Object.keys(inputs).flatMap(
+      (file) =>
+        /^(.*node_modules)\/(?:better-auth|kysely)\//.exec(file)?.[1] ?? [],
+    ),
+  );
+  for (const root of roots) assert.match(root, /^node_modules/, root);
 });

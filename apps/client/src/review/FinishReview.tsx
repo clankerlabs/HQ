@@ -1,13 +1,13 @@
 // src/review/FinishReview.tsx -- "Finish review": one sheet for the whole of what a person has to say about a
 // change. Their comments, their decision and what the agent is sent go with ONE press, in the order of
-// src/review-finish.machine.ts; when a step fails, Try again goes on from there and repeats nothing.
+// src/review-finish-lifecycle.ts; when a step fails, Try again goes on from there and repeats nothing.
 
 import { useState } from 'react';
 import { toast } from 'sonner';
 
 import { Button } from '@clankerlabs/common/ui';
 import { decisions, sendable, type DraftComment } from '@/review.ts';
-import { createFinish, planned, type FinishCalls, type FinishPlan } from '@/review-finish.machine.ts';
+import { createFinish, planned, type FinishCalls, type FinishPlan } from '@/review-finish-lifecycle.ts';
 import { CHAT, REVIEWS } from '@/copy.ts';
 import { ResponsiveSheet } from '@/components/ui/responsive-sheet.tsx';
 import { failureOf, type ReviewDetail, type ReviewState } from './shared.ts';

@@ -1,4 +1,4 @@
-// src/review.ts -- a review as the app shows it (gateway's src/reviews.js): the list in its three
+// src/review.ts -- a review as the app shows it (gateway's src/workspace/reviews.ts): the list in its three
 // sections, a revision's files and lines, where a comment is anchored, the drafts a person keeps until
 // "Finish review", and the files they marked viewed. Pure: no React, no DOM (review.test.ts).
 //

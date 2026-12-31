@@ -18,16 +18,42 @@ let hubot;
 let mona;
 
 const call = async (token, method, p, body) => {
-  const r = await fetch(srv.url + p, { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const r = await fetch(srv.url + p, {
+    method,
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
   return { status: r.status, data: await r.json().catch(() => null) };
 };
-const mint = async (githubToken) => (await (await fetch(`${srv.url}/auth/token`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ github_token: githubToken }) })).json()).token;
-const agentOf = async (personToken, name) => (await call(personToken, "POST", "/auth/agent-token", { agent: name })).data.token;
+const mint = async (githubToken) =>
+  (
+    await (
+      await fetch(`${srv.url}/auth/token`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ github_token: githubToken }),
+      })
+    ).json()
+  ).token;
+const agentOf = async (personToken, name) =>
+  (await call(personToken, "POST", "/auth/agent-token", { agent: name })).data
+    .token;
 
 before(async () => {
-  gh = await fakeGithub({ users: USERS, orgs: { clankerlabs: ["octo", "hubot", "mona"] } });
+  gh = await fakeGithub({
+    users: USERS,
+    orgs: { clankerlabs: ["octo", "hubot", "mona"] },
+  });
   srv = await testServer({
-    github: { GATEWAY_GITHUB_API: gh.url, GATEWAY_GITHUB_URL: gh.url, GATEWAY_GITHUB_ORG: "clankerlabs", GATEWAY_GITHUB_CLIENT_ID: "Iv1.gateway-test" },
+    github: {
+      GATEWAY_GITHUB_API: gh.url,
+      GATEWAY_GITHUB_URL: gh.url,
+      GATEWAY_GITHUB_ORG: "clankerlabs",
+      GATEWAY_GITHUB_CLIENT_ID: "Iv1.gateway-test",
+    },
   });
   octo = await mint("ghp_octo");
   hubot = await mint("ghp_hubot");
@@ -39,25 +65,49 @@ after(async () => {
   await gh?.close();
 });
 
-const makeBoard = async (name) => assert.equal((await call(octo, "POST", "/b", { name })).status, 201);
+const makeBoard = async (name) =>
+  assert.equal((await call(octo, "POST", "/b", { name })).status, 201);
 const closeBoard = async (name) => {
   // The board's two default grants for every person and every project: revoking them leaves the board to the ones named.
   const grants = (await call(octo, "GET", `/b/${name}/grants`)).data.grants;
-  for (const g of grants.filter((x) => x.principals.some((p) => p.kind === "all-users" || p.kind === "all-projects"))) {
-    assert.equal((await call(octo, "POST", `/b/${name}/grants/${g.id}/revoke`, {})).status, 200);
+  for (const g of grants.filter((x) =>
+    x.principals.some(
+      (p) => p.kind === "all-users" || p.kind === "all-projects",
+    ),
+  )) {
+    assert.equal(
+      (await call(octo, "POST", `/b/${name}/grants/${g.id}/revoke`, {})).status,
+      200,
+    );
   }
 };
-const letIn = async (name, userId, can) => assert.equal((await call(octo, "POST", `/b/${name}/grants`, { principals: [{ kind: "user", userId }], can: { "*": can } })).status, 200);
+const letIn = async (name, userId, can) =>
+  assert.equal(
+    (
+      await call(octo, "POST", `/b/${name}/grants`, {
+        principals: [{ kind: "user", userId }],
+        can: { "*": can },
+      })
+    ).status,
+    200,
+  );
 
 test("a workspace whose board lets every person in is open to every admitted person, as before", async () => {
   await makeBoard("open-ws");
   assert.equal((await call(hubot, "GET", "/w/open-ws")).status, 200);
-  assert.equal((await call(hubot, "POST", "/w/open-ws/agents/hubot/heartbeat", {})).status, 200);
+  assert.equal(
+    (await call(hubot, "POST", "/w/open-ws/agents/hubot/heartbeat", {})).status,
+    200,
+  );
 });
 
 test("a workspace with no board of its name is open to every admitted person", async () => {
   assert.equal((await call(mona, "GET", "/w/no-board-ws")).status, 200);
-  assert.equal((await call(mona, "POST", "/w/no-board-ws/agents/mona/heartbeat", {})).status, 200);
+  assert.equal(
+    (await call(mona, "POST", "/w/no-board-ws/agents/mona/heartbeat", {}))
+      .status,
+    200,
+  );
 });
 
 test("a board closed to a person closes the workspace to them: every route, read and write, and their agents", async () => {
@@ -81,7 +131,10 @@ test("a board closed to a person closes the workspace to them: every route, read
     ["POST", "/w/closed-ws/agents/mona/activity", { kind: "run.started" }],
     ["DELETE", "/w/closed-ws/agents/mona"],
   ]) {
-    for (const [who, token] of [["mona", mona], ["mona's agent", monaAgent]]) {
+    for (const [who, token] of [
+      ["mona", mona],
+      ["mona's agent", monaAgent],
+    ]) {
       const r = await call(token, method, p, body);
       assert.equal(r.status, 403, `${who}: ${method} ${p}`);
       assert.equal(r.data.code, "not_member", `${who}: ${method} ${p}`);
@@ -92,7 +145,17 @@ test("a board closed to a person closes the workspace to them: every route, read
   await assert.rejects(sock.opened);
   // The ones the board lets in are in, and so are their agents.
   assert.equal((await call(hubot, "GET", "/w/closed-ws")).status, 200);
-  assert.equal((await call(hubotAgent, "POST", "/w/closed-ws/agents/hubot.pod/heartbeat", {})).status, 200);
+  assert.equal(
+    (
+      await call(
+        hubotAgent,
+        "POST",
+        "/w/closed-ws/agents/hubot.pod/heartbeat",
+        {},
+      )
+    ).status,
+    200,
+  );
   assert.equal((await call(octo, "GET", "/w/closed-ws/summary")).status, 200);
 });
 
@@ -116,5 +179,9 @@ test("membership is per workspace: the one who is out of one is in another, and 
   await makeBoard("later-ws");
   assert.equal((await call(mona, "GET", "/w/later-ws")).status, 200);
   await closeBoard("later-ws");
-  assert.equal((await call(mona, "GET", "/w/later-ws")).status, 403, "closing the board closes the workspace");
+  assert.equal(
+    (await call(mona, "GET", "/w/later-ws")).status,
+    403,
+    "closing the board closes the workspace",
+  );
 });

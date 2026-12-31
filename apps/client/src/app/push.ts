@@ -1,5 +1,5 @@
 // src/app/push.ts -- alerts on this device with the app closed: the browser's subscription, kept in step
-// with the person's choice and the permission. The gateway sends them (apps/gateway/src/push.js), src/sw.js
+// with the person's choice and the permission. The gateway sends them (apps/gateway/src/push), src/sw.js
 // shows them. A browser that has none keeps the notifications the open page shows by itself.
 import { useEffect } from 'react';
 

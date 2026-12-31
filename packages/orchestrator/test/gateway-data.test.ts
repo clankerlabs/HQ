@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { build } from "esbuild";
 import * as yaml from "yaml";
 import { run, type Io } from "../src/cli.js";
 import * as gatewayData from "../src/host/gateway-data.js";
@@ -13,7 +14,7 @@ import {
   gatewayRestoreScript,
   restoreGatewayData,
 } from "../src/host/gateway-data.js";
-import { walkGatewayCopy } from "../src/host/gateway-copy.machine.js";
+import { walkGatewayCopy } from "../src/host/gateway-copy-lifecycle.js";
 import { localRunner } from "../src/transport/local.js";
 import type { SshRunner, SshTarget } from "../src/transport/ssh.js";
 import { HostSpecSchema, type HostSpec } from "../src/schema/host.js";
@@ -23,19 +24,38 @@ import { REPO_ROOT } from "./helpers/specs.js";
  * `hq gateway backup|restore` on a host (host/gateway-data.ts): the scripts run through the real
  * local runner, in bash, against a `docker` that stands in for the container engine. Its `run`
  * hands the gateway's own command (`gateway-server inventory|backup|restore`,
- * apps/gateway/lib/backup.mjs) a folder that stands for the volume, so the copy itself is the
+ * apps/gateway/src/server/backup.ts) a folder that stands for the volume, so the copy itself is the
  * gateway's; the gateway's own test (apps/gateway/test/backup-restore.test.mjs) proves that a
  * real server finds its workspaces, boards and sign-ins after it. The fake records whether the
  * gateway was running when its data was read or written.
  */
 
-const GATEWAY_SERVER = path.join(
-  REPO_ROOT,
-  "apps",
-  "gateway",
-  "bin",
-  "gateway-server.mjs",
-);
+/** The gateway's command, built here from its source: its own package may not be installed beside this one. */
+const GATEWAY_PACKAGE = path.join(REPO_ROOT, "apps", "gateway");
+const BUILT = fs.mkdtempSync(path.join(os.tmpdir(), "gateway-server-"));
+const GATEWAY_SERVER = path.join(BUILT, "dist", "gateway-server.js");
+beforeAll(async () => {
+  fs.copyFileSync(
+    path.join(GATEWAY_PACKAGE, "package.json"),
+    path.join(BUILT, "package.json"),
+  );
+  await build({
+    entryPoints: [path.join(GATEWAY_PACKAGE, "src", "server", "cli.ts")],
+    outfile: GATEWAY_SERVER,
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    tsconfigRaw: {},
+    external: ["workerd"],
+    alias: {
+      "@clankerlabs/common/core/lifecycle": path.join(
+        REPO_ROOT,
+        "packages/common/src/core/lifecycle.ts",
+      ),
+    },
+  });
+});
+afterAll(() => fs.rmSync(BUILT, { recursive: true, force: true }));
 
 const FAKE_DOCKER = `#!/bin/bash
 S="$FAKE_DOCKER_STATE"
@@ -945,7 +965,7 @@ describe("the verbs", () => {
 });
 
 /**
- * The events a script printed (`gateway-copy.machine.ts`): the host's script is run for real, and what
+ * The events a script printed (`gateway-copy-lifecycle.ts`): the host's script is run for real, and what
  * it observed, in order, is what the machine walks. The last one is always `settled`: the gateway is
  * left as it was found, whatever the run came to.
  */

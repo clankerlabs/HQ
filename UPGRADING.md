@@ -27,6 +27,17 @@ the engine, the image sources, the actions) are the ones a release changes. Keep
 `.devcontainer/`, `orchestrator.config.ts`) out of the orchestrator's directories so a merge never
 has to touch them.
 
+## 4.2.2: the gateway's source in TypeScript
+
+Nothing in your files has to change, and the gateway's data stays as it is: a gateway of 4.2.1 opens it too. Move the gateway to
+this release; a pod needs no `provision` for it.
+
+- **The gateway's source is TypeScript**, in one folder for each job under `apps/gateway/src`. If you changed files of the gateway in your
+  copy, move those changes to the new files.
+- **Its JSON answers are on one line.** A script that reads them with `jq` is not affected; one that looks for a space after a colon is.
+- **State machines are called lifecycles in the code.** If your code imports the shared package's `core/machine` or `core/machine-test`,
+  import `core/lifecycle` or `core/lifecycle-test`.
+
 ## 4.2.0: automations by asking, and approvals on Home
 
 Nothing in your files has to change. Move the gateway and the host to this release, then run `provision` for each pod: the agents live in

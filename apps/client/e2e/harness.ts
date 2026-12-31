@@ -1,13 +1,11 @@
 // apps/client/e2e/harness.ts -- the built app, a REAL gateway with its boards,
 // and a pod agent, on this machine, for the browser tests (chat.e2e.ts).
 //
-//   gateway   apps/gateway/lib/serve.mjs on workerd, open (no sign-in), so an
+//   gateway   apps/gateway/src/server/serve.ts on workerd, open (no sign-in), so an
 //             identity is `?as=` on a workspace route and the bearer's own
 //             value on a board route -- what the session's token says in
-//             production. The BOARD SERVICE runs in this process beside it
-//             (as `gateway-server serve` runs it), so nothing here may call the
-//             server with a blocking call. The workspace's own board is made
-//             at start (`POST /b`), by `owner`.
+//             production. The workspace's own board is made at start
+//             (`POST /b`), by `owner`.
 //   the app   apps/client/dist, served the way the Pages worker serves it (any path
 //             that is not a file gets the shell)
 //   the BFF   a few lines standing in for apps/client/pages/_worker.js: `/auth/*`
@@ -49,7 +47,7 @@ interface GatewayServe {
     github: Record<string, string>;
     secrets: Record<string, string>;
     tunables: Record<string, string>;
-  }): { child: ChildProcess; url: string; board?: { close(): Promise<void> } };
+  }): { child: ChildProcess; url: string };
   waitForServer(url: string, options: { child: ChildProcess }): Promise<void>;
 }
 interface GatewayHelpers {
@@ -293,7 +291,7 @@ function serveStatic(req: http.IncomingMessage, res: http.ServerResponse) {
 }
 
 // `gateway.settings` / `gateway.secrets`: more of gateway's own settings (the
-// names serve.mjs lists), for a test that needs the server configured --
+// names src/server/settings.ts lists), for a test that needs the server configured --
 // a connected service's issuer, say.  Both origins are always told to
 // gateway (GATEWAY_PUBLIC_ORIGIN, GATEWAY_APP_ORIGIN), so a hop that returns
 // the browser to the app lands on this harness.
@@ -308,7 +306,7 @@ function serveStatic(req: http.IncomingMessage, res: http.ServerResponse) {
 // `owner`: who makes the workspace's board (its creator manages it; everyone
 // else reads, posts, reacts and labels). Signed in, it is the first user.
 export async function startHarness({ workspace = 'e2e', gateway = {}, owner = 'root' }: HarnessOptions = {}): Promise<Harness> {
-  const { startServer, waitForServer } = (await import(path.join(GATEWAY, 'lib', 'serve.mjs'))) as GatewayServe;
+  const { startServer, waitForServer } = (await import(path.join(GATEWAY, 'src', 'server', 'serve.ts'))) as GatewayServe;
   const appPort = await freePort();
   const appUrl = `http://127.0.0.1:${appPort}`;
   const gwPort = await freePort();
@@ -330,7 +328,7 @@ export async function startHarness({ workspace = 'e2e', gateway = {}, owner = 'r
     }
     Object.assign(settings, { GATEWAY_GITHUB_API: gh.url, GATEWAY_GITHUB_URL: gh.url, GATEWAY_GITHUB_USERS: Object.values(users).map((u) => u.login).join(',') });
   }
-  const { child, url: gwUrl, board: boardService } = startServer({ port: gwPort, dataDir, stdio: ['ignore', 'pipe', 'pipe'], github: settings, secrets, tunables: gateway.tunables || {} });
+  const { child, url: gwUrl } = startServer({ port: gwPort, dataDir, stdio: ['ignore', 'pipe', 'pipe'], github: settings, secrets, tunables: gateway.tunables || {} });
   let gwLog = '';
   child.stdout?.on('data', (d) => (gwLog += d));
   child.stderr?.on('data', (d) => (gwLog += d));
@@ -736,7 +734,6 @@ export async function startHarness({ workspace = 'e2e', gateway = {}, owner = 'r
         await new Promise((r) => child.once('exit', r));
       }
       // The boards this process served for the gateway: closed with it.
-      await boardService?.close();
       if (gh) await gh.close();
       rmSync(dataDir, { recursive: true, force: true });
     },

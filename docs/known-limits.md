@@ -226,7 +226,7 @@ same moment, three bursts of each step. It reports, per step, the count, the err
 percentile of the wait, the requests a second, and the memory and processor time of each node.
 
 ```bash
-cd apps/gateway && node scripts/build.mjs && cd ../..
+cd apps/gateway && node scripts/build.ts && cd ../..
 node apps/gateway/scripts/load.mjs --people 50 --nodes 1
 node apps/gateway/scripts/load.mjs --people 50,200,1000 --nodes 1,2 --layout same,split --json load.json
 ```

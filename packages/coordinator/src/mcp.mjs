@@ -29,9 +29,9 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { GatewayError, PersonRefused, cancellation, seg } from "./client.mjs";
-import { step } from "./machine-kit.mjs";
-import { IDENTITY } from "./mcp-identity.machine.mjs";
-import { SESSION, canAnswerUnread } from "./mcp-session.machine.mjs";
+import { transition } from "./lifecycle.mjs";
+import { IDENTITY } from "./mcp-identity-lifecycle.mjs";
+import { SESSION, canAnswerUnread } from "./mcp-session-lifecycle.mjs";
 import { ReviewRefused, openReview, repoDir, reviseReview } from "./review.mjs";
 import { SKILLS_EXTENSION, contents, listSkills, readFile, readSkill, parseUri, resourcesOf } from "./skills.mjs";
 
@@ -194,7 +194,7 @@ const strs = (description) => ({ type: "array", items: { type: "string" }, descr
 // needs the result's fields, an optional check(args) -> problem for a rule the schema cannot say, and
 // run(client, args) -> string | object. An object is the result's structured content.
 const TOOLS = [
-  // ---- the board (the open board protocol, src/boards.js) --------------------------------
+  // ---- the board (the open board protocol, src/board/routes.ts) --------------------------------
   {
     name: "board_channels",
     title: "Board channels",
@@ -284,7 +284,7 @@ const TOOLS = [
     inputSchema: obj({ id: str("The task's id"), epoch: int("The claim's epoch"), token: str("The claim's token") }, ["id", "epoch", "token"]),
     run: (c, a) => c.board("POST", `/tasks/${seg(a.id)}/release`, { epoch: a.epoch, token: a.token }),
   },
-  // ---- reviews (src/review.mjs; the gateway's apps/gateway/src/reviews.js) ---------------------
+  // ---- reviews (src/review.mjs; the gateway's apps/gateway/src/workspace/reviews.ts) ---------------------
   {
     name: "review_open",
     title: "Open a review",
@@ -471,7 +471,7 @@ export async function runMcp({ client, version, input = process.stdin, output = 
   output.on?.("error", () => {});
   const send = (msg) => output.write(JSON.stringify(msg) + "\n");
   const serverInfo = { name: "gateway", version };
-  // What the client has said of itself (src/mcp-session.machine.mjs), and the revision it agreed at
+  // What the client has said of itself (src/mcp-session-lifecycle.mjs), and the revision it agreed at
   // initialize (null until then). It decides nothing about any request, only whether a line the client
   // cannot correlate is one it can read.
   const session = { state: SESSION.initial, revision: null };
@@ -491,8 +491,8 @@ export async function runMcp({ client, version, input = process.stdin, output = 
   // under a person's token no tool runs, because the agent would write as its owner and could answer for
   // them. The server still starts and answers the protocol, and each tool call says why it did nothing:
   // a server that is absent tells the agent nothing. A person's refusal is kept; a failure to ask (the
-  // server is down, the sign-in ran out) is asked again at the next call. The machine
-  // (src/mcp-identity.machine.mjs) decides which answer is kept and when presence starts.
+  // server is down, the sign-in ran out) is asked again at the next call. The lifecycle
+  // (src/mcp-identity-lifecycle.mjs) decides which answer is kept and when presence starts.
   const who = { state: IDENTITY.initial };
   let identity = null;
   function asAgent() {
@@ -790,9 +790,9 @@ export async function runMcp({ client, version, input = process.stdin, output = 
   );
 }
 
-/** Moves `holder.state` of a machine by one event; a refusal changes nothing and says so. Never throws. */
-function advance(machine, holder, event) {
-  const r = step(machine, holder.state, event);
+/** Moves `holder.state` of a lifecycle by one event; a refusal changes nothing and says so. Never throws. */
+function advance(lifecycle, holder, event) {
+  const r = transition(lifecycle, holder.state, event);
   if (r.ok) holder.state = r.state;
   return r;
 }

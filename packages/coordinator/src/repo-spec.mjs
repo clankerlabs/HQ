@@ -2,7 +2,7 @@
 // admitted person writes and every syncing agent acts on (`git clone <url>`, `git fetch origin
 // <branch>`), so a value that git would read as an option (`--upload-pack=...`, a `-o` flag, a
 // refspec) or a transport it can run a program through (`ext::`, `file:`, a bare path) is refused
-// where it is written (src/index.js) and again where it is used (src/client.mjs).
+// where it is written (apps/gateway/src/workspace/repositories.ts) and again where it is used (src/client.mjs).
 //
 // Plain ES module with no import, shared by the Worker's bundle and the pod's CLI.
 
@@ -46,7 +46,7 @@ export function repoUrlProblem(value, { local = false } = {}) {
 
 /**
  * Is this a repository's name in a workspace: the name of the folder it is checked out in, so never a
- * path (`../x`, `a/b`), a hidden folder or an option. The server's rule (src/index.js NAME_RE), and the
+ * path (`../x`, `a/b`), a hidden folder or an option. The server's rule (WORKSPACE_NAME, apps/gateway/src/shared/names.ts), and the
  * client's before it builds a path from a name the server sent. `null` when it is, else the reason.
  */
 export function repoNameProblem(value) {

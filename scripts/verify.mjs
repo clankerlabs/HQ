@@ -204,6 +204,7 @@ export function plan(files, all, root = ROOT) {
         ["run", "knip"],
         "apps/gateway",
       ]).concat([
+        ["pnpm", ["run", "check:types"], "apps/gateway"],
         ["pnpm", ["test"], "apps/gateway"],
         [
           "node",

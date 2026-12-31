@@ -6,10 +6,10 @@ import type { HostSpec } from "../../schema/host.js";
 import { sshSettings } from "../../schema/host.js";
 import { SSH_ADDRESS_PATTERN, secretName } from "../../schema/refs.js";
 import { cloudNames } from "../../host/layout.js";
-import { step } from "../../machine/machine.js";
+import { transition } from "../../lifecycle/lifecycle.js";
 import { sharedMasker } from "../secrets/mask.js";
 import type { ProviderContext } from "../context.js";
-import { execRunMachine } from "./exec-run.machine.js";
+import { execRunLifecycle } from "./exec-run-lifecycle.js";
 
 /**
  * `machine.provider: exec` — a machine the engine cannot declare, handed over by a program of yours.
@@ -157,13 +157,13 @@ export function spawnProgram(p: ExecProcess): Promise<ExecProcessResult> {
   return new Promise((resolve) => {
     let stdout = "";
     let stderr = "";
-    let at: string = execRunMachine.initial;
+    let at: string = execRunLifecycle.initial;
     // The first event that ends the run wins: a later one is refused by the machine and ignored.
     const end = (
       event: "close" | "error" | "deadline" | "flood",
       detail?: { code?: number | null; spawnError?: string },
     ): void => {
-      const moved = step(execRunMachine, at, event);
+      const moved = transition(execRunLifecycle, at, event);
       if (!moved.ok) return;
       at = moved.state;
       clearTimeout(timer);

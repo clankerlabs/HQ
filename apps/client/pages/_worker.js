@@ -196,7 +196,7 @@ const GATEWAY_ID = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 const GATEWAYS_PATH = "/auth/gateways";
 const CALLBACK_PATH = "/auth/callback/github";
 const START_PATH = "/auth/github/start";
-/** gateway's side of the redirect flow (Better Auth, apps/gateway/src/web-auth.js). */
+/** gateway's side of the redirect flow (Better Auth, apps/gateway/src/auth/web-auth.ts). */
 const UPSTREAM_START = "/auth/sign-in/social";
 const UPSTREAM_CALLBACK = "/auth/callback/github";
 const UPSTREAM_SESSION = "/auth/session";
@@ -288,7 +288,7 @@ function isBuildAsset(pathname) {
   return pathname.startsWith("/assets/");
 }
 
-// The machine code of a gateway refusal, in either shape gateway has answered:
+// The machine-readable code of a gateway refusal, in either shape gateway has answered:
 // the envelope `{error: {code, message}}` or the older flat `{code, error}`. A
 // value that is not a plain code is ignored, never forwarded into a URL.
 function refusalCode(body) {

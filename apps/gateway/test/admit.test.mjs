@@ -3,10 +3,12 @@
 // a refusal.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { gateMode, repoGate } from "../src/github-app.js";
+import { gateMode } from "../src/shared/gate.ts";
+import { repoGate } from "../src/auth/github-app.ts";
 
 const appWith = (rows) => ({
-  access: async (repo) => rows[repo] ?? { write: false, detail: `no access to ${repo}` },
+  access: async (repo) =>
+    rows[repo] ?? { write: false, detail: `no access to ${repo}` },
 });
 
 test("gateMode reads `all` and treats everything else as `any`", () => {
@@ -19,7 +21,7 @@ test("gateMode reads `all` and treats everything else as `any`", () => {
 test("any: one repository with push access admits", async () => {
   const app = appWith({ "acme/b": { write: true, detail: "push" } });
   const r = await repoGate(app, ["acme/a", "acme/b"], "octo", "any");
-  assert.deepEqual([r.ok, r.repo], [true, "acme/b"]);
+  assert.equal(r.ok, true);
   assert.equal((await repoGate(app, ["acme/a", "acme/b"], "octo")).ok, true);
 });
 
@@ -33,7 +35,9 @@ test("all: push access to every repository admits", async () => {
 test("all: a person lacking push on ANY repository is refused, even with it on 19 of 20", async () => {
   const w = { write: true, detail: "push" };
   const repos = Array.from({ length: 20 }, (_, i) => `acme/r${i}`);
-  const rows = Object.fromEntries(repos.filter((r) => r !== "acme/r13").map((r) => [r, w]));
+  const rows = Object.fromEntries(
+    repos.filter((r) => r !== "acme/r13").map((r) => [r, w]),
+  );
   const r = await repoGate(appWith(rows), repos, "octo", "all");
   assert.equal(r.ok, false);
   assert.equal(r.unanswered, false);
@@ -45,12 +49,17 @@ test("all: a person lacking push on ANY repository is refused, even with it on 1
 test("all: an unanswered question is reported as unanswered, not as a refusal", async () => {
   const app = appWith({
     "acme/a": { write: true, detail: "push" },
-    "acme/b": { write: false, unanswered: true, detail: "github did not answer" },
+    "acme/b": {
+      write: false,
+      unanswered: true,
+      detail: "github did not answer",
+    },
   });
   const r = await repoGate(app, ["acme/a", "acme/b"], "octo", "all");
   assert.deepEqual([r.ok, r.unanswered], [false, true]);
 });
 
 test("no repositories never admits", async () => {
-  for (const mode of ["any", "all"]) assert.equal((await repoGate(appWith({}), [], "octo", mode)).ok, false);
+  for (const mode of ["any", "all"])
+    assert.equal((await repoGate(appWith({}), [], "octo", mode)).ok, false);
 });

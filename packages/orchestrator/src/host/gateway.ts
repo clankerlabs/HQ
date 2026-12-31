@@ -382,7 +382,7 @@ function toolsServer(
   ];
 }
 
-/** The bytes the server wants of the cluster key (`apps/gateway/lib/serve.mjs`, `CLUSTER_KEY_MIN_BYTES`). */
+/** The bytes the server wants of the cluster key (`apps/gateway/src/server/serve.ts`, `CLUSTER_KEY_MIN_BYTES`). */
 export const CLUSTER_KEY_MIN_BYTES = 32;
 
 /**
@@ -581,7 +581,7 @@ const GATEWAY_HSTS_DEFINITION = "    gateway-hsts:\n";
 /**
  * A host whose ingress is not a Cloudflare tunnel has no Cloudflare in front of it, so the
  * `Cf-Connecting-Ip` (and `True-Client-Ip`) header on a request is a client's own writing. The
- * gateway reads the connecting address from the first of them (apps/gateway/src/auth.js
+ * gateway reads the connecting address from the first of them (apps/gateway/src/auth/open-limits.ts
  * `clientAddress`), which would let a caller pick the bucket of the limits on the open sign-in
  * endpoints. The router gets a middleware that deletes both (an empty value deletes a header), so
  * the gateway falls back to the address Traefik's own `X-Forwarded-For` states. Behind a tunnel the
@@ -717,7 +717,7 @@ export function renderGatewayCompose(
   const rows = gatewayRowsFor(servesApp, clustered, identified, tools);
   const env: string[] = [];
   // The machine's CA, for the Node process that relays the gateway's outbound calls through the
-  // machine's proxy (apps/gateway/lib/egress-relay.mjs): the proxy variables come from the env file.
+  // machine's proxy (apps/gateway/src/server/egress-relay.ts): the proxy variables come from the env file.
   if (machine?.caFile)
     env.push(`      NODE_EXTRA_CA_CERTS: ${GATEWAY_MACHINE_CA_PATH}`);
   for (const row of rows) {

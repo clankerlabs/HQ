@@ -20,7 +20,7 @@ export interface Recent {
   at: number;
 }
 
-// Comments sent to an agent begin with a word of care for the agent; the review they are of is on this line (apps/gateway/src/reviews.js, sendToAgent).
+// Comments sent to an agent begin with a word of care for the agent; the review they are of is on this line (apps/gateway/src/workspace/reviews.ts, sendToAgent).
 const REVIEWED = /^Review comments on "(.+)" \([^()]*, review [^()]*\):$/m;
 
 /** What a conversation is called: the review whose comments began it, else the first line of what began it, or the file it began with. */

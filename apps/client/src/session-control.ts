@@ -1,5 +1,5 @@
-// src/session-control.ts -- the session of the app, driven by its machine
-// (session.machine.ts). Plain TypeScript: who-am-I and sign-out are injected (src/api.ts),
+// src/session-control.ts -- the session of the app, driven by its lifecycle
+// (session-lifecycle.ts). Plain TypeScript: who-am-I and sign-out are injected (src/api.ts),
 // so `node --test` drives it (session-control.test.ts).
 //
 //  - the first answer decides signed in, signed out, or failed;
@@ -10,8 +10,8 @@
 //  - signing out waits for the worker's cookie clear, gives up after a timeout, and says so
 //    when it could not: it does not leave for the sign-in screen on a swallowed error.
 
-import { step } from '@clankerlabs/common/core/machine';
-import { session, type SessionContext, type SessionState } from './session.machine.ts';
+import { transition } from '@clankerlabs/common/core/lifecycle';
+import { session, type SessionContext, type SessionState } from './session-lifecycle.ts';
 
 const SIGN_OUT_TIMEOUT_MS = 8000;
 const RECHECK_MS = 10_000;
@@ -88,7 +88,7 @@ export function createSession<Me = unknown>({
   const current = (): SessionState => state;
 
   const move = (event: string, ctx?: SessionContext) => {
-    const r = step(session, state, event, ctx);
+    const r = transition(session, state, event, ctx);
     if (!r.ok) return null;
     const changed = r.state !== state;
     state = r.state;

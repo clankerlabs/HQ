@@ -5,6 +5,10 @@ What stays the same between releases, and how a removal is announced, is in
 [docs/stability.md](docs/stability.md). To take a release into a copy you run, see
 [UPGRADING.md](UPGRADING.md).
 
+## v4.2.2 (2026-12-31)
+
+- docs(gateway): the gateway's source is TypeScript, by job
+
 ## v4.2.1 (2026-12-30)
 
 - fix(gateway): sign-in works when a phone opens the link twice

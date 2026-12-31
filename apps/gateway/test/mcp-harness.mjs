@@ -23,7 +23,16 @@ export const requestMeta = (revision) => ({
 // object (or absent) carries that revision's `_meta`, unless it has a `_meta` of its own; `init()` is then
 // `server/discover`. Without one, the client agrees a revision with `initialize`. `args` are given to
 // `mcp` after it, and `cwd` is where it runs (the root when left out).
-export function mcpClient({ server, workspace, agent, root, env = {}, revision, args = [], cwd = root }) {
+export function mcpClient({
+  server,
+  workspace,
+  agent,
+  root,
+  env = {},
+  revision,
+  args = [],
+  cwd = root,
+}) {
   const perRequest = revision !== undefined && revision >= PER_REQUEST;
   mkdirSync(root, { recursive: true });
   const child = spawn(process.execPath, [CLI, "mcp", ...args], {
@@ -70,13 +79,26 @@ export function mcpClient({ server, workspace, agent, root, env = {}, revision, 
     },
     raw: (s) => child.stdin.write(s + "\n"),
     request(method, params, id = nextId++) {
-      if (perRequest && (params === undefined || (params !== null && typeof params === "object" && !Array.isArray(params) && !("_meta" in params)))) params = { ...params, _meta: requestMeta(revision) };
+      if (
+        perRequest &&
+        (params === undefined ||
+          (params !== null &&
+            typeof params === "object" &&
+            !Array.isArray(params) &&
+            !("_meta" in params)))
+      )
+        params = { ...params, _meta: requestMeta(revision) };
       return new Promise((resolve) => {
         pending.set(id, resolve);
-        child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+        child.stdin.write(
+          JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n",
+        );
       });
     },
-    notify: (method, params) => child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method, params }) + "\n"),
+    notify: (method, params) =>
+      child.stdin.write(
+        JSON.stringify({ jsonrpc: "2.0", method, params }) + "\n",
+      ),
     // A tool call's result: its text, that text parsed when it is JSON, and its structured content.
     async call(name, args = {}) {
       const r = await c.request("tools/call", { name, arguments: args });
@@ -88,11 +110,23 @@ export function mcpClient({ server, workspace, agent, root, env = {}, revision, 
       } catch {
         /* text result */
       }
-      return { isError: !!r.result.isError, text, json, structured: r.result.structuredContent };
+      return {
+        isError: !!r.result.isError,
+        text,
+        json,
+        structured: r.result.structuredContent,
+      };
     },
     async init(protocolVersion = revision ?? LATEST) {
-      if (protocolVersion >= PER_REQUEST) return c.request("server/discover", { _meta: requestMeta(protocolVersion) });
-      const r = await c.request("initialize", { protocolVersion, capabilities: {}, clientInfo: { name: "test", version: "0" } });
+      if (protocolVersion >= PER_REQUEST)
+        return c.request("server/discover", {
+          _meta: requestMeta(protocolVersion),
+        });
+      const r = await c.request("initialize", {
+        protocolVersion,
+        capabilities: {},
+        clientInfo: { name: "test", version: "0" },
+      });
       c.notify("notifications/initialized");
       return r;
     },

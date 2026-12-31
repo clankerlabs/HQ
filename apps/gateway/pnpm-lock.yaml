@@ -25,6 +25,12 @@ importers:
       '@clankerlabs/coordinator':
         specifier: link:../../packages/coordinator
         version: link:../../packages/coordinator
+      '@cloudflare/workers-types':
+        specifier: 5.20261203.1
+        version: 5.20261203.1
+      '@types/node':
+        specifier: 22.20.5
+        version: 22.20.5
       ajv:
         specifier: 8.20.0
         version: 8.20.0
@@ -40,6 +46,9 @@ importers:
       kysely:
         specifier: 0.29.9
         version: 0.29.9
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
 
 packages:
 
@@ -151,6 +160,9 @@ packages:
     engines: {node: '>=16'}
     cpu: [x64]
     os: [win32]
+
+  '@cloudflare/workers-types@5.20261203.1':
+    resolution: {integrity: sha512-eGUKXCBOnUGtTbDp+9KgyGOjVsJzxA3tRVUOy9NPgrBc7r/uI8PVXwigRgO9jVXFlY2lp9UWpyIQKj0pT7wkmQ==}
 
   '@emnapi/core@1.11.2':
     resolution: {integrity: sha512-TC8MkTuZUtcTSiFeuC0ksCh9QIJ5+F21MvZ4Wn4ORfYaFJ/0dsiudv5tVkejgwZlwQ39jL9WWDe2lz8x0WglOA==}
@@ -550,6 +562,9 @@ packages:
   '@tybys/wasm-util@0.10.5':
     resolution: {integrity: sha512-dOGOPxlaNV+G046mZzN+9C0dAcQZeSKcXiVaM0TYy/LM4ttTmgSBDxYfovcYI8Em3+eAbiAYpvWLOv8+ZVRJKA==}
 
+  '@types/node@22.20.5':
+    resolution: {integrity: sha512-U2+DNr+wSjpsTS/wZGYHq7GcwfuSmKiKvoPvK22zwTlRhU91yOniN4qRR5KhIjvif7ysw/dz/hKmfDH0Ris4aA==}
+
   '@vercel/board@0.64.0':
     resolution: {integrity: sha512-STGmNVqHFAXosmz1piqJHZaiOMht8BIDt+IUksohC6J4EXTDgys/K2/pUeadhtZ31gmAlCO5YuGw+fKy+MAtgw==}
     engines: {node: '>=22.18'}
@@ -838,9 +853,17 @@ packages:
   tslib@2.9.1:
     resolution: {integrity: sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA==}
 
+  typescript@6.0.3:
+    resolution: {integrity: sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw==}
+    engines: {node: '>=14.17'}
+    hasBin: true
+
   unbash@6.0.5:
     resolution: {integrity: sha512-5P8o+nYRueKpHxmemofYqZRZCSWAi+Tqy31MQS8l/sT54Z+Axn55N9CnWPo19BxxJD4wYYf6RqlcURhWkrFXew==}
     engines: {node: '>=14'}
+
+  undici-types@6.21.0:
+    resolution: {integrity: sha512-iwDZqg0QAGrg9Rav5H4n0M64c3mkR59cJ6wQp+7C4nI0gsmExaedaYLNO44eT4AtBBwjbTiGPMlt2Md0T9H9JQ==}
 
   walk-up-path@4.0.0:
     resolution: {integrity: sha512-3hu+tD8YzSLGuFYtPRb48vdhKMi0KQV5sn+uWr8+7dMEq/2G/dtLrdDinkLjqq5TIbIBjYJ4Ax/n3YiaW7QM8A==}
@@ -942,6 +965,8 @@ snapshots:
 
   '@cloudflare/workerd-windows-64@1.20261203.1':
     optional: true
+
+  '@cloudflare/workers-types@5.20261203.1': {}
 
   '@emnapi/core@1.11.2':
     dependencies:
@@ -1174,6 +1199,10 @@ snapshots:
     dependencies:
       tslib: 2.9.1
     optional: true
+
+  '@types/node@22.20.5':
+    dependencies:
+      undici-types: 6.21.0
 
   '@vercel/board@0.64.0':
     dependencies:
@@ -1447,7 +1476,11 @@ snapshots:
   tslib@2.9.1:
     optional: true
 
+  typescript@6.0.3: {}
+
   unbash@6.0.5: {}
+
+  undici-types@6.21.0: {}
 
   walk-up-path@4.0.0: {}
 

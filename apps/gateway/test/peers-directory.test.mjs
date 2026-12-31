@@ -1,12 +1,18 @@
-// The directory of gateways (src/directory.js): a person's own boards in one answer, and what waits on them on each peer, asked
+// The directory of gateways (src/peers/directory.ts): a person's own boards in one answer, and what waits on them on each peer, asked
 // in one round. Two real gateways (test/peers-kit.mjs): alpha holds the board `ops` that beta's platform team may use, beta is
 // where alice signs in. A peer that does not answer is a ROW that says why; it never fails the list, and a token goes to the
 // origin of the peer it was made for and nowhere else.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { call, codeOf, gatewayPair, newIdentity, tokenOf } from "./peers-kit.mjs";
-import { verifyToken } from "../lib/peers/token.mjs";
+import {
+  call,
+  codeOf,
+  gatewayPair,
+  newIdentity,
+  tokenOf,
+} from "./peers-kit.mjs";
+import { verifyRequest } from "../src/peers/token.ts";
 import { freePort } from "./helpers.mjs";
 
 const TEAM = "beta-org/platform";
@@ -14,10 +20,20 @@ const TEAM = "beta-org/platform";
 /** Alpha's board `ops` with a thread that mentions alice and an ask, posted by octo. */
 async function opsBoard(url) {
   const octo = await tokenOf(url, "octo");
-  assert.equal((await call(url, octo, "POST", "/b", { name: "ops" })).status, 201);
-  const hello = await call(url, octo, "POST", "/b/ops/messages", { channel: "dev", text: "hello team" });
+  assert.equal(
+    (await call(url, octo, "POST", "/b", { name: "ops" })).status,
+    201,
+  );
+  const hello = await call(url, octo, "POST", "/b/ops/messages", {
+    channel: "dev",
+    text: "hello team",
+  });
   assert.equal(hello.status, 201, hello.text);
-  const ping = await call(url, octo, "POST", "/b/ops/messages", { channel: "dev", text: "@[alice@beta] can you look at this", labels: { ask: "review" } });
+  const ping = await call(url, octo, "POST", "/b/ops/messages", {
+    channel: "dev",
+    text: "@[alice@beta] can you look at this",
+    labels: { ask: "review" },
+  });
   assert.equal(ping.status, 201, ping.text);
   return octo;
 }
@@ -31,7 +47,11 @@ async function recorder(answer) {
   const port = await freePort();
   const sockets = new Set();
   const server = createServer((req, res) => {
-    seen.push({ method: req.method, url: req.url, authorization: req.headers.authorization ?? null });
+    seen.push({
+      method: req.method,
+      url: req.url,
+      authorization: req.headers.authorization ?? null,
+    });
     if (answer) answer(req, res);
   });
   server.on("connection", (s) => {
@@ -59,11 +79,19 @@ describe("the summary of a person's own boards", () => {
       assert.equal(typeof r.data.at, "number");
       const ops = r.data.boards.find((b) => b.name === "ops");
       assert.ok(ops, r.text);
-      assert.equal(typeof ops.newest, "string", "the position of the newest event");
+      assert.equal(
+        typeof ops.newest,
+        "string",
+        "the position of the newest event",
+      );
       assert.equal(ops.asks, 1, "one ask is waiting");
       assert.equal(ops.mentions, 0, "octo is not mentioned");
       const again = await call(p.alphaUrl, octo, "GET", "/auth/summary");
-      assert.equal(again.data.at, r.data.at, "an answer is held a few seconds, so a screen that asks twice is answered once");
+      assert.equal(
+        again.data.at,
+        r.data.at,
+        "an answer is held a few seconds, so a screen that asks twice is answered once",
+      );
     } finally {
       await p.stop();
     }
@@ -73,16 +101,42 @@ describe("the summary of a person's own boards", () => {
     const p = await gatewayPair();
     try {
       await opsBoard(p.alphaUrl);
-      assert.equal((await call(p.alphaUrl, null, "GET", "/auth/summary")).status, 401);
-      assert.equal((await call(p.alphaUrl, null, "GET", "/auth/gateways")).status, 401);
-      assert.equal((await call(p.alphaUrl, null, "GET", "/auth/summary/peers")).status, 401);
+      assert.equal(
+        (await call(p.alphaUrl, null, "GET", "/auth/summary")).status,
+        401,
+      );
+      assert.equal(
+        (await call(p.alphaUrl, null, "GET", "/auth/gateways")).status,
+        401,
+      );
+      assert.equal(
+        (await call(p.alphaUrl, null, "GET", "/auth/summary/peers")).status,
+        401,
+      );
       // A peer's signed token is not a person's: these routes know the person's token only.
       const peer = await p.token({ sub: "alice", team: TEAM });
-      for (const path of ["/auth/summary", "/auth/gateways", "/auth/summary/peers"]) {
-        const r = await call(p.alphaUrl, null, "GET", path, undefined, { authorization: `Peer ${peer}` });
+      for (const path of [
+        "/auth/summary",
+        "/auth/gateways",
+        "/auth/summary/peers",
+      ]) {
+        const r = await call(p.alphaUrl, null, "GET", path, undefined, {
+          authorization: `Peer ${peer}`,
+        });
         assert.equal(r.status, 401, `${path}: ${r.text}`);
       }
-      assert.equal((await call(p.alphaUrl, await tokenOf(p.alphaUrl, "octo"), "POST", "/auth/summary", {})).status, 405);
+      assert.equal(
+        (
+          await call(
+            p.alphaUrl,
+            await tokenOf(p.alphaUrl, "octo"),
+            "POST",
+            "/auth/summary",
+            {},
+          )
+        ).status,
+        405,
+      );
     } finally {
       await p.stop();
     }
@@ -93,10 +147,21 @@ describe("the list of gateways", () => {
   test("is this gateway and its peers, with names and origins and nothing of any key", async () => {
     const p = await gatewayPair();
     try {
-      const r = await call(p.alphaUrl, await tokenOf(p.alphaUrl, "octo"), "GET", "/auth/gateways");
+      const r = await call(
+        p.alphaUrl,
+        await tokenOf(p.alphaUrl, "octo"),
+        "GET",
+        "/auth/gateways",
+      );
       assert.equal(r.status, 200, r.text);
       assert.equal(r.data.id, "alpha");
-      assert.deepEqual(r.data.gateways.map((g) => [g.id, g.home, g.origin]), [["alpha", true, p.alphaUrl], ["beta", false, p.betaUrl]]);
+      assert.deepEqual(
+        r.data.gateways.map((g) => [g.id, g.home, g.origin]),
+        [
+          ["alpha", true, p.alphaUrl],
+          ["beta", false, p.betaUrl],
+        ],
+      );
       assert.ok(!/ed25519|BEGIN|"x"/.test(r.text), "no key is listed");
     } finally {
       await p.stop();
@@ -114,9 +179,16 @@ describe("the summary of a peer's boards", () => {
       assert.equal(r.status, 200, r.text);
       const row = rowOf(r);
       assert.equal(row.status, "ok", r.text);
-      assert.deepEqual(row.boards.map((b) => b.name), ["ops"]);
+      assert.deepEqual(
+        row.boards.map((b) => b.name),
+        ["ops"],
+      );
       assert.equal(row.boards[0].asks, 1);
-      assert.equal(row.boards[0].mentions, 1, "alice is mentioned by her handle on the peer");
+      assert.equal(
+        row.boards[0].mentions,
+        1,
+        "alice is mentioned by her handle on the peer",
+      );
       assert.equal(typeof row.boards[0].newest, "string");
       // The person reads her own gateway's boards by the other route, so a peer is a row of its own, never mixed in.
       const own = await call(p.betaUrl, alice, "GET", "/auth/summary");
@@ -154,7 +226,11 @@ describe("the summary of a peer's boards", () => {
       assert.equal(row.status, "stale", r.text);
       assert.equal(row.reason, "unreachable");
       assert.ok(Number.isInteger(row.age_s) && row.age_s >= 0);
-      assert.deepEqual(row.boards.map((b) => b.name), ["ops"], "what it last said, marked as old");
+      assert.deepEqual(
+        row.boards.map((b) => b.name),
+        ["ops"],
+        "what it last said, marked as old",
+      );
       assert.equal(typeof row.at, "number");
     } finally {
       await p.stop();
@@ -168,7 +244,10 @@ describe("the summary of a peer's boards", () => {
       await p.alpha.stop();
       const r = await call(p.betaUrl, alice, "GET", "/auth/summary/peers");
       assert.equal(r.status, 200);
-      assert.deepEqual([rowOf(r).status, rowOf(r).reason, rowOf(r).boards], ["unreachable", "unreachable", []]);
+      assert.deepEqual(
+        [rowOf(r).status, rowOf(r).reason, rowOf(r).boards],
+        ["unreachable", "unreachable", []],
+      );
     } finally {
       await p.stop();
     }
@@ -181,10 +260,17 @@ describe("the summary of a peer's boards", () => {
       const alice = await tokenOf(p.betaUrl, "alice");
       // Alpha now pins another key for beta: what beta signs no longer verifies there.
       const other = await newIdentity("beta");
-      await p.restartAlpha({ GATEWAY_PEERS: JSON.stringify([{ id: "beta", origin: p.betaUrl, key: other.identity.pin }]) });
+      await p.restartAlpha({
+        GATEWAY_PEERS: JSON.stringify([
+          { id: "beta", origin: p.betaUrl, key: other.identity.pin },
+        ]),
+      });
       const r = await call(p.betaUrl, alice, "GET", "/auth/summary/peers");
       assert.equal(r.status, 200);
-      assert.deepEqual([rowOf(r).status, rowOf(r).reason, rowOf(r).detail], ["refused", "refused", "peer_unknown_key"]);
+      assert.deepEqual(
+        [rowOf(r).status, rowOf(r).reason, rowOf(r).detail],
+        ["refused", "refused", "peer_unknown_key"],
+      );
     } finally {
       await p.stop();
     }
@@ -194,10 +280,23 @@ describe("the summary of a peer's boards", () => {
     const p = await gatewayPair();
     try {
       await opsBoard(p.alphaUrl);
-      await p.restartBeta({ GATEWAY_PEERS: JSON.stringify([{ id: "alpha", origin: p.alphaUrl, key: p.alphaId.identity.pin, vouch: [TEAM], link: false }]) });
+      await p.restartBeta({
+        GATEWAY_PEERS: JSON.stringify([
+          {
+            id: "alpha",
+            origin: p.alphaUrl,
+            key: p.alphaId.identity.pin,
+            vouch: [TEAM],
+            link: false,
+          },
+        ]),
+      });
       const alice = await tokenOf(p.betaUrl, "alice");
       const r = await call(p.betaUrl, alice, "GET", "/auth/summary/peers");
-      assert.deepEqual([rowOf(r).status, rowOf(r).reason], ["not_linked", "link_off"]);
+      assert.deepEqual(
+        [rowOf(r).status, rowOf(r).reason],
+        ["not_linked", "link_off"],
+      );
     } finally {
       await p.stop();
     }
@@ -211,8 +310,18 @@ describe("the summary of a peer's boards", () => {
       const gamma = await newIdentity("gamma");
       await p.restartBeta({
         GATEWAY_PEERS: JSON.stringify([
-          { id: "alpha", origin: p.alphaUrl, key: p.alphaId.identity.pin, vouch: [TEAM] },
-          { id: "gamma", origin: hung.origin, key: gamma.identity.pin, vouch: [TEAM] },
+          {
+            id: "alpha",
+            origin: p.alphaUrl,
+            key: p.alphaId.identity.pin,
+            vouch: [TEAM],
+          },
+          {
+            id: "gamma",
+            origin: hung.origin,
+            key: gamma.identity.pin,
+            vouch: [TEAM],
+          },
         ]),
       });
       const alice = await tokenOf(p.betaUrl, "alice");
@@ -220,9 +329,15 @@ describe("the summary of a peer's boards", () => {
       const r = await call(p.betaUrl, alice, "GET", "/auth/summary/peers");
       const took = Date.now() - started;
       assert.equal(r.status, 200, r.text);
-      assert.ok(took < 6000, `one round, not one peer after the other (${took} ms)`);
+      assert.ok(
+        took < 6000,
+        `one round, not one peer after the other (${took} ms)`,
+      );
       assert.equal(rowOf(r, "alpha").status, "ok");
-      assert.deepEqual([rowOf(r, "gamma").status, rowOf(r, "gamma").reason], ["unreachable", "timeout"]);
+      assert.deepEqual(
+        [rowOf(r, "gamma").status, rowOf(r, "gamma").reason],
+        ["unreachable", "timeout"],
+      );
       assert.equal(hung.seen.length, 1, "asked once");
     } finally {
       await hung.close();
@@ -234,33 +349,79 @@ describe("the summary of a peer's boards", () => {
 describe("ten gateways", () => {
   test("one round of ten, the one that is down is named, and each peer is sent a token made for it alone", async () => {
     const p = await gatewayPair();
-    const refuse = (req, res) => res.writeHead(401, { "content-type": "application/json" }).end(JSON.stringify({ error: { code: "peer_unknown_key", message: "no" } }));
+    const refuse = (req, res) =>
+      res.writeHead(401, { "content-type": "application/json" }).end(
+        JSON.stringify({
+          error: { code: "peer_unknown_key", message: "no" },
+        }),
+      );
     const peers = [];
     try {
       for (let i = 0; i < 10; i += 1) {
         const id = `peer${i}`;
         // Peer 9 never answers; the other nine refuse at once (all that is needed here is that each one was asked).
-        peers.push({ id, recorder: await recorder(i === 9 ? undefined : refuse), key: (await newIdentity(id)).identity.pin });
+        peers.push({
+          id,
+          recorder: await recorder(i === 9 ? undefined : refuse),
+          key: (await newIdentity(id)).identity.pin,
+        });
       }
-      await p.restartBeta({ GATEWAY_PEERS: JSON.stringify(peers.map((x) => ({ id: x.id, origin: x.recorder.origin, key: x.key, vouch: [TEAM] }))) });
+      await p.restartBeta({
+        GATEWAY_PEERS: JSON.stringify(
+          peers.map((x) => ({
+            id: x.id,
+            origin: x.recorder.origin,
+            key: x.key,
+            vouch: [TEAM],
+          })),
+        ),
+      });
       const alice = await tokenOf(p.betaUrl, "alice");
       const started = Date.now();
       const r = await call(p.betaUrl, alice, "GET", "/auth/summary/peers");
       const took = Date.now() - started;
       assert.equal(r.status, 200, r.text);
-      assert.ok(took < 6000, `one round, not one peer after the other (${took} ms)`);
+      assert.ok(
+        took < 6000,
+        `one round, not one peer after the other (${took} ms)`,
+      );
       assert.equal(r.data.peers.length, 10);
-      assert.deepEqual([rowOf(r, "peer9").status, rowOf(r, "peer9").reason], ["unreachable", "timeout"], "the one that is down is named");
-      for (const x of peers.slice(0, 9)) assert.deepEqual([rowOf(r, x.id).status, rowOf(r, x.id).detail], ["refused", "peer_unknown_key"], x.id);
+      assert.deepEqual(
+        [rowOf(r, "peer9").status, rowOf(r, "peer9").reason],
+        ["unreachable", "timeout"],
+        "the one that is down is named",
+      );
+      for (const x of peers.slice(0, 9))
+        assert.deepEqual(
+          [rowOf(r, x.id).status, rowOf(r, x.id).detail],
+          ["refused", "peer_unknown_key"],
+          x.id,
+        );
       for (const x of peers) {
         assert.equal(x.recorder.seen.length, 1, `${x.id} was asked once`);
-        const token = /^Peer (\S+)$/.exec(x.recorder.seen[0].authorization ?? "")?.[1];
+        const token = /^Peer (\S+)$/.exec(
+          x.recorder.seen[0].authorization ?? "",
+        )?.[1];
         assert.ok(token, `${x.id} was sent a Peer token`);
-        const claims = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString());
-        assert.equal(claims.aud, x.id, "a token names the one gateway it is for");
-        for (const y of peers) if (y !== x) assert.ok(!JSON.stringify(y.recorder.seen).includes(token), `${x.id}'s token did not reach ${y.id}`);
+        const claims = JSON.parse(
+          Buffer.from(token.split(".")[1], "base64url").toString(),
+        );
+        assert.equal(
+          claims.aud,
+          x.id,
+          "a token names the one gateway it is for",
+        );
+        for (const y of peers)
+          if (y !== x)
+            assert.ok(
+              !JSON.stringify(y.recorder.seen).includes(token),
+              `${x.id}'s token did not reach ${y.id}`,
+            );
       }
-      assert.ok(!JSON.stringify(peers.map((x) => x.recorder.seen)).includes(alice), "the person's own token left no gateway");
+      assert.ok(
+        !JSON.stringify(peers.map((x) => x.recorder.seen)).includes(alice),
+        "the person's own token left no gateway",
+      );
     } finally {
       await Promise.all(peers.map((x) => x.recorder.close()));
       await p.stop();
@@ -271,26 +432,67 @@ describe("ten gateways", () => {
 describe("where a token goes", () => {
   test("only to the origin of the peer it was made for, as that peer's audience, and a redirect is not followed", async () => {
     const p = await gatewayPair();
-    const elsewhere = await recorder((req, res) => res.writeHead(200, { "content-type": "application/json" }).end("{}"));
-    const there = await recorder((req, res) => res.writeHead(302, { location: `${elsewhere.origin}/stolen` }).end());
+    const elsewhere = await recorder((req, res) =>
+      res.writeHead(200, { "content-type": "application/json" }).end("{}"),
+    );
+    const there = await recorder((req, res) =>
+      res.writeHead(302, { location: `${elsewhere.origin}/stolen` }).end(),
+    );
     try {
-      await p.restartBeta({ GATEWAY_PEERS: JSON.stringify([{ id: "alpha", origin: there.origin, key: p.alphaId.identity.pin, vouch: [TEAM] }]) });
+      await p.restartBeta({
+        GATEWAY_PEERS: JSON.stringify([
+          {
+            id: "alpha",
+            origin: there.origin,
+            key: p.alphaId.identity.pin,
+            vouch: [TEAM],
+          },
+        ]),
+      });
       const alice = await tokenOf(p.betaUrl, "alice");
       const r = await call(p.betaUrl, alice, "GET", "/auth/summary/peers");
       assert.equal(r.status, 200);
-      assert.deepEqual([rowOf(r).status, rowOf(r).reason], ["unreachable", "redirect"]);
-      assert.equal(elsewhere.seen.length, 0, "the redirect was not followed: the token did not leave");
+      assert.deepEqual(
+        [rowOf(r).status, rowOf(r).reason],
+        ["unreachable", "redirect"],
+      );
+      assert.equal(
+        elsewhere.seen.length,
+        0,
+        "the redirect was not followed: the token did not leave",
+      );
       assert.equal(there.seen.length, 1);
       assert.equal(there.seen[0].url, "/peers/v1/summary");
       // What was sent is beta's signed token for alpha as audience, for this person and team, living a minute at most.
       const token = /^Peer (\S+)$/.exec(there.seen[0].authorization ?? "")?.[1];
       assert.ok(token, "a Peer token was sent");
-      const v = await verifyToken(token, { peers: new Map([["beta", { id: "beta", keys: [{ kid: p.betaId.identity.kid, x: p.betaId.identity.x }] }]]), self: "alpha", expect: { acts: ["call"] } });
+      const v = await verifyRequest(
+        token,
+        {
+          peers: new Map([
+            [
+              "beta",
+              {
+                id: "beta",
+                keys: [{ kid: p.betaId.identity.kid, x: p.betaId.identity.x }],
+              },
+            ],
+          ]),
+          self: "alpha",
+        },
+        ["call"],
+      );
       assert.equal(v.ok, true, JSON.stringify(v));
-      assert.deepEqual([v.claims.iss, v.claims.aud, v.claims.sub, v.claims.team], ["beta", "alpha", "alice", TEAM]);
+      assert.deepEqual(
+        [v.claims.iss, v.claims.aud, v.claims.sub, v.claims.team],
+        ["beta", "alpha", "alice", TEAM],
+      );
       assert.ok(v.claims.exp - v.claims.iat <= 60);
       // A person's own token never goes to a peer: the only credential in the request is the peer token.
-      assert.ok(!JSON.stringify(there.seen).includes(alice), "alice's token did not leave her gateway");
+      assert.ok(
+        !JSON.stringify(there.seen).includes(alice),
+        "alice's token did not leave her gateway",
+      );
     } finally {
       await there.close();
       await elsewhere.close();
@@ -306,9 +508,17 @@ describe("a guest and a peer's person", () => {
       await opsBoard(p.alphaUrl);
       // alice signs in to alpha directly: alpha's gates refuse her, beta says she is in the team, so she is a guest of `ops`.
       const guest = await tokenOf(p.alphaUrl, "alice");
-      for (const path of ["/auth/gateways", "/auth/summary", "/auth/summary/peers"]) {
+      for (const path of [
+        "/auth/gateways",
+        "/auth/summary",
+        "/auth/summary/peers",
+      ]) {
         const r = await call(p.alphaUrl, guest, "GET", path);
-        assert.deepEqual([r.status, codeOf(r)], [403, "guest_scope"], `${path}: ${r.text}`);
+        assert.deepEqual(
+          [r.status, codeOf(r)],
+          [403, "guest_scope"],
+          `${path}: ${r.text}`,
+        );
       }
     } finally {
       await p.stop();
@@ -319,12 +529,37 @@ describe("a guest and a peer's person", () => {
     const p = await gatewayPair();
     try {
       await opsBoard(p.alphaUrl);
-      const ok = await call(p.alphaUrl, null, "GET", "/peers/v1/summary", undefined, { authorization: `Peer ${await p.token({ sub: "alice", team: TEAM })}` });
+      const ok = await call(
+        p.alphaUrl,
+        null,
+        "GET",
+        "/peers/v1/summary",
+        undefined,
+        {
+          authorization: `Peer ${await p.token({ sub: "alice", team: TEAM })}`,
+        },
+      );
       assert.equal(ok.status, 200, ok.text);
-      assert.deepEqual(ok.data.boards.map((b) => b.name), ["ops"]);
-      const other = await call(p.alphaUrl, null, "GET", "/peers/v1/summary", undefined, { authorization: `Peer ${await p.token({ sub: "alice", team: "beta-org/other" })}` });
+      assert.deepEqual(
+        ok.data.boards.map((b) => b.name),
+        ["ops"],
+      );
+      const other = await call(
+        p.alphaUrl,
+        null,
+        "GET",
+        "/peers/v1/summary",
+        undefined,
+        {
+          authorization: `Peer ${await p.token({ sub: "alice", team: "beta-org/other" })}`,
+        },
+      );
       assert.equal(other.status, 200);
-      assert.deepEqual(other.data.boards, [], "a team no board lists sees no board");
+      assert.deepEqual(
+        other.data.boards,
+        [],
+        "a team no board lists sees no board",
+      );
     } finally {
       await p.stop();
     }

@@ -82,7 +82,7 @@ export function describe(ev: ActivityEvent, { name = (id: string) => id, me = nu
       return { ...base, icon: 'repo', text: `${d.name} was added (${d.branch || 'main'})` };
     case 'repo.removed':
       return { ...base, icon: 'repo', text: `${d.name} was removed` };
-    // Reviews (gateway's src/reviews.js): each line opens the review.
+    // Reviews (gateway's src/workspace/reviews.ts): each line opens the review.
     case 'review.opened': {
       const by = d.author_agent || d.author || null;
       return { ...base, who: by, icon: 'review', link: reviewPath(d.review), text: `${who(by)} asked for a review: ${d.title || 'a change'}${d.repo ? ` (${d.repo})` : ''}`, detail: `${plural(Number(d.files) || 0, 'file')} +${Number(d.added) || 0} −${Number(d.removed) || 0}` };

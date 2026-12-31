@@ -21,7 +21,7 @@
 
 import { boardUrl, type BoardEvent } from './api.ts';
 import { friendly, report } from './errors.ts';
-import { move, refusalOf, type FeedEvent, type FeedState, type RefusalEvent } from './feed.machine.ts';
+import { move, refusalOf, type FeedEvent, type FeedState, type RefusalEvent } from './feed-lifecycle.ts';
 
 /** The frame parser handed in (`parseSSEChunk` of @clankerlabs/common/core): each frame's `data:` read as JSON. */
 export type FeedParser = (
@@ -158,7 +158,7 @@ async function refusal(res: Response): Promise<FeedError> {
  *                    code, fresh } -- `fresh` is the first live moment of a new
  *                    baseline: the caller (re)reads what it shows then, because
  *                    events before it are not delivered.
- *   onPhase(p, d)    the feed's own state (src/feed.machine.ts) each time it changes:
+ *   onPhase(p, d)    the feed's own state (src/feed-lifecycle.ts) each time it changes:
  *                    connecting, streaming, stale, reconnecting, polling, or fatal with
  *                    d = {reason: 'auth_lost'|'forbidden'|'gone', httpStatus, message}
  *                    (message is a sentence for a person).
@@ -196,7 +196,7 @@ function follow({
   const status = (s: FeedStatus): void => {
     if (!stopped && onStatus) onStatus(s);
   };
-  // The machine's state, told to the caller each time it changes.
+  // The lifecycle's state, told to the caller each time it changes.
   let phase: FeedState = 'connecting';
   const tell = (p: FeedState, detail?: PhaseDetail): void => {
     if (!stopped && onPhase) onPhase(p, detail);
@@ -213,7 +213,7 @@ function follow({
   const fail = (e: unknown, mode: 'stream' | 'poll'): void => {
     status({ live: false, mode, error: friendly(e), fatal: fatal(e), httpStatus: statusOf(e), code: codeOf(e) });
   };
-  // The event an error is for the machine: a refusal, a timeout, or a failure that retrying may mend.
+  // The event an error is for the lifecycle: a refusal, a timeout, or a failure that retrying may mend.
   const errored = (e: unknown): void => {
     const refused = e ? refusalOf(statusOf(e)) : null;
     if (refused) go(refused, { reason: refused, httpStatus: statusOf(e), message: friendly(e) });

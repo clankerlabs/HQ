@@ -129,7 +129,7 @@ holds the same thing now.
 
 Every state the app keeps is a table: the states, the events, and what each event does in each state. A test
 decides every pair, so no screen can show two states at once or stay in one for ever. The files are
-`apps/client/src/*.machine.ts`. The ones that every screen shares:
+`apps/client/src/*-lifecycle.ts`. The ones that every screen shares:
 
 | Table           | What it is                     | States                                                       |
 | --------------- | ------------------------------ | ------------------------------------------------------------ |

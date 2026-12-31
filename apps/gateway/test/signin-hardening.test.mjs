@@ -5,22 +5,10 @@
 // revoke its owner's; a 500 names no internal detail; a malformed hook id is a 400-class answer.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import {
-  testServer,
-  fakeGithub,
-  projectRoot,
-  tmp,
-  freePort,
-} from "./helpers.mjs";
-import {
-  startServer,
-  authMode,
-  renderConfig,
-  workerdBinary,
-  waitForServer,
-} from "../lib/serve.mjs";
-import * as serve from "../lib/serve.mjs";
+import { testServer, fakeGithub, tmp, freePort } from "./helpers.mjs";
+import { startServer, workerdBinary } from "../src/server/serve.ts";
+import { admissionProblem, authMode } from "../src/server/settings.ts";
+import { renderConfig } from "../src/server/workerd-config.ts";
 import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync, rmSync } from "node:fs";
 import path from "node:path";
@@ -142,8 +130,7 @@ test("a GitHub token GitHub does not know is refused", async () => {
 
 const refuses = (github, auth, re) =>
   assert.throws(
-    () =>
-      startServer({ dataDir: tmp("cb-gate-"), github, auth }),
+    () => startServer({ dataDir: tmp("cb-gate-"), github, auth }),
     re,
   );
 
@@ -186,14 +173,10 @@ test("any one valid gate lets it be configured, and open mode needs none", () =>
     { GATEWAY_GITHUB_ORG: "acme" },
     { GATEWAY_GITHUB_USERS: "octocat" },
   ]) {
-    assert.equal(
-      serve.admissionProblem({ github }),
-      null,
-      JSON.stringify(github),
-    );
+    assert.equal(admissionProblem({ github }), null, JSON.stringify(github));
   }
-  assert.equal(serve.admissionProblem({ github: {}, auth: "open" }), null);
-  assert.equal(serve.admissionProblem({ github: {} }), null);
+  assert.equal(admissionProblem({ github: {}, auth: "open" }), null);
+  assert.equal(admissionProblem({ github: {} }), null);
   assert.equal(
     authMode({ github: { GATEWAY_GITHUB_REPOS: "acme/app" } }),
     "github",
@@ -320,7 +303,10 @@ test("the endpoints that call GitHub for anybody are limited per address, and th
       cf = await hit(
         "/auth/device",
         {},
-        { "cf-connecting-ip": "203.0.113.90", "x-forwarded-for": `198.51.100.${i}` },
+        {
+          "cf-connecting-ip": "203.0.113.90",
+          "x-forwarded-for": `198.51.100.${i}`,
+        },
       );
     assert.equal(cf.status, 429);
     // The web flow's start (which writes a Better Auth row per call) is limited too, far more generously.
@@ -346,7 +332,7 @@ test("a request body over the limit is 413 before it is parsed, on every JSON ro
   const big = JSON.stringify({ url: "x".repeat(3 * 1024 * 1024) });
   // The server answers before it has read the body and then closes the connection under a client that
   // is still sending megabytes. `fetch` reports that as a reset and never shows the answer, however often
-  // it is retried on a loaded machine. This client writes one piece at a time, stops writing the moment
+  // it is retried on a loaded lifecycle. This client writes one piece at a time, stops writing the moment
   // an answer starts, and gives an error a moment for the answer to arrive: a reset with NO answer at
   // all is still a failure.
   // Small pieces: a server that answers and closes while megabytes are still in flight resets the
@@ -447,26 +433,52 @@ test("a token in a URL is never a credential, a WebSocket upgrade included; a so
       };
       ws.onerror = () => res(false);
     });
-  assert.equal(await open(`token=${octo}`), false, "a long-lived token in the query opens no socket");
+  assert.equal(
+    await open(`token=${octo}`),
+    false,
+    "a long-lived token in the query opens no socket",
+  );
   const ticketFor = async (workspace, token = octo) => {
     const r = await post(srv.url, "/auth/ws-ticket", { workspace }, token);
     assert.equal(r.status, 201, JSON.stringify(r.data));
     return r.data.ticket;
   };
-  assert.equal((await post(srv.url, "/auth/ws-ticket", { workspace: "ws-q" })).status, 401, "a ticket is asked with a token");
-  assert.equal((await post(srv.url, "/auth/ws-ticket", { workspace: "a/b" }, octo)).status, 400);
+  assert.equal(
+    (await post(srv.url, "/auth/ws-ticket", { workspace: "ws-q" })).status,
+    401,
+    "a ticket is asked with a token",
+  );
+  assert.equal(
+    (await post(srv.url, "/auth/ws-ticket", { workspace: "a/b" }, octo)).status,
+    400,
+  );
   const ticket = await ticketFor("ws-q");
-  assert.equal(await open(`ticket=${ticket}`), true, "the ticket opens the socket");
+  assert.equal(
+    await open(`ticket=${ticket}`),
+    true,
+    "the ticket opens the socket",
+  );
   assert.equal(await open(`ticket=${ticket}`), false, "and only once");
   // Bound to the workspace it was minted for: another workspace's upgrade refuses it, and spends it.
   const other = await ticketFor("ws-q");
   assert.equal(await open(`ticket=${other}`, "/w/ws-other/ws"), false);
-  assert.equal(await open(`ticket=${other}`), false, "a ticket tried on the wrong workspace is spent");
+  assert.equal(
+    await open(`ticket=${other}`),
+    false,
+    "a ticket tried on the wrong workspace is spent",
+  );
   // Not a credential anywhere but the upgrade of its own workspace.
   const plain = await ticketFor("ws-q");
   assert.equal((await get(srv.url, `/w/ws-q?ticket=${plain}`)).status, 401);
-  assert.equal((await get(srv.url, `/auth/whoami?ticket=${plain}`)).status, 401);
-  assert.equal(await open(`ticket=${plain}`), true, "a refused plain request does not spend it");
+  assert.equal(
+    (await get(srv.url, `/auth/whoami?ticket=${plain}`)).status,
+    401,
+  );
+  assert.equal(
+    await open(`ticket=${plain}`),
+    true,
+    "a refused plain request does not spend it",
+  );
 });
 
 test("an agent's token neither lists nor revokes its owner's tokens", async () => {
@@ -505,17 +517,18 @@ test("a malformed hook id is the same bare 404 as any other wrong id, not an exc
 });
 
 test("a failure nobody planned for answers a stable code and none of the exception's text, which goes to the log", async () => {
-  const { authRoutes } = await import("../src/auth.js");
+  const { authRoutes } = await import("../src/auth/routes.ts");
   const secret =
     "SQLITE_ERROR: no such table: tokens at /srv/gateway/objects/clankbase-auth/x.sqlite";
   const env = {
     GATEWAY_AUTH: "github",
     GATEWAY_GITHUB_ORG: "acme",
     AUTH: {
-      idFromName: () => "auth",
-      get: () => ({
-        fetch: async () => {
-          throw new Error(secret);
+      getByName: () => ({
+        tokens: {
+          verify: async () => {
+            throw new Error(secret);
+          },
         },
       }),
     },
@@ -549,8 +562,8 @@ import {
   brokerCapability,
   brokerEpoch,
   brokerExpiry,
-  brokerRequiresExpiry,
-} from "../src/broker.js";
+  requiresExpiry,
+} from "../src/broker/capability.ts";
 
 const engineCapability = (secret, subject, repos, epoch = 0) => {
   const key = createHmac("sha256", secret)
@@ -690,12 +703,15 @@ test("a server at epoch 1 refuses every capability minted at epoch 0, and accept
 });
 
 test("requiring an expiry is its own setting, apart from the epoch", async () => {
-  assert.equal(brokerRequiresExpiry({}), false);
-  assert.equal(brokerRequiresExpiry({ GATEWAY_BROKER_REQUIRE_EXPIRY: "" }), false);
-  assert.equal(brokerRequiresExpiry({ GATEWAY_BROKER_REQUIRE_EXPIRY: "false" }), false);
-  assert.equal(brokerRequiresExpiry({ GATEWAY_BROKER_REQUIRE_EXPIRY: "0" }), false);
-  assert.equal(brokerRequiresExpiry({ GATEWAY_BROKER_REQUIRE_EXPIRY: "true" }), true);
-  assert.equal(brokerRequiresExpiry({ GATEWAY_BROKER_REQUIRE_EXPIRY: "1" }), true);
+  assert.equal(requiresExpiry({}), false);
+  assert.equal(requiresExpiry({ GATEWAY_BROKER_REQUIRE_EXPIRY: "" }), false);
+  assert.equal(
+    requiresExpiry({ GATEWAY_BROKER_REQUIRE_EXPIRY: "false" }),
+    false,
+  );
+  assert.equal(requiresExpiry({ GATEWAY_BROKER_REQUIRE_EXPIRY: "0" }), false);
+  assert.equal(requiresExpiry({ GATEWAY_BROKER_REQUIRE_EXPIRY: "true" }), true);
+  assert.equal(requiresExpiry({ GATEWAY_BROKER_REQUIRE_EXPIRY: "1" }), true);
   const repos = ["clankerlabs/hq"];
   for (const epoch of ["0", "2"]) {
     const s = await testServer({
@@ -720,10 +736,24 @@ test("requiring an expiry is its own setting, apart from the epoch", async () =>
           },
         });
       const none = await read(null);
-      assert.equal(none.status, 401, `epoch ${epoch}: no proof is refused when it is required`);
+      assert.equal(
+        none.status,
+        401,
+        `epoch ${epoch}: no proof is refused when it is required`,
+      );
       assert.equal(none.headers.get("x-factory-broker-stage"), "expired");
-      const live = await brokerExpiry(BROKER, "github:1001", repos, n, Math.floor(Date.now() / 1000) + 86400);
-      assert.notEqual((await read(live)).status, 401, `epoch ${epoch}: a live proof is accepted`);
+      const live = await brokerExpiry(
+        BROKER,
+        "github:1001",
+        repos,
+        n,
+        Math.floor(Date.now() / 1000) + 86400,
+      );
+      assert.notEqual(
+        (await read(live)).status,
+        401,
+        `epoch ${epoch}: a live proof is accepted`,
+      );
     } finally {
       await s.stop();
       s.cleanup();

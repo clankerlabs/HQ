@@ -42,12 +42,12 @@ export function isAccessRefusal(err: unknown): err is Error & AccessRefusal {
 /** The gate's verdict, before it is shaped for Better Auth (see `toApiError`). */
 export class AccessGateRefusedError extends Error {
   override readonly name = "AccessGateRefusedError";
-  constructor(
-    readonly reason: string,
-    readonly githubLogin: string | null,
-    message: string,
-  ) {
+  readonly reason: string;
+  readonly githubLogin: string | null;
+  constructor(reason: string, githubLogin: string | null, message: string) {
     super(message);
+    this.reason = reason;
+    this.githubLogin = githubLogin;
   }
 }
 

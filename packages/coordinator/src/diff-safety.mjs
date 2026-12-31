@@ -2,7 +2,7 @@
 // counts and never diffed; credential-shaped text is redacted wherever it appears. Pure: no git, no
 // file reads. The runner's log uses `redactText` (src/agent.mjs redactLine), which would rather take a word
 // too many; what an agent writes on a board uses `redactCredentials`, which takes a real key and nothing
-// else (the runner's answer in src/agent.mjs, and every agent's write in apps/gateway/src/board/backend.js).
+// else (the runner's answer in src/agent.mjs, and every agent's write in apps/gateway/src/board/backend.ts).
 
 // A path whose content must never leave the pod, even as a diff: listed with
 // its counts, its lines withheld.

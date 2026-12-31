@@ -41,7 +41,7 @@ services:
       - tools-data:/app/data
       - tools-door:/door:ro
 
-  # The gateway's own image (apps/gateway/lib/tools-door.mjs): it lets the tools server start once the
+  # The gateway's own image (apps/gateway/src/server/tools-door.ts): it lets the tools server start once the
   # gateway's sign-in answers at its public address, keeps a copy of its data before another version
   # runs on it, and hands it the credentials derived from the one secret the two share.
   tools-door:

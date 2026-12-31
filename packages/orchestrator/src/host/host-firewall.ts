@@ -2,8 +2,8 @@ import type { HostSpec } from "../schema/host.js";
 import { inboundRules } from "../providers/machine/firewall.js";
 import { machineProvider } from "../providers/machine/index.js";
 import { usesPrivateNetwork } from "../providers/access/index.js";
-import { step } from "../machine/machine.js";
-import { hostFirewall } from "./host-firewall.machine.js";
+import { transition } from "../lifecycle/lifecycle.js";
+import { hostFirewall } from "./host-firewall-lifecycle.js";
 import type { SshRunner, SshTarget } from "../transport/ssh.js";
 import { GATEWAY_CLUSTER_BRIDGE } from "./gateway.js";
 import { GATEWAY_CLUSTER_DEFAULT_PORT } from "../schema/gateway-config.js";
@@ -42,7 +42,7 @@ import { GATEWAY_CLUSTER_DEFAULT_PORT } from "../schema/gateway-config.js";
  * table and its persisted copy, and the engine cancels the timer only once a
  * fresh ssh connection reaches the host with the table in force. A runner that
  * dies in between, or a rule that locks the host, therefore opens itself again.
- * The machine is host-firewall.machine.ts.
+ * The machine is host-firewall-lifecycle.ts.
  */
 export const HOST_FIREWALL_TABLE = "orchestrator_host";
 const HOST_FIREWALL_DIR = "/etc/orchestrator";
@@ -313,7 +313,7 @@ export async function settleHostFirewall(
       : report === "removed"
         ? "observe_removed"
         : "observe_loaded";
-  const observed = step(hostFirewall, "unobserved", event);
+  const observed = transition(hostFirewall, "unobserved", event);
   if (!observed.ok)
     throw new HostFirewallError(
       `host ${c.hostId}: the host firewall machine refused ${event} (${observed.reason})`,
@@ -331,12 +331,12 @@ export async function settleHostFirewall(
     if (!/^host-firewall=confirmed$/m.test(out))
       throw new Error("the host did not report the table confirmed");
   } catch (e) {
-    const failed = step(hostFirewall, observed.state, "confirm_failed");
+    const failed = transition(hostFirewall, observed.state, "confirm_failed");
     throw new HostFirewallError(
       `host ${c.hostId}: the host firewall was loaded but a fresh connection could not confirm it (${(e as Error).message}); the rollback timer is still running and takes the table out ${HOST_FIREWALL_ROLLBACK_SECONDS / 60} minutes after the load, so the host opens itself again — fix the path in, then re-run \`hq host converge\`${failed.ok ? "" : ` (${failed.reason})`}`,
     );
   }
-  step(hostFirewall, observed.state, "confirm_ok");
+  transition(hostFirewall, observed.state, "confirm_ok");
   c.log(`host firewall on ${c.hostId}: confirmed, kept across reboots`);
   return "confirmed";
 }

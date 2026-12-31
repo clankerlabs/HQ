@@ -19,7 +19,7 @@ import { readStdin } from "../verb-deps.js";
 import { commaList, flagString, type VerbContext } from "../verb-io.js";
 import { detectDrift, renderDrift, renderDriftSummary } from "./drift.js";
 import { writeEnvFile, writeSecretFile } from "./env-file.js";
-import { infraPlanMachine } from "./infra.machine.js";
+import { infraPlanLifecycle } from "./infra-lifecycle.js";
 import { encodeSecretName } from "./names.js";
 import { planDigest, planStepLine } from "./plan-digest.js";
 import { assertNoSecretOutputs, renderViolations } from "./policy.js";
@@ -530,8 +530,8 @@ async function planStage(
   infra: RepoInfra,
 ): Promise<number> {
   const { flags, io } = ctx;
-  // The order of a plan and a deploy is the machine's (`infra.machine.ts`).
-  const run = phase(infraPlanMachine);
+  // The order of a plan and a deploy is the lifecycle's (`infra-lifecycle.ts`).
+  const run = phase(infraPlanLifecycle);
   // The preflight: every secret the repository declares as required is held, or nothing is planned.
   if (key === "infra diff" || key === "infra deploy") {
     const pre = await preflightSecrets(infra, { config, stage });

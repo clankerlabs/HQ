@@ -1,6 +1,6 @@
 // Opening a review from a pod (src/review.mjs): real git against a bare folder as origin, and a gateway
 // that is a few lines of node:http on loopback in open mode, keeping reviews the way
-// apps/gateway/src/reviews.js numbers them. Nothing leaves the machine.
+// apps/gateway/src/workspace/reviews.ts numbers them. Nothing leaves the machine.
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -158,7 +158,7 @@ test("a patch over the gateway's cap is refused with a message to split the chan
 
 // ---- against a gateway -----------------------------------------------------------------------
 
-/** A gateway in open mode that keeps reviews as apps/gateway/src/reviews.js does (revision n+1, a head twice is refused). */
+/** A gateway in open mode that keeps reviews as apps/gateway/src/workspace/reviews.ts does (revision n+1, a head twice is refused). */
 async function gateway() {
   const reviews = new Map();
   const seen = [];

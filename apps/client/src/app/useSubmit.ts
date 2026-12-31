@@ -1,12 +1,12 @@
 // src/app/useSubmit.ts -- one thing a person sends (a form, an answer, a button that calls the board),
-// on its machine (src/submit.machine.ts): busy while it is out, the reason when it did not go, and a
+// on its lifecycle (src/submit-lifecycle.ts): busy while it is out, the reason when it did not go, and a
 // second press while one is out is not a second request.
 
 import { useCallback, useState } from 'react';
 
-import { submission, type SubmissionState } from '@/submit.machine.ts';
+import { submission, type SubmissionState } from '@/submit-lifecycle.ts';
 import { messageOf } from './hooks.ts';
-import { useMachine } from './useMachine.ts';
+import { useLifecycle } from './useLifecycle.ts';
 
 interface Submit {
   state: SubmissionState;
@@ -20,7 +20,7 @@ interface Submit {
 }
 
 export function useSubmit(): Submit {
-  const [state, send] = useMachine(submission);
+  const [state, send] = useLifecycle(submission);
   const [why, setWhy] = useState('');
   const run = useCallback(
     async (call: () => Promise<unknown>) => {

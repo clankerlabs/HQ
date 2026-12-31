@@ -14,7 +14,7 @@
 #
 # THE WEB APP is in the image at /app/web and is OFF by default: the server
 # serves it, on a second port, only when GATEWAY_APP_DIR names that directory
-# (a host spec's `gateway.app.serve: host`; lib/serve.mjs "The web app"). An
+# (a host spec's `gateway.app.serve: host`; src/server/settings.ts, `appFromEnv`). An
 # image started without it behaves exactly as one that never carried the app.
 
 # The three stages start from ONE pinned digest (the multi-platform index of
@@ -62,16 +62,16 @@ RUN cd apps/client \
  && cp pages/_worker.js pages/_headers dist/
 
 # ── stage 2: the server's bundle ─────────────────────────────────────────────
-# dist/gateway.js: src/index.js and everything it imports, as the one module
-# workerd embeds (apps/gateway/scripts/build.mjs). Built with the dev dependencies
-# (esbuild); the final stage installs the runtime ones only and copies the bundle.
+# dist/: the Worker as the one module workerd embeds, the web app's two small Workers, and the
+# `gateway-server` command that starts workerd on them (apps/gateway/scripts/build.ts). Built with
+# the dev dependencies (esbuild); the final stage installs the runtime ones only and copies dist.
 FROM ${BASE_REGISTRY}/node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS server
 ARG NODE_EXTRA_CA_CERTS
 COPY --from=egress . /usr/local/share/ca-certificates/hq-egress/
 # The unit sits where it does in the repository, because it links the shared package
 # (`@clankerlabs/common`, ../../packages/common): only its sources are needed, as build
 # input (esbuild bundles them); the sign-in libraries they import come from this unit's own
-# install (scripts/build.mjs).
+# install (scripts/build.ts).
 WORKDIR /build/apps/gateway
 COPY packages/common/package.json /build/packages/common/package.json
 COPY packages/common/src /build/packages/common/src
@@ -82,12 +82,8 @@ RUN export COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
  && corepack enable pnpm \
  && pnpm install --frozen-lockfile
 COPY apps/gateway/src ./src
-# lib/: the plain-JavaScript modules src/ shares with the launcher (the state-machine kit,
-# the gate checks). The whole folder, so a new import from src/ cannot
-# be missing from the build; the bundler takes only what src/ imports.
-COPY apps/gateway/lib ./lib
 COPY apps/gateway/scripts ./scripts
-RUN pnpm run build && test -f dist/gateway.js
+RUN pnpm run build && test -f dist/gateway-server.js
 
 # ── stage 3: the server ──────────────────────────────────────────────────────
 FROM ${BASE_REGISTRY}/node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
@@ -119,16 +115,10 @@ RUN export COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
  && corepack enable pnpm \
  && pnpm install --frozen-lockfile --prod \
  && rm -rf /root/.cache /root/.local/share/pnpm
-COPY apps/gateway/bin ./bin
-COPY apps/gateway/lib ./lib
-# src/ stays for the app worker's own modules (src/app/, embedded from source);
-# the server itself runs the bundle.
-COPY apps/gateway/src ./src
 COPY --from=server /build/apps/gateway/dist ./dist
-COPY apps/gateway/workerd.capnp ./
 # The built app: read-only to the server's user, served only when asked for.
 COPY --from=app /build/apps/client/dist ./web
-RUN ln -s /app/bin/gateway-server.mjs /usr/local/bin/gateway-server \
+RUN ln -s /app/dist/gateway-server.js /usr/local/bin/gateway-server \
  && useradd --uid 10001 --create-home gateway \
  && mkdir /data && chown gateway:gateway /data
 

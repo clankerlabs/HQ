@@ -10,7 +10,18 @@ import { client, testServer } from "./helpers.mjs";
 import { readRepoStatus } from "@clankerlabs/coordinator/client";
 import { redactLine } from "@clankerlabs/coordinator/agent";
 
-const git = (dir, ...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } }).trim();
+const git = (dir, ...args) =>
+  execFileSync("git", args, {
+    cwd: dir,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: "t",
+      GIT_AUTHOR_EMAIL: "t@t",
+      GIT_COMMITTER_NAME: "t",
+      GIT_COMMITTER_EMAIL: "t@t",
+    },
+  }).trim();
 
 function repoPair() {
   const root = mkdtempSync(path.join(tmpdir(), "gw-status-"));
@@ -43,7 +54,11 @@ test("readRepoStatus reads and never writes: synced, dirty, ahead, behind, diver
   s = await readRepoStatus(work, { branch: "main" });
   assert.equal(s.status, "ahead");
   assert.match(s.detail, /1 unpushed/);
-  assert.deepEqual([s.ahead, s.behind], [1, 0], "the counts are numbers, not just words in the detail");
+  assert.deepEqual(
+    [s.ahead, s.behind],
+    [1, 0],
+    "the counts are numbers, not just words in the detail",
+  );
 
   // another clone pushes; after a fetch this one is behind
   const other = path.join(root, "other");
@@ -79,10 +94,22 @@ test("readRepoStatus reads and never writes: synced, dirty, ahead, behind, diver
 });
 
 test("a log line never carries a credential", () => {
-  assert.equal(redactLine("Authorization: Bearer cbt_abcdefghijklmnop"), "Authorization: Bearer [redacted]");
-  assert.equal(redactLine("token ghp_1234567890abcdef here"), "token ghp_[redacted] here");
-  assert.equal(redactLine("key sk-ant-api03-abcdefghijklmnop"), "key sk-[redacted]");
-  assert.equal(redactLine("https://x/cb?code=abc123&state=zz"), "https://x/cb?code=[redacted]&state=[redacted]");
+  assert.equal(
+    redactLine("Authorization: Bearer cbt_abcdefghijklmnop"),
+    "Authorization: Bearer [redacted]",
+  );
+  assert.equal(
+    redactLine("token ghp_1234567890abcdef here"),
+    "token ghp_[redacted] here",
+  );
+  assert.equal(
+    redactLine("key sk-ant-api03-abcdefghijklmnop"),
+    "key sk-[redacted]",
+  );
+  assert.equal(
+    redactLine("https://x/cb?code=abc123&state=zz"),
+    "https://x/cb?code=[redacted]&state=[redacted]",
+  );
   assert.equal(redactLine("x".repeat(600)).length, 500);
 });
 
@@ -98,11 +125,25 @@ after(async () => {
 });
 
 test("an agent's heartbeat carries its repositories (everyone sees) and its log (its owner reads)", async () => {
-  await api("PUT", "/repos/api?as=alice", { url: "https://github.com/acme/api", branch: "main" });
+  await api("PUT", "/repos/api?as=alice", {
+    url: "https://github.com/acme/api",
+    branch: "main",
+  });
   let r = await api("POST", "/agents/alice.pod/heartbeat?as=alice.pod", {
     info: { harness: "claude" },
-    repos: { api: { head: "a".repeat(40), branch: "main", dirty: true, status: "ahead", detail: "1 unpushed, 2 changed file(s)" } },
-    log: [{ at: Date.now(), line: "answering as alice.pod" }, { at: Date.now(), line: "run done" }],
+    repos: {
+      api: {
+        head: "a".repeat(40),
+        branch: "main",
+        dirty: true,
+        status: "ahead",
+        detail: "1 unpushed, 2 changed file(s)",
+      },
+    },
+    log: [
+      { at: Date.now(), line: "answering as alice.pod" },
+      { at: Date.now(), line: "run done" },
+    ],
   });
   assert.equal(r.status, 200);
   r = await api("GET", "?as=bob");
@@ -111,19 +152,31 @@ test("an agent's heartbeat carries its repositories (everyone sees) and its log 
   assert.equal(a.repos.api.dirty, true);
 
   r = await api("GET", "/agents/alice.pod/log?as=alice");
-  assert.deepEqual(r.data.lines.map((l) => l.line), ["answering as alice.pod", "run done"]);
+  assert.deepEqual(
+    r.data.lines.map((l) => l.line),
+    ["answering as alice.pod", "run done"],
+  );
   r = await api("GET", "/agents/alice.pod/log?as=alice.pod");
   assert.equal(r.status, 200);
   r = await api("GET", "/agents/alice.pod/log?as=bob");
   assert.equal(r.status, 403, "bob does not read alice's agent's log");
   // ?after= pages forward
-  const last = (await api("GET", "/agents/alice.pod/log?as=alice")).data.lines.at(-1).id;
-  await api("POST", "/agents/alice.pod/heartbeat?as=alice.pod", { log: [{ line: "next" }] });
+  const last = (
+    await api("GET", "/agents/alice.pod/log?as=alice")
+  ).data.lines.at(-1).id;
+  await api("POST", "/agents/alice.pod/heartbeat?as=alice.pod", {
+    log: [{ line: "next" }],
+  });
   r = await api("GET", `/agents/alice.pod/log?as=alice&after=${last}`);
-  assert.deepEqual(r.data.lines.map((l) => l.line), ["next"]);
+  assert.deepEqual(
+    r.data.lines.map((l) => l.line),
+    ["next"],
+  );
   // capped
   for (let i = 0; i < 12; i += 1) {
-    await api("POST", "/agents/alice.pod/heartbeat?as=alice.pod", { log: Array.from({ length: 50 }, (_, j) => ({ line: `l${i}-${j}` })) });
+    await api("POST", "/agents/alice.pod/heartbeat?as=alice.pod", {
+      log: Array.from({ length: 50 }, (_, j) => ({ line: `l${i}-${j}` })),
+    });
   }
   r = await api("GET", "/agents/alice.pod/log?as=alice&limit=1000");
   assert.equal(r.data.lines.length, 500);

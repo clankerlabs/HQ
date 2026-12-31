@@ -12,9 +12,9 @@ import type { AgentRow } from '@/chat-store.ts';
 import type { AgentLogLine, Message } from '@/api.ts';
 import { attentionDraft } from '@/ask.ts';
 import { attentionLine, tzOffset, type AttentionLine, type Overview } from '@/overview.ts';
-import { nextRead, unread, type ReadSnapshot } from '@/read.machine.ts';
+import { nextRead, unread, type ReadSnapshot } from '@/read-lifecycle.ts';
 import { reposOf } from '@/view.ts';
-import { idleSwitch, nextSwitch } from '@/dev-switch.machine.ts';
+import { idleSwitch, nextSwitch } from '@/dev-switch-lifecycle.ts';
 import { singleFlight } from '@/single-flight.ts';
 import { CHAT, DETAILS, YOURS } from '@/copy.ts';
 import { YOU } from '@/places.ts';
@@ -114,7 +114,7 @@ function AgentLog({ id }: { id: string }) {
 function DevUrl({ agent }: { agent: MineAgent }) {
   const { state, askAgent, withdrawAgent } = useChat();
   const pod = agent.pod;
-  // The switch is a machine (src/dev-switch.machine.ts): asked, waiting for the pod to show it, and after
+  // The switch is a lifecycle (src/dev-switch-lifecycle.ts): asked, waiting for the pod to show it, and after
   // 90 seconds "no change yet" with Cancel, which takes the queued request back.
   const [sw, setSw] = useState(idleSwitch);
   const now = useNow(2000);

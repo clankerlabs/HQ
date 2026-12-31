@@ -29,7 +29,7 @@ import {
   bumpPrEffects,
   bumpPrStateOf,
   type BumpPrEffect,
-} from "./bump-pr.machine.js";
+} from "./bump-pr-lifecycle.js";
 
 /**
  * `orchestrator fleet bump --to <release> [--open-prs] [--repos a/b,c/d]`: moves
@@ -564,7 +564,7 @@ export const bumpBranch = (tag: string) => `orchestrator/bump-${tag}`;
 /**
  * One branch and one pull request per repository that has something to change.
  *
- * Where a repository stands is read from GitHub on every run (`bump-pr.machine.ts`): a branch
+ * Where a repository stands is read from GitHub on every run (`bump-pr-lifecycle.ts`): a branch
  * an earlier run left without a pull request (it died after creating it, or the pull request
  * was closed unmerged) is reset to the base and finished, never a failure on every later run.
  */

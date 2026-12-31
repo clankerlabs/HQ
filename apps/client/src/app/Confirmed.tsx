@@ -1,13 +1,13 @@
-// src/app/Confirmed.tsx -- one action that asks first (src/confirm.machine.ts): a tap shows what will
+// src/app/Confirmed.tsx -- one action that asks first (src/confirm-lifecycle.ts): a tap shows what will
 // happen, Yes does it, and when it did not take the reason stands there with Yes and Cancel.
 
 import { useCallback, useState, type ComponentProps } from 'react';
 
 import { Button } from '@clankerlabs/common/ui';
-import { confirmation } from '@/confirm.machine.ts';
+import { confirmation } from '@/confirm-lifecycle.ts';
 import { CHAT, SHARING } from '@/copy.ts';
 import { messageOf } from './hooks.ts';
-import { useMachine } from './useMachine.ts';
+import { useLifecycle } from './useLifecycle.ts';
 
 /** What was refused, in words, under the control it is about. */
 export function Problem({ text, testID }: { text: string | null; testID: string }) {
@@ -17,7 +17,7 @@ export function Problem({ text, testID }: { text: string | null; testID: string 
 }
 
 export function useConfirm(act: () => Promise<unknown>) {
-  const [state, send] = useMachine(confirmation);
+  const [state, send] = useLifecycle(confirmation);
   const [why, setWhy] = useState('');
   const confirm = useCallback(async () => {
     if (!send('confirm').ok) return;

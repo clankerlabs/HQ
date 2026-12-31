@@ -50,7 +50,7 @@ import { boardAt, useNarrow, useNow } from '@/app/hooks.ts';
 import { Screen, Stale, Unread } from '@/app/Screen.tsx';
 import { useRead } from '@/app/useRead.ts';
 import { useSubmit } from '@/app/useSubmit.ts';
-import type { FinishCalls } from '@/review-finish.machine.ts';
+import type { FinishCalls } from '@/review-finish-lifecycle.ts';
 import { useChat } from '@/chat/ChatProvider.tsx';
 import { Who } from '@/chat/Identity.tsx';
 import { FinishReview } from './FinishReview.tsx';

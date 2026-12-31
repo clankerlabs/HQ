@@ -1,12 +1,12 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { step } from "../machine/machine.js";
+import { transition } from "../lifecycle/lifecycle.js";
 import {
   bootstrap,
   type BootstrapEvent,
   type BootstrapState,
-} from "./bootstrap.machine.js";
+} from "./bootstrap-lifecycle.js";
 import type { SetupPlanReport } from "./plan.js";
 import { FLEET_FILE, fleetFileIn } from "../fleet/fleet-file.js";
 import { phoneRoute } from "./credential-catalog.js";
@@ -17,7 +17,7 @@ import { phoneRoute } from "./credential-catalog.js";
  * wherever a PERSON must act and saying who, what and how. It creates nothing itself: the host
  * is made by the owner's own run (their workflow, holding the state token), and this driver only
  * waits for it to appear. It never reads, asks for or prints a credential's value: a grant is
- * a NAME and who acts. `bootstrap.machine.ts` decides every transition.
+ * a NAME and who acts. `bootstrap-lifecycle.ts` decides every transition.
  */
 
 interface InitOutcome {
@@ -176,7 +176,7 @@ export async function runBootstrap(
     next: [],
   };
   const feed = (event: BootstrapEvent): void => {
-    const r = step(bootstrap, state, event);
+    const r = transition(bootstrap, state, event);
     if (!r.ok)
       throw new BootstrapError(`bootstrap: ${state} cannot take ${event}`);
     state = r.state;

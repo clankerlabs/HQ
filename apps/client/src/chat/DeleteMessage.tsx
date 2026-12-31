@@ -1,20 +1,20 @@
 // src/chat/DeleteMessage.tsx -- deleting a message of mine: asked ONCE, and busy while it
-// goes (src/delete.machine.ts). `useDelete` is the machine and the delete itself; the
+// goes (src/delete-lifecycle.ts). `useDelete` is the lifecycle and the delete itself; the
 // dialog is drawn from its state, so a second tap on Delete does not ask again and a
 // second tap on the confirm button is not a second request.
 
 import { Button } from '@clankerlabs/common/ui';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@clankerlabs/common/ui';
-import { useMachine } from '@/app/useMachine.ts';
+import { useLifecycle } from '@/app/useLifecycle.ts';
 import { CHAT } from '@/copy.ts';
-import { deletion } from '@/delete.machine.ts';
+import { deletion } from '@/delete-lifecycle.ts';
 import { opened, useChat } from './ChatProvider.tsx';
 import type { Message } from '@/chat-store.ts';
 
 /** -> { state, ask, cancel, confirm }: `ask` opens the question (once), `confirm` deletes. */
 export function useDelete(m: Message) {
   const { actions } = useChat();
-  const [state, send] = useMachine(deletion);
+  const [state, send] = useLifecycle(deletion);
   return {
     state,
     ask: () => send('ask'),

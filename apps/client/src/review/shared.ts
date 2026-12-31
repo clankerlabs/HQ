@@ -1,5 +1,5 @@
 // src/review/shared.ts -- what the three review screens agree on: the shapes of a review as the gateway
-// sends it (apps/gateway/src/reviews.js `summary`, `revisionView`, `commentView`), of a comment's anchor
+// sends it (apps/gateway/src/workspace/reviews.ts `summary`, `revisionView`, `commentView`), of a comment's anchor
 // and a draft, and how a thrown failure is read.
 
 import type { PatchFile } from '../diff.ts';

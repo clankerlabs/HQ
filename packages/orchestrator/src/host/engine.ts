@@ -59,10 +59,10 @@ import { coordinationRepo, type Fleet } from "../schema/fleet.js";
 import { ActionNeededError } from "../action-needed.js";
 import { noHostYet } from "../fleet/read.js";
 import { engineRoot, factoryRoot, readHostFiles } from "./files.js";
-import { hostDownMachine } from "./down.machine.js";
+import { hostDownLifecycle } from "./down-lifecycle.js";
 import { phase } from "./phase.js";
-import { hostUpMachine } from "./up.machine.js";
-import { resourceDestroy } from "./resource-destroy.machine.js";
+import { hostUpLifecycle } from "./up-lifecycle.js";
+import { resourceDestroy } from "./resource-destroy-lifecycle.js";
 import {
   gatewayTunnelName,
   logicalNames,
@@ -100,13 +100,13 @@ import {
   hostKeyEffects,
   hostKeyStateOf,
   withRekeyIntent,
-} from "./host-key.machine.js";
+} from "./host-key-lifecycle.js";
 import {
   brokerRotationEffects,
   brokerRotationRefusal,
   brokerRotationStateOf,
   type BrokerRotationEvent,
-} from "./broker-rotation.machine.js";
+} from "./broker-rotation-lifecycle.js";
 import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.js";
 import { ingressProvider } from "../providers/ingress/index.js";
 import { dnsProvider } from "../providers/dns/index.js";
@@ -956,7 +956,7 @@ function hostSshTarget(
  * the next connection sees is recorded in its place, and `expect` (an
  * OpenSSH fingerprint the operator read on the host) must match it first.
  *
- * A recorded `rekey-pending` intent (host-key.machine.ts: a `host up` wrote it before an apply
+ * A recorded `rekey-pending` intent (host-key-lifecycle.ts: a `host up` wrote it before an apply
  * that creates or replaces the server, and did not get to record the new key) is honoured like
  * that run's own rekey. Any other key change is refused.
  */
@@ -1031,7 +1031,7 @@ async function recordedHostKey(
 
 /**
  * Record, BEFORE an apply that creates or replaces the server, that the recorded key is about to
- * be void (host-key.machine.ts `replace_planned`): ONE write of the stored line with the intent
+ * be void (host-key-lifecycle.ts `replace_planned`): ONE write of the stored line with the intent
  * after it. The run that applies records the new key (the plain line, which clears the intent);
  * a run that dies first leaves the intent for the next connection to honour. Nothing is written
  * when no key is recorded (the first connection records one anyway) or the intent is there.
@@ -1632,8 +1632,8 @@ export async function hostUp(
   deps: HostEngineDeps,
   opts: HostVerbOptions = {},
 ): Promise<Record<string, unknown>> {
-  // The order is the machine's (`up.machine.ts`).
-  const run = phase(hostUpMachine);
+  // The order is the lifecycle's (`up-lifecycle.ts`).
+  const run = phase(hostUpLifecycle);
   // A machine over its budget is refused before anything is read or created (host/cost.ts).
   run.fire("check");
   assertWithinBudget(spec, "host up");
@@ -2286,8 +2286,8 @@ export async function hostDown(
   deps: HostEngineDeps,
   opts: { dryRun?: boolean } = {},
 ): Promise<Step[]> {
-  // The order of what is removed, and the removal's retry, are the machine's (`down.machine.ts`).
-  const run = phase(hostDownMachine);
+  // The order of what is removed, and the removal's retry, are the lifecycle's (`down-lifecycle.ts`).
+  const run = phase(hostDownLifecycle);
   run.fire("check");
   // `existing` databases are not stack resources: nothing of theirs is
   // protected, and `host down` has nothing to refuse over.
@@ -2466,7 +2466,7 @@ export async function resourcesDestroy(
       `resources destroy refuses: \`${name}\` is an EXISTING database (resources.upstash[].existing on host ${spec.id}) — not ours to destroy. The host stack holds no resource for it; remove the entry from hosts/${spec.id}.yml and the containers simply stop receiving its exports.`,
     );
 
-  // The order is the machine's (`resource-destroy.machine.ts`): nothing is emptied before the delete has been read and gated.
+  // The order is the lifecycle's (`resource-destroy-lifecycle.ts`): nothing is emptied before the delete has been read and gated.
   const kind = bucket ? "bucket" : "database";
   const run = phase(resourceDestroy);
   run.fire("unprotect");
@@ -2630,7 +2630,7 @@ export interface RotateResult {
  *   `finish`   clears the previous key; the secret is untouched
  *
  * A plain rotation clears an open overlap's previous key before it writes the new secret
- * (host/broker-rotation.machine.ts decides every pair). The store cannot delete a value through the
+ * (host/broker-rotation-lifecycle.ts decides every pair). The store cannot delete a value through the
  * provider seam and takes no empty one, so a cleared previous key is set equal to the secret, which every
  * reader treats as absent.
  */

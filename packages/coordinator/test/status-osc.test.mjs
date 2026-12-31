@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ASK, LOGIN_ASK, RUN } from "../src/run.machine.mjs";
+import { ASK, LOGIN_ASK, RUN } from "../src/run-lifecycle.mjs";
 import { APPS, KINDS, LIMITS, QUERY, RUN_SAYS, STATES, STATUS, StatusEmitter, clear, cutUtf8, formFor, inForegroundOf, readAnswer, recordId, report, segment, statusOf, stripControls, wrapForTmux } from "../src/status-osc.mjs";
 import { grammar, parse, sequences, unwrapTmux } from "../../../tests/standards/osc7501/parser.mjs";
 

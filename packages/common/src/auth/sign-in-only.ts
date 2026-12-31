@@ -24,8 +24,10 @@ export class SignUpRefusedError extends Error {
   readonly status = "FORBIDDEN";
   readonly statusCode = 403;
   readonly body: { code: string; message: string };
-  constructor(readonly provider: string) {
+  readonly provider: string;
+  constructor(provider: string) {
     super(SIGN_UP_REFUSED_ERROR);
+    this.provider = provider;
     this.body = {
       code: "SIGNUP_REQUIRES_GITHUB",
       message: SIGN_UP_REFUSED_ERROR,

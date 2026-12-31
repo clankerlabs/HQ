@@ -16,7 +16,7 @@
 // What it says is what is TRUE, not only what the board's labels say: a run the
 // board calls working whose agent is gone is "not responding" with no live
 // buttons, a question of a run that is over has none either, and a part of
-// an answer that did not load says so (src/run-card.machine.ts).
+// an answer that did not load says so (src/run-card-lifecycle.ts).
 //
 // Answering is posting a reply: `allow` / `always` / `deny` to the question,
 // `stop` to the run. A sign-in's code is the one thing that never goes on the

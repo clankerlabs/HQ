@@ -1,4 +1,4 @@
-// The launcher (`gateway-server serve`) as a machine: STARTING, READY, DEGRADED, STOPPING,
+// The launcher (`gateway-server serve`) as a lifecycle: STARTING, READY, DEGRADED, STOPPING,
 // STOPPED. What this file pins is the supervision of the one thing the launcher owns,
 // workerd, which holds the whole server with its boards: /healthz is green only when
 // the server AND the list of its boards answer, a server that never becomes ready or a
@@ -10,71 +10,56 @@ import { EventEmitter } from "node:events";
 import { spawn } from "node:child_process";
 import { randomInt } from "node:crypto";
 import { createServer } from "node:net";
-import { SERVER_CLI, TEST_PORTS, freePort, testServer, tmp, waitFor } from "./helpers.mjs";
-import { LAUNCHER, launcherStep } from "../lib/launcher-machine.mjs";
-import { createLauncher, STOP_TIMEOUT_MS } from "../lib/launcher.mjs";
-import { boardsHealth } from "../src/boards.js";
+import {
+  SERVER_CLI,
+  TEST_PORTS,
+  freePort,
+  testServer,
+  tmp,
+  waitFor,
+} from "./helpers.mjs";
+import { expectTable } from "./kit.mjs";
+import { launcherLifecycle } from "../src/server/launcher-lifecycle.ts";
+import { createLauncher, STOP_TIMEOUT_MS } from "../src/server/launcher.ts";
+import { boardsProblem } from "../src/board/call.ts";
 
 // ---- the table ------------------------------------------------------------------
 
-const STATES = ["STARTING", "READY", "DEGRADED", "STOPPING", "STOPPED"];
-const EVENTS = ["ready", "degraded", "stop", "exited"];
-// Every (state, event) pair is decided here: the state it goes to, or null for a
-// refusal. A state or event added without deciding every pair fails the build.
-const EXPECTED = {
-  STARTING: { ready: "READY", degraded: "DEGRADED", stop: "STOPPING", exited: null },
-  READY: { ready: "READY", degraded: "DEGRADED", stop: "STOPPING", exited: null },
-  DEGRADED: { ready: null, degraded: "DEGRADED", stop: "STOPPING", exited: null },
-  STOPPING: { ready: null, degraded: null, stop: "STOPPING", exited: "STOPPED" },
-  STOPPED: { ready: null, degraded: null, stop: null, exited: null },
-};
-
-test("the launcher machine is data in the shared shape", () => {
-  assert.equal(LAUNCHER.name, "launcher");
-  assert.equal(LAUNCHER.initial, "STARTING");
-  assert.deepEqual([...LAUNCHER.states], STATES);
-  assert.deepEqual([...LAUNCHER.events], EVENTS);
-  assert.deepEqual(Object.keys(LAUNCHER.transitions).sort(), [...STATES].sort());
-});
-
-test("every (state, event) pair is a transition or an explicit refusal", () => {
-  for (const s of STATES)
-    for (const e of EVENTS) {
-      const r = launcherStep(s, e);
-      const want = EXPECTED[s][e];
-      if (want === null) {
-        assert.equal(r.ok, false, `${s} + ${e} must be refused`);
-        assert.match(r.reason, new RegExp(s), `the refusal names the state: ${r.reason}`);
-        assert.match(r.reason, new RegExp(e), `the refusal names the event: ${r.reason}`);
-      } else assert.deepEqual(r, { ok: true, to: want }, `${s} + ${e}`);
-    }
-  // The table holds exactly what was decided: no extra event hides in a row.
-  for (const s of STATES)
-    assert.deepEqual(
-      Object.keys(LAUNCHER.transitions[s]).sort(),
-      EVENTS.filter((e) => EXPECTED[s][e] !== null).sort(),
-      `${s}'s row`,
-    );
-});
-
-test("liveness: every state that is not STOPPED reaches STOPPED", () => {
-  for (const s of STATES.filter((x) => x !== "STOPPED")) {
-    const seen = new Set([s]);
-    let frontier = [s];
-    while (frontier.length) {
-      const next = [];
-      for (const f of frontier)
-        for (const e of EVENTS) {
-          const r = launcherStep(f, e);
-          if (r.ok && !seen.has(r.to)) {
-            seen.add(r.to);
-            next.push(r.to);
-          }
-        }
-      frontier = next;
-    }
-    assert.ok(seen.has("STOPPED"), `${s} has no way to STOPPED`);
-  }
+test("every (state, event) pair of the launcher is a transition or a refusal", () => {
+  const refused = { refused: true };
+  expectTable(launcherLifecycle, {
+    STARTING: {
+      ready: { to: "READY" },
+      degraded: { to: "DEGRADED" },
+      stop: { to: "STOPPING" },
+      exited: refused,
+    },
+    READY: {
+      ready: refused,
+      degraded: { to: "DEGRADED" },
+      stop: { to: "STOPPING" },
+      exited: refused,
+    },
+    DEGRADED: {
+      ready: refused,
+      degraded: refused,
+      stop: { to: "STOPPING" },
+      exited: refused,
+    },
+    // A second signal is the stop under way, never another.
+    STOPPING: {
+      ready: refused,
+      degraded: refused,
+      stop: refused,
+      exited: { to: "STOPPED" },
+    },
+    STOPPED: {
+      ready: refused,
+      degraded: refused,
+      stop: refused,
+      exited: refused,
+    },
+  });
 });
 
 // ---- the controller, on fakes ---------------------------------------------------
@@ -120,12 +105,14 @@ test("a signal stops workerd, then exits 0", async () => {
   assert.equal(h.launcher.state, "STARTING");
   h.launcher.ready();
   assert.equal(h.launcher.state, "READY");
-  const done = h.launcher.stop("signal SIGTERM", 0);
+  h.launcher.stop("signal SIGTERM", 0);
   assert.equal(h.launcher.state, "STOPPING");
   assert.equal(await h.exit, 0);
-  await done;
   assert.equal(h.launcher.state, "STOPPED");
-  assert.deepEqual(h.log.filter((l) => !l.startsWith("log:")), ["kill:SIGTERM", "child-exit", "exit:0"]);
+  assert.deepEqual(
+    h.log.filter((l) => !l.startsWith("log:")),
+    ["kill:SIGTERM", "child-exit", "exit:0"],
+  );
 });
 
 test("a workerd that ignores TERM is killed after the timeout, and the exit waits for it", async () => {
@@ -134,16 +121,21 @@ test("a workerd that ignores TERM is killed after the timeout, and the exit wait
   h.launcher.stop("signal SIGTERM", 0);
   assert.equal(await h.exit, 0);
   assert.ok(Date.now() - t0 >= 55, "waited for the timeout before escalating");
-  assert.deepEqual(h.log.filter((l) => !l.startsWith("log:")), ["kill:SIGTERM", "kill:SIGKILL", "child-exit", "exit:0"]);
-  assert.ok(STOP_TIMEOUT_MS >= 1000 && STOP_TIMEOUT_MS < 60_000, "the default is a few seconds, under any orchestrator's own kill timer");
+  assert.deepEqual(
+    h.log.filter((l) => !l.startsWith("log:")),
+    ["kill:SIGTERM", "kill:SIGKILL", "child-exit", "exit:0"],
+  );
+  assert.ok(
+    STOP_TIMEOUT_MS >= 1000 && STOP_TIMEOUT_MS < 60_000,
+    "the default is a few seconds, under any orchestrator's own kill timer",
+  );
 });
 
 test("a second stop while stopping is the same stop, not a second shutdown", async () => {
   const h = harness();
-  const a = h.launcher.stop("signal SIGTERM", 0);
-  const b = h.launcher.stop("signal SIGINT", 0);
-  assert.equal(a, b);
-  await h.exit;
+  h.launcher.stop("signal SIGTERM", 0);
+  h.launcher.stop("signal SIGINT", 1);
+  assert.equal(await h.exit, 0);
   assert.equal(h.log.filter((l) => l.startsWith("exit:")).length, 1);
   assert.equal(h.log.filter((l) => l === "kill:SIGTERM").length, 1);
 });
@@ -153,8 +145,14 @@ test("a server that never becomes ready takes the launcher down non-zero: DEGRAD
   h.launcher.degrade("the server did not become ready: timed out");
   assert.equal(await h.exit, 1);
   assert.equal(h.launcher.state, "STOPPED");
-  assert.deepEqual(h.log.filter((l) => !l.startsWith("log:")), ["kill:SIGTERM", "child-exit", "exit:1"]);
-  assert.ok(h.log.some((l) => /DEGRADED.*did not become ready/.test(l)), "the reason is logged where the container's log shows it");
+  assert.deepEqual(
+    h.log.filter((l) => !l.startsWith("log:")),
+    ["kill:SIGTERM", "child-exit", "exit:1"],
+  );
+  assert.ok(
+    h.log.some((l) => /DEGRADED.*did not become ready/.test(l)),
+    "the reason is logged where the container's log shows it",
+  );
   // A `ready` that arrives afterwards changes nothing.
   h.launcher.ready();
   assert.equal(h.launcher.state, "STOPPED");
@@ -166,12 +164,19 @@ test("workerd exiting by itself ends the launcher with its own code; a signal de
   a.child.exitCode = 3;
   a.child.emit("exit", 3, null);
   assert.equal(await a.exit, 3);
-  assert.deepEqual(a.log.filter((l) => !l.startsWith("log:")), ["exit:3"]);
+  assert.deepEqual(
+    a.log.filter((l) => !l.startsWith("log:")),
+    ["exit:3"],
+  );
 
   const b = harness();
   b.child.signalCode = "SIGKILL";
   b.child.emit("exit", null, "SIGKILL");
-  assert.equal(await b.exit, 1, "workerd killed from outside is not a clean stop");
+  assert.equal(
+    await b.exit,
+    1,
+    "workerd killed from outside is not a clean stop",
+  );
 });
 
 test("workerd that cannot start ends the launcher non-zero", async () => {
@@ -183,41 +188,59 @@ test("workerd that cannot start ends the launcher non-zero", async () => {
 
 // ---- the health of the boards ---------------------------------------------------
 
-/** An env whose registry answers as `answer` says (or throws), the way a Durable Object namespace is called. */
-const envWithRegistry = (answer) => ({
+/** An env whose list of boards settles as `settle` says (or throws). */
+const envWithRegistry = (settle) => ({
   BOARD: {},
-  BOARD_REGISTRY: { idFromName: () => "boards", get: () => ({ fetch: async (request) => answer(request) }) },
+  BOARD_REGISTRY: {
+    getByName: () => ({ settle: async (origin) => settle(origin) }),
+  },
 });
 
 test("the boards are healthy when the list of boards answers, and never asked about on a server that binds none", async () => {
   const url = new URL("http://127.0.0.1:1/healthz");
   const asked = [];
-  const ok = await boardsHealth(envWithRegistry((request) => (asked.push(new URL(request.url).pathname), Response.json({ status: "ok" }))), url);
-  assert.deepEqual(ok, { ok: true, detail: "" });
-  assert.deepEqual(asked, ["/_host/health"]);
-  assert.deepEqual(await boardsHealth({}, url), { ok: true, detail: "" });
+  assert.equal(
+    await boardsProblem(
+      envWithRegistry((origin) => asked.push(origin)),
+      url,
+    ),
+    null,
+  );
+  assert.deepEqual(asked, ["http://127.0.0.1:1"]);
+  assert.equal(await boardsProblem({}, url), null);
 });
 
 test("a list of boards that cannot answer makes the server unhealthy, with the reason kept for the log", async () => {
   const url = new URL("http://127.0.0.1:1/healthz");
-  const down = await boardsHealth(envWithRegistry(() => Response.json({ status: "unavailable", message: "the object is down" }, { status: 503 })), url);
-  assert.deepEqual(down, { ok: false, detail: "the object is down" });
-  const thrown = await boardsHealth(envWithRegistry(() => Promise.reject(new Error("no such object"))), url);
-  assert.equal(thrown.ok, false);
-  assert.match(thrown.detail, /unreachable: no such object/);
+  assert.equal(
+    await boardsProblem(
+      envWithRegistry(() => Promise.reject(new Error("the object is down"))),
+      url,
+    ),
+    "the object is down",
+  );
 });
 
 // ---- on real workerd ------------------------------------------------------------
 
 test("/healthz is green on a running server, and only once the list of boards has answered", async () => {
-  const srv = await testServer({ github: { GATEWAY_DEFAULT_WORKSPACE: "front-desk" } });
+  const srv = await testServer({
+    github: { GATEWAY_DEFAULT_WORKSPACE: "front-desk" },
+  });
   try {
     const up = await fetch(`${srv.url}/healthz`);
     assert.equal(up.status, 200);
     assert.equal(await up.text(), "ok\n");
     // The board that exists from the first start is there as soon as the server is healthy.
-    const listed = await (await fetch(`${srv.url}/b`, { headers: { authorization: "Bearer alice" } })).json();
-    assert.deepEqual(listed.boards.map((b) => [b.name, b.creator]), [["front-desk", null]]);
+    const listed = await (
+      await fetch(`${srv.url}/b`, {
+        headers: { authorization: "Bearer alice" },
+      })
+    ).json();
+    assert.deepEqual(
+      listed.boards.map((b) => [b.name, b.creator]),
+      [["front-desk", null]],
+    );
   } finally {
     await srv.stop();
     srv.cleanup();
@@ -233,7 +256,9 @@ test("a test server's port is one nothing holds, outside the range the system ha
   try {
     const held = holder.address().port;
     const picks = [held];
-    const next = await freePort(() => picks.shift() ?? randomInt(TEST_PORTS.from, TEST_PORTS.to));
+    const next = await freePort(
+      () => picks.shift() ?? randomInt(TEST_PORTS.from, TEST_PORTS.to),
+    );
     assert.equal(picks.length, 0);
     assert.notEqual(next, held, "a port that is held is passed over");
   } finally {
@@ -248,7 +273,9 @@ test("a port is given to one test only, also before its server listens and in an
   assert.notEqual(await freePort(pick), port, "in this process");
   const helpers = new URL("./helpers.mjs", import.meta.url).href;
   const script = `const { freePort } = await import(${JSON.stringify(helpers)}); await freePort(() => ${port}).then((p) => console.log("given", p), (e) => console.log(e.message));`;
-  const child = spawn(process.execPath, ["--input-type=module", "-e", script], { stdio: ["ignore", "pipe", "inherit"] });
+  const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
+    stdio: ["ignore", "pipe", "inherit"],
+  });
   let out = "";
   child.stdout.on("data", (d) => (out += d));
   await new Promise((r) => child.once("close", r));
@@ -258,21 +285,44 @@ test("a port is given to one test only, also before its server listens and in an
 /** The CLI as the container runs it. */
 async function serveCli() {
   const port = await freePort();
-  const child = spawn(process.execPath, [SERVER_CLI, "serve", "--port", String(port), "--data", tmp("cb-cli-data-")], {
-    stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env },
-  });
+  const child = spawn(
+    process.execPath,
+    [
+      SERVER_CLI,
+      "serve",
+      "--port",
+      String(port),
+      "--data",
+      tmp("cb-cli-data-"),
+    ],
+    {
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env },
+    },
+  );
   let log = "";
   child.stdout.on("data", (d) => (log += d));
   child.stderr.on("data", (d) => (log += d));
-  const exited = new Promise((r) => child.once("exit", (code, signal) => r({ code, signal })));
-  return { child, port, url: `http://127.0.0.1:${port}`, exited, log: () => log };
+  const exited = new Promise((r) =>
+    child.once("exit", (code, signal) => r({ code, signal })),
+  );
+  return {
+    child,
+    port,
+    url: `http://127.0.0.1:${port}`,
+    exited,
+    log: () => log,
+  };
 }
 
 test("SIGTERM on the CLI stops workerd and exits 0", async () => {
   const s = await serveCli();
   try {
-    await waitFor(async () => (await fetch(`${s.url}/healthz`).catch(() => null))?.status === 200, { timeoutMs: 30000, what: "the CLI's server" });
+    await waitFor(
+      async () =>
+        (await fetch(`${s.url}/healthz`).catch(() => null))?.status === 200,
+      { timeoutMs: 30000, what: "the CLI's server" },
+    );
     s.child.kill("SIGTERM");
     const { code } = await s.exited;
     assert.equal(code, 0, s.log());

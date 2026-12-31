@@ -176,7 +176,7 @@ RUN mkdir -p /out/opt/factory /out/usr/local/bin /out/usr/local/lib/factory
 # server it talks to (the gateway image the same release publishes) are one
 # source tree. Only bin/, src/ and package.json (the version, the board pin and the
 # ES-module type): the client needs node and nothing from node_modules
-# (workerd is the server's alone, and a different program: apps/gateway/bin/gateway-server.mjs).
+# (workerd is the server's alone, and a different program: apps/gateway/src/server/cli.ts).
 COPY packages/coordinator/bin /out/opt/coordinator/bin
 COPY packages/coordinator/src /out/opt/coordinator/src
 COPY packages/coordinator/package.json /out/opt/coordinator/package.json

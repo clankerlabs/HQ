@@ -2,7 +2,7 @@ import { SECRET_SIGNATURE } from "./automation.js";
 import { isInfrastructure, urnLogicalName } from "../host/engine.js";
 import { phase } from "../host/phase.js";
 import type { DiffEvent, ExportedState } from "./driver.js";
-import { infraDriftMachine } from "./infra.machine.js";
+import { infraDriftLifecycle } from "./infra-lifecycle.js";
 import { programEnv, type RepoInfra } from "./repo.js";
 import type { PolicyOptions } from "./policy.js";
 
@@ -145,8 +145,8 @@ export async function detectDrift(
       })),
       stepsOf(both.differs),
     );
-  // The order is the machine's (`infra.machine.ts`): the checkpoint before, the refresh, the one after, the diff.
-  const run = phase(infraDriftMachine);
+  // The order is the lifecycle's (`infra-lifecycle.ts`): the checkpoint before, the refresh, the one after, the diff.
+  const run = phase(infraDriftLifecycle);
   run.fire("snapshot");
   const before = await infra.driver.exportState();
   run.fire("refresh");

@@ -5,14 +5,14 @@ import type { HostSpec } from "../schema/host.js";
 import { hostDir } from "./layout.js";
 import { shellQuote } from "./shell.js";
 import type { SshRunner } from "../transport/ssh.js";
-import type { ExpiryStatus } from "./expiry.machine.js";
+import type { ExpiryStatus } from "./expiry-lifecycle.js";
 
 /**
  * A host that should not outlive its run (its state is `ephemeral`; `host up --ttl 2h` sets the life) carries its own end. Before
  * anything is created the engine writes `expires_at` into the host's folder and starts a timer ON THE
  * HOST, a program of its own (`sh -c` in a session of its own, nothing of it written to a file) that is not a child of the job that started it: when
  * the job is killed, cancelled or loses its runner's connection, the timer is still there, and at
- * the moment it stops the host's containers. The states and moves are `expiry.machine.ts`.
+ * the moment it stops the host's containers. The states and moves are `expiry-lifecycle.ts`.
  *
  *   `<host folder>/expiry/`
  *     expires_at   the moment, UTC, `2026-12-18T14:03:00Z`: the one fact the timer reads

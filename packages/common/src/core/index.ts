@@ -24,15 +24,15 @@ export {
 } from "./theme.js";
 export { parseSSEChunk, type SSECallbacks } from "./sse.js";
 export {
-  MachineSpecError,
-  defineMachine,
+  LifecycleSpecError,
+  defineLifecycle,
   enumerate,
-  step,
-  type Machine,
-  type MachineSpec,
+  transition,
+  type Lifecycle,
+  type LifecycleSpec,
   type Pair,
   type RefusalReason,
   type StateSpec,
-  type StepResult,
+  type TransitionResult,
   type Transition,
-} from "./machine.js";
+} from "./lifecycle.js";

@@ -1,6 +1,6 @@
 // src/run-flow.ts -- "Run on <integration>…" from a channel or a thread, as the composer lives
 // it: ONE flow per (integration, workspace, channel, thread), held above the sheet and driven by its
-// machine (workflow-run.machine.ts). Plain TypeScript (run-flow.test.ts): the rules of the
+// lifecycle (workflow-run-lifecycle.ts). Plain TypeScript (run-flow.test.ts): the rules of the
 // form (fields, input, errors) are run-workflow.ts's; the words are copy.ts's RUN; the
 // rendering is chat/RunWorkflow.tsx.
 //
@@ -15,9 +15,9 @@
 //  - the answer is said once, by `onDone`, whether or not the sheet is still on screen.
 
 import type { Api, RunBody, Workflow } from './api.ts';
-import { step, type StepResult } from '@clankerlabs/common/core/machine';
+import { transition, type TransitionResult } from '@clankerlabs/common/core/lifecycle';
 import { buildInput, connectNeed, errorText, fieldsOf, workflowKey, type ConnectNeed } from './run-workflow.ts';
-import { workflowRun, type WorkflowRunContext, type WorkflowRunState } from './workflow-run.machine.ts';
+import { workflowRun, type WorkflowRunContext, type WorkflowRunState } from './workflow-run-lifecycle.ts';
 
 const STALE_MS = 20_000;
 
@@ -53,19 +53,19 @@ export interface RunFlowSnapshot {
   busy: boolean;
 }
 
-/** What `submit` answers: the machine's refusal, `invalid` (the form is not complete), or where it stands. */
-type SubmitResult = StepResult<WorkflowRunState> | { ok: false; reason: 'invalid' } | { ok: true; state: WorkflowRunState };
+/** What `submit` answers: the lifecycle's refusal, `invalid` (the form is not complete), or where it stands. */
+type SubmitResult = TransitionResult<WorkflowRunState> | { ok: false; reason: 'invalid' } | { ok: true; state: WorkflowRunState };
 
 /** One run flow: a channel's or thread's "Run on <integration>". */
 export interface RunFlow {
   subscribe(fn: () => void): () => void;
   snapshot(): RunFlowSnapshot;
   setService(label?: string | null, serviceHost?: string | null): void;
-  open(): Promise<StepResult<WorkflowRunState>>;
+  open(): Promise<TransitionResult<WorkflowRunState>>;
   select(next: string): void;
   setValue(name: string, value: unknown): void;
   submit(): Promise<SubmitResult>;
-  close(): StepResult<WorkflowRunState>;
+  close(): TransitionResult<WorkflowRunState>;
 }
 
 /** What the flows are made from. */
@@ -115,7 +115,7 @@ export function createRunFlows({ api, onDone = () => {}, newKey = randomKey, now
     current = make();
 
     const move = (event: string, ctx?: WorkflowRunContext) => {
-      const r = step(workflowRun, state, event, ctx);
+      const r = transition(workflowRun, state, event, ctx);
       if (!r.ok) return r;
       state = r.state;
       return r;
@@ -185,7 +185,7 @@ export function createRunFlows({ api, onDone = () => {}, newKey = randomKey, now
         emit();
       },
 
-      /** Run it. -> the machine's answer: refused while one is going or the sheet is not ready. */
+      /** Run it. -> the lifecycle's answer: refused while one is going or the sheet is not ready. */
       async submit() {
         const w = workflow();
         if (state !== 'ready' || !w) return { ok: false, reason: 'no-transition' };

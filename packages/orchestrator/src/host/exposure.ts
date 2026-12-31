@@ -1,9 +1,9 @@
-import { step } from "../machine/machine.js";
+import { transition } from "../lifecycle/lifecycle.js";
 import {
   exposure,
   type ExposureEvent,
   type ExposureState,
-} from "./exposure.machine.js";
+} from "./exposure-lifecycle.js";
 import { registrationWaits } from "../schema/host.js";
 import type { ProbeTcp } from "./probe.js";
 
@@ -15,7 +15,7 @@ import type { ProbeTcp } from "./probe.js";
  * die, and the second apply can be skipped because the tailnet path is broken; either way 22 is
  * left open and the old run ended green. The exposure is therefore never remembered: every verb
  * that touches the host LOOKS (does the public 22 answer? can this runner reach the host over the
- * tailnet?) and `exposure.machine.ts` decides what follows:
+ * tailnet?) and `exposure-lifecycle.ts` decides what follows:
  *   - closed: nothing to do;
  *   - open, reachable over the tailnet: apply the committed (closed) spec, wait for the cloud's
  *     firewall to take it, and fail if 22 still answers;
@@ -85,7 +85,7 @@ export async function reconcileExposure(
   let state: ExposureState = exposure.initial;
   let effects: readonly string[] = [];
   const fire = (event: ExposureEvent) => {
-    const r = step(exposure, state, event);
+    const r = transition(exposure, state, event);
     if (!r.ok)
       throw new Error(
         `exposure: ${event} is not legal in ${state} (${r.reason})`,

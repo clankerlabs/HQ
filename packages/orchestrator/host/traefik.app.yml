@@ -24,7 +24,7 @@
 # HttpOnly cookie. `passHostHeader` forwards the request as it
 # arrived, but nothing is trusted from it: the worker takes its own origin from
 # the server's configuration, never from the Host header or the scheme of this
-# hop (apps/gateway/src/app/entry.js). WebSocket upgrades pass through as is.
+# hop (apps/gateway/src/app/entry.ts). WebSocket upgrades pass through as is.
 http:
   routers:
     app:

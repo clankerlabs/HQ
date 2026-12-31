@@ -165,6 +165,7 @@ describe("pnpm run verify, in a tree that lacks a folder", () => {
           ".: pnpm run typecheck",
           ".: pnpm run schema:check",
           ".: pnpm test --ci",
+          "apps/gateway: pnpm run check:types",
           "apps/gateway: pnpm test",
           "packages/coordinator: node --test --test-concurrency=4 test/**/*.test.mjs",
           "packages/hq: node --test --test-concurrency=4 test/**/*.test.mjs",

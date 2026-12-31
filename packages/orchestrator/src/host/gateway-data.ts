@@ -14,7 +14,7 @@ import {
   gatewayCopy,
   walkGatewayCopy,
   type GatewayCopyEnd,
-} from "./gateway-copy.machine.js";
+} from "./gateway-copy-lifecycle.js";
 import {
   ARCHIVE_MAX_BYTES,
   archiveQuiet,
@@ -37,7 +37,7 @@ import {
  * on a host that is this machine and on a server alike.
  *
  * The work on the data is the gateway's own (`gateway-server inventory|backup|restore`,
- * apps/gateway/lib/backup.mjs), run in the gateway's own image against the volume, with the gateway
+ * apps/gateway/src/server/backup.ts), run in the gateway's own image against the volume, with the gateway
  * container stopped: the files are live SQLite databases. The container is started again whatever
  * happens, when it was running before. The archive crosses the runner in the engine's one archive
  * format (host/archive-wire.ts: base64 between marker lines, its SHA-256 and length beside it, never
@@ -72,7 +72,7 @@ export interface GatewayInventory {
   bytes: number;
 }
 
-/** What a restore did with the tools server's data (ToolsOutcome, apps/gateway/lib/backup.mjs). */
+/** What a restore did with the tools server's data (ToolsOutcome, apps/gateway/src/server/backup.ts). */
 export type ToolsOutcome =
   | "restored"
   | "none"
@@ -101,7 +101,7 @@ export interface GatewayRestored {
 export const GATEWAY_DATA_MAX_BYTES = ARCHIVE_MAX_BYTES;
 
 const MARK = {
-  /** What the script observed, one event of `gateway-copy.machine.ts` a line; the machine decides the outcome. */
+  /** What the script observed, one event of `gateway-copy-lifecycle.ts` a line; the machine decides the outcome. */
   event: "@@HQ-EVENT@@",
   inventory: "@@HQ-INVENTORY@@",
   restored: "@@HQ-RESTORED@@",
@@ -146,7 +146,7 @@ trap cleanup EXIT
 if ! docker inspect gateway >/dev/null 2>&1; then event ${EVENT.missing}; exit 0; fi
 image=$(docker inspect -f '{{.Config.Image}}' gateway)
 running=$(docker inspect -f '{{.State.Running}}' gateway)
-# The gateway's own command, in its own image, on its volume, with no network (apps/gateway/lib/backup.mjs).
+# The gateway's own command, in its own image, on its volume, with no network (apps/gateway/src/server/backup.ts).
 # It reads standard input (a restore's archive): every other call gives it /dev/null, or it would read
 # the rest of this script, which bash is reading from the same input.
 tools_secret=

@@ -31,11 +31,8 @@
 !apps/gateway/package.json
 !apps/gateway/pnpm-lock.yaml
 !apps/gateway/pnpm-workspace.yaml
-!apps/gateway/bin
-!apps/gateway/lib
 !apps/gateway/src
 !apps/gateway/scripts
-!apps/gateway/workerd.capnp
 # The client package: the server's bundle takes `repo-spec` from it (the one copy of what a
 # repository's url and branch may be), sources only. The server image carries no client.
 !packages/coordinator/package.json

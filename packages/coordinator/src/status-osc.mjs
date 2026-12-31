@@ -207,7 +207,7 @@ export function formFor({ answered, env = process.env }) {
 export const RUN_SAYS = Object.freeze({ from: "run" });
 
 /**
- * Every state of the three machines of src/run.machine.mjs, as the report its thread's record
+ * Every state of the three machines of src/run-lifecycle.mjs, as the report its thread's record
  * carries. A canceled run is `idle` (the specification: "when the user interrupts or cancels a
  * program, report idle"); a run that failed or died with its runner is `error`, which a terminal
  * keeps until it is replaced or cleared. A test fails when a state has no entry here.
@@ -248,14 +248,14 @@ export const STATUS = Object.freeze({
 
 /**
  * The report of a thread: its sign-in card's while one is open, else its open question's, else the
- * run's own. Each argument is a state name of its machine (or null when there is none).
+ * run's own. Each argument is a state name of its lifecycle (or null when there is none).
  */
 export function statusOf({ run, ask = null, login = null }) {
   // A run that has ended says so, whatever an ask or a card is still open for: `blocked` on a finished
   // run would tell a reader that someone is being waited for.
   if (run === "done" || run === "failed" || run === "canceled" || run === "interrupted") return STATUS.run[run];
-  for (const [machine, state] of [["login_ask", login], ["ask", ask]]) {
-    const entry = state == null ? null : STATUS[machine][state];
+  for (const [lifecycle, state] of [["login_ask", login], ["ask", ask]]) {
+    const entry = state == null ? null : STATUS[lifecycle][state];
     if (entry && entry !== RUN_SAYS) return entry;
   }
   return STATUS.run[run] ?? null;

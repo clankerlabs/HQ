@@ -1,23 +1,23 @@
 import { ingressProvider } from "../providers/ingress/index.js";
-import { assertPodVerb, podStateOf } from "./pod.machine.js";
-import { podDeviceEffects, podDeviceStateOf } from "./pod-device.machine.js";
-import { podDnsEffects, podDnsStateOf } from "./pod-dns.machine.js";
+import { assertPodVerb, podStateOf } from "./pod-lifecycle.js";
+import { podDeviceEffects, podDeviceStateOf } from "./pod-device-lifecycle.js";
+import { podDnsEffects, podDnsStateOf } from "./pod-dns-lifecycle.js";
 import {
   podMemberStartEffects,
   podMemberStartStateOf,
   podStartAbandoned,
   type PodStartingIntent,
-} from "./pod-member-start.machine.js";
+} from "./pod-member-start-lifecycle.js";
 import {
   newRestoreTrack,
   restoreAdvance,
   type RestoreTrack,
-} from "./checkpoint-restore.machine.js";
+} from "./checkpoint-restore-lifecycle.js";
 import {
   POD_GUARD_ATTEMPTS,
   podRecordReadNext,
   podRecordReadStart,
-} from "./pod-record-read.machine.js";
+} from "./pod-record-read-lifecycle.js";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -769,7 +769,7 @@ function brokerPerson(
 
 /**
  * Takes back what the checkpoint restore made, after a failed provision
- * (checkpoint-restore.machine.ts decides whether anything is owed).
+ * (checkpoint-restore-lifecycle.ts decides whether anything is owed).
  */
 async function takeBackRestore(
   track: RestoreTrack,
@@ -1982,7 +1982,7 @@ export interface PodRecord {
     sshLedger?: SshLedger;
     /** The `pod.start: on-demand` members running in this pod (by slug) — kept so a later provision or sync does not stop them. Absent when none. */
     started?: string[];
-    /** An on-demand member a select started and has not verified yet (pod-member-start.machine.ts): written with `started`, dropped when it is promoted or reverted. Absent otherwise. */
+    /** An on-demand member a select started and has not verified yet (pod-member-start-lifecycle.ts): written with `started`, dropped when it is promoted or reverted. Absent otherwise. */
     starting?: PodStartingIntent;
     /** The tailnet device `net` registered, by id: what a removal or a keep names. Written after a verified join; absent until one. */
     tailscaleDeviceId?: string;
@@ -3174,7 +3174,7 @@ function podBrokerRepos(pod: PodPlan): string[] {
 export interface PodProvisionOptions {
   /** Never recreate a running container; report `stale` instead (the cron's mode). */
   unattended?: boolean | undefined;
-  /** A select starting an on-demand member: the intent the record is written with (pod-member-start.machine.ts). */
+  /** A select starting an on-demand member: the intent the record is written with (pod-member-start-lifecycle.ts). */
   start?: PodStartingIntent | undefined;
   /** A checkpoint to start one member from (`--from-checkpoint`): its image and volumes go in first. */
   checkpoint?: CheckpointRestore | undefined;
@@ -3447,7 +3447,7 @@ async function provisionPodOn(
       deps.log(
         `pod ${pod.project}: the host holds a v${state.record.v} record${isPodRecord(state.record) ? ` (selected ${state.record.selected})` : ` (v1 container ${state.record.repo.url})`}`,
       );
-    // The pod's state decides whether this verb is legal (pod.machine.ts). A
+    // The pod's state decides whether this verb is legal (pod-lifecycle.ts). A
     // v1 container under the pod's name is refused by the script, under the
     // flock, before anything is staged; the cron and a select that starts an
     // on-demand member need a pod that exists.
@@ -3458,7 +3458,7 @@ async function provisionPodOn(
       throw new PodGoneError(pod.project);
     if (options.unattended && !options.start && state.asleep)
       throw new PodAsleepError(pod.project);
-    // A start a run left in the record (pod-member-start.machine.ts) is finished before this
+    // A start a run left in the record (pod-member-start-lifecycle.ts) is finished before this
     // plan is made: verified and promoted, or reverted. The cron runs beside a developer's
     // select, so it leaves a start younger than any run could be alone and carries its intent.
     const leftover = startingFromRecord(state.record);
@@ -4041,7 +4041,7 @@ echo "select-rc=$RC"
 }
 
 /**
- * The ONE record write that finishes a start (pod-member-start.machine.ts), under the pod's flock
+ * The ONE record write that finishes a start (pod-member-start-lifecycle.ts), under the pod's flock
  * and only while the record still holds that start's intent (`pod.starting.slug`), in place (the
  * inode every member's read-only mount follows). `promote` drops the intent. `revert` drops the
  * member from `pod.started`, drops the intent and, when the name is on the member, puts it back on
@@ -4268,7 +4268,7 @@ export async function selectPod(
   // An `on-demand` member the host is not running yet is STARTED first, and
   // only it: an unattended provision (never recreates a running container)
   // adds its service, records it as started and moves the name in the same
-  // write, with the start's intent (pod-member-start.machine.ts); the member is
+  // write, with the start's intent (pod-member-start-lifecycle.ts); the member is
   // then verified and the intent promoted, or the whole start reverted.
   const startState = podMemberStartStateOf(
     held.record && isPodRecord(held.record) ? held.record.pod : undefined,

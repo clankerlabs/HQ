@@ -13,7 +13,7 @@ import {
 import type { ContainerEngineId } from "../schema/host.js";
 import { withEngine } from "../runtime/compose/engine.js";
 import { phase } from "../host/phase.js";
-import { pollMachine } from "./poll.machine.js";
+import { pollLifecycle } from "./poll-lifecycle.js";
 
 /**
  * The SSH seam for the converge. One shape, injected (tests fake it):
@@ -326,7 +326,7 @@ export const defaultSshRunner: SshRunner = {
     const attempts = opts.attempts ?? 30;
     const delayMs = opts.delayMs ?? 10_000;
     await withSshFiles(target, async (files) => {
-      const run = phase(pollMachine);
+      const run = phase(pollLifecycle);
       for (let i = 1; ; i++) {
         const { code, output } = await sshExec(
           target,

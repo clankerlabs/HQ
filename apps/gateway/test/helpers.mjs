@@ -2,18 +2,39 @@
 // an HTTP client, a CLI runner, and small git fixtures.
 import { spawn, spawnSync } from "node:child_process";
 import { randomInt } from "node:crypto";
-import { cpSync, copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, mkdirSync } from "node:fs";
+import {
+  cpSync,
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+  mkdirSync,
+} from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { startServer, waitForServer } from "../lib/serve.mjs";
+import { startServer, waitForServer } from "../src/server/serve.ts";
 import { findVerb } from "../../../packages/coordinator/src/verbs.mjs";
 
-export const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-// The two programs: the client everyone runs (packages/coordinator) and the server (bin/gateway-server.mjs).
-export const CLI = path.join(projectRoot, "..", "..", "packages", "coordinator", "bin", "coordinator.mjs");
-export const SERVER_CLI = path.join(projectRoot, "bin", "gateway-server.mjs");
+export const projectRoot = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+);
+// The two programs: the client everyone runs (packages/coordinator) and the server (src/server/cli.ts).
+export const CLI = path.join(
+  projectRoot,
+  "..",
+  "..",
+  "packages",
+  "coordinator",
+  "bin",
+  "coordinator.mjs",
+);
+export const SERVER_CLI = path.join(projectRoot, "dist", "gateway-server.js");
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -23,7 +44,11 @@ export const TEST_PORTS = { from: 20000, to: 32000 };
 const canBind = (port) =>
   new Promise((resolve, reject) => {
     const s = createServer();
-    s.once("error", (e) => (e.code === "EADDRINUSE" || e.code === "EACCES" ? resolve(false) : reject(e)));
+    s.once("error", (e) =>
+      e.code === "EADDRINUSE" || e.code === "EACCES"
+        ? resolve(false)
+        : reject(e),
+    );
     s.listen(port, "127.0.0.1", () => s.close(() => resolve(true)));
   });
 
@@ -41,8 +66,11 @@ process.once("exit", () => {
 function claimPort(port) {
   mkdirSync(CLAIMS, { recursive: true });
   const file = path.join(CLAIMS, String(port));
-  const age = Date.now() - (statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? Date.now());
-  if (age > CLAIM_MAX_AGE_MS && !claimed.has(file)) rmSync(file, { force: true });
+  const age =
+    Date.now() -
+    (statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? Date.now());
+  if (age > CLAIM_MAX_AGE_MS && !claimed.has(file))
+    rmSync(file, { force: true });
   try {
     writeFileSync(file, String(process.pid), { flag: "wx" });
   } catch (e) {
@@ -56,12 +84,16 @@ function claimPort(port) {
 // A port nothing listens on and no other test was given, for a server that binds it a moment later. Not `listen(0)`: that
 // port comes from the range every outgoing connection and every other `listen(0)` draws from, so the test files running
 // beside this one can be given it before workerd binds it ("Address already in use"). `pick` is for the test of this.
-export async function freePort(pick = () => randomInt(TEST_PORTS.from, TEST_PORTS.to)) {
+export async function freePort(
+  pick = () => randomInt(TEST_PORTS.from, TEST_PORTS.to),
+) {
   for (let tries = 0; tries < 50; tries += 1) {
     const port = pick();
     if (claimPort(port) && (await canBind(port))) return port;
   }
-  throw new Error(`no free port found between ${TEST_PORTS.from} and ${TEST_PORTS.to}`);
+  throw new Error(
+    `no free port found between ${TEST_PORTS.from} and ${TEST_PORTS.to}`,
+  );
 }
 
 export function tmp(prefix = "cb-test-") {
@@ -101,8 +133,13 @@ export function watchAcpViolations() {
   const file = path.join(tmp("acp-violations-"), "violations.jsonl");
   process.env.FAKE_ACP_VIOLATIONS = file;
   return () => {
-    const found = existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : [];
-    if (found.length) throw new Error(`${found.length} line(s) of the Agent Client Protocol broke the official schema:\n${found.slice(0, 5).join("\n")}`);
+    const found = existsSync(file)
+      ? readFileSync(file, "utf8").split("\n").filter(Boolean)
+      : [];
+    if (found.length)
+      throw new Error(
+        `${found.length} line(s) of the Agent Client Protocol broke the official schema:\n${found.slice(0, 5).join("\n")}`,
+      );
   };
 }
 
@@ -115,26 +152,47 @@ export const APP_PAGES = path.resolve(projectRoot, "..", "client", "pages");
 // test/fixtures/app plus apps/client/pages/_worker.js and _headers, copied as is.
 export function appDir() {
   const dir = tmp("cb-app-");
-  cpSync(path.join(projectRoot, "test", "fixtures", "app"), dir, { recursive: true });
-  for (const f of ["_worker.js", "_headers"]) copyFileSync(path.join(APP_PAGES, f), path.join(dir, f));
+  cpSync(path.join(projectRoot, "test", "fixtures", "app"), dir, {
+    recursive: true,
+  });
+  for (const f of ["_worker.js", "_headers"])
+    copyFileSync(path.join(APP_PAGES, f), path.join(dir, f));
   return dir;
 }
 
 // The variables that name a machine's proxy. A gateway that finds one sends its outbound calls through a relay on
-// a unix socket in its data folder (lib/serve.mjs), which is right for a machine behind a proxy and not what
+// a unix socket in its data folder (src/server/serve.ts), which is right for a machine behind a proxy and not what
 // these suites are about: a test server runs as it would on a machine with none, so a developer's or a sandbox's
 // own proxy does not change the config the tests read. egress-relay.test.mjs names the one it wants itself.
-const PROXY_VARS = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"];
+const PROXY_VARS = [
+  "HTTPS_PROXY",
+  "https_proxy",
+  "HTTP_PROXY",
+  "http_proxy",
+  "ALL_PROXY",
+  "all_proxy",
+  "NO_PROXY",
+  "no_proxy",
+];
 function withoutProxy(env = process.env) {
   const out = { ...env };
   for (const k of PROXY_VARS) delete out[k];
   return out;
 }
 
-// Starts workerd through lib/serve.mjs (or through bin/gateway-server.mjs when viaCli is set).
+// Starts workerd through src/server/serve.ts (or through src/server/cli.ts when viaCli is set).
 // With `app` (a directory) the web app is served too, on `appUrl`.
-export async function testServer({ github = {}, secrets = {}, tunables = {}, cluster = null, dataDir, viaCli = false, app = "", port: wanted } = {}) {
-  // The suites sign in far more often than a person does: the limits on the open endpoints (src/auth.js)
+export async function testServer({
+  github = {},
+  secrets = {},
+  tunables = {},
+  cluster = null,
+  dataDir,
+  viaCli = false,
+  app = "",
+  port: wanted,
+} = {}) {
+  // The suites sign in far more often than a person does: the limits on the open endpoints (src/auth/web-sign-in.ts)
   // are lifted a thousandfold unless a test names its own scale (the limit tests set it to 1).
   tunables = { GATEWAY_OPEN_RATE_SCALE: "1000", ...tunables };
   // `port`: a test that must know the address before the server starts (two gateways that name each other).
@@ -145,13 +203,36 @@ export async function testServer({ github = {}, secrets = {}, tunables = {}, clu
   let url = `http://127.0.0.1:${port}`;
   let log = "";
   if (viaCli) {
-    const appEnv = app ? { GATEWAY_APP_DIR: app, GATEWAY_APP_PORT: String(appPort) } : {};
-    child = spawn(process.execPath, [SERVER_CLI, "serve", "--port", String(port), "--data", dataDir], {
-      stdio: ["ignore", "pipe", "pipe"],
-      env: { ...withoutProxy(), ...tunables, ...github, ...secrets, ...(cluster ?? {}), ...appEnv },
-    });
+    const appEnv = app
+      ? { GATEWAY_APP_DIR: app, GATEWAY_APP_PORT: String(appPort) }
+      : {};
+    child = spawn(
+      process.execPath,
+      [SERVER_CLI, "serve", "--port", String(port), "--data", dataDir],
+      {
+        stdio: ["ignore", "pipe", "pipe"],
+        env: {
+          ...withoutProxy(),
+          ...tunables,
+          ...github,
+          ...secrets,
+          ...(cluster ?? {}),
+          ...appEnv,
+        },
+      },
+    );
   } else {
-    ({ child, url } = startServer({ port, dataDir, github, secrets, tunables, cluster, app: app ? { dir: app, port: appPort } : null, stdio: ["ignore", "pipe", "pipe"], env: withoutProxy() }));
+    ({ child, url } = startServer({
+      port,
+      dataDir,
+      github,
+      secrets,
+      tunables,
+      cluster,
+      app: app ? { dir: app, port: appPort } : null,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: withoutProxy(),
+    }));
   }
   child.stdout.on("data", (d) => (log += d));
   child.stderr.on("data", (d) => (log += d));
@@ -162,7 +243,10 @@ export async function testServer({ github = {}, secrets = {}, tunables = {}, clu
     const closed = new Promise((r) => child.once("close", r));
     child.kill("SIGKILL");
     await Promise.race([closed, sleep(2000)]);
-    throw new Error(`${e.message}: ${log.trim().slice(-2000) || "it said nothing"}`, { cause: e });
+    throw new Error(
+      `${e.message}: ${log.trim().slice(-2000) || "it said nothing"}`,
+      { cause: e },
+    );
   }
   return {
     url,
@@ -191,15 +275,23 @@ export function client(url, ws, { token = "" } = {}) {
   return async (method, p, body, { bearer = token, raw = false } = {}) => {
     const headers = {};
     if (bearer) headers.authorization = `Bearer ${bearer}`;
-    if (body !== undefined && !raw) headers["content-type"] = "application/json";
-    const r = await fetch(base + p, { method, headers, body: body === undefined ? undefined : raw ? body : JSON.stringify(body) });
+    if (body !== undefined && !raw)
+      headers["content-type"] = "application/json";
+    const r = await fetch(base + p, {
+      method,
+      headers,
+      body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
+    });
     const ct = r.headers.get("content-type") || "";
     const data = ct.includes("json") ? await r.json() : await r.text();
     return { status: r.status, ok: r.ok, data };
   };
 }
 
-export async function waitFor(fn, { timeoutMs = 10000, every = 100, what = "condition" } = {}) {
+export async function waitFor(
+  fn,
+  { timeoutMs = 10000, every = 100, what = "condition" } = {},
+) {
   const t0 = Date.now();
   while (Date.now() - t0 < timeoutMs) {
     const v = await fn();
@@ -219,7 +311,10 @@ export function wsClient(url, ws, { agent, token = "", ticket = "" } = {}) {
     if (token && !t) {
       const r = await fetch(`${url}/auth/ws-ticket`, {
         method: "POST",
-        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        headers: {
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+        },
         body: JSON.stringify({ workspace: ws }),
       });
       if (!r.ok) throw new Error(`no ticket: ${r.status}`);
@@ -242,9 +337,16 @@ export function wsClient(url, ws, { agent, token = "", ticket = "" } = {}) {
     frames,
     opened,
     send: (o) => sock.send(typeof o === "string" ? o : JSON.stringify(o)),
-    events: (type) => frames.filter((f) => f.kind === "event" && (!type || f.event.type === type)).map((f) => f.event),
+    events: (type) =>
+      frames
+        .filter((f) => f.kind === "event" && (!type || f.event.type === type))
+        .map((f) => f.event),
     async next(pred, timeoutMs = 5000) {
-      return waitFor(() => frames.find(pred), { timeoutMs, every: 20, what: "websocket frame" });
+      return waitFor(() => frames.find(pred), {
+        timeoutMs,
+        every: 20,
+        what: "websocket frame",
+      });
     },
     close: () => sock?.close(),
   };
@@ -260,8 +362,13 @@ const GIT_ENV = {
   GIT_TERMINAL_PROMPT: "0",
 };
 export function git(cwd, ...args) {
-  const r = spawnSync("git", args, { cwd, env: { ...process.env, ...GIT_ENV }, encoding: "utf8" });
-  if (r.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${r.stderr}`);
+  const r = spawnSync("git", args, {
+    cwd,
+    env: { ...process.env, ...GIT_ENV },
+    encoding: "utf8",
+  });
+  if (r.status !== 0)
+    throw new Error(`git ${args.join(" ")} failed: ${r.stderr}`);
   return r.stdout.trim();
 }
 
@@ -303,7 +410,16 @@ export function cliRunner({ url, ws }) {
       cwd: root,
       encoding: "utf8",
       input,
-      env: { ...process.env, ...GIT_ENV, GATEWAY_CONFIG_DIR: path.join(root, ".gateway-config"), GATEWAY_SERVER: url, GATEWAY_WORKSPACE: ws, GATEWAY_AGENT: agent, GATEWAY_ROOT: root, ...env },
+      env: {
+        ...process.env,
+        ...GIT_ENV,
+        GATEWAY_CONFIG_DIR: path.join(root, ".gateway-config"),
+        GATEWAY_SERVER: url,
+        GATEWAY_WORKSPACE: ws,
+        GATEWAY_AGENT: agent,
+        GATEWAY_ROOT: root,
+        ...env,
+      },
     });
     const lines = r.stdout.trim().split("\n").filter(Boolean);
     let json = null;
@@ -312,7 +428,14 @@ export function cliRunner({ url, ws }) {
     } catch {
       /* not json */
     }
-    return { code: r.status, stdout: r.stdout, stderr: r.stderr, lines, json, jsonLines: () => lines.map((l) => JSON.parse(l)) };
+    return {
+      code: r.status,
+      stdout: r.stdout,
+      stderr: r.stderr,
+      lines,
+      json,
+      jsonLines: () => lines.map((l) => JSON.parse(l)),
+    };
   };
 }
 
@@ -320,7 +443,16 @@ export function cliDaemon({ url, ws }, agent, root, args, env = {}) {
   const child = spawn(process.execPath, [CLI, ...args], {
     cwd: root,
     stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, ...GIT_ENV, GATEWAY_CONFIG_DIR: path.join(root, ".gateway-config"), GATEWAY_SERVER: url, GATEWAY_WORKSPACE: ws, GATEWAY_AGENT: agent, GATEWAY_ROOT: root, ...env },
+    env: {
+      ...process.env,
+      ...GIT_ENV,
+      GATEWAY_CONFIG_DIR: path.join(root, ".gateway-config"),
+      GATEWAY_SERVER: url,
+      GATEWAY_WORKSPACE: ws,
+      GATEWAY_AGENT: agent,
+      GATEWAY_ROOT: root,
+      ...env,
+    },
   });
   let out = "";
   child.stdout.on("data", (d) => (out += d));
@@ -350,7 +482,12 @@ export function cliDaemon({ url, ws }, agent, root, args, env = {}) {
 // (`GET /orgs/:org/teams/:slug` and `.../memberships/:login`, 404 for a login that is not in the team or a
 // team that does not exist). `app.teamForbidden` makes the membership read answer 403, as GitHub does for an
 // App without the permission; `app.maxPermissions` makes the token request answer 422 for one it does not hold.
-export async function fakeGithub({ users = {}, orgs = {}, app = null, foreignTokens = [] } = {}) {
+export async function fakeGithub({
+  users = {},
+  orgs = {},
+  app = null,
+  foreignTokens = [],
+} = {}) {
   const { createServer: http } = await import("node:http");
   const { verify } = await import("node:crypto");
   const minted = []; // installation tokens handed out: { token, installation, repositories, permissions }
@@ -359,9 +496,19 @@ export async function fakeGithub({ users = {}, orgs = {}, app = null, foreignTok
     const [h, c, sig] = t.split(".");
     if (!app || !sig) return false;
     const claims = JSON.parse(Buffer.from(c, "base64url").toString());
-    const ok = verify("RSA-SHA256", Buffer.from(`${h}.${c}`), app.publicKey, Buffer.from(sig, "base64url"));
+    const ok = verify(
+      "RSA-SHA256",
+      Buffer.from(`${h}.${c}`),
+      app.publicKey,
+      Buffer.from(sig, "base64url"),
+    );
     const now = Math.floor(Date.now() / 1000);
-    return ok && claims.iss === String(app.id) && claims.iat <= now && claims.exp > now;
+    return (
+      ok &&
+      claims.iss === String(app.id) &&
+      claims.iat <= now &&
+      claims.exp > now
+    );
   };
   const devices = new Map(); // device_code -> { user_code, token|null, polls }
   const webCodes = new Map(); // code -> { token, used }
@@ -369,13 +516,21 @@ export async function fakeGithub({ users = {}, orgs = {}, app = null, foreignTok
   const webExchanges = []; // what the server posted to /login/oauth/access_token for a code
   const webSecret = "cs-test-secret";
   const calls = [];
-  const state = { membershipsDown: false, appCodes: new Set(), exchangeDelayMs: 0 };
+  const state = {
+    membershipsDown: false,
+    appCodes: new Set(),
+    exchangeDelayMs: 0,
+  };
   let n = 0;
   const server = http((req, res) => {
     let raw = "";
     req.on("data", (d) => (raw += d));
     req.on("end", () => {
-      calls.push({ method: req.method, url: req.url, auth: req.headers.authorization ?? null });
+      calls.push({
+        method: req.method,
+        url: req.url,
+        auth: req.headers.authorization ?? null,
+      });
       const send = (status, body) => {
         res.writeHead(status, { "content-type": "application/json" });
         res.end(JSON.stringify(body));
@@ -384,31 +539,60 @@ export async function fakeGithub({ users = {}, orgs = {}, app = null, foreignTok
       const user = users[token];
       // An App made with a manifest: the code is good once.
       const manifest = req.url.match(/^\/app-manifests\/([^/]+)\/conversions$/);
-      if (req.method === "POST" && manifest) return state.appCodes.delete(manifest[1]) ? send(201, { id: 7, slug: "team-apps", client_id: "Iv1.made", client_secret: "typed-secret-made", pem: "PRIVATE-KEY", webhook_secret: null }) : send(404, { message: "Not Found" });
-      if (req.method === "GET" && req.url === "/user") return user ? send(200, user) : send(401, { message: "Bad credentials" });
+      if (req.method === "POST" && manifest)
+        return state.appCodes.delete(manifest[1])
+          ? send(201, {
+              id: 7,
+              slug: "team-apps",
+              client_id: "Iv1.made",
+              client_secret: "typed-secret-made",
+              pem: "PRIVATE-KEY",
+              webhook_secret: null,
+            })
+          : send(404, { message: "Not Found" });
+      if (req.method === "GET" && req.url === "/user")
+        return user
+          ? send(200, user)
+          : send(401, { message: "Bad credentials" });
       // GitHub's "check a token" (POST /applications/{client_id}/token, basic auth client_id:client_secret):
       // 200 with the app the token was issued to, 404 for a token of another app (or none), 401 for a wrong secret.
       const chk = req.url.match(/^\/applications\/([^/]+)\/token$/);
       if (req.method === "POST" && chk) {
-        const [cid, sec] = Buffer.from((req.headers.authorization ?? "").replace(/^Basic /, ""), "base64").toString().split(":");
-        checks.push({ client_id: decodeURIComponent(chk[1]), basic_client_id: cid });
-        if (cid !== decodeURIComponent(chk[1]) || sec !== webSecret) return send(401, { message: "Bad credentials" });
+        const [cid, sec] = Buffer.from(
+          (req.headers.authorization ?? "").replace(/^Basic /, ""),
+          "base64",
+        )
+          .toString()
+          .split(":");
+        checks.push({
+          client_id: decodeURIComponent(chk[1]),
+          basic_client_id: cid,
+        });
+        if (cid !== decodeURIComponent(chk[1]) || sec !== webSecret)
+          return send(401, { message: "Bad credentials" });
         const body = JSON.parse(raw || "{}");
         const u = users[body.access_token];
-        if (!u || foreignTokens.includes(body.access_token)) return send(404, { message: "Not Found" });
+        if (!u || foreignTokens.includes(body.access_token))
+          return send(404, { message: "Not Found" });
         return send(200, { app: { client_id: cid, name: "gateway" }, user: u });
       }
       const om = req.url.match(/^\/user\/memberships\/orgs\/([^/]+)$/);
       if (req.method === "GET" && om) {
         if (!user) return send(401, { message: "Bad credentials" });
         // `membershipsDown`: GitHub fails where a person's own organisation membership is asked (an outage).
-        if (state.membershipsDown) return send(500, { message: "Server Error" });
-        return (orgs[decodeURIComponent(om[1])] ?? []).includes(user.login) ? send(200, { state: "active", role: "member" }) : send(404, { message: "Not Found" });
+        if (state.membershipsDown)
+          return send(500, { message: "Server Error" });
+        return (orgs[decodeURIComponent(om[1])] ?? []).includes(user.login)
+          ? send(200, { state: "active", role: "member" })
+          : send(404, { message: "Not Found" });
       }
       if (app) {
         const inst = req.url.match(/^\/repos\/([^/]+\/[^/]+)\/installation$/);
         if (req.method === "GET" && inst) {
-          if (!jwtOk(req.headers.authorization)) return send(401, { message: "A JSON web token could not be decoded" });
+          if (!jwtOk(req.headers.authorization))
+            return send(401, {
+              message: "A JSON web token could not be decoded",
+            });
           const id = app.installations[inst[1].toLowerCase()];
           return id ? send(200, { id }) : send(404, { message: "Not Found" });
         }
@@ -417,89 +601,201 @@ export async function fakeGithub({ users = {}, orgs = {}, app = null, foreignTok
         // the gates are asked (the permission lookup and the membership), as an outage does.
         const orgInst = req.url.match(/^\/orgs\/([^/]+)\/installation$/);
         if (req.method === "GET" && orgInst) {
-          if (!jwtOk(req.headers.authorization)) return send(401, { message: "A JSON web token could not be decoded" });
-          const id = app.orgInstallations?.[decodeURIComponent(orgInst[1]).toLowerCase()];
+          if (!jwtOk(req.headers.authorization))
+            return send(401, {
+              message: "A JSON web token could not be decoded",
+            });
+          const id =
+            app.orgInstallations?.[
+              decodeURIComponent(orgInst[1]).toLowerCase()
+            ];
           return id ? send(200, { id }) : send(404, { message: "Not Found" });
         }
-        const orgMember = req.url.match(/^\/orgs\/([^/]+)\/memberships\/([^/]+)$/);
+        const orgMember = req.url.match(
+          /^\/orgs\/([^/]+)\/memberships\/([^/]+)$/,
+        );
         if (req.method === "GET" && orgMember) {
           if (app.outage) return send(500, { message: "Server Error" });
-          if (!minted.some((m) => `Bearer ${m.token}` === req.headers.authorization)) return send(401, { message: "Bad credentials" });
-          const members = (orgs[decodeURIComponent(orgMember[1])] ?? []).map((m) => m.toLowerCase());
-          return members.includes(decodeURIComponent(orgMember[2]).toLowerCase()) ? send(200, { state: "active", role: "member" }) : send(404, { message: "Not Found" });
+          if (
+            !minted.some(
+              (m) => `Bearer ${m.token}` === req.headers.authorization,
+            )
+          )
+            return send(401, { message: "Bad credentials" });
+          const members = (orgs[decodeURIComponent(orgMember[1])] ?? []).map(
+            (m) => m.toLowerCase(),
+          );
+          return members.includes(
+            decodeURIComponent(orgMember[2]).toLowerCase(),
+          )
+            ? send(200, { state: "active", role: "member" })
+            : send(404, { message: "Not Found" });
         }
         // A team of an organisation, and a login's membership of it, asked with an installation token.
-        const teamAsk = req.url.match(/^\/orgs\/([^/]+)\/teams\/([^/]+)(\/memberships\/([^/]+))?$/);
+        const teamAsk = req.url.match(
+          /^\/orgs\/([^/]+)\/teams\/([^/]+)(\/memberships\/([^/]+))?$/,
+        );
         if (req.method === "GET" && teamAsk) {
-          if (!minted.some((m) => `Bearer ${m.token}` === req.headers.authorization)) return send(401, { message: "Bad credentials" });
+          if (
+            !minted.some(
+              (m) => `Bearer ${m.token}` === req.headers.authorization,
+            )
+          )
+            return send(401, { message: "Bad credentials" });
           if (app.outage) return send(500, { message: "Server Error" });
-          if (app.teamForbidden) return send(403, { message: "Resource not accessible by integration" });
-          const members = app.teams?.[`${decodeURIComponent(teamAsk[1])}/${decodeURIComponent(teamAsk[2])}`.toLowerCase()];
+          if (app.teamForbidden)
+            return send(403, {
+              message: "Resource not accessible by integration",
+            });
+          const members =
+            app.teams?.[
+              `${decodeURIComponent(teamAsk[1])}/${decodeURIComponent(teamAsk[2])}`.toLowerCase()
+            ];
           if (!members) return send(404, { message: "Not Found" });
-          if (!teamAsk[3]) return send(200, { slug: decodeURIComponent(teamAsk[2]) });
-          return members.map((m) => m.toLowerCase()).includes(decodeURIComponent(teamAsk[4]).toLowerCase()) ? send(200, { state: "active", role: "member" }) : send(404, { message: "Not Found" });
+          if (!teamAsk[3])
+            return send(200, { slug: decodeURIComponent(teamAsk[2]) });
+          return members
+            .map((m) => m.toLowerCase())
+            .includes(decodeURIComponent(teamAsk[4]).toLowerCase())
+            ? send(200, { state: "active", role: "member" })
+            : send(404, { message: "Not Found" });
         }
-        const at = req.url.match(/^\/app\/installations\/(\d+)\/access_tokens$/);
+        const at = req.url.match(
+          /^\/app\/installations\/(\d+)\/access_tokens$/,
+        );
         if (req.method === "POST" && at) {
-          if (!jwtOk(req.headers.authorization)) return send(401, { message: "A JSON web token could not be decoded" });
+          if (!jwtOk(req.headers.authorization))
+            return send(401, {
+              message: "A JSON web token could not be decoded",
+            });
           const body = JSON.parse(raw || "{}");
           // An installation that does not hold a requested permission: GitHub answers 422.
           const rank = { read: 1, write: 2, admin: 3 };
           const granted = app.maxPermissions;
-          if (granted && Object.entries(body.permissions ?? {}).some(([k, v]) => (rank[granted[k]] ?? 0) < rank[v])) {
-            return send(422, { message: "The permissions requested exceed the installation's" });
+          if (
+            granted &&
+            Object.entries(body.permissions ?? {}).some(
+              ([k, v]) => (rank[granted[k]] ?? 0) < rank[v],
+            )
+          ) {
+            return send(422, {
+              message: "The permissions requested exceed the installation's",
+            });
           }
-          const t = { token: `ghs_${minted.length + 1}_${at[1]}`, installation: Number(at[1]), repositories: body.repositories, permissions: body.permissions };
+          const t = {
+            token: `ghs_${minted.length + 1}_${at[1]}`,
+            installation: Number(at[1]),
+            repositories: body.repositories,
+            permissions: body.permissions,
+          };
           minted.push(t);
-          return send(201, { token: t.token, expires_at: new Date(Date.now() + 3600_000).toISOString() });
+          return send(201, {
+            token: t.token,
+            expires_at: new Date(Date.now() + 3600_000).toISOString(),
+          });
         }
         // GET /user/:id, with an installation token: the account behind an id.
         const acct = req.url.match(/^\/user\/(\d+)$/);
         if (req.method === "GET" && acct) {
-          if (!minted.some((m) => `Bearer ${m.token}` === req.headers.authorization)) return send(401, { message: "Bad credentials" });
-          const u = Object.values(users).find((x) => Number(x.id) === Number(acct[1]));
-          return u ? send(200, { login: u.login, id: u.id }) : send(404, { message: "Not Found" });
+          if (
+            !minted.some(
+              (m) => `Bearer ${m.token}` === req.headers.authorization,
+            )
+          )
+            return send(401, { message: "Bad credentials" });
+          const u = Object.values(users).find(
+            (x) => Number(x.id) === Number(acct[1]),
+          );
+          return u
+            ? send(200, { login: u.login, id: u.id })
+            : send(404, { message: "Not Found" });
         }
-        const perm = req.url.match(/^\/repos\/([^/]+\/[^/]+)\/collaborators\/([^/]+)\/permission$/);
+        const perm = req.url.match(
+          /^\/repos\/([^/]+\/[^/]+)\/collaborators\/([^/]+)\/permission$/,
+        );
         if (req.method === "GET" && perm) {
           if (app.outage) return send(500, { message: "Server Error" });
-          const tok = minted.find((m) => `Bearer ${m.token}` === req.headers.authorization);
+          const tok = minted.find(
+            (m) => `Bearer ${m.token}` === req.headers.authorization,
+          );
           if (!tok) return send(401, { message: "Bad credentials" });
-          const role = app.permissions[perm[1].toLowerCase()]?.[decodeURIComponent(perm[2]).toLowerCase()];
+          const role =
+            app.permissions[perm[1].toLowerCase()]?.[
+              decodeURIComponent(perm[2]).toLowerCase()
+            ];
           if (!role) return send(404, { message: "Not Found" });
-          const permission = role === "maintain" ? "write" : role === "triage" ? "read" : role;
-          return send(200, { permission, role_name: role, user: { login: perm[2] } });
+          const permission =
+            role === "maintain" ? "write" : role === "triage" ? "read" : role;
+          return send(200, {
+            permission,
+            role_name: role,
+            user: { login: perm[2] },
+          });
         }
       }
       const form = Object.fromEntries(new URLSearchParams(raw));
       if (req.method === "POST" && req.url === "/login/device/code") {
         const device_code = `dc-${++n}`;
         const user_code = `CODE-${String(n).padStart(4, "0")}`;
-        devices.set(device_code, { user_code, token: null, client_id: form.client_id, scope: form.scope });
-        return send(200, { device_code, user_code, verification_uri: `${base}/login/device`, expires_in: 60, interval: 0.05 });
+        devices.set(device_code, {
+          user_code,
+          token: null,
+          client_id: form.client_id,
+          scope: form.scope,
+        });
+        return send(200, {
+          device_code,
+          user_code,
+          verification_uri: `${base}/login/device`,
+          expires_in: 60,
+          interval: 0.05,
+        });
       }
-      if (req.method === "POST" && req.url === "/login/oauth/access_token" && form.code !== undefined) {
+      if (
+        req.method === "POST" &&
+        req.url === "/login/oauth/access_token" &&
+        form.code !== undefined
+      ) {
         // The redirect (web) flow: a code from /login/oauth/authorize, exchanged with the client secret.
-        webExchanges.push({ client_id: form.client_id, client_secret: form.client_secret, code: form.code, redirect_uri: form.redirect_uri });
+        webExchanges.push({
+          client_id: form.client_id,
+          client_secret: form.client_secret,
+          code: form.code,
+          redirect_uri: form.redirect_uri,
+        });
         const w = webCodes.get(form.code);
-        if (form.client_secret !== webSecret || !w || w.used) return send(200, { error: "bad_verification_code" });
+        if (form.client_secret !== webSecret || !w || w.used)
+          return send(200, { error: "bad_verification_code" });
         w.used = true;
         // `exchangeDelayMs`: GitHub takes its time over the exchange.
-        return setTimeout(() => send(200, { access_token: w.token, token_type: "bearer", scope: "" }), state.exchangeDelayMs);
+        return setTimeout(
+          () =>
+            send(200, {
+              access_token: w.token,
+              token_type: "bearer",
+              scope: "",
+            }),
+          state.exchangeDelayMs,
+        );
       }
       if (req.method === "POST" && req.url === "/login/oauth/access_token") {
         const d = devices.get(form.device_code);
         if (!d) return send(200, { error: "expired_token" });
         if (d.denied) return send(200, { error: "access_denied" });
         if (!d.token) return send(200, { error: "authorization_pending" });
-        return send(200, { access_token: d.token, token_type: "bearer", scope: d.scope });
+        return send(200, {
+          access_token: d.token,
+          token_type: "bearer",
+          scope: d.scope,
+        });
       }
       send(404, { message: "Not Found" });
     });
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const base = `http://127.0.0.1:${server.address().port}`;
-  const find = (userCode) => [...devices.values()].find((d) => d.user_code === userCode);
+  const find = (userCode) =>
+    [...devices.values()].find((d) => d.user_code === userCode);
   return {
     url: base,
     calls,

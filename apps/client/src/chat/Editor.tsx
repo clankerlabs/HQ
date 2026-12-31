@@ -1,14 +1,14 @@
-// src/chat/Editor.tsx -- editing a message of mine in place (src/edit.machine.ts is its
-// machine). The box stays open, with the person's text and a line saying so, when the save
+// src/chat/Editor.tsx -- editing a message of mine in place (src/edit-lifecycle.ts is its
+// lifecycle). The box stays open, with the person's text and a line saying so, when the save
 // does not go; it is busy while it saves, so Enter twice is one edit.
 
 import { useState } from 'react';
 
 import { Button } from '@clankerlabs/common/ui';
 import { Textarea } from '@clankerlabs/common/ui';
-import { useMachine } from '@/app/useMachine.ts';
+import { useLifecycle } from '@/app/useLifecycle.ts';
 import { CHAT } from '@/copy.ts';
-import { edit } from '@/edit.machine.ts';
+import { edit } from '@/edit-lifecycle.ts';
 import { opened, useChat } from './ChatProvider.tsx';
 import type { Message } from '@/chat-store.ts';
 
@@ -20,7 +20,7 @@ interface Props {
 export function Editor({ m, onDone }: Props) {
   const { actions } = useChat();
   const [text, setText] = useState(m.text);
-  const [state, send] = useMachine(edit);
+  const [state, send] = useLifecycle(edit);
   const busy = state === 'saving';
 
   const save = async () => {

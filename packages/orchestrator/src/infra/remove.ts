@@ -2,7 +2,7 @@ import { phase } from "../host/phase.js";
 import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.js";
 import { emptyR2Bucket } from "../providers/resources/empty-r2.js";
 import { r2CredentialFromToken } from "../providers/resources/r2-credentials.js";
-import { infraRemoveMachine } from "./infra.machine.js";
+import { infraRemoveLifecycle } from "./infra-lifecycle.js";
 import type { ExportedState } from "./driver.js";
 import { checkPolicy, renderViolations } from "./policy.js";
 import type { RepoInfra } from "./repo.js";
@@ -147,8 +147,8 @@ export async function removeStage(
   const { stage, driver } = infra;
   const app = `${infra.definition.name}/${stage}`;
   const log = deps.log ?? (() => {});
-  // The order is the machine's (`infra.machine.ts`).
-  const run = phase(infraRemoveMachine);
+  // The order is the lifecycle's (`infra-lifecycle.ts`).
+  const run = phase(infraRemoveLifecycle);
   let held = realResources(await driver.exportState());
   const violations = checkPolicy(
     held.map((r) => ({ op: "delete", urn: r.urn, type: r.type })),

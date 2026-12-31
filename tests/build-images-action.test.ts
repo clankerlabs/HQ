@@ -373,5 +373,19 @@ describe("the build-images action, executed", () => {
         r.out,
       );
     });
+
+    it("images that belong to another repository: says so, and the two ways out", () => {
+      const { dir } = sandbox();
+      const docker = fakeDocker(dir, {
+        "ghcr.io/acme/factory-base:v1.45.0": "denied",
+      });
+      const r = exec(step, dir, env(docker));
+      assert.notEqual(r.status, 0);
+      assert.match(
+        r.out,
+        /ghcr\.io\/acme\/factory-base belongs to another repository/,
+      );
+      assert.match(r.out, /Manage Actions access.*IMAGES_NAMESPACE/);
+    });
   });
 });

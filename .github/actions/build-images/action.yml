@@ -176,6 +176,9 @@ runs:
           local out
           if out="$(docker buildx imagetools inspect "$1:$TAG" 2>&1)"; then echo true; return 0; fi
           if printf '%s' "$out" | grep -Eiq 'not found|manifest unknown|name unknown'; then echo false; return 0; fi
+          if printf '%s' "$out" | grep -Eiq '403 Forbidden|denied'; then
+            echo "::error::$1 belongs to another repository, and this one may not use it. Give this repository write access in that package's settings (Manage Actions access), or keep these images under a name of their own: set the repository variable IMAGES_NAMESPACE (for example ghcr.io/acme/team)" >&2
+          fi
           echo "::error::could not read $1:$TAG: $(printf '%s' "$out" | head -n 1)" >&2
           return 1
         }

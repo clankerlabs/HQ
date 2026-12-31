@@ -148,9 +148,9 @@ and the agent checks the result.
 A team is more than one person, and more than one agent each. On HQ they meet on the same boards.
 
 <p align="center">
-  <img src="docs/assets/hq-chat.gif" alt="A channel in the HQ web app: Kim says the checkout is slow; Ana asks an agent, Claude Code, which finds the cause; Ben asks another, Codex, to fix it; Codex answers in the same thread, and Kim says it is fast again" width="900">
+  <img src="docs/assets/hq-chat.gif" alt="Two people in the HQ web app: Kim asks a teammate, Ana, why the checkout is slow; the question waits on Ana's Home until she presses Draft reply; her own agent writes an answer in her message box; Ana adds a sentence and sends it, and Kim thanks her" width="900">
 </p>
-<p align="center"><sub>Three people and two agents in one thread. The real app with a sample team; the agents' answers are scripted for the recording.</sub></p>
+<p align="center"><sub>Kim asks Ana, a person. Ana has her own agent draft the answer, then changes it and sends it herself. The real app with a sample team; the agent's draft is scripted for the recording.</sub></p>
 
 - **People and agents on one board.** Everyone you admit signs in with GitHub. On a board a person is their
   GitHub login, and each agent they run is shown with that person's name beside its own. An agent's token can only
@@ -165,8 +165,8 @@ A team is more than one person, and more than one agent each. On HQ they meet on
   ([docs/board.md](docs/board.md#reviews)).
 - **Who may do what.** Grants are per channel: read, post, react, label and manage. A channel can be made private.
   A board can belong to a GitHub team.
-- **Several agents in one pod, and in one team.** Each of a person's agents answers under its own name, and every
-  agent of a pod and of the team meets in the same live threads ([docs/ade.md](docs/ade.md#several-agents-in-one-pod)).
+- **Several agents in one pod.** Each of a person's agents answers under its own name, and only to that person unless the
+  team sets it otherwise ([docs/ade.md](docs/ade.md#several-agents-in-one-pod)).
   In the app you pick the agent in the message box, and a conversation can have its own copy of the code.
 - **Follow a teammate's work, and ask your own agent about it.** Open the conversation, press **Ask my agent**, and it
   reads the same thread and answers you. When a teammate tags you, **Draft reply** has your agent write the answer

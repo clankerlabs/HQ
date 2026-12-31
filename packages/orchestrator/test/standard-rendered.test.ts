@@ -1435,10 +1435,10 @@ describe("the engine's pipeline templates", () => {
       );
       const last = job.steps.at(-1)!;
       assert.equal(last.uses, "./.factory/.github/actions/build-images");
-      // the namespace is empty by default: the action names ghcr.io and the owner
+      // the repository's own variable, else the declared one; both empty: the action names ghcr.io and the owner
       assertParts(last.with, {
         engine: ".factory",
-        namespace: "",
+        namespace: "${{ vars.IMAGES_NAMESPACE || '' }}",
         platform: `linux/${arch}`,
       });
     }
@@ -1500,7 +1500,9 @@ describe("the engine's pipeline templates", () => {
       render({
         engineRef: COMMIT,
         imagesNamespace: "ghcr.io/acme/team",
-      }).includes('namespace: "ghcr.io/acme/team"'),
+      }).includes(
+        "namespace: ${{ vars.IMAGES_NAMESPACE || 'ghcr.io/acme/team' }}",
+      ),
     );
     const self = render({ engineSelf: true });
     assert.ok(self.includes("repository: ${{ github.repository }}"), self);

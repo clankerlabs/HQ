@@ -581,7 +581,7 @@ own registry ([Quickstart](quickstart.md#build-your-images-first)). A pod runs `
 `Images` workflow moves forward to the newest release of the line it has built, unless the repository's
 `devcontainer.json` names another image. So a new build of your HQ can change what the next pod build runs
 without a commit in the repository that names the float, and the registry sees which images your hosts pull and
-when. The way to hold it is to name an exact tag (`v5.0.0`, never moved) or a digest in `image`. Nothing resolves
+when. The way to hold it is to name an exact tag (`v5.0.1`, never moved) or a digest in `image`. Nothing resolves
 the float to a digest for you, writes it into your configuration or tells you when it moves.
 
 ## The Antigravity CLI in a pod is not proved on a live pod

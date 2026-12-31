@@ -27,6 +27,12 @@ the engine, the image sources, the actions) are the ones a release changes. Keep
 `.devcontainer/`, `orchestrator.config.ts`) out of the orchestrator's directories so a merge never
 has to touch them.
 
+## 5.0.1: images beside another repository's
+
+Nothing to change. If your **Images** run stops with `403 Forbidden`, another repository of the same owner already made packages with
+these names. Set the repository variable `IMAGES_NAMESPACE` (for example `ghcr.io/acme/team`), run it again, and name the same
+place in the host file's `image.namespace` ([Build your images first](docs/quickstart.md#build-your-images-first)).
+
 ## 5.0.0: one language, and no old names
 
 The commands, their options and your fleet file stay as they are. Check these before you take the release:

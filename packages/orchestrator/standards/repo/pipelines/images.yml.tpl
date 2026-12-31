@@ -5,6 +5,8 @@ name: Images
 # (`standard.values.engineRef`, moved by `hq fleet bump`), and pushed to this repository's own
 # registry namespace. They are private unless the package's own settings say otherwise. A team puts its own
 # tools into the images it builds, so nothing is pulled from a registry that belongs to someone else.
+# Two repositories of one owner that both build images each need a namespace of their own: the repository
+# variable `IMAGES_NAMESPACE` (`ghcr.io/acme/team`) names it without a change to a file.
 # It runs on a push that changes the environment file (where the pin lives) and by hand, from the default
 # branch only. An exact tag that exists is never moved; the base image's `:<major>` float only moves
 # forward.
@@ -98,7 +100,7 @@ jobs:
         uses: ./.factory/.github/actions/build-images
         with:
           engine: .factory
-          namespace: "%%imagesNamespace%%"
+          namespace: ${{ vars.IMAGES_NAMESPACE || '%%imagesNamespace%%' }}
           platform: linux/amd64
           push: ${{ inputs.push || 'true' }}
           rebuild: ${{ inputs.rebuild || 'false' }}
@@ -157,7 +159,7 @@ jobs:
         uses: ./.factory/.github/actions/build-images
         with:
           engine: .factory
-          namespace: "%%imagesNamespace%%"
+          namespace: ${{ vars.IMAGES_NAMESPACE || '%%imagesNamespace%%' }}
           platform: linux/arm64
           push: ${{ inputs.push || 'true' }}
           rebuild: ${{ inputs.rebuild || 'false' }}

@@ -5,6 +5,11 @@ What stays the same between releases, and how a removal is announced, is in
 [docs/stability.md](docs/stability.md). To take a release into a copy you run, see
 [UPGRADING.md](UPGRADING.md).
 
+## v5.0.1 (2026-12-31)
+
+- docs(orchestrator): the team recording shows a draft reply
+- fix(orchestrator): images can have a namespace of their own
+
 ## v5.0.0 (2026-12-31)
 
 - feat(orchestrator)!: 5.0.0 has one language and one way to test
